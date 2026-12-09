@@ -96,19 +96,41 @@ interface HuffmanTree {
   readonly maxBits: number;
 }
 
-function buildHuffmanTree(lengths: readonly number[]): HuffmanTree {
-  const maxBits = 15;
+type HuffmanTreeKind = "code_length" | "literal" | "distance";
+
+function buildHuffmanTree(lengths: readonly number[], kind: HuffmanTreeKind): HuffmanTree {
+  const maxBits = kind === "code_length" ? 7 : 15;
   const counts = new Uint16Array(maxBits + 1);
   for (const len of lengths) {
-    if (len > maxBits) throw new Error("Invalid Huffman code length");
+    if (len < 0 || len > maxBits) throw new Error("Invalid Huffman code length");
     if (len > 0) counts[len] = (counts[len] as number) + 1;
   }
+
+  let left = 1;
+  for (let bits = 1; bits <= maxBits; bits++) {
+    left = (left << 1) - (counts[bits] as number);
+    if (left < 0) {
+      throw new Error(`Oversubscribed DEFLATE ${kind} Huffman tree`);
+    }
+  }
+
   const offsets = new Uint16Array(maxBits + 1);
   let total = 0;
   for (let bits = 1; bits <= maxBits; bits++) {
     offsets[bits] = total;
     total += counts[bits] as number;
   }
+
+  if (left > 0) {
+    const isSingleBit1 = total === 1 && counts[1] === 1;
+    const allowedIncomplete =
+      (kind === "distance" && (total === 0 || isSingleBit1)) ||
+      (kind === "literal" && isSingleBit1);
+    if (!allowedIncomplete) {
+      throw new Error(`Incomplete DEFLATE ${kind} Huffman tree`);
+    }
+  }
+
   const symbols = new Uint16Array(total);
   for (let sym = 0; sym < lengths.length; sym++) {
     const len = lengths[sym] as number;
@@ -123,8 +145,12 @@ function buildHuffmanTree(lengths: readonly number[]): HuffmanTree {
 
 const FIXED_LIT_LEN_TREE = buildHuffmanTree(
   Array.from({ length: 288 }, (_, i) => (i <= 143 ? 8 : i <= 255 ? 9 : i <= 279 ? 7 : 8)),
+  "literal",
 );
-const FIXED_DIST_TREE = buildHuffmanTree(Array.from({ length: 32 }, () => 5));
+const FIXED_DIST_TREE = buildHuffmanTree(
+  Array.from({ length: 32 }, () => 5),
+  "distance",
+);
 
 class BitReader {
   readonly bytes: Uint8Array;
@@ -240,11 +266,14 @@ function inflateMember(
         const hlit = reader.readBits(5) + 257;
         const hdist = reader.readBits(5) + 1;
         const hclen = reader.readBits(4) + 4;
+        if (hlit > 286 || hdist > 30) {
+          throw new Error("Invalid DEFLATE dynamic header counts");
+        }
         const clLengths = new Array<number>(19).fill(0);
         for (let i = 0; i < hclen; i++) {
           clLengths[CL_ORDER[i] as number] = reader.readBits(3);
         }
-        const clTree = buildHuffmanTree(clLengths);
+        const clTree = buildHuffmanTree(clLengths, "code_length");
         const totalLengths = hlit + hdist;
         const lengths: number[] = [];
         while (lengths.length < totalLengths) {
@@ -269,8 +298,12 @@ function inflateMember(
         if (lengths.length !== totalLengths) {
           throw new Error("DEFLATE code-length table overflow");
         }
-        litLenTree = buildHuffmanTree(lengths.slice(0, hlit));
-        distTree = buildHuffmanTree(lengths.slice(hlit));
+        const litLengths = lengths.slice(0, hlit);
+        if ((litLengths[256] as number) === 0) {
+          throw new Error("Missing end-of-block symbol in DEFLATE literal/length tree");
+        }
+        litLenTree = buildHuffmanTree(litLengths, "literal");
+        distTree = buildHuffmanTree(lengths.slice(hlit), "distance");
       }
 
       for (;;) {
@@ -318,12 +351,16 @@ export function gunzipBytesSync(
   bytes: Uint8Array,
   maxOutputBytes: number = DEFAULT_MAX_GUNZIP_BYTES,
 ): Uint8Array {
+  if (!Number.isFinite(maxOutputBytes) || maxOutputBytes < 0) {
+    throw new Error("gunzipBytesSync requires a non-negative finite maxOutputBytes");
+  }
   if (bytes.length < 18) throw new Error("Truncated gzip stream");
   const members: Uint8Array[] = [];
   let totalBytes = 0;
   let pos = 0;
 
   while (pos < bytes.length) {
+    const memberStart = pos;
     if (pos + 10 > bytes.length || bytes[pos] !== 0x1f || bytes[pos + 1] !== 0x8b) {
       throw new Error("Invalid gzip magic bytes");
     }
@@ -353,6 +390,11 @@ export function gunzipBytesSync(
     }
     if (flg & 0x02) {
       if (pos + 2 > bytes.length) throw new Error("Truncated gzip FHCRC");
+      const expectedHeaderCrc = (bytes[pos] as number) | ((bytes[pos + 1] as number) << 8);
+      const actualHeaderCrc = crc32(bytes.subarray(memberStart, pos)) & 0xffff;
+      if (actualHeaderCrc !== expectedHeaderCrc) {
+        throw new Error("Gzip header CRC16 mismatch");
+      }
       pos += 2;
     }
 

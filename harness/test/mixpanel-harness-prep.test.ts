@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   bytesToBase64,
@@ -1365,6 +1366,265 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
       expect(seenLocalTokens.get("unknown-token-quiet")).toContain(
         "00000000000000000000000000000000",
       );
+    });
+  });
+
+  describe("6. gunzipBytesSync RFC 1951/1952 validation (dynamic Huffman & FHCRC)", () => {
+    const CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15] as const;
+
+    class BitWriter {
+      private readonly out: number[] = [];
+      private buf = 0;
+      private cnt = 0;
+
+      write(val: number, bits: number): void {
+        this.buf |= val << this.cnt;
+        this.cnt += bits;
+        while (this.cnt >= 8) {
+          this.out.push(this.buf & 0xff);
+          this.buf >>>= 8;
+          this.cnt -= 8;
+        }
+      }
+
+      writeCode(code: number, bits: number): void {
+        // Canonical Huffman codes are transmitted MSB-first in DEFLATE.
+        for (let i = bits - 1; i >= 0; i--) {
+          this.write((code >>> i) & 1, 1);
+        }
+      }
+
+      finish(): Uint8Array {
+        if (this.cnt > 0) this.out.push(this.buf & 0xff);
+        return Uint8Array.from(this.out);
+      }
+    }
+
+    function canonicalCodes(
+      lengths: readonly number[],
+    ): Map<number, { code: number; bits: number }> {
+      const maxBits = Math.max(0, ...lengths);
+      const counts = new Array<number>(maxBits + 1).fill(0);
+      for (const l of lengths) if (l > 0) counts[l] = (counts[l] as number) + 1;
+      const nextCode = new Array<number>(maxBits + 1).fill(0);
+      let code = 0;
+      for (let bits = 1; bits <= maxBits; bits++) {
+        code = (code + (counts[bits - 1] as number)) << 1;
+        nextCode[bits] = code;
+      }
+      const map = new Map<number, { code: number; bits: number }>();
+      for (let sym = 0; sym < lengths.length; sym++) {
+        const l = lengths[sym] as number;
+        if (l > 0) {
+          const c = nextCode[l] as number;
+          map.set(sym, { code: c, bits: l });
+          nextCode[l] = c + 1;
+        }
+      }
+      return map;
+    }
+
+    function wrapGzipMember(
+      deflate: Uint8Array,
+      payload: Uint8Array,
+      opts: { fhcrc?: boolean; corruptFhcrc?: boolean; extra?: Uint8Array; fname?: string } = {},
+    ): Uint8Array {
+      let flg = 0;
+      if (opts.fhcrc) flg |= 0x02;
+      if (opts.extra) flg |= 0x04;
+      if (opts.fname) flg |= 0x08;
+      const headerParts: number[] = [0x1f, 0x8b, 0x08, flg, 0, 0, 0, 0, 0, 0xff];
+      if (opts.extra) {
+        headerParts.push(opts.extra.length & 0xff, (opts.extra.length >>> 8) & 0xff, ...opts.extra);
+      }
+      if (opts.fname) {
+        headerParts.push(...utf8ToBytes(opts.fname), 0);
+      }
+      if (opts.fhcrc) {
+        let hcrc = zlib.crc32(Uint8Array.from(headerParts)) & 0xffff;
+        if (opts.corruptFhcrc) hcrc ^= 0x0001;
+        headerParts.push(hcrc & 0xff, (hcrc >>> 8) & 0xff);
+      }
+      const crcVal = zlib.crc32(payload) >>> 0;
+      const sizeVal = payload.length >>> 0;
+      const trailer = new Uint8Array(8);
+      const dv = new DataView(trailer.buffer);
+      dv.setUint32(0, crcVal, true);
+      dv.setUint32(4, sizeVal, true);
+      return Uint8Array.from([...headerParts, ...deflate, ...trailer]);
+    }
+
+    /** Builds a dynamic DEFLATE block using raw literal/dist length arrays and encodes `payload` literals + EOB. */
+    function buildDynamicGzip(
+      litLengths: readonly number[],
+      distLengths: readonly number[],
+      payload: Uint8Array,
+      overrides?: { hlit?: number; hdist?: number; clLengths?: readonly number[] },
+    ): Uint8Array {
+      const hlit = overrides?.hlit ?? litLengths.length;
+      const hdist = overrides?.hdist ?? distLengths.length;
+      // Complete 16-symbol code-length tree assigning 4 bits to lengths 0..15.
+      const defaultCl = new Array<number>(19).fill(0);
+      for (let i = 0; i < 16; i++) defaultCl[i] = 4;
+      const clLengths = overrides?.clLengths ?? defaultCl;
+      const clCodes = canonicalCodes(clLengths);
+
+      const w = new BitWriter();
+      w.write(1, 1); // bfinal
+      w.write(2, 2); // btype = 2 (dynamic)
+      w.write(hlit - 257, 5);
+      w.write(hdist - 1, 5);
+      w.write(19 - 4, 4); // hclen = 19
+      for (let i = 0; i < 19; i++) {
+        w.write(clLengths[CL_ORDER[i] as number] as number, 3);
+      }
+      if (!overrides?.clLengths) {
+        for (const l of [...litLengths, ...distLengths]) {
+          const entry = clCodes.get(l);
+          if (!entry) throw new Error(`Missing cl code for length ${l}`);
+          w.writeCode(entry.code, entry.bits);
+        }
+        const litCodes = canonicalCodes(litLengths);
+        for (const byte of payload) {
+          const entry = litCodes.get(byte);
+          if (entry) w.writeCode(entry.code, entry.bits);
+        }
+        const eob = litCodes.get(256);
+        if (eob) w.writeCode(eob.code, eob.bits);
+      }
+      return wrapGzipMember(w.finish(), payload);
+    }
+
+    it("rejects oversubscribed/incomplete Huffman trees, missing EOB, and reserved HLIT/HDIST counts, keeping defaultExpect aligned with wire.decode", async () => {
+      const untimedEngage = utf8ToBytes(
+        JSON.stringify([{ $token: "t", $distinct_id: "u", $set: { plan: "pro" } }]),
+      );
+
+      // Complete literal tree over 0..256: 0..254 length 8, 255..256 length 9 (255*2 + 2 = 512).
+      const validLit = Array.from({ length: 257 }, (_, i) => (i < 255 ? 8 : 9));
+
+      // 1. Oversubscribed distance tree (3 one-bit codes) with valid literal payload + CRC32.
+      const oversubDistGz = buildDynamicGzip(validLit, [1, 1, 1], untimedEngage);
+      expect(() => gunzipBytesSync(oversubDistGz)).toThrow(/Oversubscribed DEFLATE distance/);
+      await expect(gunzipBytes(oversubDistGz)).rejects.toThrow();
+
+      // 2. Incomplete literal/length tree (257 nine-bit codes).
+      const incompleteLitGz = buildDynamicGzip(
+        Array.from({ length: 257 }, () => 9),
+        [0],
+        untimedEngage,
+      );
+      expect(() => gunzipBytesSync(incompleteLitGz)).toThrow(/Incomplete DEFLATE literal/);
+      await expect(gunzipBytes(incompleteLitGz)).rejects.toThrow();
+
+      // Verify Mixpanel defaultExpect rejects malformed gzip (omits inferred time_basis) matching wire.decode.
+      for (const badGz of [oversubDistGz, incompleteLitGz]) {
+        const req: RawRequest = {
+          method: "POST",
+          path: "/engage",
+          query: "",
+          headers: { "content-type": "application/json", "content-encoding": "gzip" },
+          body: badGz,
+        };
+        const decoded = await mixpanelManifest.wire.decode(req);
+        expect(decoded.parseError).toBe("invalid gzip stream");
+        const exp = mixpanelManifest.wire.defaultExpect?.(req);
+        expect(exp?.time_basis).toBeUndefined();
+      }
+
+      // 3. Missing EOB (symbol 256 has code length 0; 0..255 complete with length 8).
+      const missingEobLit = [...Array.from({ length: 256 }, () => 8), 0];
+      const missingEobGz = buildDynamicGzip(missingEobLit, [0], new Uint8Array(0));
+      expect(() => gunzipBytesSync(missingEobGz)).toThrow(/Missing end-of-block/);
+
+      // 4. Reserved HLIT > 286 and HDIST > 30.
+      const badHlitGz = buildDynamicGzip(validLit, [0], new Uint8Array(0), { hlit: 287 });
+      expect(() => gunzipBytesSync(badHlitGz)).toThrow(/Invalid DEFLATE dynamic header counts/);
+      const badHdistGz = buildDynamicGzip(validLit, [0], new Uint8Array(0), { hdist: 31 });
+      expect(() => gunzipBytesSync(badHdistGz)).toThrow(/Invalid DEFLATE dynamic header counts/);
+
+      // 5. Oversubscribed and incomplete code-length trees.
+      const oversubCl = new Array<number>(19).fill(0);
+      oversubCl[0] = 1;
+      oversubCl[1] = 1;
+      oversubCl[2] = 1;
+      expect(() =>
+        gunzipBytesSync(
+          buildDynamicGzip(validLit, [0], new Uint8Array(0), { clLengths: oversubCl }),
+        ),
+      ).toThrow(/Oversubscribed DEFLATE code_length/);
+
+      const incompleteCl = new Array<number>(19).fill(0);
+      incompleteCl[0] = 1;
+      expect(() =>
+        gunzipBytesSync(
+          buildDynamicGzip(validLit, [0], new Uint8Array(0), { clLengths: incompleteCl }),
+        ),
+      ).toThrow(/Incomplete DEFLATE code_length/);
+
+      // 6. Incomplete distance tree with a single length-2 symbol is illegal per RFC 1951.
+      const badSingleDistGz = buildDynamicGzip(validLit, [2], untimedEngage);
+      expect(() => gunzipBytesSync(badSingleDistGz)).toThrow(/Incomplete DEFLATE distance/);
+
+      // 7. Legal RFC 1951 single-symbol exceptions: single EOB (len=1) + empty or single len=1 dist tree.
+      const singleEobLit = [...Array.from({ length: 256 }, () => 0), 1];
+      const emptyDistGz = buildDynamicGzip(singleEobLit, [0], new Uint8Array(0));
+      expect(gunzipBytesSync(emptyDistGz)).toEqual(new Uint8Array(0));
+      expect(await gunzipBytes(emptyDistGz)).toEqual(new Uint8Array(0));
+
+      const singleDistGz = buildDynamicGzip(singleEobLit, [1], new Uint8Array(0));
+      expect(gunzipBytesSync(singleDistGz)).toEqual(new Uint8Array(0));
+      expect(await gunzipBytes(singleDistGz)).toEqual(new Uint8Array(0));
+    });
+
+    it("verifies 16-bit FHCRC header checksum on single and concatenated gzip members", async () => {
+      const p1 = utf8ToBytes(JSON.stringify([{ $token: "t", $distinct_id: "u", $set: { a: 1 } }]));
+      const p2 = utf8ToBytes("second-member");
+      const d1 = zlib.deflateRawSync(p1);
+      const d2 = zlib.deflateRawSync(p2);
+
+      // Single member with FEXTRA + FNAME + valid FHCRC succeeds and matches async gunzipBytes.
+      const validSingle = wrapGzipMember(d1, p1, {
+        fhcrc: true,
+        extra: utf8ToBytes("EX"),
+        fname: "engage.json",
+      });
+      expect(bytesToUtf8(gunzipBytesSync(validSingle))).toBe(bytesToUtf8(p1));
+      expect(bytesToUtf8(await gunzipBytes(validSingle))).toBe(bytesToUtf8(p1));
+
+      // 1-bit-flipped FHCRC on single member throws and blocks defaultExpect time inference.
+      const corruptSingle = wrapGzipMember(d1, p1, {
+        fhcrc: true,
+        corruptFhcrc: true,
+        extra: utf8ToBytes("EX"),
+        fname: "engage.json",
+      });
+      expect(() => gunzipBytesSync(corruptSingle)).toThrow(/header CRC16 mismatch/);
+      await expect(gunzipBytes(corruptSingle)).rejects.toThrow();
+      const badReq: RawRequest = {
+        method: "POST",
+        path: "/engage",
+        query: "",
+        headers: { "content-type": "application/json", "content-encoding": "gzip" },
+        body: corruptSingle,
+      };
+      expect(mixpanelManifest.wire.defaultExpect?.(badReq)?.time_basis).toBeUndefined();
+
+      // Concatenated members: both valid FHCRC -> succeeds; second member corrupted -> throws.
+      const m1 = wrapGzipMember(d1, p1, { fhcrc: true, fname: "part1" });
+      const m2Valid = wrapGzipMember(d2, p2, { fhcrc: true, fname: "part2" });
+      const m2Corrupt = wrapGzipMember(d2, p2, {
+        fhcrc: true,
+        corruptFhcrc: true,
+        fname: "part2",
+      });
+
+      const concatValid = Uint8Array.from([...m1, ...m2Valid]);
+      expect(bytesToUtf8(gunzipBytesSync(concatValid))).toBe(bytesToUtf8(p1) + bytesToUtf8(p2));
+
+      const concatCorrupt = Uint8Array.from([...m1, ...m2Corrupt]);
+      expect(() => gunzipBytesSync(concatCorrupt)).toThrow(/header CRC16 mismatch/);
+      await expect(gunzipBytes(concatCorrupt)).rejects.toThrow();
     });
   });
 });
