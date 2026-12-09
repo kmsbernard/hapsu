@@ -1,0 +1,34 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_py",
+      "event_id": "4ea38f20-345c-5751-94cf-98d11bbcb458",
+      "received_at": "2026-12-05T17:07:53.331000Z",
+      "occurred_at": "2026-12-05T17:07:53.330852Z",
+      "original_at": "2026-12-05T17:07:53.330852Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "결제_완료 🎉",
+      "distinct_id": "mp-py-user-1",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$insert_id": "4ea38f20-345c-5751-94cf-98d11bbcb458",
+        "상품": "커피",
+        "note": "naïve – ✓",
+        "hapsu_step": "mp-py#2"
+      },
+      "context": {
+        "library": {
+          "name": "python",
+          "version": "5.6.0"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "python",
+      "sdk_version": "5.6.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

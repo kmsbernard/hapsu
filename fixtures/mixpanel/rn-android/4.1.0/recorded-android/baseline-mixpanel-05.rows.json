@@ -1,0 +1,40 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:b341a73294d32377c5f0dd172ec0ee91c47fa26a535bc4b6cbf8e6f9196c70d6",
+      "received_at": "2026-12-09T12:49:37.947000Z",
+      "occurred_at": "2026-12-09T12:49:37.345000Z",
+      "original_at": "2026-12-09T12:49:37.345000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-mp-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-mp-user-1",
+      "platform": "unknown",
+      "properties": {
+        "$had_persisted_distinct_id": false
+      },
+      "traits": {
+        "$android_brand": "google",
+        "$android_app_version_code": "1",
+        "$android_app_version": "1.0.0",
+        "$android_os": "Android",
+        "$android_model": "sdk_gphone64_arm64",
+        "$android_lib_version": "8.12.0",
+        "$android_os_version": "16",
+        "$android_manufacturer": "Google",
+        "company": ["acme"]
+      },
+      "context": {
+        "device": {
+          "id": "779b374f-de13-4488-b80a-eed0f5e20302"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

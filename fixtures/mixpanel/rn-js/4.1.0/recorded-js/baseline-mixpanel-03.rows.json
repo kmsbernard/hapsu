@@ -1,0 +1,65 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:c09eecef6da950644fabdb3d1a28dc55ee7a7d56ce49736de312124b6d687389",
+      "received_at": "2026-12-09T12:53:08.309000Z",
+      "occurred_at": "2026-12-09T12:53:07.077000Z",
+      "original_at": "2026-12-09T12:53:07.077000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-mp-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-mp-user-1",
+      "anonymous_id": "$device:0d2fea47-80d3-4d3c-9236-72eb1829a246",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "36",
+      "country_code": "KR",
+      "properties": {
+        "$android_brand": "google",
+        "$android_manufacturer": "Google",
+        "$android_model": "sdk_gphone64_arm64",
+        "distinctId": "rn-mp-user-1",
+        "$anon_distinct_id": "$device:0d2fea47-80d3-4d3c-9236-72eb1829a246"
+      },
+      "context": {
+        "os": {
+          "name": "android",
+          "version": "36"
+        },
+        "device": {
+          "id": "0d2fea47-80d3-4d3c-9236-72eb1829a246"
+        },
+        "library": {
+          "name": "react-native",
+          "version": "4.1.0"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "react-native",
+      "sdk_version": "4.1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "from_id": "$device:0d2fea47-80d3-4d3c-9236-72eb1829a246",
+      "to_id": "rn-mp-user-1",
+      "received_at": "2026-12-09T12:53:08.309000Z",
+      "occurred_at": "2026-12-09T12:53:07.077000Z",
+      "event_id": "h1:c09eecef6da950644fabdb3d1a28dc55ee7a7d56ce49736de312124b6d687389",
+      "edge_type": "identify",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

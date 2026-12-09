@@ -6,36 +6,6 @@
     "expires_when": { "kind": "issue_closed", "issue": 64 }
   },
   {
-    "id": "6.2.common.1",
-    "reason": "not yet traced",
-    "issue": 124,
-    "expires_when": { "kind": "issue_closed", "issue": 124 }
-  },
-  {
-    "id": "6.2.common.3",
-    "reason": "not yet traced",
-    "issue": 124,
-    "expires_when": { "kind": "issue_closed", "issue": 124 }
-  },
-  {
-    "id": "6.2.common.5",
-    "reason": "not yet traced",
-    "issue": 124,
-    "expires_when": { "kind": "issue_closed", "issue": 124 }
-  },
-  {
-    "id": "6.2.mixpanel",
-    "reason": "not yet traced",
-    "issue": 124,
-    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
-  },
-  {
-    "id": "6.2.mixpanel-responses",
-    "reason": "not yet traced",
-    "issue": 124,
-    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
-  },
-  {
     "id": "6.2.posthog-v1",
     "reason": "Capture v1 adapter routes, Bearer auth, and wire-contract tests land in #64 (I15)",
     "issue": 64,
@@ -52,18 +22,6 @@
     "reason": "not yet traced",
     "issue": 129,
     "expires_when": { "kind": "issue_closed", "issue": 129 }
-  },
-  {
-    "id": "6.3.mixpanel",
-    "reason": "not yet traced",
-    "issue": 124,
-    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
-  },
-  {
-    "id": "6.3.models",
-    "reason": "not yet traced",
-    "issue": 124,
-    "expires_when": { "kind": "issue_closed", "issue": 124 }
   },
   {
     "id": "6.3.posthog-v1",

@@ -1,0 +1,74 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "si6f2pp4gxoud9ae",
+      "received_at": "2026-12-06T14:16:23.851000Z",
+      "occurred_at": "2026-12-06T14:16:23.594000Z",
+      "original_at": "2026-12-06T14:16:23.594000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/campaign",
+      "distinct_id": "$device:2ece9714-d259-4346-9b03-108597a9c721",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:2ece9714-d259-4346-9b03-108597a9c721",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "si6f2pp4gxoud9ae",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-batching-iphone#2",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "2ece9714-d259-4346-9b03-108597a9c721"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+          "path": "/campaign",
+          "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+          "title": "Fixture /campaign"
+        },
+        "campaign": {
+          "source": "example-source",
+          "medium": "example-medium",
+          "name": "example-name",
+          "term": "example-term",
+          "content": "example-content"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -1,0 +1,30 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:05cad94d9de88d5dc8da869795c809a08cf18adfbc373f619e9a1e64601a62af",
+      "received_at": "2026-12-09T12:53:09.580000Z",
+      "occurred_at": "2026-12-09T12:53:08.965000Z",
+      "original_at": "2026-12-09T12:53:08.965000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-mp-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-mp-user-1",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "company": ["acme"]
+      },
+      "context": {
+        "device": {
+          "id": "0d2fea47-80d3-4d3c-9236-72eb1829a246"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

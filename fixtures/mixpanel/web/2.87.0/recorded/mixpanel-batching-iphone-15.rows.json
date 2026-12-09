@@ -1,0 +1,71 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "c13yaom9m0duvq4k",
+      "received_at": "2026-12-06T14:16:26.398000Z",
+      "occurred_at": "2026-12-06T14:16:26.138000Z",
+      "original_at": "2026-12-06T14:16:26.138000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/second",
+      "referrer_host": "127.0.0.1",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "anonymous_id": "$device:e769139f-6d12-451c-9869-d74095d56ab5",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$referring_domain": "127.0.0.1:62036",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "c13yaom9m0duvq4k",
+        "$initial_referrer": "http://localhost:62036/",
+        "$initial_referring_domain": "localhost:62036",
+        "company": ["synthetic-web-group"],
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-batching-iphone#7",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "e769139f-6d12-451c-9869-d74095d56ab5"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/second",
+          "path": "/second",
+          "referrer": "http://127.0.0.1:62036/spa?step=2",
+          "title": "Fixture /second"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

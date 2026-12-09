@@ -1,0 +1,141 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "pz190xurze169hdy",
+      "received_at": "2026-12-06T14:15:06.258000Z",
+      "occurred_at": "2026-12-06T14:15:06.052000Z",
+      "original_at": "2026-12-06T14:15:06.052000Z",
+      "time_basis": "client",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "synthetic-web-original",
+      "distinct_id_kind": "unknown",
+      "anonymous_id": "$device:11febcb6-c8da-45d0-928a-3898f4ba9146",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "$insert_id": "pz190xurze169hdy",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "alias": "synthetic-web-alias",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "device": {
+          "id": "11febcb6-c8da-45d0-928a-3898f4ba9146"
+        },
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/direct"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "enowr4fee484i6he",
+      "received_at": "2026-12-06T14:15:06.258000Z",
+      "occurred_at": "2026-12-06T14:15:06.054000Z",
+      "original_at": "2026-12-06T14:15:06.054000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "synthetic-web-alias",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-alias",
+      "anonymous_id": "$device:11febcb6-c8da-45d0-928a-3898f4ba9146",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "$insert_id": "enowr4fee484i6he",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "$anon_distinct_id": "$device:11febcb6-c8da-45d0-928a-3898f4ba9146",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "device": {
+          "id": "11febcb6-c8da-45d0-928a-3898f4ba9146"
+        },
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/direct"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "from_id": "synthetic-web-original",
+      "to_id": "synthetic-web-alias",
+      "received_at": "2026-12-06T14:15:06.258000Z",
+      "occurred_at": "2026-12-06T14:15:06.052000Z",
+      "event_id": "pz190xurze169hdy",
+      "edge_type": "alias",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_web",
+      "from_id": "$device:11febcb6-c8da-45d0-928a-3898f4ba9146",
+      "to_id": "synthetic-web-alias",
+      "received_at": "2026-12-06T14:15:06.258000Z",
+      "occurred_at": "2026-12-06T14:15:06.054000Z",
+      "event_id": "enowr4fee484i6he",
+      "edge_type": "identify",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

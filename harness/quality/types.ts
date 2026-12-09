@@ -128,14 +128,20 @@ export interface DeliveryBatch {
 export interface RenderedRequest {
   readonly path: string;
   readonly headers: Readonly<Record<string, string>>;
-  /** Sent as JSON. */
+  /** Sent as-is when a string (e.g. form-encoded body), otherwise JSON-serialized. */
   readonly body: unknown;
 }
 
-/** What a protocol's SDKs do or do not send; questions pick their SQL and expectation by it. */
+/** What a protocol's SDKs do or do not send; questions pick their SQL by it. */
 export interface ProtocolTraits {
   /** Client SDKs send a session ID that lands in `session_id`. */
   readonly sessionId: boolean;
+  /**
+   * Protocol sends user profile updates (`/engage`) and group updates (`/groups`) on separate
+   * endpoints with `platform = 'unknown'`, `country_code = NULL`, and synthetic group actors
+   * (`distinct_id_kind = 'group'`), as Mixpanel does (default false).
+   */
+  readonly separateProfileAndGroupEndpoints?: boolean;
 }
 
 /**
@@ -150,11 +156,11 @@ export interface QualityRenderer {
   readonly traits: ProtocolTraits;
   delivery(device: DeviceType): DeliveryStyle;
   /**
-   * The request the SDK sends for this batch. Each event's ID must end with its action's `mid`,
+   * The request(s) the SDK sends for this batch. Each event's ID must end with its action's `mid`,
    * so the stored row can be matched to the action; a protocol whose adapter does not keep the
    * client ID sets `midOf` instead.
    */
-  render(batch: DeliveryBatch): RenderedRequest;
+  render(batch: DeliveryBatch): RenderedRequest | readonly RenderedRequest[];
   /** Recovers the action's `mid` from a stored row. Default: the last 36 characters of `event_id`. */
   midOf?(row: StoredEvent): string | null;
 }
@@ -184,10 +190,13 @@ export interface StoredEdge {
   readonly [column: string]: unknown;
 }
 
+export type CheckOutcome = "PASS" | "FAIL" | "KNOWN_GAP" | "GAP_CLOSED";
+
 export interface CheckResult {
   readonly id: string;
   readonly title: string;
   readonly ok: boolean;
+  readonly outcome: CheckOutcome;
   readonly got: unknown;
   readonly want: unknown;
   readonly note?: string | undefined;

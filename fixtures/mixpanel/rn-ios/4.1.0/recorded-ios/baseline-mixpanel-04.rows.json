@@ -1,0 +1,73 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:ef9a280862888de978e8b45df1aaa7780638b38b16057a851f03c6ac9ae85a74",
+      "received_at": "2026-12-09T12:46:03.904000Z",
+      "occurred_at": "2026-12-09T12:45:59.885000Z",
+      "original_at": "2026-12-09T12:45:59.885000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-mp-user-1",
+      "distinct_id_kind": "unknown",
+      "platform": "unknown",
+      "properties": {
+        "$set_once": {
+          "$ios_lib_version": "7.1.0",
+          "$ios_device_model": "arm64",
+          "$ios_app_release": "1.0.0",
+          "$swift_lib_version": "7.1.0",
+          "$ios_version": "27.2",
+          "$ae_first_app_open_date": "2026-12-09T12:45:59.882Z",
+          "$ios_app_version": "1"
+        },
+        "$had_persisted_distinct_id": true
+      },
+      "context": {
+        "device": {
+          "id": "4C478872-00C4-4962-9B70-81D333692AF6"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:adedc6a0164af14e7ec9f787c1580c36562384d7a844f3e16f50c9946f4a9cae",
+      "received_at": "2026-12-09T12:46:03.904000Z",
+      "occurred_at": "2026-12-09T12:46:03.287000Z",
+      "original_at": "2026-12-09T12:46:03.287000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-mp-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-mp-user-1",
+      "platform": "unknown",
+      "properties": {
+        "$had_persisted_distinct_id": true
+      },
+      "traits": {
+        "plan": "pro",
+        "mp_lib": "react-native",
+        "$ios_version": "27.2",
+        "hapsu_step": "mp-rn#3",
+        "$ios_device_model": "arm64",
+        "$ios_app_release": "1.0.0",
+        "$ios_lib_version": "7.1.0",
+        "$ios_app_version": "1",
+        "$lib_version": "4.1.0",
+        "$swift_lib_version": "7.1.0"
+      },
+      "context": {
+        "device": {
+          "id": "4C478872-00C4-4962-9B70-81D333692AF6"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

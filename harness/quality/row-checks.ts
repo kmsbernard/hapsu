@@ -2,9 +2,18 @@
  * Checks on the stored rows that need no SQL engine, so they run in every-commit CI:
  * is every call stored, on the right person, at the right time, with the right labels.
  */
+import {
+  expectedMixpanelWebUntimedDeliveries,
+  firstSendAtByMid,
+  isMixpanelUntimedPrimaryAction,
+  predictedMixpanelActionTime,
+} from "./mixpanel-limitation.ts";
+import { deliver } from "./scenario.ts";
 import type {
   Action,
+  CheckOutcome,
   CheckResult,
+  DeliveryBatch,
   QualityRenderer,
   Scenario,
   StoredEdge,
@@ -12,6 +21,89 @@ import type {
 } from "./types.ts";
 
 const MAX_TIME_ERROR_MS = 5000;
+const RECEIVED_AT_TOLERANCE_MS = 1000;
+
+/**
+ * Verifies that every stored `r1:` row on Mixpanel matches the exact multiset of expected
+ * untimed Web `/engage` & `/groups` deliveries `(eventKind, distinctId, sendAt)`.
+ */
+function matchesExpectedWebUntimedDeliveries(
+  randomRows: readonly StoredEvent[],
+  deliveries: readonly ReturnType<typeof expectedMixpanelWebUntimedDeliveries>[number][],
+): boolean {
+  if (randomRows.length !== deliveries.length) return false;
+  if (new Set(randomRows.map((r) => r.event_id)).size !== deliveries.length) return false;
+
+  const actual: { eventKind: string; distinctId: string; receivedMs: number }[] = [];
+  for (const row of randomRows) {
+    if (
+      row.time_basis !== "received" ||
+      row.platform !== "unknown" ||
+      row.occurred_at !== row.received_at
+    ) {
+      return false;
+    }
+    const receivedMs = Date.parse(row.received_at);
+    if (Number.isNaN(receivedMs)) return false;
+    actual.push({
+      eventKind: row.event_kind,
+      distinctId: row.distinct_id,
+      receivedMs,
+    });
+  }
+
+  const byKey = (
+    a: { eventKind: string; distinctId: string; t: number },
+    b: { eventKind: string; distinctId: string; t: number },
+  ) =>
+    a.eventKind.localeCompare(b.eventKind) || a.distinctId.localeCompare(b.distinctId) || a.t - b.t;
+
+  const sortedActual = actual
+    .map((r) => ({ eventKind: r.eventKind, distinctId: r.distinctId, t: r.receivedMs }))
+    .sort(byKey);
+  const sortedExpected = deliveries
+    .map((d) => ({ eventKind: d.eventKind, distinctId: d.distinctId, t: d.sendAt }))
+    .sort(byKey);
+
+  for (let i = 0; i < sortedExpected.length; i++) {
+    const got = sortedActual[i];
+    const want = sortedExpected[i];
+    if (
+      !got ||
+      !want ||
+      got.eventKind !== want.eventKind ||
+      got.distinctId !== want.distinctId ||
+      Math.abs(got.t - want.t) > RECEIVED_AT_TOLERANCE_MS
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Total distinct wire records a protocol emits across `scenario.actions`.
+ * When `separateProfileAndGroupEndpoints` is true (Mixpanel):
+ * - client `identify` with non-empty traits emits 1 `/track` `$identify` + 1 `/engage` `$set`;
+ * - client `group` with non-empty traits emits 1 `/engage` membership `$set` + 1 `/groups` `$set`.
+ */
+export function expectedDistinctEventCount(scenario: Scenario, separateEndpoints: boolean): number {
+  if (!separateEndpoints) return scenario.actions.length;
+  let total = 0;
+  for (const action of scenario.actions) {
+    total += 1;
+    if (
+      action.kind === "identify" &&
+      action.device.type !== "server" &&
+      Object.keys(action.traits).length > 0
+    ) {
+      total += 1;
+    } else if (action.kind === "group" && Object.keys(action.traits).length > 0) {
+      total += 1;
+    }
+  }
+  return total;
+}
 
 /**
  * The guide's standard identity merge (docs/guides/sql-guide.md Rule 4) in JavaScript: the
@@ -62,6 +154,8 @@ const EXPECTED_KIND: Record<Action["kind"], string> = {
 export interface RowCheckInput {
   readonly scenario: Scenario;
   readonly renderer: QualityRenderer;
+  /** Delivered batches for `scenario`; computed deterministically from `renderer.delivery` if omitted. */
+  readonly batches?: readonly DeliveryBatch[];
   readonly events: readonly StoredEvent[];
   readonly edges: readonly StoredEdge[];
   /** HTTP status → number of requests. */
@@ -72,16 +166,30 @@ export interface RowCheckInput {
 
 export function runRowChecks(input: RowCheckInput): CheckResult[] {
   const { scenario, renderer } = input;
+  const separateEndpoints = renderer.traits.separateProfileAndGroupEndpoints === true;
+  const isMixpanel = renderer.protocol === "mixpanel";
+  const batches = isMixpanel ? (input.batches ?? deliver(scenario, renderer.delivery)) : [];
+  const sendAtByMid = isMixpanel ? firstSendAtByMid(batches) : new Map<string, number>();
   const results: CheckResult[] = [];
-  const check = (id: string, title: string, got: unknown, want: unknown, note?: string) =>
+  const check = (
+    id: string,
+    title: string,
+    got: unknown,
+    want: unknown,
+    knownGapReason?: string,
+  ) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    const outcome: CheckOutcome = ok ? "PASS" : knownGapReason ? "KNOWN_GAP" : "FAIL";
     results.push({
       id,
       title,
-      ok: JSON.stringify(got) === JSON.stringify(want),
+      ok,
+      outcome,
       got,
       want,
-      note,
+      note: ok ? undefined : knownGapReason,
     });
+  };
   const events = input.events.filter((row) => row.project_id === renderer.projectId);
   const edges = input.edges.filter((row) => row.project_id === renderer.projectId);
   const stored = rowsByAction(events, renderer);
@@ -98,12 +206,27 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
     missingBy[key] = (missingBy[key] ?? 0) + 1;
   }
   check("r03", "calls with no stored row", missingBy, {});
-  check(
-    "r04",
-    "distinct event IDs stored vs calls made",
-    new Set(events.map((r) => r.event_id)).size,
-    scenario.actions.length,
-  );
+  const wantDistinct = expectedDistinctEventCount(scenario, separateEndpoints);
+  const gotDistinct = new Set(events.map((r) => r.event_id)).size;
+  let r04KnownGap: string | undefined;
+  if (isMixpanel && gotDistinct !== wantDistinct) {
+    const deliveries = expectedMixpanelWebUntimedDeliveries(batches);
+    const baseUntimedCount = deliveries.filter((d) => !d.retry).length;
+    const retryUntimedCount = deliveries.filter((d) => d.retry).length;
+    const deterministicIds = new Set(
+      events.filter((r) => !r.event_id.startsWith("r1:")).map((r) => r.event_id),
+    );
+    const randomRows = events.filter((r) => r.event_id.startsWith("r1:"));
+    if (
+      retryUntimedCount > 0 &&
+      gotDistinct === wantDistinct + retryUntimedCount &&
+      deterministicIds.size === wantDistinct - baseUntimedCount &&
+      matchesExpectedWebUntimedDeliveries(randomRows, deliveries)
+    ) {
+      r04KnownGap = `protocol limitation (spec §6.3): Mixpanel Web 2.87.0 /engage and /groups omit $insert_id and $time, so ${retryUntimedCount} delivered retry record(s) stored distinct r1: IDs`;
+    }
+  }
+  check("r04", "distinct event IDs stored vs calls made", gotDistinct, wantDistinct, r04KnownGap);
 
   // Identity: resolve each row to a person the documented way, compare with who really acted.
   const edgeOf = firstEdges(edges);
@@ -137,14 +260,34 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
   );
   check("r08", "events of an account not attributed to its account ID", misattributed, 0);
 
-  // Time: the corrected time against the true time, for every kind of sender.
+  // Time: the stored time against the simulation's independent true time, for every kind of sender.
   const late: Record<string, number> = {};
   let wrongDay = 0;
+  let r09Unexpected = 0;
+  let r10Unexpected = 0;
   for (const action of scenario.actions) {
     const row = stored.get(action.mid);
     if (!row) continue;
     const occurred = Date.parse(row.occurred_at);
-    if (Math.abs(occurred - action.at) > MAX_TIME_ERROR_MS) {
+    const exceedsTolerance = Math.abs(occurred - action.at) > MAX_TIME_ERROR_MS;
+    const onWrongDay = Math.floor(occurred / 86_400_000) !== Math.floor(action.at / 86_400_000);
+    if (!exceedsTolerance && !onWrongDay) continue;
+
+    // A Mixpanel time/day mismatch is attributable to §6.3 ONLY when the action is genuinely
+    // subject to one of Mixpanel's two wire limitations AND its stored (occurred_at, time_basis)
+    // matches the exact bounded prediction for that action and delivery time.
+    const subjectToMixpanelLimitation =
+      isMixpanel && (action.device.clockSkewMs !== 0 || isMixpanelUntimedPrimaryAction(action));
+    const predicted = subjectToMixpanelLimitation
+      ? predictedMixpanelActionTime(action, sendAtByMid.get(action.mid))
+      : null;
+    const matchesPredictedTime =
+      predicted !== null &&
+      row.time_basis === predicted.timeBasis &&
+      Math.abs(occurred - predicted.occurredAt) <= MAX_TIME_ERROR_MS &&
+      (predicted.timeBasis !== "received" || row.occurred_at === row.received_at);
+
+    if (exceedsTolerance) {
       const group =
         action.device.clockSkewMs !== 0
           ? "device clock wrong"
@@ -154,26 +297,59 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
               ? "backend"
               : "ordinary";
       late[`${group} (${row.time_basis})`] = (late[`${group} (${row.time_basis})`] ?? 0) + 1;
+      if (!matchesPredictedTime) r09Unexpected++;
     }
-    if (Math.floor(occurred / 86_400_000) !== Math.floor(action.at / 86_400_000)) wrongDay++;
+    if (onWrongDay) {
+      wrongDay++;
+      const matchesPredictedDay =
+        matchesPredictedTime &&
+        predicted !== null &&
+        Math.floor(occurred / 86_400_000) === Math.floor(predicted.occurredAt / 86_400_000);
+      if (!matchesPredictedDay) r10Unexpected++;
+    }
   }
-  check("r09", "events whose occurred_at is more than 5 s from the true time", late, {});
-  check("r10", "events stored on the wrong UTC day", wrongDay, 0);
+  const lateKeys = Object.keys(late);
+  const r09KnownGap =
+    isMixpanel && lateKeys.length > 0 && r09Unexpected === 0
+      ? "protocol limitation (spec §6.3): Mixpanel has no wire sent_at so skewed client clocks follow Row 2 bounds (and untimed Web /engage uses receive time)"
+      : undefined;
+  const r10KnownGap =
+    isMixpanel && wrongDay > 0 && r10Unexpected === 0
+      ? "protocol limitation (spec §6.3): Mixpanel has no wire sent_at so skewed client clocks can land on the predicted wrong UTC day"
+      : undefined;
+  check(
+    "r09",
+    "events whose occurred_at is more than 5 s from the true time",
+    late,
+    {},
+    r09KnownGap,
+  );
+  check("r10", "events stored on the wrong UTC day", wrongDay, 0, r10KnownGap);
 
   // Labels a breakdown relies on.
   const wrong = { kind: 0, name: 0, platform: 0, country: 0, appVersion: 0 };
   for (const action of scenario.actions) {
     const row = stored.get(action.mid);
     if (!row) continue;
-    if (row.event_kind !== EXPECTED_KIND[action.kind]) {
+    // On Mixpanel, `/engage` handles server `identify` and client `group` membership updates,
+    // which carry no sender marker (`platform = 'unknown'`, `country_code = NULL`, `app_version = NULL`).
+    const isMixpanelEngageAction =
+      separateEndpoints &&
+      (action.kind === "group" || (action.kind === "identify" && action.device.type === "server"));
+    const expectedKind = isMixpanelEngageAction ? "identify" : EXPECTED_KIND[action.kind];
+    if (row.event_kind !== expectedKind) {
       // A backend call that sets person properties has no identify form in every protocol.
       if (!(action.kind === "identify" && action.device.type === "server")) wrong.kind++;
     }
     if (action.kind === "track" && row.event_name !== action.name) wrong.name++;
-    if (row.platform !== action.device.type) wrong.platform++;
-    if ((row.country_code ?? null) !== action.device.country) wrong.country++;
+    const expectedPlatform = isMixpanelEngageAction ? "unknown" : action.device.type;
+    if (row.platform !== expectedPlatform) wrong.platform++;
+    const expectedCountry = isMixpanelEngageAction ? null : action.device.country;
+    if ((row.country_code ?? null) !== expectedCountry) wrong.country++;
     const mobile = action.device.type === "ios" || action.device.type === "android";
-    if (mobile && row.app_version !== action.device.appVersion) wrong.appVersion++;
+    if (mobile && !isMixpanelEngageAction && row.app_version !== action.device.appVersion) {
+      wrong.appVersion++;
+    }
   }
   check(
     "r11",

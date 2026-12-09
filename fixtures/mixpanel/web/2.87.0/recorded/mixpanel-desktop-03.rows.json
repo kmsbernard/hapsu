@@ -1,0 +1,72 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "y2o06jyfken4ymvq",
+      "received_at": "2026-12-09T12:39:43.452000Z",
+      "occurred_at": "2026-12-09T12:39:43.451000Z",
+      "original_at": "2026-12-09T12:39:43.451000Z",
+      "time_basis": "client",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "synthetic-web-original",
+      "distinct_id_kind": "unknown",
+      "anonymous_id": "$device:43e0045e-2523-4f14-9322-75128495b494",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "$insert_id": "y2o06jyfken4ymvq",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "alias": "synthetic-web-alias"
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "device": {
+          "id": "43e0045e-2523-4f14-9322-75128495b494"
+        },
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:55500/direct"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "from_id": "synthetic-web-original",
+      "to_id": "synthetic-web-alias",
+      "received_at": "2026-12-09T12:39:43.452000Z",
+      "occurred_at": "2026-12-09T12:39:43.451000Z",
+      "event_id": "y2o06jyfken4ymvq",
+      "edge_type": "alias",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

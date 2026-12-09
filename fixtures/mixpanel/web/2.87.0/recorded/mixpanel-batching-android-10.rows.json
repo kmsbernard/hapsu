@@ -1,0 +1,58 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "r1:eeb7ad71-b7f1-4db1-92c3-f1681197364c",
+      "received_at": "2026-12-06T14:16:29.434000Z",
+      "occurred_at": "2026-12-06T14:16:29.434000Z",
+      "time_basis": "received",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "platform": "unknown",
+      "properties": {
+        "$set_once": {
+          "$initial_referrer": "http://localhost:62036/",
+          "$initial_referring_domain": "localhost:62036"
+        }
+      },
+      "context": {
+        "device": {
+          "id": "58244701-4b06-4639-ac72-259bffda78fc"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "r1:6d23988f-23bc-433b-9272-461af77955bb",
+      "received_at": "2026-12-06T14:16:29.434000Z",
+      "occurred_at": "2026-12-06T14:16:29.434000Z",
+      "time_basis": "received",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "$os": "Android",
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "tier": "example"
+      },
+      "context": {
+        "device": {
+          "id": "58244701-4b06-4639-ac72-259bffda78fc"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

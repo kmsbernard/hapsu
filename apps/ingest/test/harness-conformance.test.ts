@@ -102,62 +102,81 @@ describe("manifest conformance and rendered batches (H1c)", () => {
         const key = manifest.wire.fakeKeys[sender.id] ?? Object.values(manifest.wire.fakeKeys)[0];
         if (!key) throw new Error(`No fake key for ${manifest.protocol}/${sender.id}`);
 
-        const eventIds = senderCalls.map(
-          (_, i) =>
-            `019ac9e2-0000-7000-8000-${manifest.protocol.length}${sender.id.length}${String(i + 1).padStart(10, "0")}`,
-        );
-        const rendered = await render(senderCalls, {
-          key,
-          now,
-          eventIds,
-          senderId: sender.id,
-        });
-        const stub = findStubResponse(manifest.wire, rendered.method, rendered.path);
-        if (!stub) throw new Error(`No stub response for rendered ${manifest.protocol} request`);
+        // Mixpanel routes `/track`, `/engage` (`set_profile`), and `/groups` (`group`) separately.
+        const callBatches: Call[][] =
+          manifest.protocol === "mixpanel"
+            ? [
+                senderCalls.filter((c) => c.kind !== "group" && c.kind !== "set_profile"),
+                senderCalls.filter((c) => c.kind === "group"),
+                senderCalls.filter((c) => c.kind === "set_profile"),
+              ].filter((batch) => batch.length > 0)
+            : [senderCalls];
 
-        const fixture: LoadedFixture = {
-          format: 2,
-          id: `rendered/${manifest.protocol}/${sender.id}`,
-          protocol: manifest.protocol,
-          scenario: "rendered-batch",
-          seq: 1,
-          origin: "constructed",
-          upstream: "stub",
-          wire: "original",
-          sender: {
-            id: sender.id,
-            ...(sender.package !== undefined ? { package: sender.package } : {}),
-            version: sender.version,
-          },
-          received_at: now.toISOString(),
-          client_ip: "192.0.2.10",
-          request: {
-            method: rendered.method,
-            path: rendered.path,
-            query: rendered.query,
-            headers: rendered.headers,
-            body_base64: rendered.body ? bytesToBase64(rendered.body) : "",
-            body_text: rendered.body ? bytesToUtf8(rendered.body) : null,
-          },
-          response: stub,
-          expect: DEFAULT_EXPECT,
-        };
+        for (let batchIdx = 0; batchIdx < callBatches.length; batchIdx++) {
+          const batchCalls = callBatches[batchIdx] as Call[];
+          const eventIds = batchCalls.map(
+            (_, i) =>
+              `019ac9e2-0000-7000-8000-${manifest.protocol.length}${sender.id.length}${String(batchIdx * 10 + i + 1).padStart(10, "0")}`,
+          );
+          const rendered = await render(batchCalls, {
+            key,
+            now,
+            eventIds,
+            senderId: sender.id,
+          });
+          const stub = findStubResponse(manifest.wire, rendered.method, rendered.path);
+          if (!stub) throw new Error(`No stub response for rendered ${manifest.protocol} request`);
+          const defaults = manifest.wire.defaultExpect?.(rendered);
 
-        const { outcome, passA } = await runFixtureLayer1(fixture, manifest);
-        expect(
-          outcome.failures,
-          `Rendered batch failed Layer 1 for ${manifest.protocol}/${sender.id}: ${JSON.stringify(outcome.failures, null, 2)}`,
-        ).toEqual([]);
+          const fixture: LoadedFixture = {
+            format: 2,
+            id: `rendered/${manifest.protocol}/${sender.id}/${batchIdx}`,
+            protocol: manifest.protocol,
+            scenario: "rendered-batch",
+            seq: batchIdx + 1,
+            origin: "constructed",
+            upstream: "stub",
+            wire: "original",
+            sender: {
+              id: sender.id,
+              ...(sender.package !== undefined ? { package: sender.package } : {}),
+              version: sender.version,
+            },
+            received_at: now.toISOString(),
+            client_ip: "192.0.2.10",
+            request: {
+              method: rendered.method,
+              path: rendered.path,
+              query: rendered.query,
+              headers: rendered.headers,
+              body_base64: rendered.body ? bytesToBase64(rendered.body) : "",
+              body_text: rendered.body ? bytesToUtf8(rendered.body) : null,
+            },
+            response: stub,
+            expect: { ...DEFAULT_EXPECT, ...defaults },
+          };
 
-        // Verify alias edge direction matches the real SDK recordings (B6):
-        // Segment alias: previousId → userId; PostHog $create_alias: properties.alias (user) → distinct_id (previousId).
-        if (outcome.adapted && sender.class === "server" && sender.steps.includes("alias")) {
-          const aliasEdge = passA?.identityEdges.find((e) => e.edge_type === "alias");
-          expect(aliasEdge, `${manifest.protocol}/${sender.id} alias edge`).toBeDefined();
-          if (manifest.protocol === "posthog") {
-            expect(aliasEdge).toMatchObject({ from_id: "render-user-1", to_id: "render-anon-1" });
-          } else {
-            expect(aliasEdge).toMatchObject({ from_id: "render-anon-1", to_id: "render-user-1" });
+          const { outcome, passA } = await runFixtureLayer1(fixture, manifest);
+          expect(
+            outcome.failures,
+            `Rendered batch failed Layer 1 for ${manifest.protocol}/${sender.id}: ${JSON.stringify(outcome.failures, null, 2)}`,
+          ).toEqual([]);
+
+          // Verify alias edge direction matches the real SDK recordings (B6):
+          // Segment alias: previousId → userId; PostHog $create_alias: properties.alias (user) → distinct_id (previousId);
+          // Mixpanel $create_alias: distinct_id (existing ID) → properties.alias (new name).
+          if (
+            outcome.adapted &&
+            sender.class === "server" &&
+            batchCalls.some((c) => c.kind === "alias")
+          ) {
+            const aliasEdge = passA?.identityEdges.find((e) => e.edge_type === "alias");
+            expect(aliasEdge, `${manifest.protocol}/${sender.id} alias edge`).toBeDefined();
+            if (manifest.protocol === "posthog") {
+              expect(aliasEdge).toMatchObject({ from_id: "render-user-1", to_id: "render-anon-1" });
+            } else {
+              expect(aliasEdge).toMatchObject({ from_id: "render-anon-1", to_id: "render-user-1" });
+            }
           }
         }
       }

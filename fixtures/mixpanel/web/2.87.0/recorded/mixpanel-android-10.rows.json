@@ -1,0 +1,68 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "1lfx7g4rdg7nte33",
+      "received_at": "2026-12-09T12:43:23.955000Z",
+      "occurred_at": "2026-12-09T12:43:23.953000Z",
+      "original_at": "2026-12-09T12:43:23.953000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/landing",
+      "referrer_host": "localhost",
+      "distinct_id": "$device:a3441241-303b-44d6-a12a-daccbdcd68c5",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:a3441241-303b-44d6-a12a-daccbdcd68c5",
+      "platform": "web",
+      "os_name": "android",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$referring_domain": "localhost:55500",
+        "$device": "Android",
+        "$browser_version": 159,
+        "$insert_id": "1lfx7g4rdg7nte33",
+        "$initial_referrer": "http://localhost:55500/",
+        "$initial_referring_domain": "localhost:55500",
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-android#4"
+      },
+      "context": {
+        "os": {
+          "name": "Android"
+        },
+        "device": {
+          "id": "a3441241-303b-44d6-a12a-daccbdcd68c5"
+        },
+        "screen": {
+          "width": 412,
+          "height": 915
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:55500/landing",
+          "path": "/landing",
+          "referrer": "http://localhost:55500/",
+          "title": "Fixture /landing"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

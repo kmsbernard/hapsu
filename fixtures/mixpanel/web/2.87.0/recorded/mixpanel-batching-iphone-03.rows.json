@@ -1,0 +1,143 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "fsape3498w9emn93",
+      "received_at": "2026-12-06T14:16:23.352000Z",
+      "occurred_at": "2026-12-06T14:16:23.122000Z",
+      "original_at": "2026-12-06T14:16:23.122000Z",
+      "time_basis": "client",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "synthetic-web-original",
+      "distinct_id_kind": "unknown",
+      "anonymous_id": "$device:41f46dc8-b192-44a2-9e27-e48418d9605c",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "fsape3498w9emn93",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "alias": "synthetic-web-alias",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "41f46dc8-b192-44a2-9e27-e48418d9605c"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/direct"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "dp287afa8799byvk",
+      "received_at": "2026-12-06T14:16:23.352000Z",
+      "occurred_at": "2026-12-06T14:16:23.124000Z",
+      "original_at": "2026-12-06T14:16:23.124000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "synthetic-web-alias",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-alias",
+      "anonymous_id": "$device:41f46dc8-b192-44a2-9e27-e48418d9605c",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "dp287afa8799byvk",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "$anon_distinct_id": "$device:41f46dc8-b192-44a2-9e27-e48418d9605c",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "41f46dc8-b192-44a2-9e27-e48418d9605c"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/direct"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "from_id": "synthetic-web-original",
+      "to_id": "synthetic-web-alias",
+      "received_at": "2026-12-06T14:16:23.352000Z",
+      "occurred_at": "2026-12-06T14:16:23.122000Z",
+      "event_id": "fsape3498w9emn93",
+      "edge_type": "alias",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_web",
+      "from_id": "$device:41f46dc8-b192-44a2-9e27-e48418d9605c",
+      "to_id": "synthetic-web-alias",
+      "received_at": "2026-12-06T14:16:23.352000Z",
+      "occurred_at": "2026-12-06T14:16:23.124000Z",
+      "event_id": "dp287afa8799byvk",
+      "edge_type": "identify",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

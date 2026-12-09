@@ -1,0 +1,77 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "uuog5xmuyqidobi9",
+      "received_at": "2026-12-09T12:43:16.980000Z",
+      "occurred_at": "2026-12-09T12:43:16.974000Z",
+      "original_at": "2026-12-09T12:43:16.974000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "anonymous_id": "$device:db8518e9-7d4a-445c-892f-c2612943765d",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$referring_domain": "localhost:55500",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "uuog5xmuyqidobi9",
+        "$initial_referrer": "http://localhost:55500/",
+        "$initial_referring_domain": "localhost:55500",
+        "$anon_distinct_id": "$device:db8518e9-7d4a-445c-892f-c2612943765d"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "db8518e9-7d4a-445c-892f-c2612943765d"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:55500/spa?step=2#details",
+          "referrer": "http://localhost:55500/"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "from_id": "$device:db8518e9-7d4a-445c-892f-c2612943765d",
+      "to_id": "synthetic-web-user",
+      "received_at": "2026-12-09T12:43:16.980000Z",
+      "occurred_at": "2026-12-09T12:43:16.974000Z",
+      "event_id": "uuog5xmuyqidobi9",
+      "edge_type": "identify",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

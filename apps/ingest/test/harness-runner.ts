@@ -12,6 +12,7 @@ import {
   type FailureItem,
   type FixtureOutcome,
   fixtureToRawRequest,
+  installDeterministicRandomUuid,
   isFormat2FixtureFile,
   type LoadedFixture,
   matchRoutePattern,
@@ -135,6 +136,7 @@ export async function replayOnce(
 
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(parsedTime));
+  const restoreRandomUuid = installDeterministicRandomUuid(fixture.id);
 
   const envPatch: Record<string, string> = options.strictPrivacy
     ? {
@@ -214,6 +216,7 @@ export async function replayOnce(
       geoCountry: options.cf.country,
     };
   } finally {
+    restoreRandomUuid();
     for (const [k, v] of Object.entries(originalEnv)) {
       (env as unknown as Record<string, unknown>)[k] = v;
     }
