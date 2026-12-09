@@ -1,6 +1,6 @@
 # Hapsu v0 — Completed Work
 
-> Finished tasks, gate decisions and measurements, moved out of [work-plan.md](./work-plan.md) on 2026-12-07. Open work is in the work plan; requirements are in the [brief](./hapsu-project-brief.md) and [`docs/spec/`](./spec/).
+> Finished tasks, gate decisions and measurements, moved out of the work plan on 2026-12-07 (the work plan has since been retired). Open work is in [GitHub issues](https://github.com/kmsbernard/hapsu/issues) (see [issue tracking](./issue-tracking.md)); requirements are in the [brief](./hapsu-project-brief.md) and [`docs/spec/`](./spec/).
 >
 > The text below is kept as it was written, so read it with these changes in mind:
 > - `hapsu-cleanup` and `apps/cleanup` are now `hapsu-jobs` and `apps/jobs` (task X0).
@@ -208,7 +208,7 @@ Added 2026-12-05 (human decision; brief 6.2 common rule 6, amendment 8). Design,
 
 ### Harness completion (G)
 
-The work plan had no G-series. The list is in [work-plan.md](./work-plan.md) under "Harness completion".
+The work plan had no G-series. The retired work plan listed it under "Harness completion"; open G-series work is now in [GitHub issues](https://github.com/kmsbernard/hapsu/issues).
 
 | ID | Status | When | Notes |
 |---|---|---|---|
