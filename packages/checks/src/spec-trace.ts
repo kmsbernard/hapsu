@@ -44,23 +44,23 @@
  *   doc row fails. A waiver for a row that is also listed, or for a row that does not exist,
  *   fails. A condition that is already true fails.
  * - Row waivers are docs/spec-row-waivers.json, the sibling of docs/spec-waivers.json, with
- *   the same object shape (id, reason, task, expires_when). The id is a row id. expires_when
- *   is the same file_exists or task_done condition as an id waiver.
+ *   the same object shape (id, reason, issue, expires_when). The id is a row id. expires_when
+ *   is the same file_exists or issue_closed condition as an id waiver.
  *
  * Tracing
  * - A test cites an id with a whole-line comment: slash-slash spec: <id> in
  *   TypeScript, or a hash spec: <id> in Python. Indent is allowed; trailing text is not.
  * - Every id is cited or has one entry in docs/spec-waivers.json
- *   (id, reason, task, expires_when). A waiver for an id that is also cited fails.
+ *   (id, reason, issue, expires_when). A waiver for an id that is also cited fails.
  *   A citation of an unknown id fails.
  * - expires_when is one of:
  *   { "kind": "file_exists", "path": "<repo-relative path>" }
  *     True when that path exists as a file or a directory. The path is relative to
  *     the repository root, uses forward slashes, and is not absolute and has no "..".
  *     Example: the Mixpanel adapter directory apps/ingest/src/adapters/mixpanel.
- *   { "kind": "task_done", "task": "<issue task id>" }
- *     True when the committed issue snapshot contains a closed issue with that ID
- *     and status done. readTaskRow remains a pure legacy parser for fixtures.
+ *   { "kind": "issue_closed", "issue": <positive integer GitHub issue number> }
+ *     True when that GitHub issue is closed. Offline pnpm test checks format and
+ *     file_exists; CI live check (packages/checks/src/issue-audit.ts) evaluates issue_closed.
  * - A condition that is already true fails. Add a test that cites the id, or renew
  *   the waiver with a reason (and a condition that is not yet true).
  */
@@ -70,8 +70,6 @@ import path from "node:path";
 
 export const WAIVERS_REL = "docs/spec-waivers.json";
 export const ROW_WAIVERS_REL = "docs/spec-row-waivers.json";
-
-import { type IssueSnapshot, loadSnapshot, snapshotTaskDone } from "./issue-snapshot.ts";
 
 /**
  * Decision tables checked row by row (G-04).
@@ -91,7 +89,6 @@ export type RowCoverageId = (typeof ROW_COVERAGE_IDS)[number];
 const ID_RE = /^6\.\d+\.[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
 const ROW_ID_RE = /^6\.\d+\.[a-z0-9]+(?:[.-][a-z0-9]+)*#[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COVERAGE_SET = new Set<string>(ROW_COVERAGE_IDS);
-const TASK_RE = /^[A-Z]+-?\d+$/;
 const MARKER_RE = /^\s*<!--\s*spec-id:\s*([^>\s]+)\s*-->\s*$/;
 const SPEC_HINT_RE = /spec-id\s*:/;
 const SKIP_DIRS = new Set([
@@ -117,13 +114,13 @@ export interface SpecIdHit {
 export interface Waiver {
   readonly id: string;
   readonly reason: string;
-  readonly task: string;
+  readonly issue: number;
   readonly expires_when: ExpiresWhen;
 }
 
 export type ExpiresWhen =
   | { readonly kind: "file_exists"; readonly path: string }
-  | { readonly kind: "task_done"; readonly task: string };
+  | { readonly kind: "issue_closed"; readonly issue: number };
 
 export interface TagHit {
   readonly id: string;
@@ -137,8 +134,7 @@ export interface TraceProblem {
 }
 
 export interface ExpiresContext {
-  readonly workPlan?: string;
-  readonly snapshot?: IssueSnapshot;
+  readonly closedIssues?: ReadonlySet<number>;
   readonly exists: (rel: string) => boolean;
 }
 
@@ -146,8 +142,7 @@ export interface AuditInput {
   readonly specs: readonly { readonly file: string; readonly markdown: string }[];
   readonly sources: readonly { readonly file: string; readonly source: string }[];
   readonly waiversBody: unknown;
-  readonly workPlan?: string;
-  readonly snapshot?: IssueSnapshot;
+  readonly closedIssues?: ReadonlySet<number>;
   readonly exists: (rel: string) => boolean;
 }
 
@@ -176,59 +171,12 @@ export function sectionOf(file: string): string | null {
 
 export function conditionLabel(condition: ExpiresWhen): string {
   if (condition.kind === "file_exists") return `file exists: ${condition.path}`;
-  return `issue task ${condition.task} is marked done`;
-}
-
-export type TaskRowRead =
-  | { readonly state: "done" }
-  | { readonly state: "open" }
-  | { readonly state: "missing" }
-  | { readonly state: "unparseable"; readonly detail: string };
-
-/**
- * The task_done row parse. A row counts when its first cell is only task ids
- * and includes `task`. It is done when another cell is exactly "done". A table
- * line whose first cell mentions `task` but is not that shape is unparseable.
- * A fenced line is ignored. Missing and unparseable are not done.
- */
-export function readTaskRow(markdown: string, task: string): TaskRowRead {
-  if (!TASK_RE.test(task)) {
-    return { state: "unparseable", detail: `issue task ${task} is not a task id` };
-  }
-  let fence = false;
-  let sawOpen = false;
-  let unparsed: string | null = null;
-  for (const line of markdown.split("\n")) {
-    if (/^(?:`{3,}|~{3,})/.test(line.trim())) {
-      fence = !fence;
-      continue;
-    }
-    if (fence || !line.trim().startsWith("|")) continue;
-    const cells = splitRow(line);
-    const first = cells[0] ?? "";
-    if (!cellTokens(first).includes(task)) continue;
-    const ids = taskIds(first);
-    if (cells.length < 2 || ids === null || !ids.includes(task)) {
-      unparsed = `issue task ${task} row could not be parsed`;
-      continue;
-    }
-    if (cells.some((cell) => plainCell(cell) === "done")) return { state: "done" };
-    sawOpen = true;
-  }
-  if (sawOpen) return { state: "open" };
-  if (unparsed !== null) return { state: "unparseable", detail: unparsed };
-  return { state: "missing" };
-}
-
-export function taskMarkedDone(markdown: string, task: string): boolean {
-  return readTaskRow(markdown, task).state === "done";
+  return `GitHub issue #${condition.issue} is closed`;
 }
 
 export function conditionHolds(condition: ExpiresWhen, ctx: ExpiresContext): boolean {
   if (condition.kind === "file_exists") return ctx.exists(condition.path);
-  return ctx.snapshot
-    ? snapshotTaskDone(ctx.snapshot, condition.task)
-    : taskMarkedDone(ctx.workPlan ?? "", condition.task);
+  return ctx.closedIssues ? ctx.closedIssues.has(condition.issue) : false;
 }
 
 export function parseSpecFile(
@@ -418,8 +366,7 @@ export function auditSpec(input: AuditInput): Audit {
   }
 
   const ctx: ExpiresContext = {
-    ...(input.workPlan === undefined ? {} : { workPlan: input.workPlan }),
-    ...(input.snapshot ? { snapshot: input.snapshot } : {}),
+    ...(input.closedIssues ? { closedIssues: input.closedIssues } : {}),
     exists: input.exists,
   };
   for (const waiver of waiverParse.waivers) {
@@ -454,16 +401,15 @@ export function auditSpec(input: AuditInput): Audit {
   };
 }
 
-export function loadAudit(repoRoot: string): Audit {
+export function loadAudit(repoRoot: string, closedIssues?: ReadonlySet<number>): Audit {
   const specs = specMarkdown(repoRoot);
   const sources = sourceFiles(repoRoot);
   const waiversBody = JSON.parse(readFileSync(path.join(repoRoot, WAIVERS_REL), "utf8")) as unknown;
-  const snapshot = loadSnapshot(repoRoot);
   return auditSpec({
     specs,
     sources,
     waiversBody,
-    snapshot,
+    ...(closedIssues ? { closedIssues } : {}),
     exists: (rel) => existsSync(path.join(repoRoot, rel)),
   });
 }
@@ -607,6 +553,30 @@ function previousContent(
   return null;
 }
 
+function isIssueNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+export function parseWaiverList(body: unknown): {
+  readonly waivers: Waiver[];
+  readonly problems: TraceProblem[];
+} {
+  const problems: TraceProblem[] = [];
+  if (!Array.isArray(body)) {
+    return {
+      waivers: [],
+      problems: [{ kind: "invalid-waiver", detail: "spec-waivers.json must be an array" }],
+    };
+  }
+  const waivers: Waiver[] = [];
+  for (const [index, entry] of body.entries()) {
+    const parsed = parseWaiver(entry, index);
+    if ("detail" in parsed) problems.push({ kind: "invalid-waiver", detail: parsed.detail });
+    else waivers.push(parsed);
+  }
+  return { waivers, problems };
+}
+
 function parseWaiver(entry: unknown, index: number): Waiver | { detail: string } {
   if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
     return { detail: `waiver ${index} is not an object` };
@@ -614,19 +584,19 @@ function parseWaiver(entry: unknown, index: number): Waiver | { detail: string }
   const record = entry as Record<string, unknown>;
   const id = record.id;
   const reason = record.reason;
-  const task = record.task;
+  const issue = record.issue;
   if (typeof id !== "string" || !ID_RE.test(id)) {
     return { detail: `waiver ${index} has an invalid id` };
   }
   if (typeof reason !== "string" || reason.trim() === "") {
     return { detail: `waiver ${id} needs a reason` };
   }
-  if (typeof task !== "string" || !TASK_RE.test(task)) {
-    return { detail: `waiver ${id} needs an issue task id` };
+  if (!isIssueNumber(issue)) {
+    return { detail: `waiver ${id} needs a positive GitHub issue number` };
   }
   const expires = parseExpires(record.expires_when, id);
   if ("detail" in expires) return expires;
-  return { id, reason, task, expires_when: expires };
+  return { id, reason, issue, expires_when: expires };
 }
 
 function parseExpires(value: unknown, id: string): ExpiresWhen | { detail: string } {
@@ -640,11 +610,11 @@ function parseExpires(value: unknown, id: string): ExpiresWhen | { detail: strin
     }
     return { kind: "file_exists", path: record.path };
   }
-  if (record.kind === "task_done") {
-    if (typeof record.task !== "string" || !TASK_RE.test(record.task)) {
-      return { detail: `waiver ${id} task_done needs an issue task id` };
+  if (record.kind === "issue_closed") {
+    if (!isIssueNumber(record.issue)) {
+      return { detail: `waiver ${id} issue_closed needs a positive GitHub issue number` };
     }
-    return { kind: "task_done", task: record.task };
+    return { kind: "issue_closed", issue: record.issue };
   }
   return { detail: `waiver ${id} expires_when kind is not supported` };
 }
@@ -653,15 +623,6 @@ function isRepoRelative(rel: string): boolean {
   if (rel === "" || rel.startsWith("/") || rel.includes("\\") || rel.includes("..")) return false;
   if (rel.split("/").some((part) => part === "" || part === ".")) return false;
   return true;
-}
-
-function splitRow(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return trimmed.split("|").map((cell) => cell.trim());
-}
-
-function plainCell(cell: string): string {
-  return cell.replace(/[`*_]/g, "").trim();
 }
 
 export interface RowHit {
@@ -691,8 +652,7 @@ export interface RowAuditInput {
   readonly specs: readonly { readonly file: string; readonly markdown: string }[];
   readonly sources: readonly { readonly file: string; readonly source: string }[];
   readonly rowWaiversBody: unknown;
-  readonly workPlan?: string;
-  readonly snapshot?: IssueSnapshot;
+  readonly closedIssues?: ReadonlySet<number>;
   readonly exists: (rel: string) => boolean;
   /** When set, every id in ROW_COVERAGE_IDS must mark a table in specs. */
   readonly expectCoverageSet?: boolean;
@@ -849,8 +809,7 @@ export function auditRows(input: RowAuditInput): RowAudit {
   }
 
   const ctx: ExpiresContext = {
-    ...(input.workPlan === undefined ? {} : { workPlan: input.workPlan }),
-    ...(input.snapshot ? { snapshot: input.snapshot } : {}),
+    ...(input.closedIssues ? { closedIssues: input.closedIssues } : {}),
     exists: input.exists,
   };
   for (const waiver of waiverParse.waivers) {
@@ -895,23 +854,22 @@ export function auditRows(input: RowAuditInput): RowAudit {
   };
 }
 
-export function loadRowAudit(repoRoot: string): RowAudit {
+export function loadRowAudit(repoRoot: string, closedIssues?: ReadonlySet<number>): RowAudit {
   const waiversPath = path.join(repoRoot, ROW_WAIVERS_REL);
   const rowWaiversBody = existsSync(waiversPath)
     ? (JSON.parse(readFileSync(waiversPath, "utf8")) as unknown)
     : undefined;
-  const snapshot = loadSnapshot(repoRoot);
   return auditRows({
     specs: specMarkdown(repoRoot),
     sources: rowTestSources(repoRoot),
     rowWaiversBody,
-    snapshot,
+    ...(closedIssues ? { closedIssues } : {}),
     exists: (rel) => existsSync(path.join(repoRoot, rel)),
     expectCoverageSet: true,
   });
 }
 
-function parseRowWaivers(body: unknown): {
+export function parseRowWaivers(body: unknown): {
   readonly waivers: Waiver[];
   readonly problems: TraceProblem[];
 } {
@@ -949,19 +907,19 @@ function parseRowWaiver(entry: unknown, index: number): Waiver | { detail: strin
   const record = entry as Record<string, unknown>;
   const id = record.id;
   const reason = record.reason;
-  const task = record.task;
+  const issue = record.issue;
   if (typeof id !== "string" || !ROW_ID_RE.test(id)) {
     return { detail: `row waiver ${index} has an invalid id` };
   }
   if (typeof reason !== "string" || reason.trim() === "") {
     return { detail: `row waiver ${id} needs a reason` };
   }
-  if (typeof task !== "string" || !TASK_RE.test(task)) {
-    return { detail: `row waiver ${id} needs an issue task id` };
+  if (!isIssueNumber(issue)) {
+    return { detail: `row waiver ${id} needs a positive GitHub issue number` };
   }
   const expires = parseExpires(record.expires_when, id);
   if ("detail" in expires) return expires;
-  return { id, reason, task, expires_when: expires };
+  return { id, reason, issue, expires_when: expires };
 }
 
 function parseCoveredExport(
@@ -1163,17 +1121,4 @@ function matchDelim(source: string, openIndex: number, open: string, close: stri
     i++;
   }
   return source.length;
-}
-
-function cellTokens(cell: string): string[] {
-  return plainCell(cell)
-    .split(/[^A-Za-z0-9-]+/)
-    .filter((token) => token !== "");
-}
-
-/** The first cell of a task row is only task ids. A prose cell is not one. */
-function taskIds(cell: string): string[] | null {
-  const tokens = cellTokens(cell);
-  if (tokens.length === 0 || !tokens.every((token) => TASK_RE.test(token))) return null;
-  return tokens;
 }

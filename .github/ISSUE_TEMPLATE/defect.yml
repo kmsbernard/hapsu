@@ -1,0 +1,35 @@
+name: Confirmed Defect
+description: A confirmed bug or spec contradiction (must be pinned in packages/checks/known-defects.json).
+labels: ["kind:defect", "state:ready", "actor:implementer"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Observed vs expected behavior and how it was reproduced.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      value: |
+        - [ ] Fix the defect with regression tests
+        - [ ] Remove the corresponding pin from `packages/checks/known-defects.json`
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      value: |
+        - `pnpm check`
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Pin test path, spec section, or related files.
+    validations:
+      required: false

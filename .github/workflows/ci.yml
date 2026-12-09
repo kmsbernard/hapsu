@@ -32,10 +32,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Verify changed issue snapshot rows against GitHub
+      - name: Verify live GitHub issues (waivers, defect pins, G2 mirror, queue hygiene)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: pnpm harness issues snapshot --check --changed
+        run: node --experimental-strip-types packages/checks/src/issue-audit.ts
       - run: pnpm --filter @hapsu/jobs build:stage
       - run: pnpm lint
       - run: pnpm typecheck

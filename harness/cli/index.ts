@@ -5,13 +5,11 @@ import { runSeedAge } from "../import/seed-age.ts";
 import { runCiSummary } from "./ci-summary.ts";
 import { runDrift } from "./drift.ts";
 import { runInventory } from "./inventory.ts";
-import { runIssuesSnapshot } from "./issue-snapshot.ts";
 import { runPreflight } from "./preflight.ts";
 import { runQuality } from "./quality.ts";
 import { runRecordCommand } from "./record.ts";
 import { runRowsUpdate } from "./rows-update.ts";
 import { runVerify } from "./verify.ts";
-import { runIssuesMigrate } from "./work-plan-github.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -84,11 +82,6 @@ function printUsage(): void {
       "      compare with the simulation (harness/quality/README.md). Exit: 0=PASS, 1=FAIL, 2=SQL not run",
       "  ci-summary [--base <ref>]",
       "      Print PR waiver deltas & golden-row change summary (default base: origin/main)",
-      "  issues snapshot [--check [--changed]]",
-      "      Refresh the offline issue snapshot or fail on drift/API errors. --changed is for CI.",
-      "  issues migrate --work-plan PATH [--dry-run] [--apply] [--rollback] [--out PATH]",
-      "      Legacy migration from an explicit historical input. --dry-run is the default and writes nothing to GitHub.",
-      "      --apply needs GITHUB_TOKEN. It is idempotent on the <!-- hapsu-row: ID --> marker.",
       "",
       "Docs: harness/README.md · docs/designs/protocol-verification-harness.md",
     ].join("\n"),
@@ -110,8 +103,6 @@ async function main(): Promise<number> {
   if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);
   if (cmd === "quality") return runQuality(subAndRest);
   if (cmd === "ci-summary") return runCiSummary(subAndRest);
-  if (cmd === "issues" && sub === "snapshot") return runIssuesSnapshot(rest);
-  if (cmd === "issues" && sub === "migrate") return runIssuesMigrate(rest);
 
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     printUsage();

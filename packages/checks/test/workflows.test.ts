@@ -56,24 +56,27 @@ function issueVerdicts(src: string): string[] {
 }
 
 describe("workflow fail-closed secrets and drift issues", () => {
-  it("checks changed issue rows in CI and all rows on the scheduled default-branch run", () => {
-    for (const [name, command] of [
-      ["ci.yml", "pnpm harness issues snapshot --check --changed"],
-      ["issue-snapshot.yml", "pnpm harness issues snapshot --check"],
-    ]) {
-      const { steps, raw } = workflow(name ?? "");
-      const doc = parse(raw);
-      expect(doc.permissions).toEqual({ contents: "read", issues: "read" });
-      const check = steps.find((step) => step.run === command);
-      expect(check?.env?.GITHUB_TOKEN).toBe(`\${{ github.token }}`);
-      expect(check).not.toHaveProperty("continue-on-error");
-      if (name === "issue-snapshot.yml") {
-        expect(doc.on.schedule.length).toBeGreaterThan(0);
-        expect(steps.find((step) => step.uses === "actions/checkout@v4")?.with).toEqual({
-          ref: "main",
-        });
-      }
-    }
+  it("audits live GitHub issues fail-closed in CI and auto-unblocks downstream issues safely", () => {
+    const ci = workflow("ci.yml");
+    const ciDoc = parse(ci.raw);
+    expect(ciDoc.permissions).toEqual({ contents: "read", issues: "read" });
+    const audit = ci.steps.find(
+      (step) => step.run === "node --experimental-strip-types packages/checks/src/issue-audit.ts",
+    );
+    expect(audit?.env?.GITHUB_TOKEN).toBe(`\${{ github.token }}`);
+    expect(audit).not.toHaveProperty("continue-on-error");
+
+    const unblock = workflow("issue-unblock.yml");
+    const unblockDoc = parse(unblock.raw);
+    expect(unblockDoc.permissions).toEqual({ contents: "read", issues: "write" });
+    expect(unblockDoc.on.issues.types).toEqual(["closed"]);
+    expect(unblock.raw).toContain("packages/checks/src/issue-unblock.ts");
+    const runs = [...unblock.raw.matchAll(/^\s*run:.*$/gm)].map((match) => match[0] ?? "");
+    expect(runs.length).toBeGreaterThan(0);
+    for (const run of runs) expect(run).not.toContain("${{");
+    const uses = [...unblock.raw.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1] ?? "");
+    expect(uses.length).toBeGreaterThan(0);
+    for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
   });
   it("fails Check D and nightly E2E when secrets are empty", () => {
     for (const name of ["import-verify.yml", "nightly-e2e.yml"]) {

@@ -16,7 +16,6 @@ on:
       - "Weekly SDK Drift Check"
       - "CI"
       - "Main Health"
-      - "Issue Snapshot Drift"
       - "Release (M3 Draft)"
     types:
       - completed

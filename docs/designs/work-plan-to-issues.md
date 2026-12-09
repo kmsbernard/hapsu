@@ -1,13 +1,13 @@
 # Design: GitHub issue tracking
 
-Implemented by the [issue tracking workflow](../issue-tracking.md). Tasks and decisions live in GitHub issues. Offline tests read a committed issue snapshot. The production schema-freeze decision stays in a committed gate file and its issue mirror is checked in CI. Protected account resources stay documented separately and are checked against runtime guards.
+Implemented by the [issue tracking workflow](../issue-tracking.md). Tasks, decisions, and confirmed defects live directly in GitHub issues as agent-sized Work Packets grouped under Epics via native Sub-issues and native `Blocked by` dependencies.
 
-The [migration record](../reviews/issue-migration.md) records fidelity, corrections and deviations from the original design. The original full design is in Git history at `b4b21ff5d5f2258644f9eb349224184c4dea5465`; the [historical dry run](../reviews/work-plan-migration-dry-run.md) is retained for audit.
+The [migration record](../reviews/issue-migration.md) records the original cutover from Git history (`b4b21ff5d5f2258644f9eb349224184c4dea5465`); the [historical dry run](../reviews/work-plan-migration-dry-run.md) is retained for audit.
 
-## Decisions made during cutover
+## Decisions
 
-- Preserve `docs/gates.json` and its parser, CODEOWNERS ownership, and offline/live mirror checks. G2 stays open until its approved decision is recorded. The later user decision on 2026-12-09 retired the automated merge gate and SHA-bound approval labels; [independent review and CI](../reviews/README.md) remain required. The original base-SHA approval mechanism is described in the historical migration record.
-- CI compares every field of a changed issue row, including identity and dependencies. The original minimum was state, status, found and undecided. Unchanged rows need no API read in ordinary CI. Gate-only edits also check the mirror. Scheduled drift compares all tracked issues.
-- Preserve the old source solely as a frozen parser test fixture. Operational loaders never read that fixture; no generated work-plan index replaces the deleted document.
-- Correct the release dependency to include N1: the source explicitly required N1 before publication. Parser grammar is not a reason to discard this condition.
-- Historical review citations can refer to the retired source. Living documents cannot link to it or name its retired path.
+- **G2 gate authority**: Preserve `docs/gates.json` and CODEOWNERS ownership. G2 stays open until maintainer approval updates `docs/gates.json` and mirror issue `#52` together.
+- **No committed issue snapshot (2026-12-09)**: The committed issue snapshot, scheduled snapshot drift workflow, `<!-- hapsu-row -->` HTML markers, and 1:1 table-row mapping were retired because a shared committed snapshot caused parallel-agent merge conflicts and constrained issue granularity. Instead, `docs/spec-waivers.json` and `packages/checks/known-defects.json` reference live GitHub issue numbers directly; offline `pnpm test` validates structure, `file_exists`, and test pins, while CI runs `packages/checks/src/issue-audit.ts` fail-closed against live GitHub issues.
+- **Agent-first issue organization (2026-12-09)**: Open issues use three orthogonal label axes (`state:*`, `actor:*`, `kind:*`), operational flags (`touches-contract`, `needs-live-cf`, `gate`), native Sub-issues under 6 track Epics, native `Blocked by` edges, and `.github/workflows/issue-unblock.yml` to promote newly unblocked issues automatically when blockers close.
+- **Protected account resources**: `docs/account-resources.md` and `packages/cli/src/cf/instance-guard.ts` (`PROTECTED_INSTANCE_NAMES`) are compared directly in `packages/checks/test/safety.test.ts`.
+- **Living-doc retirement check**: `packages/checks/test/doc-paths.test.ts` continues to reject living-document references to the retired markdown tracker.

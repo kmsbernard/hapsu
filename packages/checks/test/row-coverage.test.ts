@@ -45,7 +45,6 @@ function audit(markdown: string, testSource: string, waivers: unknown = [], exis
     specs: [{ file: FILE, markdown }],
     sources: [{ file: "apps/ingest/test/sample.test.ts", source: testSource }],
     rowWaiversBody: waivers,
-    workPlan: "| H12 | recording | open |",
     exists,
   });
 }
@@ -116,7 +115,7 @@ describe("row coverage fixtures", () => {
     const waiver = {
       id: again,
       reason: "not yet traced",
-      task: "H12",
+      issue: 74,
       expires_when: { kind: "file_exists", path: "package.json" },
     };
     const result = audit(TABLE, source([route, credentials]), [waiver], () => true);
@@ -141,14 +140,14 @@ describe("row coverage fixtures", () => {
       {
         id: route,
         reason: "duplicate of a test",
-        task: "H12",
-        expires_when: { kind: "task_done", task: "H12" },
+        issue: 74,
+        expires_when: { kind: "issue_closed", issue: 74 },
       },
       {
         id: "6.2.webhooks#missing",
         reason: "no such row",
-        task: "H12",
-        expires_when: { kind: "task_done", task: "H12" },
+        issue: 74,
+        expires_when: { kind: "issue_closed", issue: 74 },
       },
     ];
     expect(kinds(TABLE, source([route, credentials, again]), waivers).sort()).toEqual([
@@ -195,7 +194,6 @@ describe("row coverage fixtures", () => {
       specs: [{ file: FILE, markdown: onlyRoute }],
       sources: [{ file: "poc/lib/test_route.py", source: py }],
       rowWaiversBody: [],
-      workPlan: "",
       exists: () => false,
     });
     expect(result.problems).toEqual([]);
