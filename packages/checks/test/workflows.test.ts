@@ -376,7 +376,7 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(script).toContain("HAPSU_BASE_SHA");
     expect(script).toContain("fullBaseSha");
     expect(script).toContain("/contents/$" + "{WORK_PLAN_REL}?ref=");
-    expect(script).toContain("minsikApprovalFromBase");
+    expect(script).toContain("maintainerApprovalFromBase");
     expect(script).not.toMatch(/readFileSync\(path\.join\(root, WORK_PLAN_REL\)/);
   });
 });

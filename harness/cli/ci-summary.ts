@@ -150,17 +150,35 @@ export interface CiSummaryOptions {
   readonly baseRef: string;
 }
 
+export interface CiSummaryReport {
+  readonly markdown: string;
+  readonly failure: string | null;
+}
+
+/**
+ * A golden-row diff needs a changelog entry appended after the base log.
+ * `pnpm harness rows update --reason` appends one entry whenever it writes rows,
+ * so that command leaves this check passing. A hand edit of `*.rows.json` does not.
+ */
+export function rowsChangelogGap(rowsChanged: boolean, addedNotes: number): string | null {
+  if (!rowsChanged || addedNotes > 0) return null;
+  return (
+    "Golden rows changed without a new entry in fixtures/rows-changelog.json " +
+    "(hand-edited or bypassed `pnpm harness rows update`)."
+  );
+}
+
 /**
  * Computes the CI PR summary of waivers and golden-row changes against `baseRef` (§4.2, §7.4–7.5).
  *
  * Addresses B3 & B4:
- * - Prints ONLY changelog entries added since `mergeBase`, and warns loudly if golden rows
+ * - Prints ONLY changelog entries added since `mergeBase`, and fails if golden rows
  *   changed without a new changelog entry.
  * - Detects Format 2 `expect` changes, `.calls.json` changes, manifest
  *   `uncovered`/`unsupportedSteps`/`noBrowserPrivacyMarkersReason` entry deltas, and deleted or
  *   renamed `.rows.json` files.
  */
-export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
+export function buildCiSummaryMarkdown(options: CiSummaryOptions): CiSummaryReport {
   let mergeBase: string;
   try {
     mergeBase = git(["merge-base", options.baseRef, "HEAD"]);
@@ -256,7 +274,7 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
 
   if (waiverDeltas.length === 0 && totalRowsChanged === 0) {
     sections.push("\nNo waivers or golden rows changed relative to base.");
-    return `${sections.join("\n")}\n`;
+    return { markdown: `${sections.join("\n")}\n`, failure: null };
   }
 
   sections.push(
@@ -271,6 +289,7 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
   }
 
   // Changelog notes added strictly SINCE mergeBase (B3).
+  let addedNotesCount = 0;
   if (totalRowsChanged > 0) {
     const baseLog =
       (tryReadJson(tryGitShow(mergeBase, "fixtures/rows-changelog.json")) as unknown[]) ?? [];
@@ -282,12 +301,12 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
         first_generation: boolean;
       }[]) ?? [];
     const addedNotes = headLog.slice(baseLog.length);
+    addedNotesCount = addedNotes.length;
+    const gap = rowsChangelogGap(true, addedNotesCount);
 
     sections.push("\n### Golden-rows change note(s) in this PR");
-    if (addedNotes.length === 0) {
-      sections.push(
-        "> [!WARNING]\n> Golden rows changed without a new entry in `fixtures/rows-changelog.json` (hand-edited or bypassed `pnpm harness rows update`).",
-      );
+    if (gap !== null) {
+      sections.push(`**CI failure:** ${gap}`);
     } else {
       for (const note of addedNotes) {
         const cols =
@@ -428,17 +447,22 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
     sections.push(formatColumnDistributionMarkdown(dist));
   }
 
-  return `${sections.join("\n")}\n`;
+  const gap = rowsChangelogGap(totalRowsChanged > 0, addedNotesCount);
+  return { markdown: `${sections.join("\n")}\n`, failure: gap };
 }
 
 export function runCiSummary(args: readonly string[]): number {
   const baseIdx = args.indexOf("--base");
   const baseRef = (baseIdx !== -1 ? args[baseIdx + 1] : undefined) ?? "origin/main";
-  const markdown = buildCiSummaryMarkdown({ baseRef });
+  const report = buildCiSummaryMarkdown({ baseRef });
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (summaryPath) {
-    fs.appendFileSync(summaryPath, `\n${markdown}\n`, "utf8");
+    fs.appendFileSync(summaryPath, `\n${report.markdown}\n`, "utf8");
   }
-  console.log(markdown);
+  console.log(report.markdown);
+  if (report.failure !== null) {
+    console.error(`ci-summary: ${report.failure}`);
+    return 1;
+  }
   return 0;
 }
