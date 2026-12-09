@@ -8,7 +8,6 @@ import {
   compareRecordingsNormalized,
   type DriftReport,
   driftNeedsIssue,
-  type Format2FixtureFile,
   formatDriftMarkdown,
   type NormalizedCanonicalRow,
   type NormalizedFaultOutcome,
@@ -26,9 +25,10 @@ import {
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_RUNTIMES } from "../runtimes/index.ts";
 import {
-  collectFormat2FixtureFiles,
   committedContractResultsPath,
+  type ExpectedFixtureProvenance,
   loadFaultOutcomesFromPaths,
+  loadFormat2FixturesFromDir,
   recordScratchAndBuildSnapshots,
   replayFixtureDirThroughWorker,
   type ScratchRecordMode,
@@ -42,12 +42,15 @@ export interface BuildSnapshotOptions {
   readonly workerReplay?: WorkerReplayResult | undefined;
   /** Optional normalized fault/retry outcomes loaded from a contract/recorder report. */
   readonly faults?: readonly NormalizedFaultOutcome[] | undefined;
+  /** Optional provenance expectation validated strictly against every capture fixture before normalization. */
+  readonly provenance?: ExpectedFixtureProvenance | undefined;
 }
 
 /**
  * Builds a `NormalizedRecordingSnapshot` from a directory of Format 2 fixture files (and any
  * companion `.rows.json` golden snapshots, or an offline Worker replay result) using
- * `manifest.wire.{classify,decode}` (B1).
+ * `manifest.wire.{classify,decode}` (B1). Fails closed on unreadable, malformed, invalid, or
+ * provenance-mismatched capture files.
  */
 export async function buildSnapshotFromFixtureDir(
   manifest: ProtocolHarness,
@@ -58,21 +61,7 @@ export async function buildSnapshotFromFixtureDir(
   const rows: NormalizedCanonicalRow[] = [];
   const scenarios = new Set<string>();
 
-  for (const filePath of collectFormat2FixtureFiles(dir)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
-    } catch {
-      continue;
-    }
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      (parsed as { format?: unknown }).format !== 2
-    ) {
-      continue;
-    }
-    const f2 = parsed as Format2FixtureFile;
+  for (const { filePath, fixture: f2 } of loadFormat2FixturesFromDir(dir, options.provenance)) {
     if (f2.scenario && f2.scenario.trim().length > 0) {
       scenarios.add(f2.scenario.trim());
     }
@@ -191,8 +180,10 @@ export async function buildSnapshotFromFixtureDir(
                 : {}),
             });
           }
-        } catch {
-          // ignore unreadable golden companion
+        } catch (err) {
+          throw new Error(
+            `Malformed golden rows companion ${rowsFile}: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
       }
     }
@@ -711,12 +702,29 @@ export async function runDrift(
     ...(parsed.candidateDir
       ? {
           compareNonAutomated: true,
-          recordAndSnapshot: async ({ protocol, sender }) => {
+          recordAndSnapshot: async ({ protocol, sender, latestVersion }) => {
             const baselineResolved = parsed.baselineDir
               ? path.resolve(parsed.baselineDir)
               : path.join(REPO_ROOT, "fixtures", protocol.protocol, sender.id, sender.version);
             const candidateResolved = path.resolve(parsed.candidateDir as string);
             const useWorkerReplay = !parsed.noWorkerReplay;
+            const baselineProvenance: ExpectedFixtureProvenance = {
+              protocol: protocol.protocol,
+              senderId: sender.id,
+              version: sender.version,
+              ...(sender.package ? { packageName: sender.package } : {}),
+            };
+            const candidateProvenance: ExpectedFixtureProvenance = {
+              protocol: protocol.protocol,
+              senderId: sender.id,
+              version: latestVersion,
+              ...(sender.package ? { packageName: sender.package } : {}),
+            };
+
+            // Validate candidate & baseline capture files strictly (JSON integrity, Format 2 shape,
+            // and protocol/sender/version provenance) before launching any offline Worker replay.
+            loadFormat2FixturesFromDir(candidateResolved, candidateProvenance);
+            loadFormat2FixturesFromDir(baselineResolved, baselineProvenance);
 
             const baselineWorker =
               useWorkerReplay && parsed.baselineDir
@@ -724,6 +732,7 @@ export async function runDrift(
                     manifest: protocol,
                     fixtureDir: baselineResolved,
                     repoRoot: REPO_ROOT,
+                    provenance: baselineProvenance,
                   })
                 : undefined;
             const candidateWorker = useWorkerReplay
@@ -731,6 +740,7 @@ export async function runDrift(
                   manifest: protocol,
                   fixtureDir: candidateResolved,
                   repoRoot: REPO_ROOT,
+                  provenance: candidateProvenance,
                 })
               : undefined;
 
@@ -748,10 +758,12 @@ export async function runDrift(
             const committed = await buildSnapshotFromFixtureDir(protocol, baselineResolved, {
               ...(baselineWorker ? { workerReplay: baselineWorker } : {}),
               ...(baselineFaults.length > 0 ? { faults: baselineFaults } : {}),
+              provenance: baselineProvenance,
             });
             const candidate = await buildSnapshotFromFixtureDir(protocol, candidateResolved, {
               ...(candidateWorker ? { workerReplay: candidateWorker } : {}),
               ...(candidateFaults.length > 0 ? { faults: candidateFaults } : {}),
+              provenance: candidateProvenance,
             });
             return {
               committed,

@@ -2203,10 +2203,16 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
         if (name.startsWith("lifecycle-")) continue;
         const src = path.join(segRnCommittedDir, name);
         const dst = path.join(candBrokenDir, name);
+        if (name.endsWith(".rows.json")) {
+          fs.copyFileSync(src, dst);
+          continue;
+        }
+        const f2 = JSON.parse(fs.readFileSync(src, "utf8")) as {
+          sender: Record<string, unknown>;
+          request: { body_text: string; body_base64: string };
+        };
+        f2.sender = { ...f2.sender, version: "2.25.0" };
         if (name === "baseline-segment-1.json") {
-          const f2 = JSON.parse(fs.readFileSync(src, "utf8")) as {
-            request: { body_text: string; body_base64: string };
-          };
           const body = JSON.parse(f2.request.body_text) as {
             batch: { context?: { os?: Record<string, unknown> } }[];
           };
@@ -2214,10 +2220,8 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
           const nextText = JSON.stringify(body);
           f2.request.body_text = nextText;
           f2.request.body_base64 = Buffer.from(nextText, "utf8").toString("base64");
-          fs.writeFileSync(dst, `${JSON.stringify(f2, null, 2)}\n`, "utf8");
-        } else {
-          fs.copyFileSync(src, dst);
         }
+        fs.writeFileSync(dst, `${JSON.stringify(f2, null, 2)}\n`, "utf8");
       }
       const brokenCode = await runDrift(
         [
@@ -2248,19 +2252,23 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
       ).toBe(true);
       expect(brokenReport.needsIssue).toBe(true);
 
-      // 3. Needs-review candidate (changed response body on `startup-1.json` + extra scenario).
+      // 3. Needs-review candidate (changed response body on `startup-1.json`).
       for (const name of allFiles) {
         const src = path.join(segRnCommittedDir, name);
         const dst = path.join(candReviewDir, name);
-        if (name === "startup-1.json") {
-          const f2 = JSON.parse(fs.readFileSync(src, "utf8")) as {
-            response: { status: number; body: unknown };
-          };
-          f2.response.body = { integrations: { "Segment.io": {}, NewFlag: true } };
-          fs.writeFileSync(dst, `${JSON.stringify(f2, null, 2)}\n`, "utf8");
-        } else {
+        if (name.endsWith(".rows.json")) {
           fs.copyFileSync(src, dst);
+          continue;
         }
+        const f2 = JSON.parse(fs.readFileSync(src, "utf8")) as {
+          sender: Record<string, unknown>;
+          response: { status: number; body: unknown };
+        };
+        f2.sender = { ...f2.sender, version: "2.25.0" };
+        if (name === "startup-1.json") {
+          f2.response.body = { integrations: { "Segment.io": {}, NewFlag: true } };
+        }
+        fs.writeFileSync(dst, `${JSON.stringify(f2, null, 2)}\n`, "utf8");
       }
       const reviewCode = await runDrift(
         [
@@ -2407,12 +2415,47 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
       const phV1Cand = path.join(tmpRoot, "ph-v1-cand");
       fs.mkdirSync(phV1Base, { recursive: true });
       fs.mkdirSync(phV1Cand, { recursive: true });
-      const phRnSample = path.join(
-        REPO_ROOT,
-        "fixtures/posthog/rn-ios/4.87.3/recorded-ios/baseline-posthog-1.json",
+      const phRnSampleRaw = JSON.parse(
+        fs.readFileSync(
+          path.join(
+            REPO_ROOT,
+            "fixtures/posthog/rn-ios/4.87.3/recorded-ios/baseline-posthog-1.json",
+          ),
+          "utf8",
+        ),
+      ) as Record<string, unknown>;
+      fs.writeFileSync(
+        path.join(phV1Base, "baseline-posthog-1.json"),
+        `${JSON.stringify(
+          {
+            ...phRnSampleRaw,
+            sender: {
+              ...(phRnSampleRaw.sender as Record<string, unknown>),
+              id: "rn-ios-v1",
+              version: "5.1.0",
+            },
+          },
+          null,
+          2,
+        )}\n`,
+        "utf8",
       );
-      fs.copyFileSync(phRnSample, path.join(phV1Base, "baseline-posthog-1.json"));
-      fs.copyFileSync(phRnSample, path.join(phV1Cand, "baseline-posthog-1.json"));
+      fs.writeFileSync(
+        path.join(phV1Cand, "baseline-posthog-1.json"),
+        `${JSON.stringify(
+          {
+            ...phRnSampleRaw,
+            sender: {
+              ...(phRnSampleRaw.sender as Record<string, unknown>),
+              id: "rn-ios-v1",
+              version: "5.2.0",
+            },
+          },
+          null,
+          2,
+        )}\n`,
+        "utf8",
+      );
       const phV1Code = await runDrift(
         [
           "--protocol",
@@ -2507,4 +2550,296 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   }, 45_000);
+
+  it("fails closed on candidate provenance mismatches (stale version, wrong sender, wrong protocol, missing metadata, mixed directory) in both Worker-replay and --no-worker-replay modes", async () => {
+    const segRnCommittedDir = path.join(REPO_ROOT, "fixtures/segment/rn-ios/2.24.2/recorded-ios");
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-rn-prov-"));
+    const outJson = path.join(tmpRoot, "report.json");
+    const fetchNewerSegRn: typeof fetch = async () =>
+      new Response(JSON.stringify({ version: "2.25.0" }), { status: 200 });
+
+    const allFiles = fs.readdirSync(segRnCommittedDir).filter((n) => n.endsWith(".json"));
+    const fixtureFiles = allFiles.filter((n) => !n.endsWith(".rows.json"));
+
+    const writeCandidateDir = (
+      name: string,
+      mutate: (
+        fileName: string,
+        raw: Record<string, unknown>,
+        idx: number,
+      ) => Record<string, unknown>,
+    ): string => {
+      const dir = path.join(tmpRoot, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fixtureFiles.forEach((fileName, idx) => {
+        const parsed = JSON.parse(
+          fs.readFileSync(path.join(segRnCommittedDir, fileName), "utf8"),
+        ) as Record<string, unknown>;
+        const next = mutate(fileName, parsed, idx);
+        fs.writeFileSync(path.join(dir, fileName), `${JSON.stringify(next, null, 2)}\n`, "utf8");
+      });
+      return dir;
+    };
+
+    const readOutReport = () =>
+      JSON.parse(fs.readFileSync(outJson, "utf8")) as {
+        needsIssue: boolean;
+        results: { verdict: string; detail: string }[];
+      };
+
+    const assertRejectedBothModes = async (dir: string, expectedSnippet: string) => {
+      for (const extraArgs of [[], ["--no-worker-replay"]]) {
+        const code = await runDrift(
+          [
+            "--protocol",
+            "segment",
+            "--sender",
+            "rn-ios",
+            "--candidate-dir",
+            dir,
+            ...extraArgs,
+            "--out-json",
+            outJson,
+            "--json",
+          ],
+          { fetchImpl: fetchNewerSegRn },
+        );
+        expect(code, `${dir} (${extraArgs.join(" ") || "worker-replay"})`).toBe(1);
+        const rep = readOutReport();
+        expect(rep.results[0]?.verdict).toBe("CHECK_ERROR");
+        expect(rep.results[0]?.detail).toContain(expectedSnippet);
+        expect(rep.needsIssue).toBe(false);
+      }
+    };
+
+    try {
+      // 1. Stale version (unchanged 2.24.2 recording when registry latest is 2.25.0).
+      const staleDir = writeCandidateDir("stale-2.24.2", (_f, raw) => raw);
+      await assertRejectedBothModes(staleDir, 'expected sender.version="2.25.0", got "2.24.2"');
+
+      // 1b. With --same-pin, the 2.24.2 candidate matches target version 2.24.2 -> COMPATIBLE.
+      for (const name of allFiles) {
+        if (name.endsWith(".rows.json")) {
+          fs.copyFileSync(path.join(segRnCommittedDir, name), path.join(staleDir, name));
+        }
+      }
+      const samePinCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          staleDir,
+          "--same-pin",
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(samePinCode).toBe(0);
+      expect(readOutReport().results[0]?.verdict).toBe("COMPATIBLE");
+
+      // 2. Wrong sender (`rn-android` fixtures passed for `--sender rn-ios`).
+      const wrongSenderDir = writeCandidateDir("wrong-sender", (_f, raw) => ({
+        ...raw,
+        sender: {
+          ...(raw.sender as Record<string, unknown>),
+          id: "rn-android",
+          version: "2.25.0",
+        },
+      }));
+      await assertRejectedBothModes(
+        wrongSenderDir,
+        'expected sender.id="rn-ios", got "rn-android"',
+      );
+
+      // 3. Wrong protocol (explicit `protocol: "posthog"` or wrong package).
+      const wrongProtoDir = writeCandidateDir("wrong-proto", (_f, raw) => ({
+        ...raw,
+        protocol: "posthog",
+        sender: {
+          ...(raw.sender as Record<string, unknown>),
+          version: "2.25.0",
+        },
+      }));
+      await assertRejectedBothModes(wrongProtoDir, 'expected protocol="segment", got "posthog"');
+
+      const wrongPkgDir = writeCandidateDir("wrong-pkg", (_f, raw) => ({
+        ...raw,
+        sender: {
+          ...(raw.sender as Record<string, unknown>),
+          package: "posthog-react-native",
+          version: "2.25.0",
+        },
+      }));
+      await assertRejectedBothModes(
+        wrongPkgDir,
+        'expected sender.package="@segment/analytics-react-native", got "posthog-react-native"',
+      );
+
+      // 4. Missing sender metadata.
+      const missingSenderDir = writeCandidateDir("missing-sender", (_f, raw, idx) => {
+        if (idx === 0) {
+          const copy = { ...raw };
+          delete copy.sender;
+          return copy;
+        }
+        return {
+          ...raw,
+          sender: { ...(raw.sender as Record<string, unknown>), version: "2.25.0" },
+        };
+      });
+      await assertRejectedBothModes(missingSenderDir, "missing sender metadata");
+
+      // 5. Mixed directory (17 valid rn-ios@2.25.0 captures + 1 stale 2.24.2 or rn-android capture).
+      const mixedDir = writeCandidateDir("mixed-dir", (fileName, raw) => ({
+        ...raw,
+        sender: {
+          ...(raw.sender as Record<string, unknown>),
+          id: fileName === "startup-2.json" ? "rn-android" : "rn-ios",
+          version: "2.25.0",
+        },
+      }));
+      await assertRejectedBothModes(mixedDir, "startup-2.json");
+      await assertRejectedBothModes(mixedDir, 'expected sender.id="rn-ios", got "rn-android"');
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("fails closed on malformed/invalid capture files while skipping known companion files in both Worker-replay and --no-worker-replay modes", async () => {
+    const segRnCommittedDir = path.join(REPO_ROOT, "fixtures/segment/rn-ios/2.24.2/recorded-ios");
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-rn-corrupt-"));
+    const candDir = path.join(tmpRoot, "cand");
+    const outJson = path.join(tmpRoot, "report.json");
+    const fetchNewerSegRn: typeof fetch = async () =>
+      new Response(JSON.stringify({ version: "2.25.0" }), { status: 200 });
+
+    const allFiles = fs.readdirSync(segRnCommittedDir).filter((n) => n.endsWith(".json"));
+
+    const readOutReport = () =>
+      JSON.parse(fs.readFileSync(outJson, "utf8")) as {
+        needsIssue: boolean;
+        results: { verdict: string; detail: string }[];
+      };
+
+    try {
+      fs.mkdirSync(path.join(candDir, "results"), { recursive: true });
+      for (const name of allFiles) {
+        const src = path.join(segRnCommittedDir, name);
+        const dst = path.join(candDir, name);
+        if (name.endsWith(".rows.json")) {
+          fs.copyFileSync(src, dst);
+          continue;
+        }
+        const raw = JSON.parse(fs.readFileSync(src, "utf8")) as Record<string, unknown>;
+        raw.sender = { ...(raw.sender as Record<string, unknown>), version: "2.25.0" };
+        fs.writeFileSync(dst, `${JSON.stringify(raw, null, 2)}\n`, "utf8");
+      }
+
+      // 1. Known non-capture companion/report/metadata files must be safely ignored.
+      fs.writeFileSync(path.join(candDir, "run.json"), JSON.stringify({ scenario: "startup" }));
+      fs.writeFileSync(path.join(candDir, "session.json"), JSON.stringify({ id: "sess-1" }));
+      fs.writeFileSync(path.join(candDir, "report.json"), JSON.stringify({ summary: "ok" }));
+      fs.writeFileSync(path.join(candDir, "meta.json"), JSON.stringify({ meta: true }));
+      fs.writeFileSync(path.join(candDir, "startup.meta.json"), JSON.stringify({ meta: true }));
+      fs.writeFileSync(path.join(candDir, "startup.calls.json"), JSON.stringify({ calls: [] }));
+      fs.writeFileSync(
+        path.join(candDir, "results", "faults.json"),
+        JSON.stringify({ fault_scenarios: [] }),
+      );
+
+      const withCompanionsCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candDir,
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(withCompanionsCode).toBe(0);
+      expect(readOutReport().results[0]?.verdict).toBe("COMPATIBLE");
+
+      // 2. Adding a corrupt capture JSON file (`{`) MUST fail closed (CHECK_ERROR, exit 1)
+      //    identifying the exact file path in BOTH Worker-replay and --no-worker-replay modes.
+      const corruptFile = path.join(candDir, "corrupt-capture.json");
+      fs.writeFileSync(corruptFile, "{", "utf8");
+
+      for (const extraArgs of [[], ["--no-worker-replay"]]) {
+        const corruptCode = await runDrift(
+          [
+            "--protocol",
+            "segment",
+            "--sender",
+            "rn-ios",
+            "--candidate-dir",
+            candDir,
+            ...extraArgs,
+            "--out-json",
+            outJson,
+            "--json",
+          ],
+          { fetchImpl: fetchNewerSegRn },
+        );
+        expect(corruptCode, `corrupt (${extraArgs.join(" ") || "worker-replay"})`).toBe(1);
+        const rep = readOutReport();
+        expect(rep.results[0]?.verdict).toBe("CHECK_ERROR");
+        expect(rep.results[0]?.detail).toContain(corruptFile);
+        expect(rep.needsIssue).toBe(false);
+      }
+
+      // Direct loader & Worker replay helper also fail closed rather than silently skipping.
+      await expect(buildSnapshotFromFixtureDir(segmentManifest, candDir)).rejects.toThrow(
+        /corrupt-capture\.json/,
+      );
+      expect(() =>
+        replayFixtureDirThroughWorker({
+          manifest: segmentManifest,
+          fixtureDir: candDir,
+          repoRoot: REPO_ROOT,
+        }),
+      ).toThrow(/corrupt-capture\.json/);
+
+      fs.rmSync(corruptFile);
+
+      // 3. Valid JSON that is NOT a Format 2 fixture (e.g. stray capture file) MUST also fail closed.
+      const strayInvalid = path.join(candDir, "stray-invalid.json");
+      fs.writeFileSync(strayInvalid, JSON.stringify({ unexpected: true }), "utf8");
+
+      for (const extraArgs of [[], ["--no-worker-replay"]]) {
+        const strayCode = await runDrift(
+          [
+            "--protocol",
+            "segment",
+            "--sender",
+            "rn-ios",
+            "--candidate-dir",
+            candDir,
+            ...extraArgs,
+            "--out-json",
+            outJson,
+            "--json",
+          ],
+          { fetchImpl: fetchNewerSegRn },
+        );
+        expect(strayCode, `stray (${extraArgs.join(" ") || "worker-replay"})`).toBe(1);
+        const rep = readOutReport();
+        expect(rep.results[0]?.verdict).toBe("CHECK_ERROR");
+        expect(rep.results[0]?.detail).toContain(strayInvalid);
+        expect(rep.needsIssue).toBe(false);
+      }
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
