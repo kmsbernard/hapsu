@@ -237,26 +237,33 @@ export function removeCredentialKey(
       detail: `credentials.env mode ${existing.toString(8).padStart(3, "0")} is wider than 0600`,
     };
   }
-  const text = readFileSync(file, "utf8");
-  const next = text.split(/\r?\n/).filter((line) => {
-    const trimmed = line.trim();
-    if (trimmed.length === 0 || trimmed.startsWith("#")) return true;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) return true;
-    return trimmed.slice(0, eq).trim() !== keyToRemove;
-  });
-  while (next.length > 0 && next[next.length - 1] === "") next.pop();
-  next.push("");
-  const dir = path.dirname(file);
-  const tmp = path.join(
-    dir,
-    `.credentials.env.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
-  );
-  writeFileSync(tmp, next.join("\n"), { mode: 0o600, flag: "w" });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
-  chmodSync(file, 0o600);
-  return { ok: true };
+  try {
+    const text = readFileSync(file, "utf8");
+    const next = text.split(/\r?\n/).filter((line) => {
+      const trimmed = line.trim();
+      if (trimmed.length === 0 || trimmed.startsWith("#")) return true;
+      const eq = trimmed.indexOf("=");
+      if (eq <= 0) return true;
+      return trimmed.slice(0, eq).trim() !== keyToRemove;
+    });
+    while (next.length > 0 && next[next.length - 1] === "") next.pop();
+    next.push("");
+    const dir = path.dirname(file);
+    const tmp = path.join(
+      dir,
+      `.credentials.env.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+    );
+    writeFileSync(tmp, next.join("\n"), { mode: 0o600, flag: "w" });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+    chmodSync(file, 0o600);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: err instanceof Error ? err.message : "failed to update credentials.env",
+    };
+  }
 }
 
 export interface OwnershipMarker {

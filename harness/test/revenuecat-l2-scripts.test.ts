@@ -28,6 +28,7 @@ import {
   secretValues,
   versionAtLeast,
   writeApprovals,
+  writeOwnershipMarker,
   writePrivateCredentials,
   writeScratchProject,
 } from "../../poc/5/rn-recorder/agent/revenuecat/lib.ts";
@@ -840,6 +841,305 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(retry.stdout).toContain("BLOCKED_NEEDS_HUMAN");
       expect(retryNet.count()).toBe(0);
     });
+  });
+
+  it("blocks create on an active ownership marker without a stored webhook id and supports recovery via store + delete (R2-1)", async () => {
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["keys", "webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+        [CREDENTIAL_NAMES.webhookAuthorization]: RECORDER_FAKE_BEARER_VALUE,
+      });
+      writeOwnershipMarker(dir, {
+        version: 1,
+        status: "active",
+        name: "hapsu-l2-prior",
+        created_at: "2026-12-08T00:00:00.000Z",
+      });
+      const markerPath = path.join(dir, STATE_MARKER_FILENAME);
+      const originalMarker = readFileSync(markerPath, "utf8");
+
+      const net = neverFetch();
+      const blockedRes = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(net.fetch),
+      );
+      expect(blockedRes.exitCode).toBe(2);
+      expect(blockedRes.stdout).toContain("status: BLOCKED_NEEDS_HUMAN");
+      expect(blockedRes.stdout).toContain("cleanup_required: yes");
+      expect(blockedRes.stdout).toContain("do_not_revoke_secret_key: yes");
+      expect(blockedRes.stdout).toContain("hapsu-l2-prior");
+      expect(net.count()).toBe(0);
+      expect(readFileSync(markerPath, "utf8")).toBe(originalMarker);
+
+      // Recovery transition: restore the verified webhook id via store, delete it remotely,
+      // then confirm a fresh create is permitted again.
+      const stored = await runWebhook(
+        ["store", "--state-dir", dir, "--name", CREDENTIAL_NAMES.webhookId],
+        webhookIo(net.fetch, `${WEBHOOK_ID}\n`),
+      );
+      expect(stored.exitCode).toBe(0);
+
+      const deleteNet = countingFetch(() =>
+        jsonResponse(200, { object: "webhook_integration", id: WEBHOOK_ID, deleted_at: 3 }),
+      );
+      const deleted = await runWebhook(["delete", "--state-dir", dir], webhookIo(deleteNet.fetch));
+      expect(deleted.exitCode).toBe(0);
+      expect(deleteNet.count()).toBe(1);
+      expect(existsSync(markerPath)).toBe(false);
+
+      const createNet = countingFetch(() =>
+        jsonResponse(201, {
+          object: "webhook_integration",
+          id: "wh_recovered_new",
+          status: "active",
+        }),
+      );
+      const recreated = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(createNet.fetch),
+      );
+      expect(recreated.exitCode).toBe(0);
+      expect(createNet.count()).toBe(1);
+    });
+  });
+
+  it("reports confirmed remote DELETE separately when local credential or marker cleanup fails (R2-2)", async () => {
+    // Case A: removeCredential throws after HTTP 200 DELETE.
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+        [CREDENTIAL_NAMES.webhookId]: WEBHOOK_ID,
+      });
+      writeOwnershipMarker(dir, {
+        version: 1,
+        status: "active",
+        name: "hapsu-l2-2026-12-09",
+        created_at: "2026-12-09T00:00:00.000Z",
+      });
+
+      const delNet = countingFetch(() =>
+        jsonResponse(200, { object: "webhook_integration", id: WEBHOOK_ID, deleted_at: 2 }),
+      );
+      const res = await runWebhook(
+        ["delete", "--state-dir", dir],
+        webhookIo(delNet.fetch, "", {
+          removeCredential: () => {
+            throw new Error(`EACCES updating credentials.env for ${API_KEY}`);
+          },
+        }),
+      );
+      expect(res.exitCode).toBe(2);
+      expect(delNet.count()).toBe(1);
+      expect(res.stdout).toContain("remote_deleted: yes");
+      expect(res.stdout).toContain("deleted: yes");
+      expect(res.stdout).toContain("local_cleanup_complete: no");
+      expect(res.stdout).toContain("webhook_id_removed: no");
+      expect(res.stdout).toContain("ownership_marker_cleared: yes");
+      expect(res.stdout).not.toContain(API_KEY);
+    });
+
+    // Case B: clearMarker returns { ok: false } after HTTP 204 DELETE.
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+        [CREDENTIAL_NAMES.webhookId]: WEBHOOK_ID,
+      });
+      writeOwnershipMarker(dir, {
+        version: 1,
+        status: "active",
+        name: "hapsu-l2-2026-12-09",
+        created_at: "2026-12-09T00:00:00.000Z",
+      });
+
+      const delNet = countingFetch(() => new Response(null, { status: 204 }));
+      const res = await runWebhook(
+        ["delete", "--state-dir", dir],
+        webhookIo(delNet.fetch, "", {
+          clearMarker: () => ({ ok: false, detail: "EPERM unlinking state marker" }),
+        }),
+      );
+      expect(res.exitCode).toBe(2);
+      expect(delNet.count()).toBe(1);
+      expect(res.stdout).toContain("remote_deleted: yes");
+      expect(res.stdout).toContain("deleted: yes");
+      expect(res.stdout).toContain("local_cleanup_complete: no");
+      expect(res.stdout).toContain("webhook_id_removed: yes");
+      expect(res.stdout).toContain("ownership_marker_cleared: no");
+      expect(existsSync(path.join(dir, STATE_MARKER_FILENAME))).toBe(true);
+    });
+
+    // Case C: both removeCredential returns { ok: false } and clearMarker throws.
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+        [CREDENTIAL_NAMES.webhookId]: WEBHOOK_ID,
+      });
+
+      const delNet = countingFetch(() => new Response(null, { status: 200 }));
+      const res = await runWebhook(
+        ["delete", "--state-dir", dir],
+        webhookIo(delNet.fetch, "", {
+          removeCredential: () => ({ ok: false, detail: "EROFS" }),
+          clearMarker: () => {
+            throw new Error("EROFS marker");
+          },
+        }),
+      );
+      expect(res.exitCode).toBe(2);
+      expect(delNet.count()).toBe(1);
+      expect(res.stdout).toContain("remote_deleted: yes");
+      expect(res.stdout).toContain("local_cleanup_complete: no");
+      expect(res.stdout).toContain("webhook_id_removed: no");
+      expect(res.stdout).toContain("ownership_marker_cleared: no");
+    });
+  });
+
+  it("handles response.text() failures, rejected fetch, and HTTP 500 inside structured error handling (R2-3)", async () => {
+    const failingBodyResponse = (status: number, errMsg: string): Response =>
+      ({
+        status,
+        ok: status >= 200 && status < 300,
+        headers: new Headers(),
+        text: async () => {
+          throw new Error(errMsg);
+        },
+      }) as unknown as Response;
+
+    // 1. create HTTP 201 whose response.text() rejects -> BLOCKED_NEEDS_HUMAN, uncertain_create retained, repeat blocked.
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+        [CREDENTIAL_NAMES.webhookAuthorization]: RECORDER_FAKE_BEARER_VALUE,
+      });
+      const postNet = countingFetch(() =>
+        failingBodyResponse(201, `stream reset while reading ${API_KEY}`),
+      );
+      const res = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(postNet.fetch),
+      );
+      expect(res.exitCode).toBe(2);
+      expect(postNet.count()).toBe(1);
+      expect(res.stdout).toContain("status: BLOCKED_NEEDS_HUMAN");
+      expect(res.stdout).toContain("http_status: 201");
+      expect(res.stdout).toContain("cleanup_required: yes");
+      expect(res.stdout).toContain("do_not_revoke_secret_key: yes");
+      expect(res.stdout).not.toContain(API_KEY);
+      const marker = JSON.parse(
+        readFileSync(path.join(dir, STATE_MARKER_FILENAME), "utf8"),
+      ) as Record<string, unknown>;
+      expect(marker.status).toBe("uncertain_create");
+
+      const repeatNet = neverFetch();
+      const repeat = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(repeatNet.fetch),
+      );
+      expect(repeat.exitCode).toBe(2);
+      expect(repeat.stdout).toContain("BLOCKED_NEEDS_HUMAN");
+      expect(repeatNet.count()).toBe(0);
+    });
+
+    // 2. delete HTTP 200 and 204 whose response.text() rejects -> remote deletion still confirmed + local cleanup succeeds.
+    for (const status of [200, 204]) {
+      await withTempDir(async (dir) => {
+        writeApprovals(dir, ["webhook"]);
+        writeScratchProject(dir, PROJECT_ID);
+        writePrivateCredentials(dir, {
+          [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+          [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+          [CREDENTIAL_NAMES.webhookId]: WEBHOOK_ID,
+        });
+        writeOwnershipMarker(dir, {
+          version: 1,
+          status: "active",
+          name: "hapsu-l2-2026-12-09",
+          created_at: "2026-12-09T00:00:00.000Z",
+        });
+        const delNet = countingFetch(() => failingBodyResponse(status, "truncated trailing body"));
+        const res = await runWebhook(["delete", "--state-dir", dir], webhookIo(delNet.fetch));
+        expect(res.exitCode).toBe(0);
+        expect(delNet.count()).toBe(1);
+        expect(res.stdout).toContain("remote_deleted: yes");
+        expect(res.stdout).toContain("local_cleanup_complete: yes");
+        expect(res.stdout).toContain("body_unreadable: yes");
+        expect(readFileSync(path.join(dir, "credentials.env"), "utf8")).not.toContain(WEBHOOK_ID);
+        expect(existsSync(path.join(dir, STATE_MARKER_FILENAME))).toBe(false);
+      });
+    }
+
+    // 3. list HTTP 200 whose response.text() rejects -> structured redacted BLOCKED_ENV (no uncaught throw).
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+      });
+      const listNet = countingFetch(() => failingBodyResponse(200, `EOF leak ${API_KEY}`));
+      const res = await runWebhook(["list", "--state-dir", dir], webhookIo(listNet.fetch));
+      expect(res.exitCode).toBe(2);
+      expect(listNet.count()).toBe(1);
+      expect(res.stdout).toContain("status: BLOCKED_ENV");
+      expect(res.stdout).not.toContain(API_KEY);
+    });
+
+    // 4. create rejected fetch and HTTP 500 -> both retain uncertain_create and block repeat create with 0 POST calls.
+    for (const kind of ["fetch-reject", "http-500"] as const) {
+      await withTempDir(async (dir) => {
+        writeApprovals(dir, ["webhook"]);
+        writeScratchProject(dir, PROJECT_ID);
+        writePrivateCredentials(dir, {
+          [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+          [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+          [CREDENTIAL_NAMES.webhookAuthorization]: RECORDER_FAKE_BEARER_VALUE,
+        });
+        let calls = 0;
+        const fetchImpl: typeof fetch = async () => {
+          calls += 1;
+          if (kind === "fetch-reject") throw new Error(`socket hang up ${API_KEY}`);
+          return jsonResponse(500, { message: "internal error" });
+        };
+        const res = await runWebhook(
+          ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+          webhookIo(fetchImpl),
+        );
+        expect(res.exitCode).toBe(2);
+        expect(calls).toBe(1);
+        expect(res.stdout).toContain("status: BLOCKED_NEEDS_HUMAN");
+        expect(res.stdout).toContain("cleanup_required: yes");
+        expect(res.stdout).toContain("do_not_revoke_secret_key: yes");
+        expect(res.stdout).not.toContain(API_KEY);
+        const marker = JSON.parse(
+          readFileSync(path.join(dir, STATE_MARKER_FILENAME), "utf8"),
+        ) as Record<string, unknown>;
+        expect(marker.status).toBe("uncertain_create");
+
+        const repeatNet = neverFetch();
+        const repeat = await runWebhook(
+          ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+          webhookIo(repeatNet.fetch),
+        );
+        expect(repeat.exitCode).toBe(2);
+        expect(repeat.stdout).toContain("BLOCKED_NEEDS_HUMAN");
+        expect(repeatNet.count()).toBe(0);
+      });
+    }
   });
 
   it("stops without retrying on 429, keeps stored webhook id on failed delete, and rejects off-origin pagination and wide creds", async () => {

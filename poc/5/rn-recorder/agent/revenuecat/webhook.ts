@@ -34,6 +34,7 @@ import {
   renderPlan,
   resolveStateDir,
   type ScriptResult,
+  STATE_MARKER_FILENAME,
   sameOriginPage,
   secretValues,
   signingSecretOf,
@@ -52,6 +53,7 @@ export interface WebhookIo {
   readonly home: string;
   readonly writeCredentials?: typeof writeCredentialValues | undefined;
   readonly removeCredential?: typeof removeCredentialKey | undefined;
+  readonly clearMarker?: typeof clearOwnershipMarker | undefined;
 }
 
 const USAGE = `usage: webhook.ts <create|list|delete|store|check-approval> [options]
@@ -216,6 +218,17 @@ async function runCreate(
       cleanup_required: "yes",
       do_not_revoke_secret_key: "yes",
     });
+  }
+  if (marker.kind === "ok" && marker.marker.status === "active") {
+    return blocked(
+      "BLOCKED_NEEDS_HUMAN",
+      `an active webhook ownership marker (${marker.marker.name}) exists without a stored webhook id in credentials.env; inspect via list or the RevenueCat dashboard to delete the remote webhook or restore its id before clearing the marker`,
+      {
+        action: "webhook",
+        cleanup_required: "yes",
+        do_not_revoke_secret_key: "yes",
+      },
+    );
   }
   if (marker.kind === "ok" && marker.marker.status === "uncertain_create") {
     return blocked(
@@ -541,23 +554,63 @@ async function runDelete(
     });
   }
   const removeCred = io.removeCredential ?? removeCredentialKey;
-  const removed = removeCred(loaded.credentials.path, CREDENTIAL_NAMES.webhookId);
-  if (!removed.ok) {
-    return blocked("BLOCKED_CREDENTIALS", removed.detail, {
-      action: "webhook",
-      http_status: String(response.httpStatus),
-      deleted: "yes",
-      network: "1",
-    });
+  let credRemoved: { readonly ok: true } | { readonly ok: false; readonly detail: string };
+  try {
+    credRemoved = removeCred(loaded.credentials.path, CREDENTIAL_NAMES.webhookId);
+  } catch (err) {
+    credRemoved = {
+      ok: false,
+      detail: err instanceof Error ? err.message : "failed to update credentials.env",
+    };
   }
-  clearOwnershipMarker(stateDir);
+  const clearMarker = io.clearMarker ?? clearOwnershipMarker;
+  let markerCleared: { readonly ok: true } | { readonly ok: false; readonly detail: string };
+  try {
+    markerCleared = clearMarker(stateDir);
+  } catch (err) {
+    markerCleared = {
+      ok: false,
+      detail: err instanceof Error ? err.message : `failed to remove ${STATE_MARKER_FILENAME}`,
+    };
+  }
+  if (!credRemoved.ok || !markerCleared.ok) {
+    const failures = [
+      !credRemoved.ok ? `credentials.env: ${redactText(credRemoved.detail, drySecrets)}` : "",
+      !markerCleared.ok
+        ? `${STATE_MARKER_FILENAME}: ${redactText(markerCleared.detail, drySecrets)}`
+        : "",
+    ]
+      .filter((part) => part.length > 0)
+      .join("; ");
+    return {
+      exitCode: 2,
+      stdout: lines({
+        status: "BLOCKED_ENV",
+        http_status: response.httpStatus,
+        remote_deleted: "yes",
+        deleted: "yes",
+        local_cleanup_complete: "no",
+        webhook_id_removed: credRemoved.ok ? "yes" : "no",
+        ownership_marker_cleared: markerCleared.ok ? "yes" : "no",
+        ...(response.bodyReadError ? { body_unreadable: "yes" } : {}),
+        detail: `remote webhook deletion succeeded (HTTP ${response.httpStatus}) but local cleanup failed (${failures}); do NOT repeat remote DELETE — fix the local filesystem issue and remove stale ${CREDENTIAL_NAMES.webhookId} / ${STATE_MARKER_FILENAME} locally`,
+        network: "1",
+        action: "webhook",
+      }),
+    };
+  }
   return {
     exitCode: 0,
     stdout: lines({
       status: "ok",
       http_status: response.httpStatus,
+      remote_deleted: "yes",
       deleted: "yes",
+      local_cleanup_complete: "yes",
+      webhook_id_removed: "yes",
       webhook_id_cleared: "yes",
+      ownership_marker_cleared: "yes",
+      ...(response.bodyReadError ? { body_unreadable: "yes" } : {}),
       network: "1",
       action: "webhook",
     }),
@@ -657,6 +710,7 @@ function readySecrets(
 interface CallOut {
   readonly exitCode: number;
   readonly httpStatus?: number | undefined;
+  readonly bodyReadError?: boolean | undefined;
   readonly detail: string;
   readonly json?: Record<string, unknown> | undefined;
 }
@@ -678,8 +732,27 @@ async function callApi(
     const message = err instanceof Error ? err.message : "request failed";
     return { exitCode: 2, detail: redactText(message, secrets), stdout: "" };
   }
-  const text = await response.text();
   const retry = response.headers.get("retry-after");
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "response body read failed";
+    const detail = [
+      `http ${response.status}`,
+      retry ? `retry_after ${retry}` : "",
+      `body read failed: ${redactText(message, secrets).slice(0, 180)}`,
+    ]
+      .filter((part) => part.length > 0)
+      .join("; ");
+    return {
+      exitCode: 2,
+      httpStatus: response.status,
+      bodyReadError: true,
+      detail,
+      stdout: "",
+    };
+  }
   let json: Record<string, unknown> | undefined;
   if (text.length > 0) {
     try {
