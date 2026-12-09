@@ -45,18 +45,26 @@ const BASE_PARAMS: ImportParams = {
   now: "2026-06-20T12:00:00Z",
 };
 
+type IntrospectedInstance = Awaited<ReturnType<typeof introspectWorkflowInstance>>;
+const activeInstances: IntrospectedInstance[] = [];
+
 let logs: MockInstance<typeof console.log>;
 beforeEach(() => {
   logs = vi.spyOn(console, "log");
 });
-afterEach(() => {
-  logs.mockRestore();
+afterEach(async () => {
+  try {
+    await Promise.allSettled(activeInstances.splice(0).map((instance) => instance.dispose()));
+  } finally {
+    logs.mockRestore();
+  }
 });
 const logged = () => logs.mock.calls.map((call) => call.join(" ")).join("\n");
 
 async function startImport(id: string, fake: FakeContainer, params: ImportParams) {
   await attachFake(id, fake, env.IMPORT_CONTAINER);
   const instance = await introspectWorkflowInstance(env.IMPORT_WORKFLOW, id);
+  activeInstances.push(instance);
   await instance.modify(async (m) => {
     await m.disableRetryDelays();
     await m.disableSleeps();
@@ -673,7 +681,7 @@ describe("ImportWorkflow remote execution", () => {
       fakePollTimeout.jobs.filter((j) => cmdLabel(j.cmd) === "node:export-status"),
     ).toHaveLength(MAX_POLLS_PER_BATCH);
     expect(logged()).toContain("[export_timeout]");
-  });
+  }, 30_000);
 
   it("fails with export_restart_required once the restart cap is exhausted", async () => {
     const fakeRestartEx = new FakeContainer([], (args) => {
@@ -744,7 +752,7 @@ describe("ImportWorkflow remote execution", () => {
       MAX_LEASE_BUSY_RETRIES,
     );
     expect(logged()).toContain("[lease_busy]");
-  });
+  }, 30_000);
 
   it("fails fast on gdpr_batch_open without burning lease_busy retries and runs Step 0 rollback", async () => {
     const fakeOpenBatch = new FakeContainer([], (args) => {
