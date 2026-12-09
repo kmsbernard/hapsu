@@ -1,16 +1,28 @@
+// spec: 6.2.mixpanel-responses
 // Shell behaviors for Mixpanel routes (issue #59 / I11, brief §6.2 "Mixpanel responses"):
 // per-route error responses, unknown-token 200 status:0, undecodable body 200 status:0 vs
 // interrupted upload 400 read_failed, valid gzip over cap 413, and passing parsed form flags
-// (verbose) through payload to success(). (Spec tag 6.2.mixpanel-responses stays waived until #124.)
+// (verbose) through payload to success().
 
 import { env } from "cloudflare:workers";
-import type { EventsRow } from "@hapsu/schema";
+import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IngestRoute, RequestInfo } from "../../src/adapters/types.ts";
 import { OutputTooLargeError } from "../../src/pipeline/send.ts";
 import { handleIngest } from "../../src/shell/ingest.ts";
 import { ERROR_STATUS, type ErrorCode, mixpanelErrorResponse } from "../../src/shell/responses.ts";
 import { captureLogs, fakeStreams, gzip, ORIGIN, SEGMENT_KEY } from "./helpers.ts";
+
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.2.mixpanel-responses#accepted-every-record-was-stored-quarantined-on-its-own-or-discarded-on-purpose",
+  "6.2.mixpanel-responses#the-first-record-s-token-is-unknown-revoked-or-missing",
+  "6.2.mixpanel-responses#a-body-that-cannot-be-decoded-not-one-of-the-three-body-forms-not-json-or-a-bad-gzip-stream-malformed-body-bad-gzip",
+  "6.2.mixpanel-responses#the-body-could-not-be-read-to-its-end-read-failed",
+  "6.2.mixpanel-responses#body-or-batch-over-a-cap-unsupported-encoding",
+  "6.2.mixpanel-responses#rate-limit-or-quota",
+  "6.2.mixpanel-responses#send-failure-on-the-events-stream-quota-object-or-configuration-unavailable-unexpected-exception-a-failure-on-the-edge-stream-alone-still-answers-accepted-as-on-every-route-edges-are-rebuilt-from-events",
+] as const;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -23,7 +35,7 @@ interface TestMixpanelPayload {
 
 const decoder = new TextDecoder();
 
-/** Minimal Mixpanel-shaped route exercising the shell contract without implementing #124. */
+/** Minimal Mixpanel-shaped route exercising the shell contract. */
 function makeMixpanelShellRoute(
   overrides: Partial<IngestRoute<TestMixpanelPayload>> = {},
 ): IngestRoute<TestMixpanelPayload> {
@@ -204,10 +216,10 @@ describe("mixpanelErrorResponse (brief 6.2 Mixpanel responses table)", () => {
   });
 });
 
-describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
-  it("passes request and parsed form verbose flag to route.success()", async () => {
+describe("handleIngest shell behaviors for Mixpanel routes (6.2.mixpanel-responses)", () => {
+  it("6.2.mixpanel-responses#accepted-every-record-was-stored-quarantined-on-its-own-or-discarded-on-purpose returns 200 bare 1 or verbose object for stored, quarantined, and discarded records", async () => {
     const streams = fakeStreams();
-    captureLogs();
+    const logs = captureLogs();
     const route = makeMixpanelShellRoute();
 
     // 1. Non-verbose JSON body -> bare JSON number 1.
@@ -264,10 +276,36 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     );
     expect(quietForm.status).toBe(200);
     expect(await quietForm.text()).toBe("1");
+
+    // 5. Quarantined or discarded-on-purpose records still answer 200 accepted.
+    const partialRoute = makeMixpanelShellRoute({
+      normalize: async () => ({
+        events: [],
+        identityEdges: [],
+        identityEdgeEventIndices: [],
+        rejected: [{ index: 0, reason: "mixpanel.missing_distinct_id" }],
+        discarded: { "mixpanel.ignored": 1 },
+      }),
+    });
+    const partialRes = await handleIngest(
+      makeRequest("/track?verbose=1", trackJson(SEGMENT_KEY, 2), {
+        "content-type": "application/json",
+      }),
+      env,
+      "mixpanel",
+      partialRoute,
+    );
+    expect(partialRes.status).toBe(200);
+    expect(await partialRes.json()).toEqual({ status: 1, error: null });
+    expect(logs.requestLines().at(-1)).toMatchObject({
+      status: 200,
+      rejected: { "mixpanel.missing_distinct_id": 1 },
+      discarded: { "mixpanel.ignored": 1 },
+    });
     expect(streams.eventRows).toHaveLength(4);
   });
 
-  it("answers unknown or missing token with 200 status:0 and logs warn without leaking the token", async () => {
+  it("6.2.mixpanel-responses#the-first-record-s-token-is-unknown-revoked-or-missing answers 200 status:0 invalid token, stores nothing, logs without leaking, and still enforces per-IP limits", async () => {
     const streams = fakeStreams();
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const logs = captureLogs();
@@ -307,62 +345,45 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     expect(undefRes.status).toBe(200);
     expect(await undefRes.json()).toEqual({ status: 0, error: "invalid token" });
 
+    // Per-IP rate limit still applies to unknown-token requests.
+    vi.spyOn(env.IP_RATE_LIMITER, "limit").mockResolvedValueOnce({ success: false });
+    const limitedUnknown = await handleIngest(
+      makeRequest("/track", trackJson("revoked-mixpanel-token-xyz"), {
+        "content-type": "application/json",
+      }),
+      env,
+      "mixpanel",
+      route,
+    );
+    expect(limitedUnknown.status).toBe(429);
+    expect(await limitedUnknown.json()).toEqual({ status: 0, error: "rate_limited" });
+
     expect(streams.eventRows).toHaveLength(0);
     expect(logs.text()).not.toContain("revoked-mixpanel-token-xyz");
     expect(logs.requestLines().map((l) => [l.status, l.outcome])).toEqual([
       [200, "unknown_write_key"],
       [200, "missing_write_key"],
       [200, "missing_write_key"],
+      [429, "rate_limited"],
     ]);
-    expect(warnSpy).toHaveBeenCalledTimes(3);
+    expect(warnSpy).toHaveBeenCalledTimes(4);
   });
 
-  it("answers malformed bodies with 200 status:0 and logs outcome malformed_body", async () => {
+  it("6.2.mixpanel-responses#a-body-that-cannot-be-decoded-not-one-of-the-three-body-forms-not-json-or-a-bad-gzip-stream-malformed-body-bad-gzip answers 200 status:0 and stores nothing", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
     const route = makeMixpanelShellRoute();
 
-    const res = await handleIngest(
+    const malformedRes = await handleIngest(
       makeRequest("/track", "not-valid-form-or-json", { "content-type": "text/plain" }),
       env,
       "mixpanel",
       route,
     );
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: 0, error: "malformed_body" });
-    expect(streams.eventRows).toHaveLength(0);
-    expect(logs.requestLines()[0]).toMatchObject({ status: 200, outcome: "malformed_body" });
-  });
+    expect(malformedRes.status).toBe(200);
+    expect(await malformedRes.json()).toEqual({ status: 0, error: "malformed_body" });
 
-  it("distinguishes interrupted gzip upload (400 read_failed) from invalid gzip bytes (200 bad_gzip) and valid gzip over cap (413 body_too_large)", async () => {
-    const streams = fakeStreams();
-    const logs = captureLogs();
-    const route = makeMixpanelShellRoute();
-
-    // 1. Interrupted gzip upload -> 400 read_failed (transient; SDKs should resend).
-    const compressed = await gzip(trackJson(SEGMENT_KEY, 10));
-    const half = compressed.slice(0, Math.floor(compressed.byteLength / 2));
-    let pulled = false;
-    const interrupted = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (!pulled) {
-          pulled = true;
-          controller.enqueue(half);
-          return;
-        }
-        controller.error(new Error("connection dropped mid-upload"));
-      },
-    });
-    const interruptedRes = await handleIngest(
-      makeRequest("/track", interrupted, { "content-encoding": "gzip" }),
-      env,
-      "mixpanel",
-      route,
-    );
-    expect(interruptedRes.status).toBe(400);
-    expect(await interruptedRes.json()).toEqual({ status: 0, error: "read_failed" });
-
-    // 2. Invalid gzip bytes -> 200 bad_gzip (permanent; do not retry forever).
+    // Invalid gzip bytes that arrived whole -> 200 bad_gzip (permanent; do not retry forever).
     const badGzipRes = await handleIngest(
       makeRequest("/track", "definitely not gzip bytes", { "content-encoding": "gzip" }),
       env,
@@ -372,7 +393,75 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     expect(badGzipRes.status).toBe(200);
     expect(await badGzipRes.json()).toEqual({ status: 0, error: "bad_gzip" });
 
-    // 3. Valid gzip body over the decompressed size cap -> 413 body_too_large.
+    expect(streams.eventRows).toHaveLength(0);
+    expect(logs.requestLines().map((l) => [l.status, l.outcome])).toEqual([
+      [200, "malformed_body"],
+      [200, "bad_gzip"],
+    ]);
+  });
+
+  it("6.2.mixpanel-responses#the-body-could-not-be-read-to-its-end-read-failed answers 400 status:0 read_failed for interrupted gzip and identity uploads", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const route = makeMixpanelShellRoute();
+
+    // 1. Interrupted gzip upload -> 400 read_failed (transient; SDKs should resend).
+    const compressed = await gzip(trackJson(SEGMENT_KEY, 10));
+    const half = compressed.slice(0, Math.floor(compressed.byteLength / 2));
+    let pulledGzip = false;
+    const interruptedGzip = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!pulledGzip) {
+          pulledGzip = true;
+          controller.enqueue(half);
+          return;
+        }
+        controller.error(new Error("connection dropped mid-upload"));
+      },
+    });
+    const interruptedGzipRes = await handleIngest(
+      makeRequest("/track", interruptedGzip, { "content-encoding": "gzip" }),
+      env,
+      "mixpanel",
+      route,
+    );
+    expect(interruptedGzipRes.status).toBe(400);
+    expect(await interruptedGzipRes.json()).toEqual({ status: 0, error: "read_failed" });
+
+    // 2. Interrupted identity upload -> 400 read_failed.
+    let pulledPlain = false;
+    const interruptedPlain = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!pulledPlain) {
+          pulledPlain = true;
+          controller.enqueue(new TextEncoder().encode('[{"event":'));
+          return;
+        }
+        controller.error(new Error("socket reset"));
+      },
+    });
+    const interruptedPlainRes = await handleIngest(
+      makeRequest("/track", interruptedPlain, { "content-type": "application/json" }),
+      env,
+      "mixpanel",
+      route,
+    );
+    expect(interruptedPlainRes.status).toBe(400);
+    expect(await interruptedPlainRes.json()).toEqual({ status: 0, error: "read_failed" });
+
+    expect(streams.eventRows).toHaveLength(0);
+    expect(logs.requestLines().map((l) => [l.status, l.outcome])).toEqual([
+      [400, "read_failed"],
+      [400, "read_failed"],
+    ]);
+  });
+
+  it("6.2.mixpanel-responses#body-or-batch-over-a-cap-unsupported-encoding answers 413/415 with status:0", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const route = makeMixpanelShellRoute();
+
+    // 413 body_too_large: valid gzip body over decompressed size cap
     const smallLimitEnv = { ...env, MAX_BODY_BYTES: "256" };
     const overCap = await gzip(trackJson(SEGMENT_KEY, 20));
     expect(overCap.byteLength).toBeLessThan(256);
@@ -385,28 +474,18 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     expect(overCapRes.status).toBe(413);
     expect(await overCapRes.json()).toEqual({ status: 0, error: "body_too_large" });
 
-    expect(streams.eventRows).toHaveLength(0);
-    expect(logs.requestLines().map((l) => [l.status, l.outcome])).toEqual([
-      [400, "read_failed"],
-      [200, "bad_gzip"],
-      [413, "body_too_large"],
-    ]);
-  });
-
-  it("formats 413, 415, and 429 with status:0 while keeping Retry-After and leaves 5xx unchanged", async () => {
-    fakeStreams();
-    captureLogs();
-    const route = makeMixpanelShellRoute();
-
-    // 415 unsupported_encoding
-    const encRes = await handleIngest(
-      makeRequest("/track", trackJson(SEGMENT_KEY), { "content-encoding": "br" }),
+    // 413 wire_too_large via declared content-length
+    const wireCapRes = await handleIngest(
+      makeRequest("/track", trackJson(SEGMENT_KEY), {
+        "content-type": "application/json",
+        "content-length": "9999999",
+      }),
       env,
       "mixpanel",
       route,
     );
-    expect(encRes.status).toBe(415);
-    expect(await encRes.json()).toEqual({ status: 0, error: "unsupported_encoding" });
+    expect(wireCapRes.status).toBe(413);
+    expect(await wireCapRes.json()).toEqual({ status: 0, error: "wire_too_large" });
 
     // 413 too_many_events
     const batchCapRes = await handleIngest(
@@ -433,6 +512,23 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     expect(outCapRes.status).toBe(413);
     expect(await outCapRes.json()).toEqual({ status: 0, error: "output_too_large" });
 
+    // 415 unsupported_encoding
+    const encRes = await handleIngest(
+      makeRequest("/track", trackJson(SEGMENT_KEY), { "content-encoding": "br" }),
+      env,
+      "mixpanel",
+      route,
+    );
+    expect(encRes.status).toBe(415);
+    expect(await encRes.json()).toEqual({ status: 0, error: "unsupported_encoding" });
+    expect(streams.eventRows).toHaveLength(0);
+  });
+
+  it("6.2.mixpanel-responses#rate-limit-or-quota answers 429 with Retry-After and status:0 for rate_limited, byte_limited, and quota_exceeded", async () => {
+    fakeStreams();
+    captureLogs();
+    const route = makeMixpanelShellRoute();
+
     // 429 rate_limited preserves Retry-After header
     vi.spyOn(env.IP_RATE_LIMITER, "limit").mockResolvedValueOnce({ success: false });
     const rlRes = await handleIngest(
@@ -457,20 +553,7 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     expect(blRes.headers.get("retry-after")).toBe("10");
     expect(await blRes.json()).toEqual({ status: 0, error: "byte_limited" });
 
-    // 413 wire_too_large via declared content-length
-    const wireCapRes = await handleIngest(
-      makeRequest("/track", trackJson(SEGMENT_KEY), {
-        "content-type": "application/json",
-        "content-length": "9999999",
-      }),
-      env,
-      "mixpanel",
-      route,
-    );
-    expect(wireCapRes.status).toBe(413);
-    expect(await wireCapRes.json()).toEqual({ status: 0, error: "wire_too_large" });
-
-    // 429 quota_exceeded preserves Retry-After header and 503 quota_unavailable stays unchanged
+    // 429 quota_exceeded preserves Retry-After header
     const fakeQuotaExceededEnv = {
       ...env,
       WRITE_KEY_QUOTA: {
@@ -496,7 +579,25 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     expect(retryAfter).toBeGreaterThanOrEqual(41);
     expect(retryAfter).toBeLessThanOrEqual(42);
     expect(await quotaExceededRes.json()).toEqual({ status: 0, error: "quota_exceeded" });
+  });
 
+  it("6.2.mixpanel-responses#send-failure-on-the-events-stream-quota-object-or-configuration-unavailable-unexpected-exception-a-failure-on-the-edge-stream-alone-still-answers-accepted-as-on-every-route-edges-are-rebuilt-from-events returns 503/500 unchanged and still accepts edge-stream-only failure", async () => {
+    captureLogs();
+    const route = makeMixpanelShellRoute();
+
+    // 503 send_failed stays unchanged (no status: 0)
+    fakeStreams({ failEvents: true });
+    const sendFailRes = await handleIngest(
+      makeRequest("/track", trackJson(SEGMENT_KEY), { "content-type": "application/json" }),
+      env,
+      "mixpanel",
+      route,
+    );
+    expect(sendFailRes.status).toBe(503);
+    expect(await sendFailRes.json()).toEqual({ error: "send_failed" });
+
+    // 503 quota_unavailable stays unchanged
+    fakeStreams();
     const fakeQuotaUnavailableEnv = {
       ...env,
       WRITE_KEY_QUOTA: {
@@ -517,17 +618,6 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     );
     expect(quotaUnavailableRes.status).toBe(503);
     expect(await quotaUnavailableRes.json()).toEqual({ error: "quota_unavailable" });
-
-    // 503 send_failed stays unchanged (no status: 0)
-    fakeStreams({ failEvents: true });
-    const sendFailRes = await handleIngest(
-      makeRequest("/track", trackJson(SEGMENT_KEY), { "content-type": "application/json" }),
-      env,
-      "mixpanel",
-      route,
-    );
-    expect(sendFailRes.status).toBe(503);
-    expect(await sendFailRes.json()).toEqual({ error: "send_failed" });
 
     // 503 config_error stays unchanged
     const badConfigRes = await handleIngest(
@@ -553,5 +643,77 @@ describe("handleIngest shell behaviors for Mixpanel routes (issue #59)", () => {
     );
     expect(boomRes.status).toBe(500);
     expect(await boomRes.json()).toEqual({ error: "internal_error" });
+
+    // Failure on the edge stream alone still answers 200 accepted (edges are rebuilt from events)
+    const edgeFailStreams = fakeStreams();
+    vi.spyOn(env.IDENTITY_EDGES_STREAM, "send").mockRejectedValueOnce(
+      new Error("edge stream down"),
+    );
+    const edgeRoute = makeMixpanelShellRoute({
+      normalize: async (_payload, ctx) => {
+        const iso = ctx.receivedAt.toISOString();
+        const row: EventsRow = {
+          project_id: ctx.projectId,
+          event_id: "mp-edge-only-fail",
+          received_at: iso,
+          occurred_at: iso,
+          original_at: null,
+          sent_at: null,
+          time_basis: "client",
+          event_kind: "identify",
+          event_name: "$identify",
+          view_name: null,
+          distinct_id: "user-1",
+          distinct_id_kind: "user",
+          user_id: "user-1",
+          anonymous_id: "$device:dev-1",
+          session_id: null,
+          platform: "web",
+          os_name: null,
+          os_version: null,
+          app_version: null,
+          country_code: null,
+          page_host: null,
+          page_path: null,
+          referrer_host: null,
+          properties: {},
+          context: {},
+          traits: null,
+          source_protocol: "mixpanel",
+          sdk_name: "web",
+          sdk_version: "2.87.0",
+          normalization_version: 2,
+        };
+        const edge: IdentityEdgesRow = {
+          project_id: ctx.projectId,
+          from_id: "$device:dev-1",
+          to_id: "user-1",
+          edge_type: "identify",
+          source_protocol: "mixpanel",
+          received_at: iso,
+          occurred_at: iso,
+          event_id: row.event_id,
+          normalization_version: 2,
+        };
+        ctx.onRow?.(row, edge, 0, 0);
+        return {
+          events: [row],
+          identityEdges: [edge],
+          identityEdgeEventIndices: [0],
+          rejected: [],
+          discarded: {},
+        };
+      },
+    });
+    const edgeFailRes = await handleIngest(
+      makeRequest("/track", trackJson(SEGMENT_KEY), { "content-type": "application/json" }),
+      env,
+      "mixpanel",
+      edgeRoute,
+    );
+    expect(edgeFailRes.status).toBe(200);
+    expect(await edgeFailRes.text()).toBe("1");
+    expect(edgeFailStreams.eventRows).toHaveLength(1);
+    expect(edgeFailStreams.edgeRows).toHaveLength(0);
   });
 });
