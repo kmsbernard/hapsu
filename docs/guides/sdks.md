@@ -1,10 +1,8 @@
 # Connecting SDKs (Segment, PostHog, and Mixpanel)
 
-> **G2 Schema & Policy Frozen (2026-12-09).** Production stream schemas and the `401` / `429 quota_exceeded` response policy (frozen 2026-12-08) are finalized. PostHog Capture v1 (`posthog` 8.x, `posthog-node` 6.x, `posthog-react-native` 5.x) is implemented alongside legacy PostHog capture; the Mixpanel adapter remains in progress ahead of the v0 release (M3).
+> **G2 Schema & Policy Frozen (2026-12-09).** Production stream schemas and the `401` / `429 quota_exceeded` response policy (frozen 2026-12-08) are finalized. PostHog Capture v1 (`posthog` 8.x, `posthog-node` 6.x, `posthog-react-native` 5.x) and the Mixpanel ingest adapter (`mixpanel-browser` 2.87.0, `mixpanel` 5.6.0, `mixpanel-react-native` 4.1.0) are implemented alongside Segment and legacy PostHog capture ahead of the v0 release (M3).
 
-Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
-
-**Mixpanel is planned for v0 and is not available yet.** The contract (Mixpanel-shaped bodies, `200` for an unknown token, `/engage` and `/groups` stored as rows, `/import` refused) is in spec 6.2 and 6.3 (brief amendment 9, written in task B1 on 2026-12-09). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks, with no separate sender, fixture, or version pin (brief amendment 13). The adapter itself is still open (work plan F7, I11–I14). This guide has no Mixpanel setup until that lands.
+Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment**, **PostHog**, and **Mixpanel** SDKs — across **React Native mobile apps, web browsers, and Python (and Node) backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls. Standalone `mixpanel-swift` and `mixpanel-android` apps are supported by the same Mixpanel adapter and covered by the React Native native-mode checks, with no separate sender, fixture, or version pin (brief amendment 13).
 
 **Guides (in order):** [1. Getting started](./getting-started.md) · **2. Connecting SDKs** · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
@@ -25,6 +23,9 @@ Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavio
 | **PostHog** | Python server (Legacy v0) | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | Legacy `/batch/` and `/i/v0/ai/batch/` capture (`api_key` in body). |
 | **PostHog** | Python server (Capture v1) | `posthog` (MIT) | **`8.x` (Capture v1, tested `8.15.2`)** | Current Capture v1 protocol (`/i/v1/analytics/events` and `/i/v1/ai/events`, `Authorization: Bearer`). Supports uncompressed JSON (default) and `capture_compression="gzip"`. |
 | **PostHog** | Node server (Capture v1) | `posthog-node` (MIT) | **`6.x` (Capture v1, tested `6.8.3`)** | Current Capture v1 protocol (`/i/v1/analytics/events` and `/i/v1/ai/events`, `Authorization: Bearer`, `Content-Encoding: gzip` by default). |
+| **Mixpanel** | React Native (iOS native, Android native, & pure-JS / Expo Go) | `mixpanel-react-native` (Apache-2.0) | **`4.x`** (tested `4.1.0`) | Three senders: iOS native (`mixpanel-swift` 7.1.0), Android native (`mixpanel-android` 8.12.0), and pure-JS mode (`AsyncStorage`, works in Expo Go). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the native-mode checks (brief amendment 13). Pass `serverURL` at `init()` with no trailing slash. |
+| **Mixpanel** | Web | `mixpanel-browser` (Apache-2.0) | recorded with `2.87.0` | Batched (default, `verbose=1`) and unbatched transports both work, including `sendBeacon` on `pagehide`. Sends no `sent_at` or `session_id`; `/engage` and `/groups` omit `$insert_id` and `$time` (receive `r1:` IDs). **Verification scope:** Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit, batched and unbatched) replayed as exact recorded wire requests in CI (`apps/ingest/test/`). |
+| **Mixpanel** | Python server | `mixpanel` (Apache-2.0) | **`5.x`** (tested `5.6.0`) | `Consumer` and `BufferedConsumer` over HTTPS (`api_host` bare hostname, no scheme). `alias()` is hardcoded to `api.mixpanel.com` in the SDK and never reaches Hapsu; `import_data()` (`/import`) is not supported in v0. See the synchronous `429` blocking caution below. |
 
 > **Additional Segment SDKs accepted via `POST /v1/import`:** `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` post batches to `POST /v1/import`. Hapsu serves `POST /v1/import` as an alias of `POST /v1/batch` (same Basic Auth / body `writeKey`, batch parsing, quota/rate-limiting, and timestamp normalization rules). These SDKs are **accepted, not verified by live recording in v0**.
 
@@ -150,6 +151,94 @@ posthog.capture({ distinctId: "user-42", event: "order_completed", properties: {
 await posthog.shutdown();
 ```
 
+### Mixpanel — React Native (`mixpanel-react-native` 4.1.0)
+
+```ts
+import { Mixpanel } from "mixpanel-react-native";
+
+// Native mode (iOS mixpanel-swift 7.1.0 / Android mixpanel-android 8.12.0):
+const trackAutomaticEvents = true;
+const useNative = true;
+export const mixpanel = new Mixpanel("<WRITE_KEY>", trackAutomaticEvents, useNative);
+
+// Pass serverURL at init without a trailing slash (avoids `//track/` on iOS & JS mode).
+await mixpanel.init(false, {}, "<INGEST_URL>", false);
+
+mixpanel.track("Order Completed", { amount: 49.99, currency: "USD" });
+mixpanel.autocapture.trackScreenView("Home", { tab: "feed" });
+await mixpanel.identify("user-42");
+mixpanel.getPeople().set({ plan: "pro" });
+mixpanel.setGroup("company", "acme");
+mixpanel.getGroup("company", "acme").set("tier", "enterprise");
+mixpanel.flush();
+```
+
+For **Expo Go / pure-JS mode** (no native module), pass `useNative = false` and `AsyncStorage`:
+
+```ts
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Mixpanel } from "mixpanel-react-native";
+
+export const mixpanel = new Mixpanel("<WRITE_KEY>", true, false, AsyncStorage);
+await mixpanel.init(false, {}, "<INGEST_URL>", false);
+```
+
+- **Pass `serverURL` at `init()` with no trailing slash:** Calling `setServerURL()` after `init()` does not reach feature-flag requests on iOS or Android, and a trailing slash produces `//track/` on iOS and in JS mode.
+- **Android loopback caveat:** `mixpanel-android` treats loopback addresses (`127.0.0.1` / `localhost`) as ad-blocked and sends nothing. For local emulator testing, use `10.0.2.2` or a LAN IP instead of `adb reverse`.
+- **Group property updates:** `mixpanel.getGroup(groupKey, groupId).set(prop, value)` takes one key/value pair per call on `mixpanel-react-native` 4.1.0 (unlike `mixpanel.getPeople().set({ ... })`).
+- **Standalone native apps:** Standalone `mixpanel-swift` and `mixpanel-android` apps point their server URL at `<INGEST_URL>` (no trailing slash) and are classified as client senders (`mp_lib` `swift`, `iphone`, `android`).
+
+### Mixpanel — Web (`mixpanel-browser` 2.87.0)
+
+```js
+import mixpanel from "mixpanel-browser";
+
+mixpanel.init("<WRITE_KEY>", {
+  api_host: "<INGEST_URL>",
+  track_pageview: true,
+});
+
+mixpanel.identify("user-42");
+mixpanel.people.set({ plan: "pro" });
+mixpanel.track("Order Completed", { amount: 49.99, currency: "USD" });
+mixpanel.set_group("company", "acme");
+mixpanel.get_group("company", "acme").set({ tier: "enterprise" });
+```
+
+- Only `api_host` is required (uses credentialed XHR and `sendBeacon` on `pagehide`; Hapsu answers CORS preflights echoing `Origin` with credentials allowed).
+- **Session replay:** Keep replay disabled (`record_sessions_percent` unset); if enabled, `mixpanel-browser` still fetches its replay bundle from Mixpanel's CDN while Hapsu discards replay payloads.
+- **Expected duplicates & `r1:` IDs:** `mixpanel-browser` resends events flushed with `sendBeacon` on the next page load. `/track` records include `$insert_id` and deduplicate cleanly by `(project_id, event_id)`. Web `/engage` (`people.*`) and `/groups` (`get_group(...).set(...)`) omit both `$insert_id` and `$time`, so Hapsu assigns `time_basis = 'received'` and a fresh random `r1:` `event_id` on every delivery — read latest attributes with `QUALIFY ROW_NUMBER()` rather than counting profile/group rows.
+- **Batching vs unbatched retries:** Batching is enabled by default (`batch_requests: true`), which retries `429` and `503` with exponential backoff (~0.5 s initial wait, ignoring `Retry-After`) and halves batches on `413`. Setting `batch_requests: false` disables all retries.
+
+### Mixpanel — Python (`mixpanel` 5.6.0)
+
+```python
+from mixpanel import BufferedConsumer, Mixpanel
+
+# api_host must be a bare hostname (no "https://" scheme); Consumer always uses HTTPS.
+# Prefer BufferedConsumer or a background worker over synchronous Consumer on request paths
+# (see the 429 blocking caution below).
+consumer = BufferedConsumer(api_host="<INGEST_HOST>")
+mp = Mixpanel("<WRITE_KEY>", consumer=consumer)
+
+mp.track("user-42", "Order Completed", {"amount": 49.99, "currency": "USD"})
+mp.people_set("user-42", {"plan": "pro"})
+mp.people_set_once("user-42", {"first_seen": "2026-12-09"})
+mp.group_set("company", "acme", {"tier": "enterprise"})
+# Link an anonymous ID to an account ID (writes an identity_edges row):
+mp.track(
+    "user-42",
+    "$identify",
+    {"$identified_id": "user-42", "$anon_distinct_id": "$device:<anon-uuid>"},
+)
+consumer.flush()
+```
+
+- **`api_host` is a bare hostname and always HTTPS:** Pass `"events.example.com"`, never `"https://events.example.com"` (a scheme produces a broken URL). For plain `http://` local testing against `wrangler dev`, pass `events_url`, `people_url`, and `groups_url` directly — note that `Consumer` mounts its `urllib3` retry adapter only on `https://`, so plain `http://` will not retry.
+- **Prolonged `429` blocking caution:** On HTTP `429` with `Retry-After` (which Hapsu always sends on `rate_limited`, `byte_limited`, and `quota_exceeded`), `mixpanel` 5.6.0's `Consumer` (and `BufferedConsumer.flush()`) waits out each `Retry-After` for **5 attempts** (`1` try + default `retry_limit=4` retries) before raising `MixpanelException`. **Measured** (`apps/ingest/contract/results/mixpanel-5.6.0.md`): `4,027 ms` (~4 s) at `Retry-After: 1`. **Extrapolated (not measured):** at Hapsu's `60 s` `quota_exceeded` `Retry-After` cap, 4 sleeps of 60 s mean a synchronous `Consumer` call can block the calling thread for **minutes (~4 minutes)** before failing. Avoid calling synchronous `Consumer` inline on latency-sensitive request handlers, or lower `retry_limit` / send asynchronously via a background queue.
+- **`alias()` never reaches Hapsu:** `mixpanel` 5.6.0's `mp.alias()` instantiates an internal default `Consumer()` pointed at `api.mixpanel.com`, ignoring your configured `consumer` / `api_host`. Emit `$identify` via `mp.track(...)` instead.
+- **`import_data()` is not supported in v0:** History import from Mixpanel is out of scope in v0; do not call `mp.import_data()` against Hapsu.
+
 ---
 
 ## 3. Instrumentation Best Practices & Migration Notes
@@ -158,27 +247,29 @@ Because Hapsu stores events directly in Apache Iceberg and queries them with Bas
 
 ### Instrumentation checklist
 
-- **Always call `reset()` on logout:** On a shared device, if your app does not call `analytics.reset()` / `posthog.reset()` when a user logs out, anonymous events emitted before the next login stay tied to the previous anonymous ID and attribute to the first user under Hapsu's `first_edge` merge rule.
+- **Always call `reset()` on logout:** On a shared device, if your app does not call `analytics.reset()` / `posthog.reset()` / `mixpanel.reset()` when a user logs out, anonymous events emitted before the next login stay tied to the previous anonymous ID and attribute to the first user under Hapsu's `first_edge` merge rule.
 - **Call `identify()` right at signup and login:** `identity_edges` is populated when an `identify` / `$identify` event links an anonymous ID to an account ID. Calling it immediately on authentication ensures pre-login onboarding funnels stitch cleanly to the signed-in account.
 - **Keep property value types consistent:** Basin SQL requires typed JSON getters (`json_get_str`, `json_get_int`, `json_get_float`, `json_get_bool`), and a mismatched getter silently returns `NULL`. Never send `amount: "49.99"` on one screen and `amount: 49.99` on another.
 - **Keep IDs clean and secrets out of URLs:**
   - `distinct_id` / `user_id` / `anonymous_id` must be non-blank and ≤ 200 characters (longer IDs are quarantined, never truncated).
   - Never put secrets or tokens inside URL path segments (e.g. `/reset/<token>`): `PRIVACY_STRIP_URL_QUERY=true` strips query strings and fragments, not path segments.
 - **Understand client vs server SDK differences (and unlisted SDKs):**
-  - **Strict server allowlist:** Known server SDKs (e.g. `analytics-python`, `analytics-node`, `posthog-python`, `posthog-node`) always receive `platform = 'server'`, `country_code = NULL`, and `NULL` device columns — even if the payload contains OS or device fields — preventing cloud datacenter Geo pollution. Unlisted libraries are **never** inferred as server SDKs.
+  - **Strict server allowlist:** Known server SDKs (e.g. `analytics-python`, `analytics-node`, `posthog-python`, `posthog-node`, and Mixpanel `mp_lib` values `python`, `node`, `ruby`, `jdk`, `go`, `php`) always receive `platform = 'server'`, `country_code = NULL`, and `NULL` device columns — even if the payload contains OS or device fields — preventing cloud datacenter Geo pollution. Unlisted libraries are **never** inferred as server SDKs.
+  - **Mixpanel client/unknown classification & `ip=0`:** On Mixpanel `/track`, `mp_lib` values `web`, `react-native`, `swift`, `iphone`, and `android` are classified as clients (Geo enabled unless the request sets `ip=0`, which disables Geo and request-IP fallback for any sender). Mixpanel `/engage` and `/groups` carry no reliable sender marker and are always stored as `platform = 'unknown'`, `sdk_name = NULL`, no Geo.
   - **Android-guarded `analytics-kotlin` (Segment):** `analytics-kotlin` is classified as a client SDK (`platform = 'android'`, with Cloudflare Geo) only when `context.os.name` is Android (case-insensitive); on JVM servers or when `context.os.name` is missing/non-Android it is treated as `unknown` (no Geo, no `observed` edges).
   - **Unlisted SDK mobile-payload fallback:** For unlisted or omitted library names (Segment or PostHog), Hapsu infers a client sender **only** when the payload proves a mobile device — iOS/iPadOS/Android OS plus a non-empty string device model or device ID (`context.device.model` / `context.device.id` in Segment; `$device_model` / `$model` / `$device_id` in PostHog, and not `$geoip_disable: true`). Hapsu **never** uses HTTP `User-Agent` headers for sender classification. Rows classified via this fallback are stamped with `context.hapsu.sender_inferred = true` for auditability; unlisted payloads without mobile proof stay `unknown` (no Geo).
   - **Monitoring unlisted & inferred SDKs (no runtime override in v0):** MCP `get_status` reports retained and 7-UTC-calendar-day counts (with warnings when non-zero) for both `context.hapsu.sender_inferred = true` (`data.sender_inferred`) and unlisted non-empty `sdk_name` values (`data.unknown_sdk`). Inspect any flagged traffic via `run_sql` (`GROUP BY source_protocol, sdk_name, platform`). Runtime env-var allowlist overrides for custom SDK names are intentionally out of scope in v0 so live ingest, `hapsu-mcp` `get_status`, and `hapsu import posthog` always agree on the canonical allowlists.
-  - Segment server events that carry both `userId` and `anonymousId` automatically emit an `observed` edge into `identity_edges`.
-  - PostHog server SDKs do not generate `session_id` automatically unless you pass `$session_id` explicitly.
+  - Segment server events that carry both `userId` and `anonymousId`, and Mixpanel server events (other than `$identify`/`$create_alias`) that carry both `$device_id` and `$user_id`, automatically emit an `observed` edge into `identity_edges`.
+  - PostHog server SDKs do not generate `session_id` automatically unless you pass `$session_id` explicitly; Mixpanel rows always leave `session_id` as `NULL`.
 - **Stop tracking deleted users on GDPR erasure:** `hapsu-ingest` is stateless and keeps no user blocklist; stop sending events for a deleted `user_id` in your app at the same time you run `hapsu queue-delete-user`.
 
-### Migrating from PostHog or Segment
+### Migrating from PostHog, Segment, or Mixpanel
 
 - **Moving an existing PostHog project (history + cutover):** See **[7. Migrating from PostHog](./migrating-from-posthog.md)** for the full zero-loss cutover sequence (`hapsu import posthog` → switch SDK `host` → incremental imports → final verified import), why not to dual-send, what is not migrated, and GDPR deletion ordering. Do **not** replay PostHog history over live ingest: authenticated PostHog requests with `historical_migration: true` (on both legacy and Capture v1 routes) are rejected with HTTP `400` (PostHog validation error `{type, code, detail, attr}`) pointing to `hapsu import posthog`, with zero rows stored.
-- **No Segment historical importer in v0:** Hapsu does **not** ship a historical importer for Segment in v0. Do not replay >30-day Segment history through `/v1/batch`, `/v1/import`, or single-event endpoints — any event older than 30 days clamps `occurred_at` to `received_at` (`time_basis = 'reset_past'`, `original_at` preserved), and MCP `get_status` surfaces retained and 7-UTC-calendar-day (including today) `reset_past` counts (with a warning when non-zero) so accidental replays are immediately visible.
+- **No Segment or Mixpanel historical importer in v0:** Hapsu does **not** ship a historical importer for Segment or Mixpanel in v0. Do not replay >30-day history through live endpoints (`/v1/batch`, `/v1/import`, `/track`, `/engage`, `/groups`) — any event older than 30 days clamps `occurred_at` to `received_at` (`time_basis = 'reset_past'`, `original_at` preserved), and MCP `get_status` surfaces retained and 7-UTC-calendar-day (including today) `reset_past` counts (with a warning when non-zero) so accidental replays are immediately visible.
+- **Mixpanel event times are the device's clock (no `sent_at`):** Mixpanel sends no wire `sent_at`, so client clock skew cannot be corrected (`time_basis = 'client'` within `[received_at - 30 days, received_at + 5 minutes]`, or `reset_past`/`reset_future` outside it).
 - **Out-of-scope product features are safely stubbed:** Hapsu returns `200` with disabled/empty payloads for PostHog feature flags (`/flags/`, `/decide/`), remote config (`/array/:token/config`), surveys (`/api/surveys/`), and Segment settings (`/v1/projects/:writeKey/settings`), and discards PostHog `$snapshot` session-replay events. If your app depends on feature flags or session replay, keep a dedicated provider for those features.
-- **PostHog `$` context keys move to `context`:** Do not query `properties` for `$os`, `$app_version`, `$device_model`, `$current_url`, or `utm_*` — Hapsu moves them into Segment-style paths in `context` and into promoted top-level columns (`os_name`, `app_version`, `page_host`, `page_path`, `referrer_host`).
+- **PostHog and Mixpanel `$` context keys move to `context`:** Do not query `properties` for `$os`, `$app_version` / `$app_version_string`, `$device_model` / `$model`, `$current_url`, or `utm_*` — Hapsu moves them into Segment-style paths in `context` and into promoted top-level columns (`os_name`, `app_version`, `page_host`, `page_path`, `referrer_host`). Mixpanel keys without a documented context path (`$browser`, `$carrier`, `$brand`, `$wifi`, `$radio`, `$initial_referrer`, `$referring_domain`) stay in `properties`.
 - **Use a Custom Domain (`events.example.com`) for web and mobile:** Pointing SDKs at your own hostname lets you switch or upgrade Hapsu instances without shipping a new mobile release, and improves first-party reliability in browsers.
 
 ---
@@ -226,6 +317,11 @@ curl -i -H "authorization: Bearer <WRITE_KEY>" \
 curl -i -H "content-type: application/json" \
   "<INGEST_URL>/capture/" \
   -d '{"api_key":"<WRITE_KEY>","event":"smoke_check","distinct_id":"user-1","properties":{"source":"curl"}}'
+
+# Mixpanel /track endpoint (project token in properties.token; verbose=1 returns JSON object)
+curl -i -H "content-type: application/json" \
+  "<INGEST_URL>/track?verbose=1" \
+  -d '[{"event":"Smoke Check","properties":{"token":"<WRITE_KEY>","distinct_id":"user-1","source":"curl"}}]'
 ```
 
 ---
@@ -244,6 +340,7 @@ curl -i -H "content-type: application/json" \
 
 - **Segment** accepts the write key via HTTP Basic Auth (`Authorization: Basic base64("<key>:")`) or in the JSON body (`writeKey`).
 - **PostHog** accepts the write key via `Authorization: Bearer <write_key>` on Capture v1 routes (`/i/v1/analytics/events`, `/i/v1/ai/events`), and in the JSON body (`api_key`) on legacy routes (`/batch/`, `/i/v0/ai/batch/`, `/capture/`, `/e/`).
+- **Mixpanel** accepts the write key inside each record (`properties.token` on `/track`, top-level `$token` on `/engage` and `/groups`). The first record's token resolves the project; a missing or unknown first token returns `200 {"status": 0, "error": "invalid token"}` with zero rows stored (logged as `unknown_write_key`), and any subsequent record in a batch whose token is missing or differs is quarantined individually.
 - Multiple keys can map to the same `project_id` (for example, separate keys for mobile vs web vs backend, or during zero-downtime key rotation).
 - **Rotate or add write keys:**
 
@@ -266,6 +363,7 @@ curl -i -H "content-type: application/json" \
 | Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/import` (alias of `/v1/batch` for `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android`; accepted, not verified by live recording in v0), `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias`, and the web SDK's one-letter forms `POST /v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | `200 {"success": true}` |
 | PostHog (Legacy v0) | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture`, and posthog-js's `POST /e/`, `POST /e` (gzip bodies are recognised from their first bytes when no `Content-Encoding` or `compression` names them) | `200 {"status": 1}` |
 | PostHog (Capture v1) | `POST /i/v1/analytics/events`, `POST /i/v1/analytics/events/`, `POST /i/v1/ai/events`, `POST /i/v1/ai/events/` (`Authorization: Bearer <write_key>`, optional `Content-Encoding: gzip` / `x-gzip`) | `200 {"results": {}}` |
+| Mixpanel | `POST /track`, `POST /track/`, `POST /engage`, `POST /engage/`, `POST /groups`, `POST /groups/` (JSON object/array or form `data=` plain/base64 JSON, optional `Content-Encoding: gzip`; project token inside each record) | `200 {"status": 1, "error": null}` when `verbose=1`, else `200 1` |
 | RevenueCat (webhook) | `POST /webhooks/revenuecat` (authenticated by `INGEST_WEBHOOK_REVENUECAT` + optional `X-RevenueCat-Webhook-Signature` HMAC; uncompressed JSON only) | `200 {"ok": true}` |
 
 ### Auxiliary routes (fixed responses, no body read, no quota consumed)
@@ -278,26 +376,26 @@ curl -i -H "content-type: application/json" \
 | PostHog | `GET /flags/definitions`, `GET /api/feature_flag/local_evaluation`, `GET /api/surveys/`, `GET /api/projects/:projectId/feature_flags/:key/remote_config` | `200` (empty definitions / empty surveys / `null`) |
 | Health | `GET /healthz` | `200 {"ok":true,"service":"hapsu-ingest"}` |
 
-Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body.
+Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body. *(Mixpanel auxiliary routes `GET /flags`, `POST /record`, `GET /settings`, shared `GET /flags/definitions`, and `POST /import` refusal per spec §6.2 are tracked in `#125`.)*
 
 ---
 
 ## 7. Normalization & Mapping Highlights
 
-Both protocols land in the exact same `events` and `identity_edges` tables. Key rules to keep in mind when instrumenting your apps:
+All three SDK protocols land in the exact same `events` and `identity_edges` tables. Key rules to keep in mind when instrumenting your apps:
 
-| Behavior | Segment | PostHog |
-|---|---|---|
-| **Event categories (`event_kind` / `event_name`)** | `track` keeps original `event`; `screen` → `$screen`, `page` → `$pageview`, `identify` → `$identify`, `group` → `$groupidentify`, `alias` → `$create_alias`. | General events → `track`; `$screen`, `$pageview`, `$identify`, `$groupidentify`, `$create_alias` map to matching `event_kind`. |
-| **Screen / page name (`view_name`)** | `screen` / `page` `name` field. | `$screen` `properties.$screen_name`. On non-`$screen` events, `$screen_name` moves to `context.hapsu.current_view_name`. |
-| **Actor identity (`distinct_id`)** | `userId` if present (`distinct_id_kind='user'`), else `anonymousId` (`'anonymous'`). | Top-level `distinct_id` (fallback `properties.distinct_id`; mismatch quarantines the event). `$identify` sets `user_id=distinct_id`, `anonymous_id=$anon_distinct_id`. |
-| **Identity edges (`identity_edges`)** | Written on `identify` (`edge_type='identify'`) and on server SDK non-identify events carrying both `userId` & `anonymousId` (`edge_type='observed'`, isolate LRU-deduplicated). | Written on `$identify` when `$anon_distinct_id` is present (`edge_type='identify'`). |
-| **User traits (`traits`)** | `identify` / `group` `traits`. Repeated `context.traits` attached by RN SDKs are **always dropped, with no setting**. | `properties.$set` is moved into `traits` (not duplicated in `properties`). `$set_once` and `$unset` remain in `properties`. |
-| **Device/OS/App metadata (`context`)** | Kept in Segment's native `context` structure (minus `traits`, `ip` and any client-sent `hapsu`) + `hapsu.geo` (client senders only) + `hapsu.sender_inferred` (when inferred via mobile-payload fallback). | Allowlisted `$` keys (`$os*`, `$app_*`, `$device_*`, `$locale`, `$timezone`, `$screen_*`, `$lib*`) are **moved** out of `properties` into `context` under Segment paths (e.g. `$os_name` → `context.os.name`, `$device_model` → `context.device.model`). Page, campaign and group keys move too (`$current_url` → `context.page.url`, `utm_source` → `context.campaign.source`, `$groups` → `context.hapsu.groups`); `$device_type` goes to `context.hapsu.device_class`; `hapsu.sender_inferred = true` is stamped when an unlisted `$lib` is inferred as a mobile client. |
-| **Dropped payloads** | `_metadata`, per-event `integrations`, repeated `context.traits` (always, with no setting), body `writeKey`, and `context.ip` unless `PRIVACY_COLLECT_IP` is on. | `$snapshot` (session replay), body `api_key`, and `properties.$ip` unless `PRIVACY_COLLECT_IP` is on (it is then stored as `context.ip`, never in `properties`). |
-| **Server vs client Geo** | `request.cf` (`country_code`, `context.hapsu.geo.*`) is enriched **only for client senders** (known client SDKs, Android-guarded `analytics-kotlin`, or unlisted mobile-payload inferred clients), never known server SDKs and never via HTTP `User-Agent` headers. | Same (and never when `$geoip_disable: true`). |
-| **Clock invariant (`occurred_at`)** | Always UTC and bounded to `[received_at - 30 days, received_at + 5 minutes]`. Out-of-bounds timestamps reset to `received_at` (`time_basis` records `reset_future` / `reset_past` / `invalid`; `original_at` is preserved). `get_status` surfaces retained and 7-UTC-calendar-day (including today) `reset_past` counts. Segment has **no historical importer in v0**. | Same for ordinary events (`historical_migration: false` or omitted). Authenticated live requests with `historical_migration: true` are rejected with HTTP `400` pointing to `hapsu import posthog` on both legacy and Capture v1 routes. Capture v1 prefers `PostHog-Request-Timestamp` over `created_at` for `sent_at` and supports `options.disable_skew_correction`; legacy `offset` (ms) is converted as `sent_at - offset` when `timestamp` is absent and `$ignore_sent_at=true` skips drift correction. |
-| **IDs & string hygiene** | Numeric IDs are stringified losslessly; non-safe integers, objects/arrays, blank IDs, or `distinct_id` > 200 chars are **quarantined** (never truncated). Invalid UTF-8 / lone surrogates / NUL bytes become `U+FFFD`. | Same. |
+| Behavior | Segment | PostHog | Mixpanel |
+|---|---|---|---|
+| **Event categories (`event_kind` / `event_name`)** | `track` keeps original `event`; `screen` → `$screen`, `page` → `$pageview`, `identify` → `$identify`, `group` → `$groupidentify`, `alias` → `$create_alias`. | General events → `track`; `$screen`, `$pageview`, `$identify`, `$groupidentify`, `$create_alias` map to matching `event_kind`. | `/track`: `$identify` → `identify`/`$identify`, `$create_alias` → `alias`/`$create_alias`, `$mp_web_page_view` → `page`/`$pageview`, `$mp_page_view` → `screen`/`$screen`, others → `track`/raw `event`. `/engage` → `identify`/`$identify`; `/groups` → `group`/`$groupidentify`. |
+| **Screen / page name (`view_name`)** | `screen` / `page` `name` field. | `$screen` `properties.$screen_name`. On non-`$screen` events, `$screen_name` moves to `context.hapsu.current_view_name`. | `$mp_page_view` `current_page_title` (`NULL` on `$mp_web_page_view`, whose title moves to `context.page.title`). |
+| **Actor identity (`distinct_id`)** | `userId` if present (`distinct_id_kind='user'`), else `anonymousId` (`'anonymous'`). | Top-level `distinct_id` (fallback `properties.distinct_id`; mismatch quarantines the event). `$identify` sets `user_id=distinct_id`, `anonymous_id=$anon_distinct_id`. | `/track` & `/engage`: `distinct_id` / `$distinct_id` (fallback `$user_id`, `$identified_id` on `$identify`, `$device:<$device_id>`); `$device:` prefix → `'anonymous'`, matching `$user_id` or `$identify` → `'user'`, else `'unknown'`. `/groups`: synthetic `$group:["<$group_key>","<$group_id>"]` with `distinct_id_kind = 'group'`. |
+| **Identity edges (`identity_edges`)** | Written on `identify` (`edge_type='identify'`) and on server SDK non-identify events carrying both `userId` & `anonymousId` (`edge_type='observed'`, isolate LRU-deduplicated). | Written on `$identify` when `$anon_distinct_id` is present (`edge_type='identify'`). | `/track` `$identify` writes `identify` edge from `$anon_distinct_id` / `$anon_id` (keeping `$device:` prefix; non-server senders require `$device:`) → `distinct_id`; known server SDKs write `observed` edges when non-identify events carry both `$device_id` and `$user_id`; `$create_alias` writes `alias` edge (`distinct_id` → `properties.alias`, not merged). `/engage` and `/groups` emit no edges. |
+| **User & group traits (`traits`)** | `identify` / `group` `traits`. Repeated `context.traits` attached by RN SDKs are **always dropped, with no setting**. | `properties.$set` is moved into `traits` (not duplicated in `properties`). `$set_once` and `$unset` remain in `properties`. | `/engage` `$set` → user `traits` (stored as sent); `/groups` `$set` → group `traits`. Other operations (`$set_once`, `$add`, `$append`, `$union`, `$remove`, `$unset`, `$delete`) stay in `properties` under their operation name; `$delete` is stored only, not executed. |
+| **Device/OS/App metadata (`context`)** | Kept in Segment's native `context` structure (minus `traits`, `ip` and any client-sent `hapsu`) + `hapsu.geo` (client senders only) + `hapsu.sender_inferred` (when inferred via mobile-payload fallback). | Allowlisted `$` keys (`$os*`, `$app_*`, `$device_*`, `$locale`, `$timezone`, `$screen_*`, `$lib*`) are **moved** out of `properties` into `context` under Segment paths (e.g. `$os_name` → `context.os.name`, `$device_model` → `context.device.model`). Page, campaign and group keys move too (`$current_url` → `context.page.url`, `utm_source` → `context.campaign.source`, `$groups` → `context.hapsu.groups`); `$device_type` goes to `context.hapsu.device_class`; `hapsu.sender_inferred = true` is stamped when an unlisted `$lib` is inferred as a mobile client. | Allowlisted `/track` keys (`$os`, `$os_version`, `$app_version_string`, `$app_build_number`, `$device_id`, `$manufacturer`, `$model`, `$screen_*`, `mp_lib`, `$lib_version`, page & `utm_*` keys) **move** into `context` on Segment paths; keys without a path (`$browser`, `$carrier`, etc.) stay in `properties`. `/engage` moves `$device_id` → `context.device.id`; `/groups` moves `$group_id` → `context.groupId` and `$group_key` → `context.hapsu.group_type`. |
+| **Dropped payloads** | `_metadata`, per-event `integrations`, repeated `context.traits` (always, with no setting), body `writeKey`, and `context.ip` unless `PRIVACY_COLLECT_IP` is on. | `$snapshot` (session replay), body `api_key`, and `properties.$ip` unless `PRIVACY_COLLECT_IP` is on (it is then stored as `context.ip`, never in `properties`). | `token` / `$token`, top-level `$mp_metadata`, Swift top-level `id`, and `ip` / `$ip` (stored as `context.ip` only when `PRIVACY_COLLECT_IP` is on). |
+| **Server vs client Geo** | `request.cf` (`country_code`, `context.hapsu.geo.*`) is enriched **only for client senders** (known client SDKs, Android-guarded `analytics-kotlin`, or unlisted mobile-payload inferred clients), never known server SDKs and never via HTTP `User-Agent` headers. | Same (and never when `$geoip_disable: true`). | Client `/track` senders only (`web`, `react-native`, `swift`, `iphone`, `android`), and never when the request sets `ip=0`. `/engage`, `/groups`, server, and unknown senders get no Geo. |
+| **Clock invariant (`occurred_at`)** | Always UTC and bounded to `[received_at - 30 days, received_at + 5 minutes]`. Out-of-bounds timestamps reset to `received_at` (`time_basis` records `reset_future` / `reset_past` / `invalid`; `original_at` is preserved). `get_status` surfaces retained and 7-UTC-calendar-day (including today) `reset_past` counts. Segment has **no historical importer in v0**. | Same for ordinary events (`historical_migration: false` or omitted). Authenticated live requests with `historical_migration: true` are rejected with HTTP `400` pointing to `hapsu import posthog` on both legacy and Capture v1 routes. Capture v1 prefers `PostHog-Request-Timestamp` over `created_at` for `sent_at` and supports `options.disable_skew_correction`; legacy `offset` (ms) is converted as `sent_at - offset` when `timestamp` is absent and `$ignore_sent_at=true` skips drift correction. | Same `[received_at - 30 days, received_at + 5 minutes]` clamp, with **no wire `sent_at`** (`sent_at = NULL`, so skew is never corrected: `time_basis` is `client`, `received`, `reset_past`, `reset_future`, or `invalid`). Unix seconds and milliseconds are auto-detected over `[2000, 2200)` with microsecond precision; ISO 8601 strings also accepted. Mixpanel has **no historical importer in v0**. |
+| **IDs & string hygiene** | Numeric IDs are stringified losslessly; non-safe integers, objects/arrays, blank IDs, or `distinct_id` > 200 chars are **quarantined** (never truncated). Invalid UTF-8 / lone surrogates / NUL bytes become `U+FFFD`. | Same. | Same. Web/Python `/track` use `$insert_id` as `event_id`; RN `/track` and timed Python/RN `/engage` & `/groups` get deterministic `h1:` hashes; untimed web `/engage` & `/groups` get random `r1:` IDs. |
 
 ---
 
@@ -332,6 +430,20 @@ Shell error responses return a stable JSON code `{"error":"<code>"}` with no ech
 | `500` | `internal_error` | Unexpected Worker exception | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy |
 
 > **Frozen on 2026-12-08, ahead of G2.** A revoked or unregistered write key stays `401`. A key over its byte quota stays `429` `quota_exceeded` with `Retry-After` capped at 60 s. Android (13/13), iOS required scenarios (12/12), and both Python SDKs are the measurements behind that decision; the optional iOS long-401 run was not done. PostHog RN and PostHog Python discard a prolonged `429` after 4 attempts (one try plus 3 retries), so they lose those events when the window has not reset yet. Segment RN `2.24.2` keeps retrying (up to its own cap); Segment Python re-queues for up to 30 minutes. Older Segment RN (`<= 2.22.x`) retries `401` indefinitely — do not use it. On connection loss (distinct from HTTP `429`/`503`), both RN SDKs retained recorded events across app restarts and delivered them once after recovery.
+
+### Mixpanel response exception & measured SDK retry behavior
+
+Mixpanel routes (`/track`, `/engage`, `/groups`) are the documented exception to the `401`/`400` shell policy (spec §6.2): mobile Mixpanel SDKs resend `400`/`401` indefinitely, and `mixpanel` 5.6.0 raises `KeyError` on any non-5xx body lacking a `status` key. Therefore every non-5xx error body on Mixpanel routes uses `{"status": 0, "error": "<code>"}`, and both unknown/missing tokens (`"invalid token"`) and undecodable bodies (`malformed_body`, `bad_gzip`) return **`200`** so client SDKs drop bad batches cleanly while Python raises `MixpanelException`. Measurements below come from `harness/protocols/mixpanel/h3-recordings-report.md` and `apps/ingest/contract/results/mixpanel-5.6.0.md`:
+
+| Case | Hapsu response | Web `2.87.0` (batched / unbatched) | Python `5.6.0` | RN iOS `4.1.0` (66 s window) | RN Android `4.1.0` (66 s window) | RN JS `4.1.0` (66 s window) |
+|---|---|---|---|---|---|---|
+| Unknown/missing token or undecodable body (`malformed_body`, `bad_gzip`) | `200` `{"status": 0, "error": "..."}` | Dropped on 1st attempt / Dropped on 1st attempt | 1 attempt, raises `MixpanelException` | Dropped on 1st attempt (0 resends over 65 s) | Dropped on 1st attempt (0 resends over 65 s) | Dropped on 1st attempt (0 resends over 65 s) |
+| Truncated upload (`read_failed`) | `400` `{"status": 0, "error": "read_failed"}` | Dropped on 1st attempt / Dropped | 1 attempt, raises `MixpanelException` | Retried (2 attempts; recovers on transient) | Retried (2 attempts; recovers on transient) | 1 attempt (drops 1st record, keeps rest) |
+| Body or batch over cap (`413`) | `413` `{"status": 0, "error": "<code>"}` | Halves batch (`2→1+1`), drops single oversize / Dropped | 1 attempt, raises `MixpanelException` | Retried (2 attempts in 66 s) | Retried (2 attempts in 66 s) | Retried (32 attempts in 66 s) |
+| Rate limit or byte quota (`429` + `Retry-After`) | `429` `{"status": 0, "error": "<code>"}` + `Retry-After` (10 s rate limit; ≤ 60 s quota) | 4 attempts in 5 s (~0.5 s doubling, ignores `Retry-After`) / 1 attempt (no retry) | Retries only when `Retry-After` present: **5 attempts**, waiting out each `Retry-After` (measured: `4,027 ms` at `Retry-After: 1`), then `MixpanelException` | Retried (2 attempts; recovers on transient) | Retried (2 attempts; recovers on transient) | Retried (32 attempts; recovers on transient) |
+| Transient outage (`503` / `500`) | `503` / `500` `{"error": "<code>"}` | 4 attempts in 5 s (~0.5 s doubling) / 1 attempt (no retry) | 5 attempts (`retry_limit=4` backoff), then `MixpanelException` | Retried (2 attempts; recovers on transient) | Retried (6 attempts; recovers on transient) | Retried (32 attempts; recovers on transient) |
+
+> **Python `429` blocking warning (extrapolated, not measured):** Because `mixpanel` 5.6.0's `Consumer` waits out each `Retry-After` header across 5 total attempts (measured: `4,027 ms` / ~4 s at `Retry-After: 1` in `apps/ingest/contract/results/mixpanel-5.6.0.md`), a prolonged `429 quota_exceeded` at Hapsu's `60 s` `Retry-After` cap will block a synchronous `Consumer` call (or `BufferedConsumer.flush()`) for **minutes (~4 minutes, 4 × 60 s sleeps — extrapolated, not measured)** before raising `MixpanelException`. Avoid synchronous `Consumer` calls on latency-sensitive request handlers, or lower `retry_limit` / dispatch via a background worker.
 
 ---
 

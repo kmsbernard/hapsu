@@ -165,6 +165,7 @@ describe("get_schema", () => {
       "attribution",
       "backend_geo",
       "revenuecat",
+      "mixpanel",
       "limits",
     ]);
     const text = (topic: string) => guide.find((g) => g.topic === topic)?.text ?? "";
@@ -192,6 +193,21 @@ describe("get_schema", () => {
     expect(text("revenuecat")).toContain("environment");
     expect(text("revenuecat")).toContain("negative for refunds");
     expect(text("revenuecat")).toContain("rc_initial_purchase_event");
+    // M9 (#60): Mixpanel protocol guide topic.
+    expect(text("mixpanel")).toContain("source_protocol = 'mixpanel'");
+    expect(text("mixpanel")).toContain("/track");
+    expect(text("mixpanel")).toContain("/engage");
+    expect(text("mixpanel")).toContain("/groups");
+    expect(text("mixpanel")).toContain("distinct_id_kind = 'group'");
+    expect(text("mixpanel")).toContain("distinct_id_kind <> 'group'");
+    expect(text("mixpanel")).toContain("$device:<uuid>");
+    expect(text("mixpanel")).toContain("$set moves into traits");
+    expect(text("mixpanel")).toContain("$set_once");
+    expect(text("mixpanel")).toContain("no wire sent_at");
+    expect(text("mixpanel")).toContain("time_basis = 'client'");
+    expect(text("mixpanel")).toContain("r1:");
+    expect(text("mixpanel")).toContain("sendBeacon");
+    expect(text("sessions")).toContain("Mixpanel rows always have session_id NULL");
     // D14 (#66): fixed traits/traffic recipes, four missing recipes, and PostHog backend notes.
     expect(text("distinct_id")).toContain("distinct_id_kind = 'unknown'");
     expect(text("web")).toContain("merged persons");
@@ -255,6 +271,32 @@ describe("get_schema", () => {
     }
     expect(sqls[0]).toContain("QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id");
     expect(sqls[1]).toContain("GROUP BY project_id, event_id");
+  });
+
+  it("the mixpanel examples filter on source_protocol, exclude synthetic groups on person queries, and use QUALIFY on /groups and /engage", () => {
+    const sqls = guide.find((g) => g.topic === "mixpanel")?.sql ?? [];
+    expect(sqls).toHaveLength(3);
+    for (const sql of sqls) {
+      expect(sql).toContain("source_protocol = 'mixpanel'");
+    }
+    // 1. User events & merged active persons.
+    expect(sqls[0]).toContain("LEFT JOIN first_edge");
+    expect(sqls[0]).toContain("e.distinct_id_kind <> 'group'");
+    expect(sqls[0]).toContain("e.event_kind IN ('track', 'screen', 'page')");
+    expect(sqls[0]).toContain("approx_distinct(e.event_id)");
+    expect(sqls[0]).toContain("approx_distinct(COALESCE(fe.to_id, e.distinct_id))");
+    // 2. Latest group $set attribute from /groups keyed by (project_id, group_type, group_id).
+    expect(sqls[1]).toContain("event_kind = 'group'");
+    expect(sqls[1]).toContain("json_get_str(context, 'hapsu', 'group_type')");
+    expect(sqls[1]).toContain("json_get_str(context, 'groupId')");
+    expect(sqls[1]).toContain("json_get_str(traits, 'plan')");
+    expect(sqls[1]).toContain("QUALIFY ROW_NUMBER() OVER (");
+    // 3. First-write-wins $set_once from /engage properties.$set_once on merged persons.
+    expect(sqls[2]).toContain("LEFT JOIN first_edge");
+    expect(sqls[2]).toContain("e.distinct_id_kind <> 'group'");
+    expect(sqls[2]).toContain("e.event_kind = 'identify'");
+    expect(sqls[2]).toContain("json_get_str(e.properties, '$set_once', 'first_seen')");
+    expect(sqls[2]).toContain("ORDER BY e.occurred_at ASC, e.received_at ASC");
   });
 
   it("the funnel example reads events twice and the merge CTE only from identity_edges", () => {
