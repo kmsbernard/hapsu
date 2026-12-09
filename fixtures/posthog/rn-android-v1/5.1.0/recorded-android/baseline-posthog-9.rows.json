@@ -1,0 +1,84 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a82-fd6b-74e2-a62d-f6275d7eef02",
+      "received_at": "2026-12-09T11:14:24.089000Z",
+      "sent_at": "2026-12-09T11:14:24.343000Z",
+      "occurred_at": "2026-12-09T11:14:23.469000Z",
+      "original_at": "2026-12-09T11:14:23.723000Z",
+      "time_basis": "corrected",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "rn-ph-user-1",
+      "distinct_id_kind": "unknown",
+      "session_id": "01a25a82-de01-7952-886f-5d81dfc46c0e",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "distinct_id": "rn-ph-user-1",
+        "alias": "rn-ph-user-1-alias",
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Home",
+          "groups": {
+            "company": "acme"
+          },
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.1.0"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "rn-ph-user-1-alias",
+      "to_id": "rn-ph-user-1",
+      "received_at": "2026-12-09T11:14:24.089000Z",
+      "occurred_at": "2026-12-09T11:14:23.469000Z",
+      "event_id": "01a25a82-fd6b-74e2-a62d-f6275d7eef02",
+      "edge_type": "alias",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

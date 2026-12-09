@@ -1,0 +1,42 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "1f0d1852-db12-5728-933c-2a5f441463ad",
+      "received_at": "2026-12-09T09:13:12.988000Z",
+      "sent_at": "2026-12-09T09:13:12.986945Z",
+      "occurred_at": "2026-12-09T09:13:12.987711Z",
+      "original_at": "2026-12-09T09:13:12.986656Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "$ai_generation",
+      "distinct_id": "ph-v1-rich-gzip-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$ai_model": "m-1",
+        "$ai_input_tokens": 12,
+        "$ai_output_tokens": 3,
+        "$python_runtime": "CPython",
+        "$python_version": "3.11.15",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "os": {
+          "name": "Mac OS X",
+          "version": "27.2.1"
+        },
+        "library": {
+          "name": "posthog-python",
+          "version": "8.15.2"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-python",
+      "sdk_version": "8.15.2",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

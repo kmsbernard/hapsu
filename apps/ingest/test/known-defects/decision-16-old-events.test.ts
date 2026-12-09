@@ -122,6 +122,53 @@ describe("decision 16: old events & PostHog historical_migration (#110)", () => 
     },
   );
 
+  it.each([
+    "/i/v1/analytics/events",
+    "/i/v1/analytics/events/",
+    "/i/v1/ai/events",
+    "/i/v1/ai/events/",
+  ])(
+    "rejects authenticated PostHog Capture v1 %s with historical_migration: true using a PostHog-shaped 400 and stores 0 rows",
+    async (path) => {
+      const streams = fakeStreams();
+      const logs = captureLogs();
+      const res = await post(
+        path,
+        json({
+          created_at: new Date().toISOString(),
+          historical_migration: true,
+          batch: [
+            {
+              event: "order_completed",
+              distinct_id: "user-old",
+              uuid: "0192f0c0-0000-7000-8000-000000000116",
+              timestamp: OLD_TIMESTAMP,
+              options: {},
+              properties: { $lib: "posthog-python", $lib_version: "8.15.2" },
+            },
+          ],
+        }),
+        { headers: { authorization: `Bearer ${POSTHOG_KEY}` } },
+      );
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        type: "validation_error",
+        code: "historical_migration_not_supported",
+        detail: expect.stringContaining("hapsu import posthog"),
+        attr: "historical_migration",
+      });
+      expect(streams.events).toEqual([]);
+      expect(streams.edges).toEqual([]);
+      expect(logs.requestLines()[0]).toMatchObject({
+        status: 400,
+        outcome: "historical_migration_not_supported",
+        project_id: "proj_posthog",
+      });
+      expect(logs.text()).not.toContain(POSTHOG_KEY);
+    },
+  );
+
   it("still returns 401 for unauthenticated PostHog historical_migration: true (missing or unknown api_key)", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();

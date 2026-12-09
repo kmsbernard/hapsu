@@ -1,7 +1,19 @@
-import type { IngestRoute, JsonResponse, ProtocolAdapter, RequestInfo } from "../types.ts";
+import type {
+  IngestRoute,
+  JsonResponse,
+  ProtocolAdapter,
+  RequestInfo,
+  RouteRejection,
+} from "../types.ts";
 import { posthogAuxRoutes } from "./aux.ts";
 import { normalizePostHog } from "./normalize.ts";
-import { bodyEncoding, type PostHogPayload, parseCaptureBody } from "./parse.ts";
+import {
+  bodyEncoding,
+  captureV1BodyEncoding,
+  type PostHogPayload,
+  parseCaptureBody,
+  parseCaptureV1Body,
+} from "./parse.ts";
 
 export { posthogAuxRoutes } from "./aux.ts";
 export { CONTEXT_KEY_PATHS } from "./context-keys.ts";
@@ -13,7 +25,12 @@ export {
   type PostHogSenderSignals,
   SNAPSHOT_DISCARD_REASON,
 } from "./normalize.ts";
-export type { PostHogPayload } from "./parse.ts";
+export {
+  bearerWriteKey,
+  captureV1BodyEncoding,
+  type PostHogPayload,
+  parseCaptureV1Body,
+} from "./parse.ts";
 export {
   extractPostHogGeo,
   type ImportedEventsRow,
@@ -33,8 +50,15 @@ export {
   type StoredRejectReason,
 } from "./stored.ts";
 
-/** What PostHog capture answers on success; both pinned SDKs only check for HTTP 200. */
+/** What legacy PostHog capture answers on success; pinned legacy SDKs only check for HTTP 200. */
 const SUCCESS: JsonResponse = { status: 200, body: { status: 1 } };
+
+/**
+ * What PostHog Capture v1 answers on success (spec 6.2 `6.2.posthog-v1-responses`).
+ * Every Capture v1 SDK requires a JSON object containing a `results` map (`{}` = all ok) and
+ * treats legacy `{"status": 1}` as a malformed 2xx response.
+ */
+export const CAPTURE_V1_SUCCESS: JsonResponse = { status: 200, body: { results: {} } };
 
 /**
  * PostHog-shaped 400 validation error returned post-auth when live ingest receives
@@ -51,6 +75,16 @@ export const HISTORICAL_MIGRATION_ERROR: JsonResponse = {
   },
 };
 
+function rejectHistoricalMigration(payload: PostHogPayload): RouteRejection | null {
+  return payload.historicalMigration
+    ? {
+        code: "historical_migration_not_supported",
+        detail: "historical_migration is not supported on live ingest",
+        response: HISTORICAL_MIGRATION_ERROR,
+      }
+    : null;
+}
+
 function ingestRoute(path: string, shape: "batch" | "capture"): IngestRoute<PostHogPayload> {
   return {
     method: "POST",
@@ -58,27 +92,34 @@ function ingestRoute(path: string, shape: "batch" | "capture"): IngestRoute<Post
     credential: "write_key",
     bodyEncoding,
     parse: (request: RequestInfo, body: Uint8Array) => parseCaptureBody(shape, request, body),
-    reject: (payload) =>
-      payload.historicalMigration
-        ? {
-            code: "historical_migration_not_supported",
-            detail: "historical_migration is not supported on live ingest",
-            response: HISTORICAL_MIGRATION_ERROR,
-          }
-        : null,
+    reject: rejectHistoricalMigration,
     eventCount: (payload) => payload.events.length,
     normalize: normalizePostHog,
     success: () => SUCCESS,
   };
 }
 
+function captureV1Route(path: string): IngestRoute<PostHogPayload> {
+  return {
+    method: "POST",
+    path,
+    credential: "write_key",
+    bodyEncoding: captureV1BodyEncoding,
+    parse: parseCaptureV1Body,
+    reject: rejectHistoricalMigration,
+    eventCount: (payload) => payload.events.length,
+    normalize: normalizePostHog,
+    success: () => CAPTURE_V1_SUCCESS,
+  };
+}
+
 /**
- * PostHog legacy capture (posthog-react-native 4.x, posthog-python 7.x in V0 mode, posthog-js).
- *
- * - `/batch/` is what the React Native and Python SDKs send. `/i/v0/ai/batch/` is
- *   posthog-python's `capture_ai()` lane, same body. `/capture/` takes a batch or a single
- *   event. `/e/` is posthog-js's default (recorded with 1.455.4): the same batch object.
- *   Each path is registered with and without the trailing slash.
+ * PostHog capture adapter:
+ * - Legacy v0 (`posthog-react-native` 4.x, `posthog` 7.x in V0 mode, `posthog-js`):
+ *   `/batch/`, `/i/v0/ai/batch/`, `/capture/`, and `/e/` (each with and without trailing slash).
+ * - Capture v1 (`posthog-react-native` 5.x, `posthog` 8.x, `posthog-node` 6.x):
+ *   `/i/v1/analytics/events` and `/i/v1/ai/events` (each with and without trailing slash),
+ *   using `Authorization: Bearer <write_key>` and returning `200 {"results": {}}`.
  */
 export const posthogAdapter: ProtocolAdapter = {
   protocol: "posthog",
@@ -91,6 +132,10 @@ export const posthogAdapter: ProtocolAdapter = {
     ingestRoute("/capture", "capture"),
     ingestRoute("/e/", "capture"),
     ingestRoute("/e", "capture"),
+    captureV1Route("/i/v1/analytics/events"),
+    captureV1Route("/i/v1/analytics/events/"),
+    captureV1Route("/i/v1/ai/events"),
+    captureV1Route("/i/v1/ai/events/"),
   ],
   auxRoutes: posthogAuxRoutes,
 };

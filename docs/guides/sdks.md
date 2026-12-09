@@ -1,6 +1,6 @@
 # Connecting SDKs (Segment, PostHog, and Mixpanel)
 
-> **G2 Schema & Policy Frozen (2026-12-09).** Production stream schemas and the `401` / `429 quota_exceeded` response policy (frozen 2026-12-08) are finalized. Mixpanel and PostHog Capture v1 adapters remain in progress ahead of the v0 release (M3).
+> **G2 Schema & Policy Frozen (2026-12-09).** Production stream schemas and the `401` / `429 quota_exceeded` response policy (frozen 2026-12-08) are finalized. PostHog Capture v1 (`posthog` 8.x, `posthog-node` 6.x, `posthog-react-native` 5.x) is implemented alongside legacy PostHog capture; the Mixpanel adapter remains in progress ahead of the v0 release (M3).
 
 Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
 
@@ -19,9 +19,12 @@ Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavio
 | **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). The v0 check covers both iOS and Android (brief amendment 13). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
 | **Segment** | Web | `@segment/analytics-next` (MIT) | recorded with `1.84.4` | Default one-call-per-event transport and the batching strategy both work. Sends no session ID. **Verification scope:** Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact recorded wire requests locally (`apps/ingest/test/shell/recorded-web.test.ts`), and as rewritten fixture-derived JSON payloads (fresh IDs, timestamps, auth, and run tags) through the live Cloudflare stack in PoC 5 (`20` rows verified in Basin SQL); direct browser-to-deployed-Worker E2E and physical Mobile Safari / Android Chrome testing remain for M3 (`#107`). |
 | **Segment** | Python server | `segment-analytics-python` (MIT) | **`2.4.x`** (tested `2.4.0`) | Supports `gzip=True`. Numeric `user_id` values are converted to strings losslessly. |
-| **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Bare/dev builds on iOS and Android (`host` only). **Expo Go is out of v0** (brief amendment 13). `5.x` sends Capture v1 only (per its source; not run here), which Hapsu does not accept yet (in v0 scope, not implemented): such events are answered `404`. |
+| **PostHog** | React Native (Legacy v0) | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Bare/dev builds on iOS and Android (`host` only; posts to `/batch/`). **Expo Go is out of v0** (brief amendment 13). |
+| **PostHog** | React Native (Capture v1) | `posthog-react-native` (MIT) | **`5.x`** (tested `5.1.0`) | Bare/dev builds on iOS and Android (`host` only; posts to `/i/v1/analytics/events` with `Authorization: Bearer`). Retries `429` (honoring `Retry-After`) and `503` with exponential backoff and persists across app restarts; halves batches on `413`. **Expo Go is out of v0** (brief amendment 13). |
 | **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.455.4` | Default transport (`/e/`, headerless gzip) works as is. Feature flags, session replay and surveys are answered as "off". **Verification scope:** Playwright recordings across the same three browser profiles replayed as exact recorded wire requests locally (`apps/ingest/test/shell/recorded-web.test.ts`), and as rewritten fixture-derived JSON payloads through the live Cloudflare stack in PoC 5 (`22` rows verified in Basin SQL — not live headerless-gzip browser requests); direct browser-to-deployed-Worker E2E and physical mobile browser testing remain for M3 (`#107`). |
-| **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not install or upgrade to `posthog` `8.x` yet** (`pip install posthog` gives 8.x; pin `posthog<8`): `8.x` sends Capture v1 only, which Hapsu does not accept yet (in v0 scope, not implemented), so every event is answered `404`. The same holds for the current `posthog-node` (checked with 6.8.2). |
+| **PostHog** | Python server (Legacy v0) | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | Legacy `/batch/` and `/i/v0/ai/batch/` capture (`api_key` in body). |
+| **PostHog** | Python server (Capture v1) | `posthog` (MIT) | **`8.x` (Capture v1, tested `8.15.2`)** | Current Capture v1 protocol (`/i/v1/analytics/events` and `/i/v1/ai/events`, `Authorization: Bearer`). Supports uncompressed JSON (default) and `capture_compression="gzip"`. |
+| **PostHog** | Node server (Capture v1) | `posthog-node` (MIT) | **`6.x` (Capture v1, tested `6.8.3`)** | Current Capture v1 protocol (`/i/v1/analytics/events` and `/i/v1/ai/events`, `Authorization: Bearer`, `Content-Encoding: gzip` by default). |
 
 > **Additional Segment SDKs accepted via `POST /v1/import`:** `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` post batches to `POST /v1/import`. Hapsu serves `POST /v1/import` as an alias of `POST /v1/batch` (same Basic Auth / body `writeKey`, batch parsing, quota/rate-limiting, and timestamp normalization rules). These SDKs are **accepted, not verified by live recording in v0**.
 
@@ -92,18 +95,18 @@ analytics.track("user-42", "Order Completed", {"amount": 49.99, "currency": "USD
 analytics.flush()
 ```
 
-### PostHog — React Native (`posthog-react-native` 4.x)
+### PostHog — React Native (`posthog-react-native` 4.x / 5.x)
 
 ```ts
 import PostHog from "posthog-react-native";
 
 export const posthog = new PostHog("<WRITE_KEY>", {
-  host: "<INGEST_URL>",           // posts to <INGEST_URL>/batch/
+  host: "<INGEST_URL>",           // 5.x posts to /i/v1/analytics/events; 4.x posts to /batch/
   enableSessionReplay: false,     // Hapsu discards $snapshot payloads
 });
 ```
 
-- Hapsu answers startup remote config (`GET /array/:token/config`) with `hasFeatureFlags: false`, `sessionRecording: false`, `surveys: false`, and `supportedCompression: ["gzip", "gzip-js"]` so the SDK uses gzip compression and skips unnecessary feature-flag / replay polling.
+- Hapsu answers startup remote config (`GET /array/:token/config`) with `hasFeatureFlags: false`, `sessionRecording: false`, `surveys: false`, and `supportedCompression: ["gzip", "gzip-js"]` so the SDK skips unnecessary feature-flag / replay polling.
 
 ### PostHog — Web (`posthog-js`)
 
@@ -116,21 +119,35 @@ posthog.capture("order_completed", { amount: 49.99, currency: "USD" });
 
 The ingest host may be a different origin from your site: every route answers CORS preflights and echoes the request's `Origin`. Web events get `platform = 'web'` on every device, and the page they happened on in `page_host`, `page_path` and `referrer_host` (see [Web pages & traffic sources](./sql-guide.md#web-pages--traffic-sources) for how the two protocols differ on the referrer).
 
-### PostHog — Python (`posthog` 7.x V0)
+### PostHog — Python (`posthog` 8.x Capture v1 / 7.x V0)
 
 ```python
 from posthog import Posthog
 
 posthog = Posthog(
     "<WRITE_KEY>",
-    host="<INGEST_URL>",          # posts to <INGEST_URL>/batch/
-    gzip=True,
+    host="<INGEST_URL>",          # 8.x posts to /i/v1/analytics/events; 7.x posts to /batch/
     feature_flags_request_timeout_seconds=1,
 )
 
-posthog.identify("user-42", properties={"plan": "pro"})
-posthog.capture("user-42", "order_completed", properties={"amount": 49.99, "currency": "USD"})
+posthog.set(distinct_id="user-42", properties={"plan": "pro"})
+posthog.capture("order_completed", distinct_id="user-42", properties={"amount": 49.99, "currency": "USD"})
+# To link an anonymous ID to an account ID (writes an identity_edges row):
+# posthog.capture("$identify", distinct_id="user-42", properties={"$anon_distinct_id": "anon-1"})
 posthog.flush()
+```
+
+### PostHog — Node (`posthog-node` 6.x Capture v1)
+
+```ts
+import { PostHog } from "posthog-node";
+
+const posthog = new PostHog("<WRITE_KEY>", {
+  host: "<INGEST_URL>",           // posts gzip batches to /i/v1/analytics/events
+});
+
+posthog.capture({ distinctId: "user-42", event: "order_completed", properties: { amount: 49.99 } });
+await posthog.shutdown();
 ```
 
 ---
@@ -158,7 +175,7 @@ Because Hapsu stores events directly in Apache Iceberg and queries them with Bas
 
 ### Migrating from PostHog or Segment
 
-- **Moving an existing PostHog project (history + cutover):** See **[7. Migrating from PostHog](./migrating-from-posthog.md)** for the full zero-loss cutover sequence (`hapsu import posthog` → switch SDK `host` → incremental imports → final verified import), why not to dual-send, what is not migrated, and GDPR deletion ordering. Do **not** replay PostHog history over live ingest: authenticated PostHog requests with `historical_migration: true` (including Capture v1 once available) are rejected with HTTP `400` (PostHog validation error `{type, code, detail, attr}`) pointing to `hapsu import posthog`, with zero rows stored.
+- **Moving an existing PostHog project (history + cutover):** See **[7. Migrating from PostHog](./migrating-from-posthog.md)** for the full zero-loss cutover sequence (`hapsu import posthog` → switch SDK `host` → incremental imports → final verified import), why not to dual-send, what is not migrated, and GDPR deletion ordering. Do **not** replay PostHog history over live ingest: authenticated PostHog requests with `historical_migration: true` (on both legacy and Capture v1 routes) are rejected with HTTP `400` (PostHog validation error `{type, code, detail, attr}`) pointing to `hapsu import posthog`, with zero rows stored.
 - **No Segment historical importer in v0:** Hapsu does **not** ship a historical importer for Segment in v0. Do not replay >30-day Segment history through `/v1/batch`, `/v1/import`, or single-event endpoints — any event older than 30 days clamps `occurred_at` to `received_at` (`time_basis = 'reset_past'`, `original_at` preserved), and MCP `get_status` surfaces retained and 7-UTC-calendar-day (including today) `reset_past` counts (with a warning when non-zero) so accidental replays are immediately visible.
 - **Out-of-scope product features are safely stubbed:** Hapsu returns `200` with disabled/empty payloads for PostHog feature flags (`/flags/`, `/decide/`), remote config (`/array/:token/config`), surveys (`/api/surveys/`), and Segment settings (`/v1/projects/:writeKey/settings`), and discards PostHog `$snapshot` session-replay events. If your app depends on feature flags or session replay, keep a dedicated provider for those features.
 - **PostHog `$` context keys move to `context`:** Do not query `properties` for `$os`, `$app_version`, `$device_model`, `$current_url`, or `utm_*` — Hapsu moves them into Segment-style paths in `context` and into promoted top-level columns (`os_name`, `app_version`, `page_host`, `page_path`, `referrer_host`).
@@ -199,7 +216,13 @@ curl -i -u "<WRITE_KEY>:" \
   "<INGEST_URL>/v1/track" \
   -d '{"event":"Smoke Check","userId":"user-1","properties":{"source":"curl"}}'
 
-# PostHog capture endpoint (api_key in body)
+# PostHog Capture v1 endpoint (Authorization: Bearer write key)
+curl -i -H "authorization: Bearer <WRITE_KEY>" \
+  -H "content-type: application/json" \
+  "<INGEST_URL>/i/v1/analytics/events" \
+  -d '{"created_at":"2026-12-09T00:00:00Z","batch":[{"event":"smoke_check","distinct_id":"user-1","properties":{"source":"curl"}}]}'
+
+# PostHog legacy capture endpoint (api_key in body)
 curl -i -H "content-type: application/json" \
   "<INGEST_URL>/capture/" \
   -d '{"api_key":"<WRITE_KEY>","event":"smoke_check","distinct_id":"user-1","properties":{"source":"curl"}}'
@@ -220,7 +243,7 @@ curl -i -H "content-type: application/json" \
 ```
 
 - **Segment** accepts the write key via HTTP Basic Auth (`Authorization: Basic base64("<key>:")`) or in the JSON body (`writeKey`).
-- **PostHog** accepts the write key in the JSON body (`api_key`).
+- **PostHog** accepts the write key via `Authorization: Bearer <write_key>` on Capture v1 routes (`/i/v1/analytics/events`, `/i/v1/ai/events`), and in the JSON body (`api_key`) on legacy routes (`/batch/`, `/i/v0/ai/batch/`, `/capture/`, `/e/`).
 - Multiple keys can map to the same `project_id` (for example, separate keys for mobile vs web vs backend, or during zero-downtime key rotation).
 - **Rotate or add write keys:**
 
@@ -241,7 +264,8 @@ curl -i -H "content-type: application/json" \
 | Protocol | Routes | Success response |
 |---|---|---|
 | Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/import` (alias of `/v1/batch` for `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android`; accepted, not verified by live recording in v0), `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias`, and the web SDK's one-letter forms `POST /v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | `200 {"success": true}` |
-| PostHog | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture`, and posthog-js's `POST /e/`, `POST /e` (gzip bodies are recognised from their first bytes when no `Content-Encoding` or `compression` names them) | `200 {"status": 1}` |
+| PostHog (Legacy v0) | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture`, and posthog-js's `POST /e/`, `POST /e` (gzip bodies are recognised from their first bytes when no `Content-Encoding` or `compression` names them) | `200 {"status": 1}` |
+| PostHog (Capture v1) | `POST /i/v1/analytics/events`, `POST /i/v1/analytics/events/`, `POST /i/v1/ai/events`, `POST /i/v1/ai/events/` (`Authorization: Bearer <write_key>`, optional `Content-Encoding: gzip` / `x-gzip`) | `200 {"results": {}}` |
 | RevenueCat (webhook) | `POST /webhooks/revenuecat` (authenticated by `INGEST_WEBHOOK_REVENUECAT` + optional `X-RevenueCat-Webhook-Signature` HMAC; uncompressed JSON only) | `200 {"ok": true}` |
 
 ### Auxiliary routes (fixed responses, no body read, no quota consumed)
@@ -272,7 +296,7 @@ Both protocols land in the exact same `events` and `identity_edges` tables. Key 
 | **Device/OS/App metadata (`context`)** | Kept in Segment's native `context` structure (minus `traits`, `ip` and any client-sent `hapsu`) + `hapsu.geo` (client senders only) + `hapsu.sender_inferred` (when inferred via mobile-payload fallback). | Allowlisted `$` keys (`$os*`, `$app_*`, `$device_*`, `$locale`, `$timezone`, `$screen_*`, `$lib*`) are **moved** out of `properties` into `context` under Segment paths (e.g. `$os_name` → `context.os.name`, `$device_model` → `context.device.model`). Page, campaign and group keys move too (`$current_url` → `context.page.url`, `utm_source` → `context.campaign.source`, `$groups` → `context.hapsu.groups`); `$device_type` goes to `context.hapsu.device_class`; `hapsu.sender_inferred = true` is stamped when an unlisted `$lib` is inferred as a mobile client. |
 | **Dropped payloads** | `_metadata`, per-event `integrations`, repeated `context.traits` (always, with no setting), body `writeKey`, and `context.ip` unless `PRIVACY_COLLECT_IP` is on. | `$snapshot` (session replay), body `api_key`, and `properties.$ip` unless `PRIVACY_COLLECT_IP` is on (it is then stored as `context.ip`, never in `properties`). |
 | **Server vs client Geo** | `request.cf` (`country_code`, `context.hapsu.geo.*`) is enriched **only for client senders** (known client SDKs, Android-guarded `analytics-kotlin`, or unlisted mobile-payload inferred clients), never known server SDKs and never via HTTP `User-Agent` headers. | Same (and never when `$geoip_disable: true`). |
-| **Clock invariant (`occurred_at`)** | Always UTC and bounded to `[received_at - 30 days, received_at + 5 minutes]`. Out-of-bounds timestamps reset to `received_at` (`time_basis` records `reset_future` / `reset_past` / `invalid`; `original_at` is preserved). `get_status` surfaces retained and 7-UTC-calendar-day (including today) `reset_past` counts. Segment has **no historical importer in v0**. | Same for ordinary events (`historical_migration: false` or omitted). Authenticated live requests with `historical_migration: true` are rejected with HTTP `400` pointing to `hapsu import posthog` (including Capture v1 once available). Legacy `offset` (ms) is converted as `sent_at - offset` when `timestamp` is absent; `$ignore_sent_at=true` skips drift correction. |
+| **Clock invariant (`occurred_at`)** | Always UTC and bounded to `[received_at - 30 days, received_at + 5 minutes]`. Out-of-bounds timestamps reset to `received_at` (`time_basis` records `reset_future` / `reset_past` / `invalid`; `original_at` is preserved). `get_status` surfaces retained and 7-UTC-calendar-day (including today) `reset_past` counts. Segment has **no historical importer in v0**. | Same for ordinary events (`historical_migration: false` or omitted). Authenticated live requests with `historical_migration: true` are rejected with HTTP `400` pointing to `hapsu import posthog` on both legacy and Capture v1 routes. Capture v1 prefers `PostHog-Request-Timestamp` over `created_at` for `sent_at` and supports `options.disable_skew_correction`; legacy `offset` (ms) is converted as `sent_at - offset` when `timestamp` is absent and `$ignore_sent_at=true` skips drift correction. |
 | **IDs & string hygiene** | Numeric IDs are stringified losslessly; non-safe integers, objects/arrays, blank IDs, or `distinct_id` > 200 chars are **quarantined** (never truncated). Invalid UTF-8 / lone surrogates / NUL bytes become `U+FFFD`. | Same. |
 
 ---

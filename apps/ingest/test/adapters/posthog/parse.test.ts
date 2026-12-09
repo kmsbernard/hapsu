@@ -20,7 +20,7 @@ describe("posthogAdapter routes", () => {
   it("is the posthog protocol", () => {
     expect(posthogAdapter.protocol).toBe("posthog");
   });
-  it("registers /batch/ (RN, Python), posthog-python's AI lane, /capture/ and posthog-js's /e/, with and without slash", () => {
+  it("registers legacy v0 routes and Capture v1 routes, each with and without trailing slash", () => {
     expect(posthogAdapter.ingestRoutes.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /batch/",
       "POST /batch",
@@ -30,11 +30,19 @@ describe("posthogAdapter routes", () => {
       "POST /capture",
       "POST /e/",
       "POST /e",
+      "POST /i/v1/analytics/events",
+      "POST /i/v1/analytics/events/",
+      "POST /i/v1/ai/events",
+      "POST /i/v1/ai/events/",
     ]);
   });
-  it("answers success with 200 {status: 1}", () => {
+  it("answers success with 200 {status: 1} on legacy routes and 200 {results: {}} on Capture v1 routes", () => {
     for (const route of posthogAdapter.ingestRoutes) {
-      expect(route.success()).toEqual({ status: 200, body: { status: 1 } });
+      if (route.path.startsWith("/i/v1/")) {
+        expect(route.success(), route.path).toEqual({ status: 200, body: { results: {} } });
+      } else {
+        expect(route.success(), route.path).toEqual({ status: 200, body: { status: 1 } });
+      }
     }
   });
 });

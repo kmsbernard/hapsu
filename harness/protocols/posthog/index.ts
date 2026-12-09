@@ -530,17 +530,5 @@ export const posthogManifest: ProtocolHarness = {
       target: "web:alias",
       reason: "Legacy PoC 5 recorded-web checkpoints did not record an alias() call",
     },
-    {
-      kind: "sender",
-      target: "rn-android-v1",
-      reason:
-        "posthog-react-native 5.1.0 Capture v1 Android Emulator recordings are captured on Mac in #128",
-    },
-    {
-      kind: "sender",
-      target: "rn-ios-v1",
-      reason:
-        "posthog-react-native 5.1.0 Capture v1 iOS Simulator recordings are captured on Mac in #128",
-    },
   ],
 };

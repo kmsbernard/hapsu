@@ -1,0 +1,36 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "9e5de2d7-1cf6-5780-beac-fe60d7d26d54",
+      "received_at": "2026-12-09T09:15:23.637000Z",
+      "sent_at": "2026-12-09T09:15:23.635000Z",
+      "occurred_at": "2026-12-09T09:15:23.633000Z",
+      "original_at": "2026-12-09T09:15:23.631000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "$ai_generation",
+      "distinct_id": "node-v1-rich-plain-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$ai_model": "m-1",
+        "$ai_input_tokens": 12,
+        "$ai_output_tokens": 3,
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}
