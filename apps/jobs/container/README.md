@@ -144,7 +144,14 @@ state and the requests still queued; the next `plan` drops that entry and claims
 requests again. That plan holds the lease, so the plan that wrote the entry is either its
 own earlier attempt or has lost the lease (its fenced writes fail). Requests leave the queue only after their batch's state exists,
 and a request listed in `index.json` is never claimed again. Only one batch is open at a
-time; `plan` returns the open batch until it is finalized. `plan --queue-file PATH` reads a
+time; `plan` returns the open batch until it is finalized. When resuming an open batch, `plan`
+reconciles any uncommitted tables' closed-day units (`day <= eligible_through_day`, keeping
+`eligible_through_day` fixed) and, while no table in the batch has committed yet, re-resolves
+targets against current `identity_edges` (preserving claimed/carried targets, sticky carried
+anonymous IDs, and unchanged conflict tombstones). Unaffected prepared units stay intact; only
+stale or target-invalidated uncommitted units are discarded and reset to `pending`. Once any
+table in the batch has committed, targets and committed tables stay frozen so `events` and
+`identity_edges` always commit under the same target resolution. `plan --queue-file PATH` reads a
 local file in the same format instead and does not modify it.
 
 The R2 store uses the S3 API (`https://<account>.r2.cloudflarestorage.com`, SigV4). Its
@@ -163,7 +170,7 @@ pass the same owner.
 
 | Action | Lease | Output (besides `ok`, `batch_id`) | Re-run |
 |---|---|---|---|
-| `plan [--queue-file F] [--now T]` | takes | `status` (`planned`, `resumed`, `empty`), `units` still to run (`<table>/<YYYY-MM-DD>`), `tables`, counts, `compaction_healed` | returns the open batch (`resumed`) or `empty`; releases the lease when `empty` or failed |
+| `plan [--queue-file F] [--now T]` | takes | `status` (`planned`, `resumed`, `empty`), `units` still to run (`<table>/<YYYY-MM-DD>`), `tables`, counts, `compaction_healed`, `plan_refreshed` | returns the open batch (`resumed`) or `empty`; releases the lease when `empty` or failed |
 | `plan --dry-run [--queue-file F] [--now T]` | none, writes nothing | `status` (`would_plan`, `would_resume`, `would_be_empty`), `requests_to_claim` (request IDs), counts of requests, targets, anonymous IDs and conflicts, `units`, `bytes_to_read`, `bytes_to_rewrite_at_most`, `deferred_partitions`, `refused_by_lease`, `lease` | always the same answer for the same state |
 | `pause --batch B` | continues | `compaction` per table: `before`, `paused` | re-disables; keeps the first `before` |
 | `rewrite --batch B --unit U` | continues | `status` (`prepared`, `skipped` = no match, `noop`), rows, bytes | `noop` while the partition still holds the files it read; otherwise rewrites again |
@@ -376,7 +383,7 @@ resolved for them, exist only in these places and only for this long:
 | Where | Until |
 |---|---|
 | `queue.json` | the request is claimed (`plan`, after the batch's `state.json` exists; `finalize` removes any claimed request still there) |
-| `batches/<id>/state.json` of an open batch | `finalize` of that batch. An aborted or failed batch stays open and keeps them until a later run finalizes it. |
+| `batches/<id>/state.json` of an open batch | `finalize` of that batch (including `carried_targets` on a carry-over batch). An aborted or failed batch stays open and keeps them until a later run finalizes it. |
 | `batches/<id>/state.json` of a batch with carry-over | the first `plan` after one of its deferred partitions has closed, which is the next weekly run (a deferred partition is at most 2 days newer than the 48-hour line). That plan copies them into the new batch and scrubs the old state; the new batch scrubs at its own `finalize`. Only users with rows in open partitions are kept. |
 
 A carried user is never carried a second time: rows of theirs found in open partitions by
@@ -458,7 +465,13 @@ column statistics, and fast-appends to closed day partitions of `events` and `id
   after 1-day snapshot expiration. `plan` backfills any snapshot-only chunk IDs into the ledger.
   `finalize` deletes every staged chunk listed in the manifest before deleting the manifest itself,
   failing transiently if a chunk delete fails so the Workflow can retry cleanly. Mutating actions
-  hold the shared lease (`lease.json`, `kind="import"`) and fence every catalog commit RPC.
+  hold the shared lease (`lease.json`, `kind="import"`) and fence every catalog commit RPC. While an
+  active GDPR run holds a live lease, `import plan` returns `error_code: "lease_busy"` (so
+  `ImportWorkflow` waits with bounded backoff). If an open GDPR deletion batch exists in
+  `index.json` without a live lease (e.g. after `gdpr claim`, `gdpr abort`, or lease expiry),
+  `import plan` and `import load` refuse non-destructively with `error_code: "gdpr_batch_open"`
+  (`open_batch`, `open_batch_phase`) without overwriting `lease.json`; `import plan --dry-run`
+  reports `refused_by_open_batch` and `open_gdpr_batch` without taking the lease.
 
 ## Image
 

@@ -57,7 +57,7 @@ from __future__ import annotations
 
 import secrets
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -121,6 +121,7 @@ def resolve_targets(
     *,
     carried: Iterable[Target] = (),
     tombstone: Callable[[], str] = new_tombstone,
+    existing_tombstones: Mapping[tuple[str, str, str], str] | None = None,
 ) -> list[Target]:
     """Resolve (request_id, project_id, user_id) requests against the current edges.
 
@@ -130,6 +131,10 @@ def resolve_targets(
     before open partitions close must not drop it out of deletion and leak erased rows).
     Freshly observed shared anonymous IDs tombstone every erased owner's edge so shared-device
     erasure is conservative and order-independent.
+
+    `existing_tombstones` maps `(project_id, user_id, anon_id)` to a previously assigned
+    tombstone token so re-resolving an open batch on resume keeps unchanged conflict tokens
+    stable instead of churning them.
     """
     by_key: dict[tuple[str, str], Target] = {}
     for request_id, project_id, user_id in requests:
@@ -173,6 +178,13 @@ def resolve_targets(
         candidates = set(attributed.get(key, set())) | sticky_sole
         sole: set[str] = set()
         conflicts: dict[str, str] = dict(carried_conflicts.get(key, {}))
+        def _token_for(anon_id: str) -> str:
+            if existing_tombstones is not None:
+                existing = existing_tombstones.get((project_id, user_id, anon_id))
+                if existing is not None:
+                    return existing
+            return tombstone()
+
         for anon in sorted(candidates):
             if anon in conflicts:
                 continue
@@ -191,7 +203,7 @@ def resolve_targets(
                 # Conservative, order-independent shared-device protection: preserve shared
                 # user_id IS NULL rows and tombstone every erased owner's edge, never only
                 # the first owner's.
-                conflicts[anon] = tombstone()
+                conflicts[anon] = _token_for(anon)
             else:
                 sole.add(anon)
         # Also tombstone shared non-attributing edges (`anon -> user` or reverse `user -> anon`
@@ -204,7 +216,7 @@ def resolve_targets(
                 continue
             others = owners.get((project_id, anon), set()) - {user_id}
             if others:
-                conflicts[anon] = tombstone()
+                conflicts[anon] = _token_for(anon)
         target.anonymous_ids = sorted(sole)
         target.conflicts = dict(sorted(conflicts.items()))
     return [by_key[k] for k in sorted(by_key)]

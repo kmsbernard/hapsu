@@ -507,3 +507,30 @@ def test_group_actor_rows_are_excluded_from_user_erasure_even_on_id_collision(co
     mask = events_match(events, sets)
     assert mask.null_count == 0
     assert mask.to_pylist() == [False, False, True, True, True, True, True]
+
+
+def test_resolve_targets_reuses_existing_tombstones_for_unchanged_conflicts():
+    edges = [
+        Edge("p1", "anon-shared", "u1", "identify"),
+        Edge("p1", "anon-shared", "u2", "identify"),
+        Edge("p1", "u1", "anon-alias-shared", "alias"),
+        Edge("p1", "anon-alias-shared", "u2", "identify"),
+        Edge("p1", "anon-new-shared", "u1", "identify"),
+        Edge("p1", "anon-new-shared", "u3", "identify"),
+    ]
+    counter = iter(["hapsu:erased:fresh1", "hapsu:erased:fresh2"])
+    existing = {
+        ("p1", "u1", "anon-shared"): "hapsu:erased:keep111111111111",
+        ("p1", "u1", "anon-alias-shared"): "hapsu:erased:keep222222222222",
+    }
+    [target] = resolve_targets(
+        [("r1", "p1", "u1")],
+        edges,
+        tombstone=lambda: next(counter),
+        existing_tombstones=existing,
+    )
+    assert target.conflicts == {
+        "anon-alias-shared": "hapsu:erased:keep222222222222",
+        "anon-new-shared": "hapsu:erased:fresh1",
+        "anon-shared": "hapsu:erased:keep111111111111",
+    }
