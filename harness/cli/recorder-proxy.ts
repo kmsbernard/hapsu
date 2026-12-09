@@ -5,11 +5,13 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
+import zlib from "node:zlib";
 import {
   bytesToBase64,
   type DecodedRequest,
   type Format2FixtureFile,
   findStubResponseFor,
+  isGzipMagic,
   type ProtocolHarness,
   type RawRequest,
   type Sender,
@@ -186,6 +188,25 @@ export interface RecorderProxyOptions {
       }) => void)
     | undefined;
   readonly onArrival?: ((arrival: ProxyArrivalDetail) => Promise<unknown> | unknown) | undefined;
+  /**
+   * Optional cap on request body bytes, enforced while chunks stream in and before any
+   * interception, authentication, or decoding. An oversized request is answered `413` and its
+   * connection is closed (a declared `content-length` above the cap is refused before reading).
+   */
+  readonly maxRequestBytes?: number | undefined;
+  /**
+   * Optional cap on gzip-decompressed body bytes, enforced with a bounded inflate before the
+   * manifest decoder runs. A body that expands past it (or is not valid gzip) is answered `413`.
+   */
+  readonly maxDecodedBytes?: number | undefined;
+  /** Called once for every request refused by `maxRequestBytes` or `maxDecodedBytes`. */
+  readonly onBodyTooLarge?:
+    | ((info: {
+        readonly method: string;
+        readonly path: string;
+        readonly stage: "wire" | "decoded";
+      }) => void)
+    | undefined;
   readonly onExchange?: ((exchange: ProxyExchangeDetail) => Promise<void> | void) | undefined;
   readonly onError?: ((err: unknown) => void) | undefined;
 }
@@ -302,6 +323,80 @@ export async function waitForPlannedDelay(
   });
 }
 
+type LimitedBody = { readonly ok: true; readonly body: Buffer } | { readonly ok: false };
+
+/**
+ * Reads a request body, stopping as soon as more than `maxBytes` arrive (`undefined` = no cap).
+ * On overflow the data listener is detached and the rest is discarded, so nothing more is buffered.
+ */
+function readRequestBody(
+  req: http.IncomingMessage,
+  maxBytes: number | undefined,
+): Promise<LimitedBody> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const cleanup = () => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+      req.off("aborted", onAborted);
+      req.off("close", onAborted);
+    };
+    const onData = (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      total += buf.length;
+      if (maxBytes !== undefined && total > maxBytes) {
+        settled = true;
+        cleanup();
+        chunks.length = 0;
+        // Keep reading but discard: nothing more is buffered, and the client can still read the
+        // 413 instead of losing it to a reset caused by unread bytes.
+        req.resume();
+        resolve({ ok: false });
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ ok: true, body: Buffer.concat(chunks) });
+    };
+    const onError = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onAborted = () => onError(new Error("request aborted"));
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
+    req.on("aborted", onAborted);
+    req.on("close", onAborted);
+  });
+}
+
+/** True when the body is gzip and inflates past `maxBytes` (or is not valid gzip). */
+function gzipExceeds(
+  headers: Readonly<Record<string, string>>,
+  body: Buffer,
+  maxBytes: number,
+): boolean {
+  const ce = (headers["content-encoding"] ?? "").toLowerCase();
+  if (!ce.includes("gzip") && !isGzipMagic(new Uint8Array(body))) return false;
+  try {
+    zlib.gunzipSync(body, { maxOutputLength: maxBytes });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function isBodylessStatus(status: number): boolean {
   return status === 204 || status === 304 || (status >= 100 && status < 200);
 }
@@ -374,12 +469,48 @@ export async function createRecorderProxy(
         req.socket.destroy();
         return;
       }
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) {
-        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+      const refuseTooLarge = (stage: "wire" | "decoded") => {
+        options.onBodyTooLarge?.({
+          method: (req.method ?? "POST").toUpperCase(),
+          path: new URL(req.url ?? "/", `http://${host}`).pathname,
+          stage,
+        });
+        const errBody = JSON.stringify({ error: "body_too_large" });
+        res.writeHead(413, {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(errBody)),
+        });
+        // The rest of the body is discarded, never buffered. Once the answer is flushed the
+        // connection is dropped shortly after, so a client that keeps sending cannot hold it.
+        res.end(errBody, () => {
+          const socket = req.socket;
+          setTimeout(() => socket.destroy(), 1_000).unref();
+        });
+      };
+      const maxRequestBytes = options.maxRequestBytes;
+      if (maxRequestBytes !== undefined) {
+        const declared = Number(req.headers["content-length"]);
+        if (Number.isFinite(declared) && declared > maxRequestBytes) {
+          req.resume();
+          refuseTooLarge("wire");
+          return;
+        }
       }
+      const read = await readRequestBody(req, maxRequestBytes);
       if (closing || reqAbort.signal.aborted || res.destroyed) return;
-      const incomingBody = Buffer.concat(chunks);
+      if (!read.ok) {
+        refuseTooLarge("wire");
+        return;
+      }
+      const incomingBody = read.body;
+      if (
+        options.maxDecodedBytes !== undefined &&
+        incomingBody.length > 0 &&
+        gzipExceeds(normalizeIncomingHeaders(req.headers), incomingBody, options.maxDecodedBytes)
+      ) {
+        refuseTooLarge("decoded");
+        return;
+      }
 
       if (options.intercept) {
         const handled = await options.intercept(req, res, incomingBody);

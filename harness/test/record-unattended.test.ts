@@ -358,7 +358,8 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       expect(conflictingPlan.message).toContain("--unattended");
     }
 
-    // 8. --unattended on vendor webhook returns BLOCKED_ENV
+    // 8. --unattended on a vendor webhook without --port/--out/--confirm-live never binds
+    // (the live recorder itself is covered in record-webhook-live.test.ts, #129)
     const whParsed = parseRecordArgs(["revenuecat", "--unattended"]);
     if (!whParsed.ok) throw new Error("unexpected parse failure");
     const whSender = resolveRecordSender(revenuecatManifest);
@@ -368,6 +369,7 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
     if (whPlan.kind === "blocked") {
       expect(whPlan.verdict).toBe("BLOCKED_ENV");
       expect(whPlan.message).toContain("--unattended");
+      expect(whPlan.message).toContain("--port");
     }
   });
 });

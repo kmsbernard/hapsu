@@ -374,5 +374,12 @@ export const segmentManifest: ProtocolHarness = {
       target: "web:alias",
       reason: "Legacy PoC 5 recorded-web checkpoints did not record an alias() call",
     },
+    {
+      kind: "other",
+      target: "rn-legacy:android",
+      reason:
+        "Segment RN 2.20.5's Android native module does not compile on React Native 0.88.1, so batch-android stays constructed",
+      recordingWaiverId: "segment-rn-legacy-2.20.5-android",
+    },
   ],
 };
