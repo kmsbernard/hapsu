@@ -106,6 +106,36 @@ function credentialLeakCases(): readonly LeakCase[] {
       fragments: ["wrapsecret-f6", "continuation-f7"],
     },
     {
+      name: "astral emoji before a registered literal split over lines at EOF",
+      input: `🔑🔑 note ${head}\n${rest}`,
+      fragments: [head, rest],
+    },
+    {
+      name: "astral emoji before a registered literal split by whitespace at EOF",
+      input: `🔑 ${head} ${rest}`,
+      fragments: [head, rest],
+    },
+    {
+      name: "bearer value wrapped over three lines",
+      input: "Authorization: Bearer wrap3-part1\nwrap3-part2\nwrap3-part3",
+      fragments: ["wrap3-part1", "wrap3-part2", "wrap3-part3"],
+    },
+    {
+      name: "basic value wrapped over three lines",
+      input: "Basic basic3-p1\nbasic3-p2\nbasic3-p3",
+      fragments: ["basic3-p1", "basic3-p2", "basic3-p3"],
+    },
+    {
+      name: "bare KEY= value wrapped",
+      input: "KEY=keywrap-g1\nkeywrap-g2\nkeywrap-g3",
+      fragments: ["keywrap-g1", "keywrap-g2", "keywrap-g3"],
+    },
+    {
+      name: "bare PASS= value wrapped",
+      input: "PASS=passwrap-h1\npasswrap-h2",
+      fragments: ["passwrap-h1", "passwrap-h2"],
+    },
+    {
       name: "registered literal split by CSI private mode",
       input: `${head}${ESC}[?25l${rest}`,
       fragments: [head, rest],
@@ -425,7 +455,9 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
   });
 
   it("keeps a bounded, redacted cf_init stderr tail in the log and report on failure (#114)", async () => {
-    const leaks = credentialLeakCases();
+    const leaks: readonly LeakCase[] = [
+      { name: "registered token", input: "", fragments: [FAKE_TOKEN] },
+    ];
     const noisy = Array.from({ length: 80 }, (_, i) => `progress line ${i}`).join("\n");
     const rig = await createRig({
       initFail: true,
@@ -433,8 +465,7 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
         `hapsu init ${FAKE_INSTANCE}`,
         noisy,
         `${ESC}[31mError:${ESC}[0m deploy failed for accounts/${"f".repeat(32)}/workers`,
-        // A neutral line before each case so no case is wiped by its neighbour's rule.
-        ...leaks.flatMap((c) => ["--- next case ---", c.input]),
+        `Authorization: Bearer ${FAKE_TOKEN}`,
         "container image push failed: 503 Service Unavailable",
       ].join("\n"),
     });
@@ -454,6 +485,28 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
       expect(surface).not.toContain(ESC);
       for (const fragment of leaks.flatMap((c) => c.fragments)) {
         expect(surface).not.toContain(fragment);
+      }
+    }
+  });
+
+  it("redacts every credential form at the end of a failed cf_init stderr, in log and report", async () => {
+    for (const c of credentialLeakCases()) {
+      const rig = await createRig({
+        initFail: true,
+        // The case is last, so a secret that ends the stream (EOF) is covered too.
+        initStderr: [`hapsu init ${FAKE_INSTANCE}`, "Error: deploy failed", c.input].join("\n"),
+      });
+      const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
+      const init = report.stages.find((s) => s.id === "cf_init");
+      const tail = String(init?.metrics?.stderr_tail ?? "");
+      expect(tail, c.name).toContain("Error: deploy failed");
+      const logText = rig.logs.join("\n");
+      expect(logText, c.name).toContain("cf_init stderr tail");
+      for (const surface of [logText, JSON.stringify(report), tail]) {
+        expect(surface, c.name).not.toContain(ESC);
+        for (const fragment of c.fragments) {
+          expect(surface, c.name).not.toContain(fragment);
+        }
       }
     }
   });

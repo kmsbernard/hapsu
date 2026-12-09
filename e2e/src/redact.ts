@@ -62,10 +62,14 @@ export class Redactor {
     const hit = new Set<number>();
     let compact = "";
     const owner: number[] = [];
+    // Walk UTF-16 code units, not code points: `indexOf` on `compact` returns code-unit
+    // offsets, so `owner` must get one entry per code unit (an astral character such as an
+    // emoji is two). Invariant: owner.length === compact.length.
     for (const [i, line] of lines.entries()) {
-      for (const ch of line) {
-        if (/\s/.test(ch)) continue;
-        compact += ch;
+      for (let c = 0; c < line.length; c++) {
+        const unit = line[c] as string;
+        if (/\s/.test(unit)) continue;
+        compact += unit;
         owner.push(i);
       }
     }
@@ -150,7 +154,7 @@ const POSTHOG_KEY_RE = /\bph[a-z]_[A-Za-z0-9_-]{4,}/g;
 const LONG_SECRET_RE = /[A-Za-z0-9_+=-]{32,}/g;
 /** A line that introduces a credential whose value may wrap onto the next line. */
 const CREDENTIAL_LEAD_RE =
-  /(bearer|basic|authorization|token|secret|passw|pwd|auth|api[_-]?key|credential)/i;
+  /(bearer|basic|authorization|token|secret|pass|pwd|auth|key|credential)/i;
 /** A next line that looks like nothing but the rest of a raw token. */
 const TOKEN_CONTINUATION_RE = /^\s*[A-Za-z0-9._~+/=%-]{4,}\s*$/;
 
@@ -206,7 +210,9 @@ function scrubCliLine(line: string, redactor: Redactor): string {
  *    pairs with escaped quotes, auth headers, `Bearer`/`Basic` values of any length,
  *    credential-named assignments (incl. bare `KEY`, `PASS`, `PWD`, `AUTH`), PostHog keys, and
  *    any run of 32 or more token characters.
- * 4. A token-shaped line right after a line that introduces a credential is wiped.
+ * 4. Every token-shaped line in an unbroken run right after a line that introduces a credential
+ *    (incl. bare `KEY`, `PASS`, `PWD`, `AUTH`) is wiped, so a value wrapped over several lines
+ *    loses all its continuation lines.
  * 5. Only then is the result cut to `maxLines` / `maxChars`, so a cut cannot expose a fragment.
  */
 export function scrubCliTail(
@@ -217,10 +223,13 @@ export function scrubCliTail(
 ): string {
   const raw = stripTerminalControls(text).split("\n");
   const wipe = redactor.linesWithSplitLiterals(raw);
-  for (let i = 0; i + 1 < raw.length; i++) {
-    const next = raw[i + 1] as string;
-    if (CREDENTIAL_LEAD_RE.test(raw[i] as string) && TOKEN_CONTINUATION_RE.test(next)) {
-      wipe.add(i + 1);
+  for (let i = 0; i < raw.length; i++) {
+    if (!CREDENTIAL_LEAD_RE.test(raw[i] as string)) continue;
+    // Sticky: wipe the whole run of continuation lines, not only the first one.
+    let j = i + 1;
+    while (j < raw.length && TOKEN_CONTINUATION_RE.test(raw[j] as string)) {
+      wipe.add(j);
+      j++;
     }
   }
   const lines = raw
