@@ -79,10 +79,66 @@ function mutateSingleEvent(
 }
 
 /**
- * Comparison table for Mixpanel `diff` mode (empty until the Mixpanel adapter lands in I13).
- * Measured vendor responses for Decision 1 live in `harness/services/mixpanel/h5-observe-report.md`.
+ * Value-pinned comparison table for Mixpanel Check A `diff` mode (brief §6.2 "Mixpanel responses",
+ * issue #125 / I14). Covers the four comparable differences observed in H5 (`l3-mxamycy3`) as six
+ * exact `(probeId, dimension, expectedVendor, expectedHapsu)` entries. Any other difference fails.
  */
-export const MIXPANEL_COMPARISON_TABLE: readonly ComparisonTableRow[] = [];
+export const MIXPANEL_COMPARISON_TABLE: readonly ComparisonTableRow[] = [
+  {
+    probeId: "unknown-token-verbose",
+    dimension: "body_acceptance",
+    expectedVendor: "accepted",
+    expectedHapsu: "rejected",
+    reason:
+      'Mixpanel /track?verbose=1 answers unknown tokens with 200 { status: 1, error: null } and drops the event (H5 l3-mxamycy3); Hapsu answers 200 { status: 0, error: "invalid token" } so a misconfigured server SDK fails loudly',
+    briefRef: "brief §6.2",
+  },
+  {
+    probeId: "unknown-token-quiet",
+    dimension: "body_acceptance",
+    expectedVendor: "accepted",
+    expectedHapsu: "rejected",
+    reason:
+      'Mixpanel /track (non-verbose) answers unknown tokens with 200 1 and drops the event (H5 l3-mxamycy3); Hapsu answers 200 { status: 0, error: "invalid token" } so a misconfigured server SDK fails loudly',
+    briefRef: "brief §6.2",
+  },
+  {
+    probeId: "time-old-6-days",
+    dimension: "body_acceptance",
+    expectedVendor: "rejected",
+    expectedHapsu: "accepted",
+    reason:
+      "Mixpanel /track refuses timestamps more than 5 days old with 200 { status: 0 } (H5 l3-mxamycy3); Hapsu accepts events within its 30-day window",
+    briefRef: "brief §6.2",
+  },
+  {
+    probeId: "time-old-6-days",
+    dimension: "kept_count",
+    expectedVendor: 0,
+    expectedHapsu: 1,
+    reason:
+      "Mixpanel /track drops events more than 5 days old (kept 0 in H5 l3-mxamycy3); Hapsu stores events within its 30-day window (emits 1)",
+    briefRef: "brief §6.2",
+  },
+  {
+    probeId: "duplicate-insert-id",
+    dimension: "kept_count",
+    expectedVendor: 1,
+    expectedHapsu: 2,
+    reason:
+      "Mixpanel export held one row for two events sharing $insert_id (kept 1 in H5 l3-mxamycy3); Hapsu streams both rows under one event_id for query-time dedup (emits 2)",
+    briefRef: "brief §6.2",
+  },
+  {
+    probeId: "identify-event",
+    dimension: "kept_count",
+    expectedVendor: 0,
+    expectedHapsu: 1,
+    reason:
+      "Mixpanel does not emit $identify as a raw event in /api/2.0/export (kept 0 in H5 l3-mxamycy3); Hapsu stores the $identify row alongside its identity edge (emits 1)",
+    briefRef: "brief §6.2",
+  },
+];
 
 export function createMixpanelOracle(options?: {
   readonly pollDelaysMs?: readonly number[] | undefined;

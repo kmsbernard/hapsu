@@ -1,5 +1,6 @@
 import { mixpanelErrorResponse } from "../../shell/responses.ts";
 import type { IngestRoute, JsonResponse, ProtocolAdapter, RequestInfo } from "../types.ts";
+import { mixpanelAuxRoutes } from "./aux.ts";
 import { normalizeMixpanel } from "./normalize.ts";
 import {
   bodyEncoding,
@@ -8,6 +9,13 @@ import {
   parseMixpanelBody,
 } from "./parse.ts";
 
+export {
+  MIXPANEL_FLAGS_RESPONSE,
+  MIXPANEL_IMPORT_REFUSAL_BODY,
+  MIXPANEL_RECORD_RESPONSE,
+  MIXPANEL_SETTINGS_RESPONSE,
+  mixpanelAuxRoutes,
+} from "./aux.ts";
 export {
   CONTEXT_KEY_PATHS,
   DEVICE_ID_PATH,
@@ -77,9 +85,9 @@ function ingestRoute(path: string, routeKind: MixpanelRouteKind): IngestRoute<Mi
 /**
  * Mixpanel ingest adapter (brief §6.2 "Mixpanel Adapter" & §6.3 "Mixpanel Mapping Table"):
  *
- * - `POST /track`, `/engage`, and `/groups` (each with and without a trailing slash).
- * - Auxiliary routes (`/flags`, `/flags/definitions`, `/record`, `/settings`) and `/import`
- *   refusal live in issue #125 (I14).
+ * - Ingest: `POST /track`, `/engage`, and `/groups` (each with and without a trailing slash).
+ * - Auxiliary routes: `GET /flags`, `POST /record`, `GET /settings`, and `POST /import` refusal
+ *   (each with and without a trailing slash). `GET /flags/definitions` is shared with PostHog.
  */
 export const mixpanelAdapter: ProtocolAdapter = {
   protocol: "mixpanel",
@@ -91,5 +99,5 @@ export const mixpanelAdapter: ProtocolAdapter = {
     ingestRoute("/groups", "groups"),
     ingestRoute("/groups/", "groups"),
   ],
-  auxRoutes: [],
+  auxRoutes: mixpanelAuxRoutes,
 };
