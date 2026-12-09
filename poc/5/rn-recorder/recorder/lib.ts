@@ -396,6 +396,10 @@ export interface PlanStep {
   status?: number;
   /** `Retry-After` header value in seconds. */
   retryAfter?: number;
+  /** Optional custom response body (JSON value or string) instead of the default error object. */
+  body?: unknown;
+  /** Optional delay in milliseconds before answering or dropping. */
+  delayMs?: number;
   /** How many matching requests this step answers; -1 = every one until cleared. */
   times: number;
   /** Which SDK's requests it applies to. */
@@ -443,10 +447,18 @@ export function scriptedResponse(step: PlanStep): {
   const status = step.status ?? 503;
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (step.retryAfter !== undefined) headers["retry-after"] = String(step.retryAfter);
+  const body =
+    status === 204
+      ? ""
+      : step.body !== undefined
+        ? typeof step.body === "string"
+          ? step.body
+          : JSON.stringify(step.body)
+        : JSON.stringify({ error: ERROR_CODE_FOR_STATUS[status] ?? "error" });
   return {
     status,
     headers,
-    body: JSON.stringify({ error: ERROR_CODE_FOR_STATUS[status] ?? "error" }),
+    body,
   };
 }
 

@@ -35,8 +35,14 @@ export interface ScenarioCalls {
 
 const PROTOCOL_ORDER = ["segment", "posthog", "mixpanel"] as const;
 
-/** Actions that do not become a call. Register emits nothing. Probe and traffic emit many events. */
-const SKIPPED_ACTIONS = new Set(["ph.register", "probe", "traffic.start", "traffic.stop"]);
+/** Actions that do not become a call. Register/logging emit nothing. Probe and traffic emit many events. */
+const SKIPPED_ACTIONS = new Set([
+  "ph.register",
+  "mp.set_logging",
+  "probe",
+  "traffic.start",
+  "traffic.stop",
+]);
 
 interface ResolvedStep {
   readonly index: number;
