@@ -8,9 +8,9 @@
     "id": "web",
     "package": "@segment/analytics-next",
     "version": "1.84.4",
-    "device": "Pixel 7"
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
   },
-  "received_at": "2026-11-29T15:50:00.000Z",
+  "received_at": "2026-12-09T12:31:19.918Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
@@ -19,14 +19,22 @@
     "headers": {
       "content-type": "text/plain",
       "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
-      "origin": "http://127.0.0.1:18765",
-      "referer": "http://127.0.0.1:18765/"
+      "origin": "http://127.0.0.1:53987",
+      "referer": "http://127.0.0.1:53987/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
     },
-    "body_base64": "eyJ0aW1lc3RhbXAiOiIyMDI2LTExLTI5VDE1OjQ5OjQ2LjY0OFoiLCJpbnRlZ3JhdGlvbnMiOnsiU2VnbWVudC5pbyI6dHJ1ZX0sInR5cGUiOiJwYWdlIiwicHJvcGVydGllcyI6eyJwYXRoIjoiL2xhbmRpbmciLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTg3NjUvIiwic2VhcmNoIjoiIiwidGl0bGUiOiJGaXh0dXJlIC9sYW5kaW5nIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9sYW5kaW5nIn0sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL2xhbmRpbmciLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTg3NjUvIiwic2VhcmNoIjoiIiwidGl0bGUiOiJGaXh0dXJlIC9sYW5kaW5nIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9sYW5kaW5nIn0sInVzZXJBZ2VudCI6Ik1vemlsbGEvNS4wIChMaW51eDsgQW5kcm9pZCAxNDsgUGl4ZWwgNykgQXBwbGVXZWJLaXQvNTM3LjM2IChLSFRNTCwgbGlrZSBHZWNrbykgQ2hyb21lLzE1OS4wLjgxNTQuNiBNb2JpbGUgU2FmYXJpLzUzNy4zNiIsInVzZXJBZ2VudERhdGEiOnsiYnJhbmRzIjpbeyJicmFuZCI6IkhlYWRsZXNzQ2hyb21lIiwidmVyc2lvbiI6IjE1OSJ9LHsiYnJhbmQiOiJOb3QvQSlCcmFuZCIsInZlcnNpb24iOiI4In0seyJicmFuZCI6IkNocm9taXVtIiwidmVyc2lvbiI6IjE1OSJ9XSwibW9iaWxlIjp0cnVlLCJwbGF0Zm9ybSI6IkFuZHJvaWQifSwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwidGltZXpvbmUiOiJVVEMifSwibWVzc2FnZUlkIjoiYWpzLW5leHQtMTc5NTk2NzM4NjY0OC1kZDNkYTZiMy1lNGIzLTQxMDktYjRhYS05YzFkYmI1NzJlNDMiLCJhbm9ueW1vdXNJZCI6IjNkYTZiM2U0LWIzNzEtNDlmNC1hYTljLTFkYmI1NzJlNDMwZCIsIndyaXRlS2V5IjoiRkFLRV9XUklURV9LRVlfcm4iLCJ1c2VySWQiOm51bGwsInNlbnRBdCI6IjIwMjYtMTEtMjlUMTU6NDk6NDYuNjU0WiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fQ==",
-    "body_text": "{\"timestamp\":\"2026-11-29T15:49:46.648Z\",\"integrations\":{\"Segment.io\":true},\"type\":\"page\",\"properties\":{\"path\":\"/landing\",\"referrer\":\"http://localhost:18765/\",\"search\":\"\",\"title\":\"Fixture /landing\",\"url\":\"http://127.0.0.1:18765/landing\"},\"context\":{\"page\":{\"path\":\"/landing\",\"referrer\":\"http://localhost:18765/\",\"search\":\"\",\"title\":\"Fixture /landing\",\"url\":\"http://127.0.0.1:18765/landing\"},\"userAgent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"userAgentData\":{\"brands\":[{\"brand\":\"HeadlessChrome\",\"version\":\"159\"},{\"brand\":\"Not/A)Brand\",\"version\":\"8\"},{\"brand\":\"Chromium\",\"version\":\"159\"}],\"mobile\":true,\"platform\":\"Android\"},\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1795967386648-dd3da6b3-e4b3-4109-b4aa-9c1dbb572e43\",\"anonymousId\":\"3da6b3e4-b371-49f4-aa9c-1dbb572e430d\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"userId\":null,\"sentAt\":\"2026-11-29T15:49:46.654Z\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}"
+    "body_base64": "eyJ0aW1lc3RhbXAiOiIyMDI2LTEyLTA5VDEyOjMxOjE5LjkwNloiLCJpbnRlZ3JhdGlvbnMiOnsiU2VnbWVudC5pbyI6dHJ1ZX0sInR5cGUiOiJwYWdlIiwicHJvcGVydGllcyI6eyJwYXRoIjoiL2xhbmRpbmciLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6NTM5ODcvIiwic2VhcmNoIjoiIiwidGl0bGUiOiJGaXh0dXJlIC9sYW5kaW5nIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMTo1Mzk4Ny9sYW5kaW5nIiwiaGFwc3Vfc3RlcCI6InNlZ21lbnQtYW5kcm9pZCMzIn0sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL2xhbmRpbmciLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6NTM5ODcvIiwic2VhcmNoIjoiIiwidGl0bGUiOiJGaXh0dXJlIC9sYW5kaW5nIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMTo1Mzk4Ny9sYW5kaW5nIn0sInVzZXJBZ2VudCI6Ik1vemlsbGEvNS4wIChMaW51eDsgQW5kcm9pZCAxNDsgUGl4ZWwgNykgQXBwbGVXZWJLaXQvNTM3LjM2IChLSFRNTCwgbGlrZSBHZWNrbykgQ2hyb21lLzE1OS4wLjgxNTQuNiBNb2JpbGUgU2FmYXJpLzUzNy4zNiIsInVzZXJBZ2VudERhdGEiOnsiYnJhbmRzIjpbeyJicmFuZCI6IkhlYWRsZXNzQ2hyb21lIiwidmVyc2lvbiI6IjE1OSJ9LHsiYnJhbmQiOiJOb3QvQSlCcmFuZCIsInZlcnNpb24iOiI4In0seyJicmFuZCI6IkNocm9taXVtIiwidmVyc2lvbiI6IjE1OSJ9XSwibW9iaWxlIjp0cnVlLCJwbGF0Zm9ybSI6IkFuZHJvaWQifSwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwidGltZXpvbmUiOiJVVEMifSwibWVzc2FnZUlkIjoiYWpzLW5leHQtMTc5NjgxOTQ3OTkwNi0xYjNiYzgxNi1kYzYxLTQ2MzYtYjQzMy1jMjFjYmRkNWYxNTAiLCJhbm9ueW1vdXNJZCI6IjNiYzgxNmRjLTYxNTYtNDZmNC1iM2MyLTFjYmRkNWYxNTA0NyIsIndyaXRlS2V5IjoiRkFLRV9XUklURV9LRVlfcm4iLCJ1c2VySWQiOm51bGwsInNlbnRBdCI6IjIwMjYtMTItMDlUMTI6MzE6MTkuOTE3WiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fQ==",
+    "body_text": "{\"timestamp\":\"2026-12-09T12:31:19.906Z\",\"integrations\":{\"Segment.io\":true},\"type\":\"page\",\"properties\":{\"path\":\"/landing\",\"referrer\":\"http://localhost:53987/\",\"search\":\"\",\"title\":\"Fixture /landing\",\"url\":\"http://127.0.0.1:53987/landing\",\"hapsu_step\":\"segment-android#3\"},\"context\":{\"page\":{\"path\":\"/landing\",\"referrer\":\"http://localhost:53987/\",\"search\":\"\",\"title\":\"Fixture /landing\",\"url\":\"http://127.0.0.1:53987/landing\"},\"userAgent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"userAgentData\":{\"brands\":[{\"brand\":\"HeadlessChrome\",\"version\":\"159\"},{\"brand\":\"Not/A)Brand\",\"version\":\"8\"},{\"brand\":\"Chromium\",\"version\":\"159\"}],\"mobile\":true,\"platform\":\"Android\"},\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1796819479906-1b3bc816-dc61-4636-b433-c21cbdd5f150\",\"anonymousId\":\"3bc816dc-6156-46f4-b3c2-1cbdd5f15047\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"userId\":null,\"sentAt\":\"2026-12-09T12:31:19.917Z\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}"
   },
   "response": {
     "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:53987",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
     "body": {
       "success": true
     }

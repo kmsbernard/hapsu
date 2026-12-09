@@ -2,11 +2,11 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967387444-87cdcf27-ff7b-491b-a613-a2d4841b0e0a",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:47.699000Z",
-      "occurred_at": "2026-11-29T15:49:59.745000Z",
-      "original_at": "2026-11-29T15:49:47.444000Z",
+      "event_id": "ajs-next-1796819480778-b06bd9e2-353b-46cc-b8a0-f3c59b77a71e",
+      "received_at": "2026-12-09T12:31:21.041000Z",
+      "sent_at": "2026-12-09T12:31:21.038000Z",
+      "occurred_at": "2026-12-09T12:31:20.781000Z",
+      "original_at": "2026-12-09T12:31:20.778000Z",
       "time_basis": "corrected",
       "event_kind": "identify",
       "event_name": "$identify",
@@ -15,7 +15,7 @@
       "distinct_id": "synthetic-web-user",
       "distinct_id_kind": "user",
       "user_id": "synthetic-web-user",
-      "anonymous_id": "716587cd-cf27-4f7b-891b-a613a2d4841b",
+      "anonymous_id": "e688b06b-d9e2-453b-86cc-38a0f3c59b77",
       "platform": "web",
       "country_code": "KR",
       "properties": {},
@@ -27,7 +27,7 @@
           "path": "/campaign",
           "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
           "title": "Fixture /campaign",
-          "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+          "url": "http://127.0.0.1:53987/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
         },
         "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
         "userAgentData": {
@@ -77,11 +77,11 @@
   "identity_edges": [
     {
       "project_id": "proj_segment_rn",
-      "from_id": "716587cd-cf27-4f7b-891b-a613a2d4841b",
+      "from_id": "e688b06b-d9e2-453b-86cc-38a0f3c59b77",
       "to_id": "synthetic-web-user",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "occurred_at": "2026-11-29T15:49:59.745000Z",
-      "event_id": "ajs-next-1795967387444-87cdcf27-ff7b-491b-a613-a2d4841b0e0a",
+      "received_at": "2026-12-09T12:31:21.041000Z",
+      "occurred_at": "2026-12-09T12:31:20.781000Z",
+      "event_id": "ajs-next-1796819480778-b06bd9e2-353b-46cc-b8a0-f3c59b77a71e",
       "edge_type": "identify",
       "source_protocol": "segment",
       "normalization_version": 2

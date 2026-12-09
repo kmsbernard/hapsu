@@ -8,9 +8,9 @@
     "id": "web",
     "package": "@segment/analytics-next",
     "version": "1.84.4",
-    "device": "Pixel 7"
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
   },
-  "received_at": "2026-11-29T15:50:00.000Z",
+  "received_at": "2026-12-09T12:31:19.937Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
@@ -19,14 +19,22 @@
     "headers": {
       "content-type": "text/plain",
       "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
-      "origin": "http://127.0.0.1:18765",
-      "referer": "http://127.0.0.1:18765/"
+      "origin": "http://127.0.0.1:53987",
+      "referer": "http://127.0.0.1:53987/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
     },
-    "body_base64": "eyJ0aW1lc3RhbXAiOiIyMDI2LTExLTI5VDE1OjQ5OjQ2LjY2NFoiLCJpbnRlZ3JhdGlvbnMiOnsiU2VnbWVudC5pbyI6dHJ1ZX0sImV2ZW50IjoiU3ludGhldGljIElkZW50aWZpZWQiLCJ0eXBlIjoidHJhY2siLCJwcm9wZXJ0aWVzIjp7fSwiY29udGV4dCI6eyJwYWdlIjp7InBhdGgiOiIvc3BhIiwicmVmZXJyZXIiOiJodHRwOi8vbG9jYWxob3N0OjE4NzY1LyIsInNlYXJjaCI6Ij9zdGVwPTIiLCJ0aXRsZSI6IkZpeHR1cmUgU1BBIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9zcGE/c3RlcD0yIn0sInVzZXJBZ2VudCI6Ik1vemlsbGEvNS4wIChMaW51eDsgQW5kcm9pZCAxNDsgUGl4ZWwgNykgQXBwbGVXZWJLaXQvNTM3LjM2IChLSFRNTCwgbGlrZSBHZWNrbykgQ2hyb21lLzE1OS4wLjgxNTQuNiBNb2JpbGUgU2FmYXJpLzUzNy4zNiIsInVzZXJBZ2VudERhdGEiOnsiYnJhbmRzIjpbeyJicmFuZCI6IkhlYWRsZXNzQ2hyb21lIiwidmVyc2lvbiI6IjE1OSJ9LHsiYnJhbmQiOiJOb3QvQSlCcmFuZCIsInZlcnNpb24iOiI4In0seyJicmFuZCI6IkNocm9taXVtIiwidmVyc2lvbiI6IjE1OSJ9XSwibW9iaWxlIjp0cnVlLCJwbGF0Zm9ybSI6IkFuZHJvaWQifSwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwiY2FtcGFpZ24iOnt9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3Mzg2NjY0LTFkYmI1NzJlLTQzMGQtNGNlZi05NDdjLWExZjczMjU3NWY0YSIsInVzZXJJZCI6InN5bnRoZXRpYy13ZWItdXNlciIsImFub255bW91c0lkIjoiM2RhNmIzZTQtYjM3MS00OWY0LWFhOWMtMWRiYjU3MmU0MzBkIiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsInNlbnRBdCI6IjIwMjYtMTEtMjlUMTU6NDk6NDYuNjY0WiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fQ==",
-    "body_text": "{\"timestamp\":\"2026-11-29T15:49:46.664Z\",\"integrations\":{\"Segment.io\":true},\"event\":\"Synthetic Identified\",\"type\":\"track\",\"properties\":{},\"context\":{\"page\":{\"path\":\"/spa\",\"referrer\":\"http://localhost:18765/\",\"search\":\"?step=2\",\"title\":\"Fixture SPA\",\"url\":\"http://127.0.0.1:18765/spa?step=2\"},\"userAgent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"userAgentData\":{\"brands\":[{\"brand\":\"HeadlessChrome\",\"version\":\"159\"},{\"brand\":\"Not/A)Brand\",\"version\":\"8\"},{\"brand\":\"Chromium\",\"version\":\"159\"}],\"mobile\":true,\"platform\":\"Android\"},\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"campaign\":{},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1795967386664-1dbb572e-430d-4cef-947c-a1f732575f4a\",\"userId\":\"synthetic-web-user\",\"anonymousId\":\"3da6b3e4-b371-49f4-aa9c-1dbb572e430d\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"sentAt\":\"2026-11-29T15:49:46.664Z\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}"
+    "body_base64": "eyJ0aW1lc3RhbXAiOiIyMDI2LTEyLTA5VDEyOjMxOjE5LjkzNloiLCJpbnRlZ3JhdGlvbnMiOnsiU2VnbWVudC5pbyI6dHJ1ZX0sImV2ZW50IjoiU3ludGhldGljIElkZW50aWZpZWQiLCJ0eXBlIjoidHJhY2siLCJwcm9wZXJ0aWVzIjp7ImhhcHN1X3N0ZXAiOiJzZWdtZW50LWFuZHJvaWQjNiJ9LCJjb250ZXh0Ijp7InBhZ2UiOnsicGF0aCI6Ii9zcGEiLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6NTM5ODcvIiwic2VhcmNoIjoiP3N0ZXA9MiIsInRpdGxlIjoiRml4dHVyZSBTUEEiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjUzOTg3L3NwYT9zdGVwPTIifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKExpbnV4OyBBbmRyb2lkIDE0OyBQaXhlbCA3KSBBcHBsZVdlYktpdC81MzcuMzYgKEtIVE1MLCBsaWtlIEdlY2tvKSBDaHJvbWUvMTU5LjAuODE1NC42IE1vYmlsZSBTYWZhcmkvNTM3LjM2IiwidXNlckFnZW50RGF0YSI6eyJicmFuZHMiOlt7ImJyYW5kIjoiSGVhZGxlc3NDaHJvbWUiLCJ2ZXJzaW9uIjoiMTU5In0seyJicmFuZCI6Ik5vdC9BKUJyYW5kIiwidmVyc2lvbiI6IjgifSx7ImJyYW5kIjoiQ2hyb21pdW0iLCJ2ZXJzaW9uIjoiMTU5In1dLCJtb2JpbGUiOnRydWUsInBsYXRmb3JtIjoiQW5kcm9pZCJ9LCJsb2NhbGUiOiJlbi1VUyIsImxpYnJhcnkiOnsibmFtZSI6ImFuYWx5dGljcy5qcyIsInZlcnNpb24iOiJuZXh0LTEuODQuNCJ9LCJjYW1wYWlnbiI6e30sInRpbWV6b25lIjoiVVRDIn0sIm1lc3NhZ2VJZCI6ImFqcy1uZXh0LTE3OTY4MTk0Nzk5MzYtMWNiZGQ1ZjEtNTA0Ny00YmI1LWE4MjYtYWQyNmNmYWUyMjc3IiwidXNlcklkIjoic3ludGhldGljLXdlYi11c2VyIiwiYW5vbnltb3VzSWQiOiIzYmM4MTZkYy02MTU2LTQ2ZjQtYjNjMi0xY2JkZDVmMTUwNDciLCJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwic2VudEF0IjoiMjAyNi0xMi0wOVQxMjozMToxOS45MzZaIiwiX21ldGFkYXRhIjp7ImJ1bmRsZWQiOlsiU2VnbWVudC5pbyJdLCJ1bmJ1bmRsZWQiOltdLCJidW5kbGVkSWRzIjpbXX19",
+    "body_text": "{\"timestamp\":\"2026-12-09T12:31:19.936Z\",\"integrations\":{\"Segment.io\":true},\"event\":\"Synthetic Identified\",\"type\":\"track\",\"properties\":{\"hapsu_step\":\"segment-android#6\"},\"context\":{\"page\":{\"path\":\"/spa\",\"referrer\":\"http://localhost:53987/\",\"search\":\"?step=2\",\"title\":\"Fixture SPA\",\"url\":\"http://127.0.0.1:53987/spa?step=2\"},\"userAgent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"userAgentData\":{\"brands\":[{\"brand\":\"HeadlessChrome\",\"version\":\"159\"},{\"brand\":\"Not/A)Brand\",\"version\":\"8\"},{\"brand\":\"Chromium\",\"version\":\"159\"}],\"mobile\":true,\"platform\":\"Android\"},\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"campaign\":{},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1796819479936-1cbdd5f1-5047-4bb5-a826-ad26cfae2277\",\"userId\":\"synthetic-web-user\",\"anonymousId\":\"3bc816dc-6156-46f4-b3c2-1cbdd5f15047\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"sentAt\":\"2026-12-09T12:31:19.936Z\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}"
   },
   "response": {
     "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:53987",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
     "body": {
       "success": true
     }

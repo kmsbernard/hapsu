@@ -8,17 +8,18 @@
     "id": "web",
     "package": "posthog-js",
     "version": "1.455.4",
-    "device": "Desktop Chrome"
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
   },
-  "received_at": "2026-11-29T15:50:00.000Z",
+  "received_at": "2026-12-09T12:31:28.883Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "OPTIONS",
     "path": "/batch/",
     "query": "",
     "headers": {
-      "origin": "http://127.0.0.1:18765",
-      "referer": "http://127.0.0.1:18765/",
+      "origin": "http://127.0.0.1:54083",
+      "referer": "http://127.0.0.1:54083/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
       "access-control-request-method": "POST",
       "access-control-request-headers": "content-type"
     },
@@ -27,6 +28,13 @@
   },
   "response": {
     "status": 204,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:54083",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "content-type",
+      "content-type": "application/json"
+    },
     "body": null
   }
 }

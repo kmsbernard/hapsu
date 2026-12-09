@@ -2,19 +2,19 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967386560-1e4d256e-9e52-421c-a467-38ded2938029",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:46.566000Z",
-      "occurred_at": "2026-11-29T15:49:59.994000Z",
-      "original_at": "2026-11-29T15:49:46.560000Z",
+      "event_id": "ajs-next-1796819479772-0843b3a9-6167-408d-9306-783dcda3c42b",
+      "received_at": "2026-12-09T12:31:19.783000Z",
+      "sent_at": "2026-12-09T12:31:19.782000Z",
+      "occurred_at": "2026-12-09T12:31:19.773000Z",
+      "original_at": "2026-12-09T12:31:19.772000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
       "page_host": "127.0.0.1",
       "page_path": "/campaign",
-      "distinct_id": "4d256e9e-52a2-4ca4-a738-ded2938029ec",
+      "distinct_id": "43b3a961-6770-4d13-8678-3dcda3c42b57",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "4d256e9e-52a2-4ca4-a738-ded2938029ec",
+      "anonymous_id": "43b3a961-6770-4d13-8678-3dcda3c42b57",
       "platform": "web",
       "country_code": "KR",
       "properties": {
@@ -22,14 +22,15 @@
         "referrer": "",
         "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
         "title": "Fixture /campaign",
-        "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+        "url": "http://127.0.0.1:53987/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+        "hapsu_step": "segment-android#2"
       },
       "context": {
         "page": {
           "path": "/campaign",
           "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
           "title": "Fixture /campaign",
-          "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+          "url": "http://127.0.0.1:53987/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
         },
         "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
         "userAgentData": {

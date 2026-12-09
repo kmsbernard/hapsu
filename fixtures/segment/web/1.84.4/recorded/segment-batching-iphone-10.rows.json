@@ -2,36 +2,37 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967378681-213a86e0-efeb-4f97-860a-950c99e3198e",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:38.936000Z",
-      "occurred_at": "2026-11-29T15:49:59.745000Z",
-      "original_at": "2026-11-29T15:49:38.681000Z",
+      "event_id": "ajs-next-1796819477502-f77e588d-2ab1-4e3a-817a-4f3b147d373b",
+      "received_at": "2026-12-09T12:31:17.765000Z",
+      "sent_at": "2026-12-09T12:31:17.760000Z",
+      "occurred_at": "2026-12-09T12:31:17.507000Z",
+      "original_at": "2026-12-09T12:31:17.502000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
       "page_host": "127.0.0.1",
       "page_path": "/landing",
       "referrer_host": "localhost",
-      "distinct_id": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+      "distinct_id": "7e588d2a-b17e-4a41-ba4f-3b147d373bc8",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+      "anonymous_id": "7e588d2a-b17e-4a41-ba4f-3b147d373bc8",
       "platform": "web",
       "country_code": "KR",
       "properties": {
         "path": "/landing",
-        "referrer": "http://localhost:18765/",
+        "referrer": "http://localhost:53987/",
         "search": "",
         "title": "Fixture /landing",
-        "url": "http://127.0.0.1:18765/landing"
+        "url": "http://127.0.0.1:53987/landing",
+        "hapsu_step": "segment-batching-iphone#3"
       },
       "context": {
         "page": {
           "path": "/landing",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "",
           "title": "Fixture /landing",
-          "url": "http://127.0.0.1:18765/landing"
+          "url": "http://127.0.0.1:53987/landing"
         },
         "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
         "locale": "en-US",

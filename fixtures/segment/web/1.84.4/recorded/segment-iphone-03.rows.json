@@ -2,19 +2,19 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967376647-619aa384-ca59-426b-83ab-ac9803b95776",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:36.650000Z",
-      "occurred_at": "2026-11-29T15:49:59.997000Z",
-      "original_at": "2026-11-29T15:49:36.647000Z",
+      "event_id": "ajs-next-1796819474464-b9f6108a-4994-435c-a200-46f05c2bca6c",
+      "received_at": "2026-12-09T12:31:14.476000Z",
+      "sent_at": "2026-12-09T12:31:14.470000Z",
+      "occurred_at": "2026-12-09T12:31:14.470000Z",
+      "original_at": "2026-12-09T12:31:14.464000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
       "page_host": "127.0.0.1",
       "page_path": "/direct",
-      "distinct_id": "9aa384ca-59e2-4b43-abac-9803b95776d9",
+      "distinct_id": "f6108a49-94f3-4c22-8046-f05c2bca6c08",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "9aa384ca-59e2-4b43-abac-9803b95776d9",
+      "anonymous_id": "f6108a49-94f3-4c22-8046-f05c2bca6c08",
       "platform": "web",
       "country_code": "KR",
       "properties": {
@@ -22,14 +22,15 @@
         "referrer": "",
         "search": "",
         "title": "Fixture /direct",
-        "url": "http://127.0.0.1:18765/direct"
+        "url": "http://127.0.0.1:53987/direct",
+        "hapsu_step": "segment-iphone#1"
       },
       "context": {
         "page": {
           "path": "/direct",
           "search": "",
           "title": "Fixture /direct",
-          "url": "http://127.0.0.1:18765/direct"
+          "url": "http://127.0.0.1:53987/direct"
         },
         "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
         "locale": "en-US",
