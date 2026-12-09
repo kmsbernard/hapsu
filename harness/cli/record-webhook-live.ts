@@ -201,23 +201,44 @@ export function scanForSecrets(
   return [...hits].sort();
 }
 
+/** Node budget for one decoded document. A 1 MiB JSON body has far fewer nodes than this. */
+export const MAX_DECODED_JSON_NODES = 2_000_000;
+
+export type DecodedJsonStrings =
+  | { readonly ok: true; readonly strings: readonly string[] }
+  | { readonly ok: false; readonly reason: string };
+
 /**
  * Collects every object key and string value of a decoded JSON document, so the secret scan
- * sees values after JSON unescaping (`\u0073k_...` is `sk_...` once decoded).
+ * sees values after JSON unescaping (`\u0073k_...` is `sk_...` once decoded). Iterative (an
+ * explicit stack, no recursion), with no depth limit. It never returns a partial result: if the
+ * document has more than `maxNodes` nodes it fails closed and the caller refuses the delivery.
  */
-export function decodedJsonStrings(value: unknown, out: string[] = [], depth = 0): string[] {
-  if (depth > 64) return out;
-  if (typeof value === "string") {
-    out.push(value);
-  } else if (Array.isArray(value)) {
-    for (const item of value) decodedJsonStrings(item, out, depth + 1);
-  } else if (typeof value === "object" && value !== null) {
-    for (const [key, item] of Object.entries(value)) {
-      out.push(key);
-      decodedJsonStrings(item, out, depth + 1);
+export function decodedJsonStrings(
+  value: unknown,
+  maxNodes: number = MAX_DECODED_JSON_NODES,
+): DecodedJsonStrings {
+  const strings: string[] = [];
+  const stack: unknown[] = [value];
+  let nodes = 0;
+  while (stack.length > 0) {
+    const current = stack.pop();
+    nodes++;
+    if (nodes > maxNodes) {
+      return { ok: false, reason: `decoded JSON has more than ${maxNodes} nodes` };
+    }
+    if (typeof current === "string") {
+      strings.push(current);
+    } else if (Array.isArray(current)) {
+      for (let i = current.length - 1; i >= 0; i--) stack.push(current[i]);
+    } else if (typeof current === "object" && current !== null) {
+      for (const [key, item] of Object.entries(current)) {
+        strings.push(key);
+        stack.push(item);
+      }
     }
   }
-  return out;
+  return { ok: true, strings };
 }
 
 /** Slug safe for a fixture file name. */
@@ -396,12 +417,17 @@ export async function startLiveWebhookSession(
     };
     // Wire bytes, headers and query, plus every decoded JSON key and string value (so JSON
     // escapes cannot hide a credential from the scan).
+    const decodedStrings = decodedJsonStrings(decoded.json);
+    if (!decodedStrings.ok) {
+      // Fail closed: a document that cannot be scanned completely is never written.
+      return secretFailure([`unscannable payload (${decodedStrings.reason})`]);
+    }
     const scanText = [
       JSON.stringify(recordedHeaders),
       req.query,
       req.rawBody.toString("utf8"),
       decoded.text ?? "",
-      ...decodedJsonStrings(decoded.json),
+      ...decodedStrings.strings,
     ].join("\n");
     const wireHits = scanForSecrets(scanText, sensitiveValues, profile.secretPatterns);
     if (wireHits.length > 0) return secretFailure(wireHits);
@@ -462,8 +488,12 @@ export async function startLiveWebhookSession(
       ...(quarantined ? { needs_review: findings } : {}),
     };
     // Everything derived from the delivery is scanned in its persisted form before any write.
+    const callStrings = decodedJsonStrings(call);
+    if (!callStrings.ok) {
+      return secretFailure([`unscannable call draft (${callStrings.reason})`]);
+    }
     const derivedHits = scanForSecrets(
-      [JSON.stringify(call), JSON.stringify(record), ...decodedJsonStrings(call)].join("\n"),
+      [JSON.stringify(call), JSON.stringify(record), ...callStrings.strings].join("\n"),
       sensitiveValues,
       profile.secretPatterns,
     );

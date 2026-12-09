@@ -21,6 +21,7 @@ import {
   runRecordCommand,
 } from "../cli/record.ts";
 import {
+  decodedJsonStrings,
   type LiveSessionHandle,
   safeScenarioSlug,
   scanForSecrets,
@@ -1251,5 +1252,102 @@ describe("PR #170 review: a failed start closes the listener (P3)", () => {
       srv.listen(port, "127.0.0.1", () => srv.close(() => resolve(true)));
     });
     expect(rebound).toBe(true);
+  });
+});
+
+describe("PR #170 review round 2: deep JSON is scanned completely or refused (P1)", () => {
+  const PLACEHOLDER = "HAPSU_DEEP_PLACEHOLDER";
+  const nestObject = (depth: number, leaf: unknown): unknown => {
+    let v: unknown = leaf;
+    for (let i = 0; i < depth; i++) v = { a: v };
+    return v;
+  };
+  const nestArray = (depth: number, leaf: unknown): unknown => {
+    let v: unknown = leaf;
+    for (let i = 0; i < depth; i++) v = [v];
+    return v;
+  };
+  const shapes = [
+    { label: "nested objects", build: (d: number) => nestObject(d, { note: PLACEHOLDER }) },
+    { label: "nested arrays", build: (d: number) => nestArray(d, PLACEHOLDER) },
+    { label: "deep object key", build: (d: number) => nestObject(d, { [PLACEHOLDER]: 1 }) },
+  ] as const;
+  const secrets = [
+    { label: "stored credential", value: TEST_STORE_KEY },
+    { label: "sk_ pattern", value: "sk_DEEPunstoredKEY0123456789" },
+    { label: "dk_ pattern", value: "dk_DEEPunstoredKEY0123456789" },
+  ] as const;
+
+  for (const depth of [65, 70]) {
+    for (const shape of shapes) {
+      for (const secret of secrets) {
+        for (const gzip of [false, true]) {
+          it(`refuses a \\uXXXX-escaped ${secret.label} under ${depth} ${shape.label}${gzip ? " (gzip)" : ""}`, async () => {
+            const text = envelopeWithEscaped(
+              rcEvent("RENEWAL", { deep: shape.build(depth) }),
+              PLACEHOLDER,
+              secret.value,
+            );
+            expect(text).not.toContain(secret.value);
+            expect(Buffer.byteLength(text)).toBeLessThan(4096);
+            const run = await runLive([], makeState(), async (h) => {
+              const status = gzip
+                ? await deliverBytes(h.url, new Uint8Array(zlib.gzipSync(text)), {
+                    "content-encoding": "gzip",
+                  })
+                : (await deliver(h.url, text)).status;
+              expect(status).toBe(200);
+            });
+            expect(run.exitCode).toBe(1);
+            expect(run.logs.join("\n")).toContain("VERDICT: FAIL");
+            expect(listFiles(run.outDir)).toEqual(["provenance.json"]);
+            const written = allWrittenText(run.outDir);
+            expect(written).not.toContain(secret.value);
+            expect(written).not.toContain(jsonEscapeAll(secret.value));
+            expectNoSecretsOnDisk(run.outDir, run.logs);
+          });
+        }
+      }
+    }
+  }
+
+  for (const depth of [64, 65, 70, 5000]) {
+    for (const shape of shapes) {
+      it(`records a clean payload under ${depth} ${shape.label}`, async () => {
+        const text = envelope(rcEvent("RENEWAL", { deep: shape.build(depth) }));
+        const run = await runLive(["--until-types", "RENEWAL"], makeState(), async (h) => {
+          expect((await deliver(h.url, text)).status).toBe(200);
+        });
+        expect(run.exitCode).toBe(0);
+        expect(run.logs.join("\n")).toContain("VERDICT: PASS");
+        expect(listFiles(run.outDir)).toEqual([
+          "provenance.json",
+          "renewal-01.json",
+          "renewal.calls.json",
+        ]);
+      });
+    }
+  }
+
+  it("walks very deep values iteratively and fails closed past the node budget", () => {
+    const deep = nestArray(100_000, "needle");
+    const all = decodedJsonStrings(deep);
+    expect(all.ok).toBe(true);
+    if (all.ok) expect(all.strings).toEqual(["needle"]);
+    const obj = decodedJsonStrings(nestObject(100_000, { k: "v" }));
+    expect(obj.ok).toBe(true);
+    if (obj.ok) {
+      expect(obj.strings).toContain("k");
+      expect(obj.strings).toContain("v");
+      expect(obj.strings.filter((x) => x === "a")).toHaveLength(100_000);
+    }
+    expect(decodedJsonStrings(["a", "b", "c"], 4)).toEqual({ ok: true, strings: ["a", "b", "c"] });
+    const over = decodedJsonStrings(["a", "b", "c", "d"], 4);
+    expect(over.ok).toBe(false);
+  });
+
+  it("fails closed at the default node budget instead of returning a partial scan", () => {
+    const result = decodedJsonStrings(new Array(2_000_001).fill(0));
+    expect(result.ok).toBe(false);
   });
 });
