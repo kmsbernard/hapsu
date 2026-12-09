@@ -74,8 +74,17 @@ export interface Action {
   readonly device: DeviceSnapshot;
   /** Account ID the SDK knew at the time, null before login. */
   readonly userId: string | null;
-  /** Anonymous ID of the device, null for the backend. */
+  /**
+   * Anonymous ID of the device. For the backend: the anonymous ID of the device the request came
+   * from when the backend knows it (a signup or checkout request that carries the browser's or
+   * phone's anonymous ID), otherwise null.
+   */
   readonly anonymousId: string | null;
+  /**
+   * On a client `identify` that switches the device to another account without an SDK `reset()`:
+   * the account ID the SDK still held. Null otherwise.
+   */
+  readonly replacedUserId: string | null;
   readonly sessionId: string | null;
   /** The phone was offline: the session is delivered hours later. */
   readonly offline: boolean;
@@ -96,6 +105,12 @@ export interface Person {
 }
 
 export interface Scenario {
+  /**
+   * Set only on a scenario rewritten to what a documented limitation lets the rows show
+   * (`identity-limitation.ts`): the simulation it was derived from. Questions that pick their
+   * subjects (not their answers) from the scenario pick them from this one.
+   */
+  readonly truth?: Scenario;
   readonly seed: number;
   readonly startMs: number;
   readonly endMs: number;
@@ -142,6 +157,12 @@ export interface ProtocolTraits {
    * (`distinct_id_kind = 'group'`), as Mixpanel does (default false).
    */
   readonly separateProfileAndGroupEndpoints?: boolean;
+  /**
+   * The protocol's server SDKs send an anonymous ID beside the account ID, so a backend event
+   * that knows both yields an `observed` identity edge (Segment `anonymousId`, Mixpanel
+   * `$device_id` + `$user_id`; spec §6.3). PostHog server capture has no such field (default false).
+   */
+  readonly serverAnonymousId?: boolean;
 }
 
 /**

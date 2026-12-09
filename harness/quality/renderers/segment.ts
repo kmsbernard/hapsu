@@ -29,7 +29,9 @@ function event(action: Action, sendAt: number): Json {
   const skew = device.clockSkewMs;
   let e: Json;
   if (device.type === "server") {
-    // analytics-python: the backend knows the account ID only.
+    // analytics-python: the account ID, and the device's anonymous ID when the backend knows it
+    // (`track(user_id=..., anonymous_id=...)`). A non-identify call with both yields an
+    // `observed` edge (spec §6.3 ②).
     e = {
       type: action.kind,
       messageId: action.mid,
@@ -37,7 +39,7 @@ function event(action: Action, sendAt: number): Json {
       integrations: {},
       context: { library: { name: "analytics-python", version: "2.4.0" } },
       userId: action.userId,
-      anonymousId: null,
+      anonymousId: action.anonymousId,
     };
   } else if (device.type === "web") {
     e = clone(TEMPLATES.web);
@@ -167,7 +169,7 @@ export const segmentQualityRenderer: QualityRenderer = {
   protocol: "segment",
   writeKey: WRITE_KEY,
   projectId: "proj_segment_rn",
-  traits: { sessionId: false },
+  traits: { sessionId: false, serverAnonymousId: true },
   delivery: (device) =>
     device === "web"
       ? { kind: "each", delayMs: 120 }

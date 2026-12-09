@@ -76,6 +76,8 @@ function event(action: Action): Json {
       $os: "Linux",
       $os_version: "6.8.0",
     };
+    // posthog-python `capture()` has no anonymous-ID field: a device's anonymous ID the backend
+    // knows never reaches the wire, and PostHog has no `observed` edge (spec §6.3).
     // The app passes `groups=` once the account has a company.
     if (state.groupId) p.$groups = { company: state.groupId };
     e = {

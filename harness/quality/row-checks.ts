@@ -2,6 +2,7 @@
  * Checks on the stored rows that need no SQL engine, so they run in every-commit CI:
  * is every call stored, on the right person, at the right time, with the right labels.
  */
+import { attributedPersonIds, limitationReasons } from "./identity-limitation.ts";
 import {
   expectedMixpanelWebUntimedDeliveries,
   firstSendAtByMid,
@@ -229,36 +230,73 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
   check("r04", "distinct event IDs stored vs calls made", gotDistinct, wantDistinct, r04KnownGap);
 
   // Identity: resolve each row to a person the documented way, compare with who really acted.
+  // Where a documented identity situation moves a row (`identity-limitation.ts`), the same
+  // measures are computed on the person it is predicted to land on; a disagreement with the
+  // truth is a known gap only if the stored rows give exactly that prediction (and r13 holds).
   const edgeOf = firstEdges(edges);
-  const resolvedToTrue = new Map<string, Set<string>>();
-  const trueToResolved = new Map<string, Set<string>>();
-  let misattributed = 0;
-  for (const action of scenario.actions) {
-    const row = stored.get(action.mid);
-    if (!row) continue;
-    const resolved = edgeOf.get(row.distinct_id) ?? row.distinct_id;
-    const a = resolvedToTrue.get(resolved) ?? new Set();
-    resolvedToTrue.set(resolved, a.add(action.personId));
-    const b = trueToResolved.get(action.personId) ?? new Set();
-    trueToResolved.set(action.personId, b.add(resolved));
-    const userId = personOf.get(action.personId)?.userId;
-    if (userId && resolved !== userId) misattributed++;
-  }
+  const attributed = attributedPersonIds(scenario, renderer.traits);
+  const identityReasons = limitationReasons(scenario, renderer.traits);
+  /** r05 to r08's measures, merging each row under `keyOf` (its merged ID). */
+  const measure = (keyOf: (action: Action, row: StoredEvent) => string) => {
+    const keyToTrue = new Map<string, Set<string>>();
+    const trueToKey = new Map<string, Set<string>>();
+    let misattributed = 0;
+    for (const action of scenario.actions) {
+      const row = stored.get(action.mid);
+      if (!row) continue;
+      const key = keyOf(action, row);
+      keyToTrue.set(key, (keyToTrue.get(key) ?? new Set()).add(action.personId));
+      trueToKey.set(action.personId, (trueToKey.get(action.personId) ?? new Set()).add(key));
+      const userId = personOf.get(action.personId)?.userId;
+      if (userId && key !== userId) misattributed++;
+    }
+    return {
+      persons: keyToTrue.size,
+      split: [...trueToKey.values()].filter((ids) => ids.size > 1).length,
+      mixed: [...keyToTrue.values()].filter((ids) => ids.size > 1).length,
+      misattributed,
+    };
+  };
+  const got = measure((_a, row) => edgeOf.get(row.distinct_id) ?? row.distinct_id);
+  // The prediction: the account of the person the row is attributed to (or, for a person the
+  // rows cannot link, that person's own key).
+  const predicted = measure((a) => {
+    const personId = attributed.get(a.mid) ?? a.personId;
+    return personOf.get(personId)?.userId ?? personId;
+  });
   const acting = new Set(scenario.actions.map((a) => a.personId)).size;
-  check("r05", "persons after the identity merge vs real persons", resolvedToTrue.size, acting);
+  const identityGap = (gotValue: number, predictedValue: number) =>
+    identityReasons.length > 0 && gotValue === predictedValue
+      ? identityReasons.join("; ")
+      : undefined;
+  check(
+    "r05",
+    "persons after the identity merge vs real persons",
+    got.persons,
+    acting,
+    identityGap(got.persons, predicted.persons),
+  );
   check(
     "r06",
     "real persons split over several merged IDs",
-    [...trueToResolved.values()].filter((ids) => ids.size > 1).length,
+    got.split,
     0,
+    identityGap(got.split, predicted.split),
   );
   check(
     "r07",
     "merged IDs that mix several real persons",
-    [...resolvedToTrue.values()].filter((ids) => ids.size > 1).length,
+    got.mixed,
     0,
+    identityGap(got.mixed, predicted.mixed),
   );
-  check("r08", "events of an account not attributed to its account ID", misattributed, 0);
+  check(
+    "r08",
+    "events of an account not attributed to its account ID",
+    got.misattributed,
+    0,
+    identityGap(got.misattributed, predicted.misattributed),
+  );
 
   // Time: the stored time against the simulation's independent true time, for every kind of sender.
   const late: Record<string, number> = {};
@@ -362,6 +400,59 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
       country: 0,
       appVersion: 0,
     },
+  );
+
+  // `observed` edges: exactly one per (anonymous ID, account) pair a backend event carried, on
+  // protocols whose server SDKs send an anonymous ID; none elsewhere (spec §6.3 ② and ⑤).
+  // Repeats are suppressed per isolate, and the replay runs in one isolate.
+  const wantObserved = new Set<string>();
+  if (renderer.traits.serverAnonymousId) {
+    for (const a of scenario.actions) {
+      if (a.device.type !== "server" || !a.anonymousId || !a.userId || a.kind === "identify") {
+        continue;
+      }
+      const from = separateEndpoints ? `$device:${a.anonymousId}` : a.anonymousId;
+      wantObserved.add(JSON.stringify([from, a.userId]));
+    }
+  }
+  const observedRows = edges.filter((e) => e.edge_type === "observed");
+  const gotObserved = new Set(observedRows.map((e) => JSON.stringify([e.from_id, e.to_id])));
+  check(
+    "r12",
+    "observed edges: stored rows, repeated pairs, pairs missing, pairs unexpected",
+    {
+      edges: observedRows.length,
+      repeated: observedRows.length - gotObserved.size,
+      missing: [...wantObserved].filter((k) => !gotObserved.has(k)).length,
+      unexpected: [...gotObserved].filter((k) => !wantObserved.has(k)).length,
+    },
+    { edges: wantObserved.size, repeated: 0, missing: 0, unexpected: 0 },
+  );
+
+  // Every row lands where the identity prediction says: on the account of the person it is
+  // attributed to, and rows of different attributed persons never share a merged ID. Holds for
+  // every protocol, documented situations included; r05 to r08 may be known gaps only with it.
+  let offPrediction = 0;
+  const resolvedToAttributed = new Map<string, Set<string>>();
+  for (const action of scenario.actions) {
+    const row = stored.get(action.mid);
+    if (!row) continue;
+    const resolved = edgeOf.get(row.distinct_id) ?? row.distinct_id;
+    const personId = attributed.get(action.mid) ?? action.personId;
+    const userId = personOf.get(personId)?.userId;
+    if (userId && resolved !== userId) offPrediction++;
+    if (!userId && resolved === personOf.get(action.personId)?.userId) offPrediction++;
+    resolvedToAttributed.set(
+      resolved,
+      (resolvedToAttributed.get(resolved) ?? new Set()).add(personId),
+    );
+  }
+  const sharedIds = [...resolvedToAttributed.values()].filter((ids) => ids.size > 1).length;
+  check(
+    "r13",
+    "rows not on the person the identity merge predicts (incl. documented no-reset / backend-only cases)",
+    { offPrediction, sharedIds },
+    { offPrediction: 0, sharedIds: 0 },
   );
   return results;
 }
