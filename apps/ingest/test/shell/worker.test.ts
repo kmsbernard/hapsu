@@ -1,4 +1,5 @@
 // spec: 6.2.common.2
+// spec: 6.7.requirements
 // The HTTP shell through SELF.fetch: write key handling, the error response policy (brief 6.2
 // rule 2) row by row, input limits, rate limits, aux routes and the request log line.
 import { runInDurableObject, SELF } from "cloudflare:test";

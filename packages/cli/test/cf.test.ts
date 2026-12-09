@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";

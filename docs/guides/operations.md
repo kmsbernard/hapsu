@@ -1,6 +1,6 @@
 # Production Operations & Lifecycle
 
-> **Pre-v0 Draft.** This guide documents production hardening, upgrades, CI/CD, credential rotation, observability, troubleshooting, and teardown ahead of gate G2 and v0 release. Items marked **`TODO(G2)`** will be finalized once validation gates complete.
+> **G2 Confirmed (2026-12-09).** This guide documents production hardening, upgrades, CI/CD, credential rotation, observability, troubleshooting, and teardown for the G2-frozen schema and current `main` implementation. The npm-based CI/CD example below requires the M3 (`#107`) publish of the `hapsu` npm package and `hapsu-jobs` container image.
 
 Use this guide to take a working Hapsu instance from [Getting started](./getting-started.md) to a hardened production deployment and operate it day to day.
 
@@ -196,7 +196,7 @@ jobs:
         run: npx -y "hapsu@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package
 ```
 
-<!-- TODO(M3): pin verified v0 release version in CI example once npm package and container image are published -->
+> **Pinning versions after M3 (`#107`):** The `npx -y "hapsu@..."` commands above use the `hapsu` npm package (`--source package`), which is not yet published until M3 (`#107`). Once v0 is published, replace `default: "latest"` with a pinned release version (for example `0.1.0`) for reproducible CI upgrades; until then, check out the repository and run `node packages/cli/dist/hapsu.js` with `--source repo`.
 
 ---
 

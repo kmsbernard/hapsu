@@ -1,3 +1,4 @@
+# spec: 6.7.requirements
 """TTL job against a local SQLite catalog with a file warehouse (no Cloudflare account)."""
 
 from __future__ import annotations

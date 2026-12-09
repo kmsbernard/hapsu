@@ -1,6 +1,6 @@
 # Agent & Analyst SQL Guide (Basin SQL)
 
-> **Pre-v0 Draft.** This guide documents the current schema, MCP tools, and Basin SQL rules ahead of gate G2. The promoted column set (`TODO(G2)`) will be finalized after PoC 5 fill-rate measurements.
+> **G2 Frozen Schema (2026-12-09).** Production stream schemas for `events` (30 user columns + `__ingest_ts`, including all 7 core promoted columns and 3 web promoted columns) and `identity_edges` (9 user columns + `__ingest_ts`) are frozen at Gate G2.
 
 Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin SQL** — no virtual views, no `UNION ALL` seams, and no hidden SQL rewriting beyond enforcing safety guardrails. Every agent session should start by calling `get_schema`, which returns this specification and copy-paste SQL dynamically qualified for your deployment's namespace.
 
@@ -103,7 +103,16 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `sdk_version` | `string` | `NULL` | Sending SDK version. |
 | `normalization_version` | `int32` | `NOT NULL` | Adapter normalization rule version. |
 
-<!-- TODO(G2): confirm the 7 promoted columns (session_id, view_name, platform, os_name, os_version, app_version, country_code) after PoC 5 real-SDK fill-rate measurements, and the 3 web columns (page_host, page_path, referrer_host) after recording posthog-js and analytics.js in real browsers -->
+#### Frozen promoted columns (G2, 2026-12-09)
+
+All **10 promoted columns** in `events` — 7 core (`session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code`) and 3 web (`page_host`, `page_path`, `referrer_host`) — are frozen at Gate G2 (`platform` is `string NOT NULL`; the other nine are `string NULL`; single source of truth: `packages/schema/tables/events.json`). Measured PoC 5 eligible-row fill rates (`poc/5/report.json`, verified locally across all 8 SDK profiles and live on Cloudflare Basin SQL for 153 rows):
+
+- **`platform`**: `100%` across all client, web, and server SDKs (`ios`, `android`, `web`, `server`, `unknown`).
+- **`country_code`**: `100%` on client & web traffic (`144/144` live Cloudflare `request.cf` Geo); `0%` (`NULL`) on Python server SDK rows (`0/9` live).
+- **`os_name`, `os_version`, `app_version`**: `100%` on React Native mobile rows (Android & iOS); `0%` (`NULL`) on Python server rows. On web, `posthog-js` populates `os_name` (`100%`) and `os_version` (`66.7%` local / `100%` live), while `@segment/analytics-next` leaves them `NULL`.
+- **`view_name`**: `100%` on mobile `screen` events and PostHog Python `$screen`; `20%` on Segment web (only named `page` calls); `0%` on PostHog web `$pageview` (group web pages by `page_host`, `page_path`).
+- **`session_id`**: `100%` on PostHog RN & Web (`7.4%` on PostHog Python when explicitly passed); `0%` on Segment SDKs by default unless `context.sessionId` is set.
+- **`page_host`, `page_path`, `referrer_host`**: `100%` `page_host` and `page_path` on web events (Segment & PostHog); `referrer_host` `66.7%–70%` locally (`63.6%–70%` live; `NULL` on direct visits).
 
 ### `hapsu.identity_edges` (9 user columns + 1 system column `__ingest_ts`)
 

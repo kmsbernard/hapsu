@@ -1,4 +1,5 @@
 // spec: 6.3.segment-posthog
+// spec: 6.7.requirements
 // One case per cell of the Segment column of the brief's 6.3 mapping table, plus the Segment
 // items of 6.2 "common adapter rules" and the identity_edges send conditions.
 import { NORMALIZATION_VERSION } from "@hapsu/core";

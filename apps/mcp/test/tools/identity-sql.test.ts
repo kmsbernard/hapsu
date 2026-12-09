@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { QueryEngine } from "../../src/sql/engine.ts";
