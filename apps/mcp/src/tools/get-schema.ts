@@ -281,6 +281,7 @@ FROM (
   SELECT project_id, approx_distinct(distinct_id) AS n
   FROM ${ev}
   WHERE ${last30.replaceAll("\n", "\n  ")}
+    AND distinct_id_kind <> 'group'
     AND event_name = 'product_viewed'
   GROUP BY project_id
 ) c1
@@ -288,6 +289,7 @@ FULL JOIN (
   SELECT project_id, approx_distinct(distinct_id) AS n
   FROM ${ev}
   WHERE ${last30.replaceAll("\n", "\n  ")}
+    AND distinct_id_kind <> 'group'
     AND event_name = 'order_completed'
   GROUP BY project_id
 ) c2 ON c1.project_id = c2.project_id`,
@@ -310,6 +312,7 @@ step1 AS (
   SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1
   ${merged("  ")}
   WHERE ${e30("  ")}
+    AND e.distinct_id_kind <> 'group'
     AND e.event_name = 'product_viewed'
     AND json_get_str(e.properties, 'category') = 'electronics'
   GROUP BY 1, 2
@@ -323,6 +326,7 @@ per_person AS (
     SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at
     ${merged("    ")}
     WHERE ${e30("    ")}
+      AND e.distinct_id_kind <> 'group'
       AND e.event_name IN ('product_added', 'order_completed')
   ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
   GROUP BY s.project_id, s.person_id
@@ -414,6 +418,7 @@ LIMIT 20`,
        COUNT(DISTINCT distinct_id) AS users
 FROM ${ev}
 WHERE ${last7}
+  AND distinct_id_kind <> 'group'
 GROUP BY 1, 2
 ORDER BY users DESC`,
       ],

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { QueryEngine } from "../../src/sql/engine.ts";
 import { guardSql } from "../../src/sql/guard.ts";
 import { firstEdgeCte } from "../../src/tools/common.ts";
+import { funnelSql } from "../../src/tools/funnel.ts";
 import { schemaGuide } from "../../src/tools/get-schema.ts";
 import { userTimelineEventsSql } from "../../src/tools/get-user-timeline.ts";
 import { createToolRegistry } from "../../src/tools/index.ts";
@@ -28,6 +29,10 @@ function sqlite(sql: string): string {
     .replaceAll(
       "json_get_str(e.properties, 'category')",
       "json_extract(e.properties, '$.category')",
+    )
+    .replaceAll(
+      "json_get_str(context, 'device', 'model')",
+      "json_extract(context, '$.device.model')",
     );
 }
 
@@ -348,8 +353,140 @@ describe("group actor scoping in executable SQL (Decision #20 / #77)", () => {
       );
       expect(await query(explicitGroupSql)).toEqual([{ bucket: "2026-11-29", value: 1 }]);
 
-      // 5. get_schema identity_merge & unique_counts exclude synthetic group actors.
+      // 5. get_schema identity_merge, unique_counts, context, funnels, and query_cost exclude synthetic group actors.
       expect(await query(example("unique_counts"))).toEqual([{ project_id: "p1", persons: 2 }]);
+      expect(await query(example("context"))).toEqual([
+        { project_id: "p1", device_model: null, users: 2 },
+      ]);
+      expect(example("funnels").match(/AND e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
+      expect(example("query_cost").match(/AND distinct_id_kind <> 'group'/g)).toHaveLength(2);
+    },
+  );
+
+  it.each(["$company_acme", '$group:["company","acme"]'])(
+    "funnel excludes synthetic group actor %s at step 1 and step 2 (raw & merged) while keeping real-person group calls eligible",
+    async (collidingId) => {
+      // Synthetic group actor at 01:00, colliding person purchasing at 02:00, synthetic group update at 03:00,
+      // and standalone group-only actor at 04:00. No person has done $groupidentify yet.
+      await event(
+        "p1",
+        "ev-g-1",
+        collidingId,
+        "$groupidentify",
+        "2026-11-29 01:00:00",
+        "group",
+        "group",
+      );
+      await event(
+        "p1",
+        "ev-u-buy",
+        collidingId,
+        "purchase",
+        "2026-11-29 02:00:00",
+        "user",
+        "track",
+      );
+      await event(
+        "p1",
+        "ev-g-2",
+        collidingId,
+        "$groupidentify",
+        "2026-11-29 03:00:00",
+        "group",
+        "group",
+      );
+      await event(
+        "p1",
+        "ev-g-only",
+        "$company_other",
+        "$groupidentify",
+        "2026-11-29 04:00:00",
+        "group",
+        "group",
+      );
+
+      for (const merge of [false, true]) {
+        const groupToBuy = funnelSql(ctx, {
+          steps: [{ event_name: "$groupidentify" }, { event_name: "purchase" }],
+          days: 7,
+          merge_identity: merge,
+          project_id: "p1",
+        });
+        expect(await query(groupToBuy)).toEqual([{ step1: 0, step2: 0 }]);
+
+        const buyToGroup = funnelSql(ctx, {
+          steps: [{ event_name: "purchase" }, { event_name: "$groupidentify" }],
+          days: 7,
+          merge_identity: merge,
+          project_id: "p1",
+        });
+        expect(await query(buyToGroup)).toEqual([{ step1: 1, step2: 0 }]);
+      }
+
+      // Context recipe on this same dataset: 1 real person (collidingId), 0 synthetic group actors counted.
+      expect(await query(example("context"))).toEqual([
+        { project_id: "p1", device_model: null, users: 1 },
+      ]);
+
+      // Real-person Segment / PostHog JS/RN group calls remain eligible in both step 1 and step 2,
+      // including across an anonymous -> account identity merge.
+      await edge("p1", "anon-real", "user-real", "2026-11-29 05:30:00");
+      await event(
+        "p1",
+        "ev-real-g1",
+        "anon-real",
+        "$groupidentify",
+        "2026-11-29 05:00:00",
+        "anonymous",
+        "group",
+      );
+      await event(
+        "p1",
+        "ev-real-buy",
+        "user-real",
+        "purchase",
+        "2026-11-29 06:00:00",
+        "user",
+        "track",
+      );
+      await event(
+        "p1",
+        "ev-real-g2",
+        "user-real",
+        "$groupidentify",
+        "2026-11-29 07:00:00",
+        "user",
+        "group",
+      );
+
+      // Merged: anon-real ($groupidentify) -> user-real (purchase) converts (step1=1, step2=1);
+      // raw: anon-real and user-real are separate IDs so step1=2 (anon-real + user-real) and step2=0.
+      const mergedGroupToBuy = funnelSql(ctx, {
+        steps: [{ event_name: "$groupidentify" }, { event_name: "purchase" }],
+        days: 7,
+        merge_identity: true,
+        project_id: "p1",
+      });
+      expect(await query(mergedGroupToBuy)).toEqual([{ step1: 1, step2: 1 }]);
+
+      const rawGroupToBuy = funnelSql(ctx, {
+        steps: [{ event_name: "$groupidentify" }, { event_name: "purchase" }],
+        days: 7,
+        merge_identity: false,
+        project_id: "p1",
+      });
+      expect(await query(rawGroupToBuy)).toEqual([{ step1: 2, step2: 0 }]);
+
+      // purchase -> $groupidentify: collidingId (02:00, no real-person group) + user-real (06:00 -> 07:00).
+      for (const merge of [false, true]) {
+        const buyToGroup = funnelSql(ctx, {
+          steps: [{ event_name: "purchase" }, { event_name: "$groupidentify" }],
+          days: 7,
+          merge_identity: merge,
+          project_id: "p1",
+        });
+        expect(await query(buyToGroup)).toEqual([{ step1: 2, step2: 1 }]);
+      }
     },
   );
 });

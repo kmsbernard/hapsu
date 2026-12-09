@@ -57,7 +57,7 @@ Six core MCP tools cover a 4-step exploration loop that keeps query costs low an
 | `render_chart` | `title`, `chart_type` (`line`\|`bar`\|`stacked_bar`\|`area`\|`heatmap`\|`table`\|`kpi`), `sql?` or inline `columns`+`rows` (≤ 200 rows / 64 KB), `x?`, `y?`, `series?` | None | Interactive chart. Preferred mode runs read-only `sql` through the same guard and `EXPLAIN` ceiling as `run_sql`. Inline rows are labeled assistant-provided. Text-only hosts still get the result. |
 | `get_user_timeline` | `id` (req), `days?` (1–30, def `7`), `limit?` (1–500, def `200`), `before?`, `event_names?`, `include_properties?`, `project_id?` | 5 min | One person's events, newest first: resolves linked `distinct_id`s, then queries `events` (`distinct_id_kind <> 'group'`), deduplicated by `(project_id, event_id)`. Interactive timeline in MCP Apps hosts. |
 | `metric_timeseries` | `metric` (`active_users`\|`events`\|`revenue`), `interval?` (`hour`\|`day`\|`week`, def `day`), `days?` (1–180, def `30`; hour max 14), `breakdown_by?`, `merge_identity?`, `project_id?` | 10 min | UTC time series with empty buckets filled as zero. `active_users` excludes `distinct_id_kind = 'group'` and defaults to `event_kind IN ('track', 'screen', 'page')`. `revenue` is RevenueCat (`source_protocol = 'revenuecat'`), production by default. Interactive chart in MCP Apps hosts. |
-| `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template. Interactive funnel view in MCP Apps hosts. |
+| `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template (excluding `distinct_id_kind = 'group'` on both scans). Interactive funnel view in MCP Apps hosts. |
 
 > **Freshness:** Data becomes queryable roughly **2 minutes** after ingestion (60 s Pipelines roll + commit propagation). All timestamps are **UTC**.
 
@@ -517,6 +517,7 @@ step1 AS (
     ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
   WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
     AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
     AND e.event_name = 'product_viewed'
     AND json_get_str(e.properties, 'category') = 'electronics'
   GROUP BY 1, 2
@@ -535,6 +536,7 @@ per_person AS (
       ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
     WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
       AND e.occurred_at >= now() - INTERVAL '30 days'
+      AND e.distinct_id_kind <> 'group'
       AND e.event_name IN ('product_added', 'order_completed')
   ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
   GROUP BY s.project_id, s.person_id
@@ -580,6 +582,7 @@ cohort AS (
   WHERE e.__ingest_ts >= now() - INTERVAL '21 days' - INTERVAL '5 minutes'
     AND e.occurred_at >= now() - INTERVAL '21 days'
     AND e.occurred_at < now() - INTERVAL '7 days'
+    AND e.distinct_id_kind <> 'group'
     AND e.event_name = 'Signed Up'
   GROUP BY 1, 2
 ),
@@ -599,6 +602,7 @@ per_person AS (
       ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
     WHERE e.__ingest_ts >= now() - INTERVAL '21 days' - INTERVAL '5 minutes'
       AND e.occurred_at >= now() - INTERVAL '21 days'
+      AND e.distinct_id_kind <> 'group'
       AND e.event_kind IN ('track', 'screen', 'page')
       AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
   ) r ON r.project_id = c.project_id AND r.person_id = c.person_id
