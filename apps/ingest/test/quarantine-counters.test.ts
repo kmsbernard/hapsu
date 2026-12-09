@@ -8,9 +8,12 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { EventsRow } from "@hapsu/schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { IngestRoute } from "../src/adapters/types.ts";
 import app from "../src/index.ts";
 import {
+  MAX_RECORD_ENTRIES,
   QUARANTINE_COUNTERS_OBJECT_NAME,
   QUARANTINE_RETENTION_DAYS,
   type QuarantineCounters,
@@ -22,6 +25,7 @@ import {
   buildQuarantineIncrements,
   QuarantineCounterRecorder,
 } from "../src/quarantine/recorder.ts";
+import { handleIngest } from "../src/shell/ingest.ts";
 import {
   basic,
   captureLogs,
@@ -33,6 +37,8 @@ import {
 } from "./shell/helpers.ts";
 
 const T0 = Date.UTC(2026, 11, 9, 12, 0, 0); // 2026-12-09T12:00:00Z
+const LONG_PROJECT_ID = `proj_${"long".repeat(35)}`; // 145 chars (>128), valid in keys.ts
+const WEBHOOK_TOKEN = "wh_tok_quarantine_test_001";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -59,7 +65,7 @@ describe("QuarantineCounters Durable Object", () => {
     at(T0);
     const stub = namespace().getByName(freshObjectName());
 
-    await stub.record([
+    const firstReply = await stub.record([
       {
         project_id: "proj_a",
         day: "2026-12-08",
@@ -89,8 +95,10 @@ describe("QuarantineCounters Durable Object", () => {
         count: 4,
       },
     ]);
+    expect(firstReply).toEqual({ recorded: 4, skipped: 0 });
+
     // Second increment sums atomically into the same bucket.
-    await stub.record([
+    const secondReply = await stub.record([
       {
         project_id: "proj_a",
         day: "2026-12-09",
@@ -99,6 +107,7 @@ describe("QuarantineCounters Durable Object", () => {
         count: 1,
       },
     ]);
+    expect(secondReply).toEqual({ recorded: 1, skipped: 0 });
 
     const projA = await stub.query({ project_id: "proj_a", since_day: "2026-12-01" });
     expect(projA).toEqual({
@@ -168,7 +177,7 @@ describe("QuarantineCounters Durable Object", () => {
     const later = Date.UTC(2026, 10, 10, 12, 0, 0);
     at(later);
     expect(retentionCutoffDay(later)).toBe("2026-10-07");
-    await stub.record([
+    const reply = await stub.record([
       {
         project_id: "proj_a",
         day: "2026-10-06", // expired: silently skipped
@@ -191,9 +200,10 @@ describe("QuarantineCounters Durable Object", () => {
         count: 4,
       },
     ]);
+    expect(reply).toEqual({ recorded: 2, skipped: 0 });
 
-    const reply = await stub.query({ since_day: "2026-01-01" });
-    expect(reply.rows).toEqual([
+    const queried = await stub.query({ since_day: "2026-01-01" });
+    expect(queried.rows).toEqual([
       {
         day: "2026-11-10",
         kind: "quarantined",
@@ -209,9 +219,45 @@ describe("QuarantineCounters Durable Object", () => {
     ]);
   });
 
-  it("rejects malformed entries and non-constant reasons (prevents user IDs entering the store)", async () => {
+  it("isolates malformed entries per row without aborting valid sibling projects in a coalesced batch", async () => {
     at(T0);
+    const logs = captureLogs();
     const stub = namespace().getByName(freshObjectName());
+
+    // Mixed-project batch: one malformed entry + one valid sibling project.
+    const mixedReply = await stub.record([
+      {
+        project_id: "proj_bad",
+        day: "2026-12-09",
+        kind: "quarantined",
+        reason: "User:alice@example.com",
+        count: 1,
+      },
+      {
+        project_id: "proj_valid_sibling",
+        day: "2026-12-09",
+        kind: "quarantined",
+        reason: "segment.missing_distinct_id",
+        count: 3,
+      },
+    ]);
+    expect(mixedReply).toEqual({ recorded: 1, skipped: 1 });
+    expect(logs.text()).toContain("quarantine_counters.invalid_entries");
+
+    const sibling = await stub.query({ project_id: "proj_valid_sibling", since_day: "2026-12-09" });
+    expect(sibling.rows).toEqual([
+      {
+        day: "2026-12-09",
+        kind: "quarantined",
+        reason: "segment.missing_distinct_id",
+        count: 3,
+      },
+    ]);
+    const badProj = await stub.query({ project_id: "proj_bad", since_day: "2026-12-09" });
+    expect(badProj.rows).toEqual([]);
+
+    // Individual malformed shapes are all skipped with zero rows written.
+    const isolatedStub = namespace().getByName(freshObjectName());
     const badEntries: unknown[] = [
       {
         project_id: "p",
@@ -250,16 +296,66 @@ describe("QuarantineCounters Durable Object", () => {
         reason: "schema_invalid",
         count: 1,
       },
+      {
+        project_id: "   ",
+        day: "2026-12-09",
+        kind: "quarantined",
+        reason: "schema_invalid",
+        count: 1,
+      },
     ];
     for (const bad of badEntries) {
-      let thrown: unknown;
-      try {
-        await stub.record([bad as QuarantineCountIncrement]);
-      } catch (err) {
-        thrown = err;
-      }
-      expect(thrown).toBeInstanceOf(TypeError);
+      expect(await isolatedStub.record([bad as QuarantineCountIncrement])).toEqual({
+        recorded: 0,
+        skipped: 1,
+      });
     }
+    expect((await isolatedStub.query({ since_day: "2026-12-01" })).rows).toEqual([]);
+
+    // Top-level call contract violations (> MAX_RECORD_ENTRIES) still throw TypeError.
+    const tooMany = Array.from({ length: MAX_RECORD_ENTRIES + 1 }, (_, i) => ({
+      project_id: `p_${i}`,
+      day: "2026-12-09",
+      kind: "quarantined" as const,
+      reason: "schema_invalid",
+      count: 1,
+    }));
+    let thrown: unknown;
+    try {
+      await isolatedStub.record(tooMany);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(TypeError);
+  });
+
+  it("accepts any non-blank project_id matching ingest key/webhook rules (>128 chars included)", async () => {
+    at(T0);
+    const stub = namespace().getByName(freshObjectName());
+    expect(LONG_PROJECT_ID.length).toBeGreaterThan(128);
+
+    const reply = await stub.record([
+      {
+        project_id: LONG_PROJECT_ID,
+        day: "2026-12-09",
+        kind: "quarantined",
+        reason: "segment.missing_distinct_id",
+        count: 2,
+      },
+    ]);
+    expect(reply).toEqual({ recorded: 1, skipped: 0 });
+
+    const byProject = await stub.query({ project_id: LONG_PROJECT_ID, since_day: "2026-12-09" });
+    expect(byProject.rows).toEqual([
+      {
+        day: "2026-12-09",
+        kind: "quarantined",
+        reason: "segment.missing_distinct_id",
+        count: 2,
+      },
+    ]);
+    const allProjects = await stub.query({ since_day: "2026-12-09" });
+    expect(allProjects.rows).toEqual(byProject.rows);
   });
 
   it("stores counters only: no event payloads, user IDs, write keys or IPs", async () => {
@@ -299,7 +395,15 @@ describe("QuarantineCounters Durable Object", () => {
   });
 });
 
-describe("QuarantineCounterRecorder coalescing", () => {
+describe("QuarantineCounterRecorder coalescing and error isolation", () => {
+  const inc = (reason: string, count = 1, projectId = "p1"): QuarantineCountIncrement => ({
+    project_id: projectId,
+    day: "2026-12-09",
+    kind: "quarantined",
+    reason,
+    count,
+  });
+
   it("makes zero calls on empty increments and coalesces concurrent requests into one follow-up RPC", async () => {
     const recorder = new QuarantineCounterRecorder();
     const batches: (readonly QuarantineCountIncrement[])[] = [];
@@ -309,14 +413,6 @@ describe("QuarantineCounterRecorder coalescing", () => {
       batches.push(batch);
     });
     expect(batches).toHaveLength(0);
-
-    const inc = (reason: string, count = 1): QuarantineCountIncrement => ({
-      project_id: "p1",
-      day: "2026-12-09",
-      kind: "quarantined",
-      reason,
-      count,
-    });
 
     const p1 = recorder.enqueue([inc("a", 1)], async (batch) => {
       batches.push(batch);
@@ -345,24 +441,110 @@ describe("QuarantineCounterRecorder coalescing", () => {
     expect(recorder.pendingSize).toBe(0);
   });
 
+  it("does NOT strand Request B's pending increments when Request A's in-flight RPC rejects (no subsequent traffic)", async () => {
+    const logs = captureLogs();
+    const recorder = new QuarantineCounterRecorder();
+    const attempted: (readonly QuarantineCountIncrement[])[] = [];
+    const recorded: QuarantineCountIncrement[] = [];
+    let rejectFirst: ((err: Error) => void) | undefined;
+
+    const pA = recorder.enqueue([inc("schema_invalid", 2)], async (batch) => {
+      attempted.push(batch);
+      if (attempted.length === 1) {
+        await new Promise<void>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      recorded.push(...batch);
+    });
+
+    // Request B arrives while Request A's RPC is still in flight and joins the drain promise.
+    const pB = recorder.enqueue([inc("json_too_large", 3)], async () => {
+      throw new Error("should reuse in-flight drain");
+    });
+    expect(pB).toBe(pA);
+
+    // Request A's RPC fails; NO subsequent ingest traffic arrives.
+    rejectFirst?.(new Error("transient DO error"));
+    await Promise.all([pA, pB]);
+
+    // A's already-attempted chunk is dropped (not blindly retried), while B IS attempted and recorded.
+    expect(attempted).toEqual([[inc("schema_invalid", 2)], [inc("json_too_large", 3)]]);
+    expect(recorded).toEqual([inc("json_too_large", 3)]);
+    expect(recorder.pendingSize).toBe(0);
+    expect(logs.text()).toContain("ingest.quarantine_counter_error");
+  });
+
+  it("continues draining remaining chunks in a multi-chunk snapshot when chunk 1 fails", async () => {
+    const logs = captureLogs();
+    const recorder = new QuarantineCounterRecorder({ maxBatchEntries: 2 });
+    const attempted: (readonly QuarantineCountIncrement[])[] = [];
+    const recorded: QuarantineCountIncrement[] = [];
+
+    await recorder.enqueue(
+      [inc("reason_1", 1), inc("reason_2", 2), inc("reason_3", 3), inc("reason_4", 4)],
+      async (chunk) => {
+        attempted.push(chunk);
+        if (attempted.length === 1) {
+          throw new TypeError("chunk 1 RPC failed");
+        }
+        recorded.push(...chunk);
+      },
+    );
+
+    expect(attempted).toHaveLength(2);
+    expect(attempted[0]).toEqual([inc("reason_1", 1), inc("reason_2", 2)]);
+    expect(attempted[1]).toEqual([inc("reason_3", 3), inc("reason_4", 4)]);
+    expect(recorded).toEqual([inc("reason_3", 3), inc("reason_4", 4)]);
+    expect(recorder.pendingSize).toBe(0);
+    expect(logs.text()).toContain("ingest.quarantine_counter_error");
+  });
+
+  it("bounds consecutive failures during a prolonged DO outage and recovers cleanly afterward", async () => {
+    const logs = captureLogs();
+    const recorder = new QuarantineCounterRecorder({
+      maxBatchEntries: 1,
+      maxConsecutiveFailures: 2,
+    });
+    let attempts = 0;
+
+    // 4 chunks, every RPC fails: stops after 2 consecutive failures and drops remaining 2.
+    await recorder.enqueue([inc("r1", 1), inc("r2", 1), inc("r3", 1), inc("r4", 1)], async () => {
+      attempts += 1;
+      throw new Error("DO outage");
+    });
+    expect(attempts).toBe(2);
+    expect(recorder.pendingSize).toBe(0);
+    expect(logs.text()).toContain("ingest.quarantine_counter_dropped");
+    expect(logs.text()).toContain("consecutive_failures");
+
+    // Once DO recovers, subsequent traffic flushes cleanly.
+    const recovered: QuarantineCountIncrement[] = [];
+    await recorder.enqueue([inc("r5", 7)], async (chunk) => {
+      recovered.push(...chunk);
+    });
+    expect(recovered).toEqual([inc("r5", 7)]);
+  });
+
+  it("caps distinct pending keys and logs overflow drops without throwing", async () => {
+    const logs = captureLogs();
+    const recorder = new QuarantineCounterRecorder({ maxPendingKeys: 2 });
+    const recorded: QuarantineCountIncrement[] = [];
+
+    await recorder.enqueue([inc("k1", 1), inc("k2", 2), inc("k3", 3)], async (chunk) => {
+      recorded.push(...chunk);
+    });
+    expect(recorded).toEqual([inc("k1", 1), inc("k2", 2)]);
+    expect(logs.text()).toContain("pending_key_limit");
+  });
+
   it("logs a structured warning and never throws when the DO fails", async () => {
     const logs = captureLogs();
     const recorder = new QuarantineCounterRecorder();
     await expect(
-      recorder.enqueue(
-        [
-          {
-            project_id: "p1",
-            day: "2026-12-09",
-            kind: "quarantined",
-            reason: "schema_invalid",
-            count: 2,
-          },
-        ],
-        async () => {
-          throw new TypeError("DO unreachable");
-        },
-      ),
+      recorder.enqueue([inc("schema_invalid", 2)], async () => {
+        throw new TypeError("DO unreachable");
+      }),
     ).resolves.toBeUndefined();
     expect(logs.text()).toContain("ingest.quarantine_counter_error");
     expect(recorder.pendingSize).toBe(0);
@@ -448,6 +630,42 @@ describe("end-to-end ingest -> QuarantineCounters DO", () => {
     expect(recordSpy).not.toHaveBeenCalled();
   });
 
+  it("unauthenticated 401 requests (SDK and webhook) make zero calls to QUARANTINE_COUNTERS", async () => {
+    fakeStreams();
+    captureLogs();
+    const recordSpy = vi.fn();
+    const testEnv = {
+      ...env,
+      INGEST_WEBHOOK_REVENUECAT: JSON.stringify([{ project: "proj_rc", token: WEBHOOK_TOKEN }]),
+      QUARANTINE_COUNTERS: {
+        getByName: () => ({ record: recordSpy, query: vi.fn() }),
+      } as never,
+    };
+
+    const seg401 = await fetchIngest(
+      "/v1/batch",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: basic("bad_write_key") },
+        body: json({ batch: [{ type: "track", event: "NoActor", messageId: "m-1" }] }),
+      },
+      testEnv,
+    );
+    expect(seg401.status).toBe(401);
+
+    const rc401 = await fetchIngest(
+      "/webhooks/revenuecat",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer wrong_token" },
+        body: json({ event: { id: "rc-1", type: "TEST" } }),
+      },
+      testEnv,
+    );
+    expect(rc401.status).toBe(401);
+    expect(recordSpy).not.toHaveBeenCalled();
+  });
+
   it("records Segment and PostHog quarantined and discarded events by reason and UTC day", async () => {
     await resetDefaultCounters();
     const streams = fakeStreams();
@@ -512,6 +730,165 @@ describe("end-to-end ingest -> QuarantineCounters DO", () => {
       { day: today, kind: "quarantined", reason: "posthog.distinct_id_conflict", count: 1 },
       { day: today, kind: "quarantined", reason: "posthog.distinct_id_too_long", count: 1 },
       { day: today, kind: "quarantined", reason: "posthog.properties_too_large", count: 1 },
+    ]);
+  });
+
+  it("records RevenueCat missing-actor quarantine and revenuecat_test discard", async () => {
+    await resetDefaultCounters();
+    fakeStreams();
+    captureLogs();
+    const today = utcDayString(Date.now());
+    const rcEnv = {
+      ...env,
+      INGEST_WEBHOOK_REVENUECAT: JSON.stringify([{ project: "proj_rc", token: WEBHOOK_TOKEN }]),
+    };
+
+    const testEventRes = await fetchIngest(
+      "/webhooks/revenuecat",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${WEBHOOK_TOKEN}`,
+        },
+        body: json({
+          api_version: "1.0",
+          event: { id: "rc-test-1", type: "TEST", event_timestamp_ms: Date.now() },
+        }),
+      },
+      rcEnv,
+    );
+    expect(testEventRes.status).toBe(200);
+
+    const missingActorRes = await fetchIngest(
+      "/webhooks/revenuecat",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${WEBHOOK_TOKEN}`,
+        },
+        body: json({
+          api_version: "1.0",
+          event: { id: "rc-no-actor-1", type: "INITIAL_PURCHASE", event_timestamp_ms: Date.now() },
+        }),
+      },
+      rcEnv,
+    );
+    expect(missingActorRes.status).toBe(200);
+
+    const rcCounts = await namespace()
+      .getByName(QUARANTINE_COUNTERS_OBJECT_NAME)
+      .query({ project_id: "proj_rc", since_day: today });
+    expect(rcCounts.rows).toEqual([
+      { day: today, kind: "discarded", reason: "revenuecat_test", count: 1 },
+      { day: today, kind: "quarantined", reason: "revenuecat.missing_distinct_id", count: 1 },
+    ]);
+  });
+
+  it("records quarantined and discarded counts for accepted >128-char project IDs on both SDK and webhook routes", async () => {
+    await resetDefaultCounters();
+    fakeStreams();
+    captureLogs();
+    const today = utcDayString(Date.now());
+    const longKey = "FAKE_WRITE_KEY_long_project";
+    const longWebhookToken = "wh_tok_long_project_001";
+    const longEnv = {
+      ...env,
+      INGEST_WRITE_KEYS: JSON.stringify({ [longKey]: LONG_PROJECT_ID }),
+      INGEST_WEBHOOK_REVENUECAT: JSON.stringify([
+        { project: LONG_PROJECT_ID, token: longWebhookToken },
+      ]),
+    };
+
+    const phRes = await fetchIngest(
+      "/batch/",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: json({
+          api_key: longKey,
+          batch: [{ event: "$snapshot", distinct_id: "u1", properties: {} }],
+        }),
+      },
+      longEnv,
+    );
+    expect(phRes.status).toBe(200);
+
+    const rcRes = await fetchIngest(
+      "/webhooks/revenuecat",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${longWebhookToken}`,
+        },
+        body: json({
+          api_version: "1.0",
+          event: { id: "rc-long-1", type: "INITIAL_PURCHASE", event_timestamp_ms: Date.now() },
+        }),
+      },
+      longEnv,
+    );
+    expect(rcRes.status).toBe(200);
+
+    const counts = await namespace()
+      .getByName(QUARANTINE_COUNTERS_OBJECT_NAME)
+      .query({ project_id: LONG_PROJECT_ID, since_day: today });
+    expect(counts.rows).toEqual([
+      { day: today, kind: "discarded", reason: "posthog.snapshot", count: 1 },
+      { day: today, kind: "quarantined", reason: "revenuecat.missing_distinct_id", count: 1 },
+    ]);
+  });
+
+  it("records pre-validation schema_invalid rows emitted by the pipeline validator", async () => {
+    await resetDefaultCounters();
+    fakeStreams();
+    captureLogs();
+    const today = utcDayString(Date.now());
+
+    // Synthetic route emitting a schema-invalid EventsRow directly into handleIngest's preparer.
+    const route: IngestRoute<{ count: number }> = {
+      method: "POST",
+      path: "/v1/schema-invalid-test",
+      credential: "write_key",
+      bodyEncoding: () => "identity",
+      parse: () => ({ ok: true, payload: { count: 1 }, writeKey: SEGMENT_KEY }),
+      eventCount: (p) => p.count,
+      normalize: async (_payload, ctx) => {
+        const badRow = { event_id: 12345 } as unknown as EventsRow;
+        ctx.onRow?.(badRow, null, 0, -1);
+        return {
+          events: [badRow],
+          identityEdges: [],
+          identityEdgeEventIndices: [],
+          rejected: [],
+          discarded: {},
+        };
+      },
+      success: () => ({ status: 200, body: { success: true } }),
+    };
+
+    const execCtx = createExecutionContext();
+    const res = await handleIngest(
+      new Request("https://ingest.hapsu.test/v1/schema-invalid-test", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      env,
+      "segment",
+      route,
+      execCtx,
+    );
+    await waitOnExecutionContext(execCtx);
+    expect(res.status).toBe(200);
+
+    const counts = await namespace()
+      .getByName(QUARANTINE_COUNTERS_OBJECT_NAME)
+      .query({ project_id: "proj_segment_py", since_day: today });
+    expect(counts.rows).toEqual([
+      { day: today, kind: "quarantined", reason: "schema_invalid", count: 1 },
     ]);
   });
 

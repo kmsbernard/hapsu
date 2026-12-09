@@ -14,13 +14,13 @@ export const QUARANTINE_KINDS = ["quarantined", "discarded"] as const;
 export type QuarantineKind = (typeof QUARANTINE_KINDS)[number];
 
 /**
- * Stable constant reason key pattern: lowercase ASCII letters, digits, dots, underscores, hyphens.
- * Prevents raw user identifiers, event names, or payload values from ever entering the counter store.
+ * Defense-in-depth syntax guard for reason keys: lowercase ASCII letters, digits, dots,
+ * underscores, hyphens. Zero-PII relies on call sites passing bounded stable reason constants
+ * rather than user-controlled strings; this pattern rejects obvious non-key values.
  */
 export const QUARANTINE_REASON_RE = /^[a-z][a-z0-9_.-]{0,95}$/;
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const MAX_PROJECT_ID_LENGTH = 128;
 const DAY_MS = 86_400_000;
 
 export interface QuarantineCountIncrement {
@@ -29,6 +29,13 @@ export interface QuarantineCountIncrement {
   readonly kind: QuarantineKind;
   readonly reason: string;
   readonly count: number;
+}
+
+export interface QuarantineRecordReply {
+  /** Number of valid in-retention increments written to SQLite. */
+  readonly recorded: number;
+  /** Number of malformed entries skipped without aborting valid sibling entries. */
+  readonly skipped: number;
 }
 
 export interface QuarantineQueryRequest {
@@ -83,46 +90,29 @@ function validateDay(value: unknown, field: string): string {
   return value;
 }
 
-function hasControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
+/** Matches ingest's accepted project_id domain (src/shell/keys.ts: any non-blank string). */
 function validateProjectId(value: unknown): string {
-  if (
-    typeof value !== "string" ||
-    value.length === 0 ||
-    value.length > MAX_PROJECT_ID_LENGTH ||
-    hasControlChar(value)
-  ) {
-    throw new TypeError("project_id must be a non-empty string up to 128 printable characters");
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new TypeError("project_id must be a non-empty string");
   }
   return value;
 }
 
-function validateIncrement(entry: unknown): QuarantineCountIncrement {
-  if (typeof entry !== "object" || entry === null) {
-    throw new TypeError("increment must be an object");
-  }
+function parseIncrement(entry: unknown): QuarantineCountIncrement | null {
+  if (typeof entry !== "object" || entry === null) return null;
   const e = entry as Record<string, unknown>;
-  const project_id = validateProjectId(e.project_id);
-  const day = validateDay(e.day, "day");
-  const kind = e.kind;
-  if (kind !== "quarantined" && kind !== "discarded") {
-    throw new TypeError("kind must be 'quarantined' or 'discarded'");
-  }
-  const reason = e.reason;
-  if (typeof reason !== "string" || !QUARANTINE_REASON_RE.test(reason)) {
-    throw new TypeError("reason must be a stable lowercase key");
-  }
-  const count = e.count;
-  if (typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) {
-    throw new TypeError("count must be a positive safe integer");
-  }
-  return { project_id, day, kind, reason, count };
+  if (typeof e.project_id !== "string" || e.project_id.trim() === "") return null;
+  if (typeof e.day !== "string" || !DAY_RE.test(e.day)) return null;
+  if (e.kind !== "quarantined" && e.kind !== "discarded") return null;
+  if (typeof e.reason !== "string" || !QUARANTINE_REASON_RE.test(e.reason)) return null;
+  if (typeof e.count !== "number" || !Number.isSafeInteger(e.count) || e.count <= 0) return null;
+  return {
+    project_id: e.project_id,
+    day: e.day,
+    kind: e.kind,
+    reason: e.reason,
+    count: e.count,
+  };
 }
 
 /**
@@ -143,39 +133,63 @@ export class QuarantineCounters extends DurableObject<Env> {
     });
   }
 
-  record(entries: readonly QuarantineCountIncrement[]): void {
+  record(entries: readonly QuarantineCountIncrement[]): QuarantineRecordReply {
     if (!Array.isArray(entries)) {
       throw new TypeError("record: entries must be an array");
     }
     if (entries.length > MAX_RECORD_ENTRIES) {
       throw new TypeError(`record: at most ${MAX_RECORD_ENTRIES} entries per call`);
     }
-    if (entries.length === 0) return;
+    if (entries.length === 0) return { recorded: 0, skipped: 0 };
 
-    const validated = entries.map(validateIncrement);
-    const cutoffDay = retentionCutoffDay(Date.now());
-    const sql = this.ctx.storage.sql;
+    // Validate entries individually so one malformed entry can never abort valid sibling projects
+    // sharing a coalesced batch.
+    const valid: QuarantineCountIncrement[] = [];
+    let skipped = 0;
+    for (const raw of entries) {
+      const parsed = parseIncrement(raw);
+      if (parsed === null) skipped += 1;
+      else valid.push(parsed);
+    }
 
-    this.ctx.storage.transactionSync(() => {
-      if (this.lastPrunedDay !== cutoffDay) {
-        sql.exec("DELETE FROM counts WHERE day < ?", cutoffDay);
-        this.lastPrunedDay = cutoffDay;
-      }
-      for (const entry of validated) {
-        if (entry.day < cutoffDay) continue;
-        sql.exec(
-          `INSERT INTO counts (project_id, day, kind, reason, count)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (project_id, day, kind, reason)
-           DO UPDATE SET count = count + excluded.count`,
-          entry.project_id,
-          entry.day,
-          entry.kind,
-          entry.reason,
-          entry.count,
-        );
-      }
-    });
+    let recorded = 0;
+    if (valid.length > 0) {
+      const cutoffDay = retentionCutoffDay(Date.now());
+      const sql = this.ctx.storage.sql;
+
+      this.ctx.storage.transactionSync(() => {
+        if (this.lastPrunedDay !== cutoffDay) {
+          sql.exec("DELETE FROM counts WHERE day < ?", cutoffDay);
+          this.lastPrunedDay = cutoffDay;
+        }
+        for (const entry of valid) {
+          if (entry.day < cutoffDay) continue;
+          sql.exec(
+            `INSERT INTO counts (project_id, day, kind, reason, count)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (project_id, day, kind, reason)
+             DO UPDATE SET count = count + excluded.count`,
+            entry.project_id,
+            entry.day,
+            entry.kind,
+            entry.reason,
+            entry.count,
+          );
+          recorded += 1;
+        }
+      });
+    }
+
+    if (skipped > 0) {
+      console.warn({
+        msg: "quarantine_counters.invalid_entries",
+        v: 1,
+        recorded,
+        skipped,
+      });
+    }
+
+    return { recorded, skipped };
   }
 
   query(request: QuarantineQueryRequest = {}): QuarantineQueryReply {
