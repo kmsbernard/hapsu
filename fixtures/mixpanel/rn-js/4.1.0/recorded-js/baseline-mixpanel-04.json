@@ -9,7 +9,7 @@
     "package": "mixpanel-react-native",
     "version": "4.1.0"
   },
-  "received_at": "2026-12-06T13:57:23.354Z",
+  "received_at": "2026-12-09T12:53:08.311Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
@@ -19,17 +19,14 @@
       "content-type": "application/x-www-form-urlencoded",
       "user-agent": "okhttp/4.9.2"
     },
-    "body_base64": "ZGF0YT0lNUIlN0IlMjIlMjRtcF9tZXRhZGF0YSUyMiUzQSU3QiUyMiUyNG1wX2V2ZW50X2lkJTIyJTNBJTIyMjNhMjAwNWUzYzFlNjVhMCUyMiUyQyUyMiUyNG1wX3Nlc3Npb25faWQlMjIlM0ElMjIzZDIxNWM0ZTNlZWI2YjliJTIyJTJDJTIyJTI0bXBfc2Vzc2lvbl9zZXFfaWQlMjIlM0EwJTJDJTIyJTI0bXBfc2Vzc2lvbl9zdGFydF9zZWMlMjIlM0ExNzk2NTY1NDQzJTdEJTJDJTIyJTI0dG9rZW4lMjIlM0ElMjJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSUyMiUyQyUyMiUyNHRpbWUlMjIlM0ExNzk2NTY1NDQyODA3JTJDJTIyJTI0c2V0JTIyJTNBJTdCJTIycGxhbiUyMiUzQSUyMnBybyUyMiUyQyUyMmhhcHN1X3N0ZXAlMjIlM0ElMjJtcC1ybiUyMzMlMjIlN0QlMkMlMjIlMjRkaXN0aW5jdF9pZCUyMiUzQSUyMnJuLW1wLXVzZXItMSUyMiUyQyUyMiUyNGRldmljZV9pZCUyMiUzQSUyMjRlMTkwOWZmLTRlOTUtNDgzNC1iOTg5LTdjZmRlMDU2OTQ5NyUyMiUyQyUyMiUyNHVzZXJfaWQlMjIlM0ElMjJybi1tcC11c2VyLTElMjIlN0QlNUQ=",
-    "body_text": "data=%5B%7B%22%24mp_metadata%22%3A%7B%22%24mp_event_id%22%3A%2223a2005e3c1e65a0%22%2C%22%24mp_session_id%22%3A%223d215c4e3eeb6b9b%22%2C%22%24mp_session_seq_id%22%3A0%2C%22%24mp_session_start_sec%22%3A1796565443%7D%2C%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_rn0000000001%22%2C%22%24time%22%3A1796565442807%2C%22%24set%22%3A%7B%22plan%22%3A%22pro%22%2C%22hapsu_step%22%3A%22mp-rn%233%22%7D%2C%22%24distinct_id%22%3A%22rn-mp-user-1%22%2C%22%24device_id%22%3A%224e1909ff-4e95-4834-b989-7cfde0569497%22%2C%22%24user_id%22%3A%22rn-mp-user-1%22%7D%5D"
+    "body_base64": "ZGF0YT0lNUIlN0IlMjIlMjRtcF9tZXRhZGF0YSUyMiUzQSU3QiUyMiUyNG1wX2V2ZW50X2lkJTIyJTNBJTIyMmNjZjAwZjcxNjdlN2JmMyUyMiUyQyUyMiUyNG1wX3Nlc3Npb25faWQlMjIlM0ElMjIzNWFlOWZlZDNiYTA1Zjk5JTIyJTJDJTIyJTI0bXBfc2Vzc2lvbl9zZXFfaWQlMjIlM0EwJTJDJTIyJTI0bXBfc2Vzc2lvbl9zdGFydF9zZWMlMjIlM0ExNzk2ODIwNzg4JTdEJTJDJTIyJTI0dG9rZW4lMjIlM0ElMjJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSUyMiUyQyUyMiUyNHRpbWUlMjIlM0ExNzk2ODIwNzg3NzA5JTJDJTIyJTI0c2V0JTIyJTNBJTdCJTIycGxhbiUyMiUzQSUyMnBybyUyMiUyQyUyMmhhcHN1X3N0ZXAlMjIlM0ElMjJtcC1ybiUyMzMlMjIlN0QlMkMlMjIlMjRkaXN0aW5jdF9pZCUyMiUzQSUyMnJuLW1wLXVzZXItMSUyMiUyQyUyMiUyNGRldmljZV9pZCUyMiUzQSUyMjBkMmZlYTQ3LTgwZDMtNGQzYy05MjM2LTcyZWIxODI5YTI0NiUyMiUyQyUyMiUyNHVzZXJfaWQlMjIlM0ElMjJybi1tcC11c2VyLTElMjIlN0QlNUQ=",
+    "body_text": "data=%5B%7B%22%24mp_metadata%22%3A%7B%22%24mp_event_id%22%3A%222ccf00f7167e7bf3%22%2C%22%24mp_session_id%22%3A%2235ae9fed3ba05f99%22%2C%22%24mp_session_seq_id%22%3A0%2C%22%24mp_session_start_sec%22%3A1796820788%7D%2C%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_rn0000000001%22%2C%22%24time%22%3A1796820787709%2C%22%24set%22%3A%7B%22plan%22%3A%22pro%22%2C%22hapsu_step%22%3A%22mp-rn%233%22%7D%2C%22%24distinct_id%22%3A%22rn-mp-user-1%22%2C%22%24device_id%22%3A%220d2fea47-80d3-4d3c-9236-72eb1829a246%22%2C%22%24user_id%22%3A%22rn-mp-user-1%22%7D%5D"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json"
     },
-    "body": {
-      "status": 1,
-      "error": null
-    }
+    "body": 1
   }
 }

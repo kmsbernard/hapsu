@@ -9,7 +9,7 @@
     "package": "mixpanel-react-native",
     "version": "4.1.0"
   },
-  "received_at": "2026-12-06T13:57:01.148Z",
+  "received_at": "2026-12-09T12:46:02.050Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
@@ -19,17 +19,14 @@
       "content-type": "application/json",
       "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
     },
-    "body_base64": "W3siJG1wX21ldGFkYXRhIjp7IiRtcF9zZXNzaW9uX3NlcV9pZCI6MiwiJG1wX2V2ZW50X2lkIjoiNTkwZGI4MzBkOWRmNzM0MSIsIiRtcF9zZXNzaW9uX2lkIjoiNTU4NWM2ZWRkYWU2N2NmZiIsIiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MH0sInByb3BlcnRpZXMiOnsiJHNjcmVlbl9oZWlnaHQiOjg3NCwiJGFwcF92ZXJzaW9uX3N0cmluZyI6IjEuMC4wIiwiZGlzdGluY3RfaWQiOiIkZGV2aWNlOkEwQkU1QUJELTlDMjItNDFBMi05NDRELTIzNUQzRDQ3RjgyMiIsImN1cnJlbnRfcGFnZV90aXRsZSI6IkhvbWUiLCJ0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJG1hbnVmYWN0dXJlciI6IkFwcGxlIiwiaGFwc3Vfc3RlcCI6Im1wLXJuIzIiLCIkbGliX3ZlcnNpb24iOiI0LjEuMCIsIiRyYWRpbyI6Ik5vbmUiLCIkbW9kZWwiOiJhcm02NCIsIiRzY3JlZW5fd2lkdGgiOjQwMiwiJGhhZF9wZXJzaXN0ZWRfZGlzdGluY3RfaWQiOnRydWUsIiRkZXZpY2VfaWQiOiJBMEJFNUFCRC05QzIyLTQxQTItOTQ0RC0yMzVEM0Q0N0Y4MjIiLCIkY2FycmllciI6IiIsIiRvc192ZXJzaW9uIjoiMjcuMiIsIiRtcF9hdXRvY2FwdHVyZSI6dHJ1ZSwiJGFwcF9idWlsZF9udW1iZXIiOiIxIiwidGltZSI6MTc5NjU2NTQyMDMyNSwibXBfbGliIjoicmVhY3QtbmF0aXZlIiwiJG9zIjoiaU9TIn0sImV2ZW50IjoiJG1wX3BhZ2VfdmlldyIsImlkIjozfV0=",
-    "body_text": "[{\"$mp_metadata\":{\"$mp_session_seq_id\":2,\"$mp_event_id\":\"590db830d9df7341\",\"$mp_session_id\":\"5585c6eddae67cff\",\"$mp_session_start_sec\":0},\"properties\":{\"$screen_height\":874,\"$app_version_string\":\"1.0.0\",\"distinct_id\":\"$device:A0BE5ABD-9C22-41A2-944D-235D3D47F822\",\"current_page_title\":\"Home\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$manufacturer\":\"Apple\",\"hapsu_step\":\"mp-rn#2\",\"$lib_version\":\"4.1.0\",\"$radio\":\"None\",\"$model\":\"arm64\",\"$screen_width\":402,\"$had_persisted_distinct_id\":true,\"$device_id\":\"A0BE5ABD-9C22-41A2-944D-235D3D47F822\",\"$carrier\":\"\",\"$os_version\":\"27.2\",\"$mp_autocapture\":true,\"$app_build_number\":\"1\",\"time\":1796565420325,\"mp_lib\":\"react-native\",\"$os\":\"iOS\"},\"event\":\"$mp_page_view\",\"id\":3}]"
+    "body_base64": "W3sicHJvcGVydGllcyI6eyIkYXBwX2J1aWxkX251bWJlciI6IjEiLCIkaGFkX3BlcnNpc3RlZF9kaXN0aW5jdF9pZCI6dHJ1ZSwiJGFwcF92ZXJzaW9uX3N0cmluZyI6IjEuMC4wIiwiJG9zX3ZlcnNpb24iOiIyNy4yIiwiJG9zIjoiaU9TIiwiJGxpYl92ZXJzaW9uIjoiNC4xLjAiLCJtcF9saWIiOiJyZWFjdC1uYXRpdmUiLCJ0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiaGFwc3Vfc3RlcCI6Im1wLXJuIzIiLCIkZGV2aWNlX2lkIjoiNEM0Nzg4NzItMDBDNC00OTYyLTlCNzAtODFEMzMzNjkyQUY2IiwiJG1wX2F1dG9jYXB0dXJlIjp0cnVlLCJjdXJyZW50X3BhZ2VfdGl0bGUiOiJIb21lIiwiZGlzdGluY3RfaWQiOiIkZGV2aWNlOjRDNDc4ODcyLTAwQzQtNDk2Mi05QjcwLTgxRDMzMzY5MkFGNiIsIiRyYWRpbyI6Ik5vbmUiLCIkbW9kZWwiOiJhcm02NCIsIiRjYXJyaWVyIjoiIiwiJHNjcmVlbl9oZWlnaHQiOjg0NCwidGltZSI6MTc5NjgyMDM2MTQzMiwiJHNjcmVlbl93aWR0aCI6MzkwLCIkbWFudWZhY3R1cmVyIjoiQXBwbGUifSwiaWQiOjMsIiRtcF9tZXRhZGF0YSI6eyIkbXBfZXZlbnRfaWQiOiI1ZjYwY2UyNTg4NDg5M2M1IiwiJG1wX3Nlc3Npb25faWQiOiIyOGQwYzRhZmE4ZTIyNWM5IiwiJG1wX3Nlc3Npb25fc2VxX2lkIjoyLCIkbXBfc2Vzc2lvbl9zdGFydF9zZWMiOjB9LCJldmVudCI6IiRtcF9wYWdlX3ZpZXcifV0=",
+    "body_text": "[{\"properties\":{\"$app_build_number\":\"1\",\"$had_persisted_distinct_id\":true,\"$app_version_string\":\"1.0.0\",\"$os_version\":\"27.2\",\"$os\":\"iOS\",\"$lib_version\":\"4.1.0\",\"mp_lib\":\"react-native\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"hapsu_step\":\"mp-rn#2\",\"$device_id\":\"4C478872-00C4-4962-9B70-81D333692AF6\",\"$mp_autocapture\":true,\"current_page_title\":\"Home\",\"distinct_id\":\"$device:4C478872-00C4-4962-9B70-81D333692AF6\",\"$radio\":\"None\",\"$model\":\"arm64\",\"$carrier\":\"\",\"$screen_height\":844,\"time\":1796820361432,\"$screen_width\":390,\"$manufacturer\":\"Apple\"},\"id\":3,\"$mp_metadata\":{\"$mp_event_id\":\"5f60ce25884893c5\",\"$mp_session_id\":\"28d0c4afa8e225c9\",\"$mp_session_seq_id\":2,\"$mp_session_start_sec\":0},\"event\":\"$mp_page_view\"}]"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json"
     },
-    "body": {
-      "status": 1,
-      "error": null
-    }
+    "body": 1
   }
 }

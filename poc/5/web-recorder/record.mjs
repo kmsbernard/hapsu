@@ -474,9 +474,27 @@ export async function runWebRecorder(options = {}) {
     collectorProxy.setManifests([entry.manifest]);
     const key = entry.manifest.wire.fakeKeys[entry.sender.id];
     const faultCases = [
+      {
+        id: `${variant.id}-200-status-0`,
+        caseKey: "200-status-0",
+        status: 200,
+        body: { status: 0, error: "invalid token" },
+        times: -1,
+      },
       { id: `${variant.id}-400`, status: 400, times: -1 },
       { id: `${variant.id}-401`, status: 401, times: -1 },
       { id: `${variant.id}-413`, status: 413, times: -1 },
+      ...(variant.batching
+        ? [
+            {
+              id: `${variant.id}-413-batch`,
+              caseKey: "413-batch",
+              status: 413,
+              events: 2,
+              times: -1,
+            },
+          ]
+        : []),
       { id: `${variant.id}-429`, status: 429, times: -1 },
       { id: `${variant.id}-429-ra`, status: 429, retryAfter: 2, times: -1 },
       { id: `${variant.id}-503`, status: 503, times: -1 },
@@ -487,13 +505,14 @@ export async function runWebRecorder(options = {}) {
     for (const fc of plans) {
       activeScenario = fc.id;
       activeRecording = { started_ms: Date.now(), requests: [] };
+      const plannedBody = fc.body ?? { error: ERROR_CODE_FOR_STATUS[fc.status] ?? "error" };
       collectorProxy.setPlan([
         {
           ...(fc.action === "drop" ? { action: "drop" } : { status: fc.status }),
           ...(fc.retryAfter !== undefined
             ? { headers: { "retry-after": String(fc.retryAfter) } }
             : {}),
-          body: { error: ERROR_CODE_FOR_STATUS[fc.status] ?? "error" },
+          body: plannedBody,
           times: fc.times,
           routes: "ingest",
         },
@@ -515,9 +534,14 @@ export async function runWebRecorder(options = {}) {
           batching: variant.batching,
           automatic: false,
         });
-        await page.evaluate(async (label) => {
-          await window.actions.track(`Fault ${label}`);
-        }, fc.id);
+        await page.evaluate(
+          async ([label, count]) => {
+            for (let i = 0; i < count; i++) {
+              await window.actions.track(count > 1 ? `Fault ${label} #${i + 1}` : `Fault ${label}`);
+            }
+          },
+          [fc.id, fc.events ?? 1],
+        );
         await delay(5000);
       } finally {
         await ctx.close();
@@ -532,14 +556,20 @@ export async function runWebRecorder(options = {}) {
       const delays = times.slice(1).map((t, i) => Number((t - times[i]).toFixed(2)));
       scenarios.push({
         id: fc.id,
+        ...(fc.caseKey ? { case_key: fc.caseKey } : {}),
         protocol: entry.manifest.protocol,
         variant: variant.id,
         planned_attempts: fc.times,
         status: fc.status,
+        ...(fc.body !== undefined ? { planned_body: fc.body } : {}),
+        ...(fc.events !== undefined ? { planned_events: fc.events } : {}),
         retry_after: fc.retryAfter ?? null,
         action: fc.action ?? "answer",
         attempts: ingestReqs.length,
         statuses: ingestReqs.map((r) => r.response.status),
+        ...(fc.events !== undefined
+          ? { event_counts: ingestReqs.map((r) => (r.wire_events ?? []).length) }
+          : {}),
         delays_s: delays,
       });
     }
@@ -742,11 +772,13 @@ export async function runWebRecorder(options = {}) {
     const retryTable = {};
     for (const f of faultScenarios) {
       const key =
-        f.action === "drop" ? "drop" : `${f.status}${f.retry_after ? "+Retry-After" : ""}`;
+        f.case_key ??
+        (f.action === "drop" ? "drop" : `${f.status}${f.retry_after ? "+Retry-After" : ""}`);
       retryTable[`${f.variant}:${key}${f.planned_attempts === 1 ? ":first-only" : ""}`] = {
         attempts: f.attempts,
         statuses: f.statuses,
         delays_s: f.delays_s,
+        ...(f.event_counts ? { event_counts: f.event_counts } : {}),
       };
     }
 

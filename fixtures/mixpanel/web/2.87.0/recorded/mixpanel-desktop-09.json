@@ -10,33 +10,30 @@
     "version": "2.87.0",
     "device": "Desktop Chrome (chromium 159.0.8154.6)"
   },
-  "received_at": "2026-12-06T14:13:54.209Z",
+  "received_at": "2026-12-09T12:39:43.545Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
     "path": "/engage/",
-    "query": "ip=1&_=1796566434209",
+    "query": "ip=1&_=1796819983545",
     "headers": {
       "content-type": "application/x-www-form-urlencoded",
-      "origin": "http://127.0.0.1:62036",
-      "referer": "http://127.0.0.1:62036/",
+      "origin": "http://127.0.0.1:55500",
+      "referer": "http://127.0.0.1:55500/",
       "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
     },
-    "body_base64": "ZGF0YT1leUlrYzJWMElqcDdJaVJ2Y3lJNklsZHBibVJ2ZDNNaUxDSWtZbkp2ZDNObGNpSTZJa05vY205dFpTSXNJaVJpY205M2MyVnlYM1psY25OcGIyNGlPakUxT1N3aWRHbGxjaUk2SW1WNFlXMXdiR1VpZlN3aUpIUnZhMlZ1SWpvaVJrRkxSVjlOU1ZoUVFVNUZURjlVVDB0RlRsOTNaV0l3TURBd01EQXdNREVpTENJa1pHbHpkR2x1WTNSZmFXUWlPaUp6ZVc1MGFHVjBhV010ZDJWaUxYVnpaWElpTENJa1pHVjJhV05sWDJsa0lqb2laRFl6TWprNFlUWXRPVEpqTXkwME56WXdMVGxtTURVdE0yVTVaamMxTmpVek16WmxJaXdpSkhWelpYSmZhV1FpT2lKemVXNTBhR1YwYVdNdGQyVmlMWFZ6WlhJaWZRJTNEJTNE",
-    "body_text": "data=eyIkc2V0Ijp7IiRvcyI6IldpbmRvd3MiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRicm93c2VyX3ZlcnNpb24iOjE1OSwidGllciI6ImV4YW1wbGUifSwiJHRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl93ZWIwMDAwMDAwMDEiLCIkZGlzdGluY3RfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkZGV2aWNlX2lkIjoiZDYzMjk4YTYtOTJjMy00NzYwLTlmMDUtM2U5Zjc1NjUzMzZlIiwiJHVzZXJfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIifQ%3D%3D"
+    "body_base64": "ZGF0YT1leUlrYzJWMElqcDdJaVJ2Y3lJNklsZHBibVJ2ZDNNaUxDSWtZbkp2ZDNObGNpSTZJa05vY205dFpTSXNJaVJpY205M2MyVnlYM1psY25OcGIyNGlPakUxT1N3aWRHbGxjaUk2SW1WNFlXMXdiR1VpZlN3aUpIUnZhMlZ1SWpvaVJrRkxSVjlOU1ZoUVFVNUZURjlVVDB0RlRsOTNaV0l3TURBd01EQXdNREVpTENJa1pHbHpkR2x1WTNSZmFXUWlPaUp6ZVc1MGFHVjBhV010ZDJWaUxYVnpaWElpTENJa1pHVjJhV05sWDJsa0lqb2lOakppWXpobE5EUXRORGs0T0MwME5UQmlMV0ZsTnpRdE9EQmpZbVZtWWprNU9XRmhJaXdpSkhWelpYSmZhV1FpT2lKemVXNTBhR1YwYVdNdGQyVmlMWFZ6WlhJaWZRJTNEJTNE",
+    "body_text": "data=eyIkc2V0Ijp7IiRvcyI6IldpbmRvd3MiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRicm93c2VyX3ZlcnNpb24iOjE1OSwidGllciI6ImV4YW1wbGUifSwiJHRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl93ZWIwMDAwMDAwMDEiLCIkZGlzdGluY3RfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkZGV2aWNlX2lkIjoiNjJiYzhlNDQtNDk4OC00NTBiLWFlNzQtODBjYmVmYjk5OWFhIiwiJHVzZXJfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIifQ%3D%3D"
   },
   "response": {
     "status": 200,
     "headers": {
-      "access-control-allow-origin": "http://127.0.0.1:62036",
+      "access-control-allow-origin": "http://127.0.0.1:55500",
       "access-control-allow-credentials": "true",
       "access-control-allow-methods": "GET, POST, OPTIONS",
       "access-control-allow-headers": "Content-Type, Authorization",
       "content-type": "application/json"
     },
-    "body": {
-      "status": 1,
-      "error": null
-    }
+    "body": 1
   }
 }
