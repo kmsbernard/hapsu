@@ -87,7 +87,7 @@ function revisedSql(sql: string): string {
 function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
   const expected = structuredClone(c.response) as {
     query?: { sql: string; r2_requests_count?: number | null; cache_hits?: number | null } | null;
-    data?: { guide?: unknown };
+    data?: { guide?: unknown; timeline_sql?: string };
     rows?: unknown[][];
   };
   const call = c.calls.find((call) => call.kind === "query");
@@ -98,6 +98,13 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
       expected.query.cache_hits = result.value.metrics.cacheHits;
     }
     if (file.tool === "resolve_identity") expected.query.sql = revisedSql(expected.query.sql);
+  }
+  // Decision #20 (#77): resolve_identity timeline_sql excludes synthetic group actors.
+  if (file.tool === "resolve_identity" && typeof expected.data?.timeline_sql === "string") {
+    expected.data.timeline_sql = expected.data.timeline_sql.replace(
+      "\nORDER BY occurred_at",
+      "\n  AND distinct_id_kind <> 'group'\nORDER BY occurred_at",
+    );
   }
   // get_schema is static (no engine calls), so its documentation can change without a new
   // recording: the expected envelope is a local snapshot, regenerated with

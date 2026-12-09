@@ -145,21 +145,22 @@
       "maxLength": 200,
       "pii": "identifier",
       "example": "user-42",
-      "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor (exclude source_protocol = 'mixpanel' AND event_kind = 'group' when counting users). Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
+      "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor with distinct_id_kind = 'group' (as do PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). Exclude distinct_id_kind = 'group' when filtering or counting users. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
     },
     {
       "name": "distinct_id_kind",
       "type": "string",
       "required": true,
-      "enum": ["user", "anonymous", "unknown"],
+      "enum": ["user", "anonymous", "unknown", "group"],
       "enumDescriptions": {
-        "user": "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true, a Mixpanel non-$device: ID on $identify or matching $user_id, or a webhook source identified an account ID.",
-        "anonymous": "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false, a Mixpanel $device: ID, or a webhook source's anonymous ID.",
-        "unknown": "A PostHog event without $is_identified, a Mixpanel /groups row or non-$device: ID that is neither $identify nor $user_id, or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows."
+        "user": "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true (other than synthetic group actors), a Mixpanel non-$device: ID on $identify or matching $user_id, or a webhook source identified an account ID.",
+        "anonymous": "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false (other than synthetic group actors), a Mixpanel $device: ID, or a webhook source's anonymous ID.",
+        "unknown": "A PostHog event without $is_identified (other than synthetic group actors), a Mixpanel non-$device: ID that is neither $identify nor $user_id (and not a /groups row), or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows.",
+        "group": "distinct_id is a synthetic group actor, not a person: a Mixpanel /groups row ($group:[\"<$group_key>\",\"<$group_id>\"]) or a PostHog $groupidentify row whose distinct_id equals \"$\" + $group_type + \"_\" + $group_key (with non-empty $group_type and $group_key). Exclude distinct_id_kind = 'group' when filtering, counting, or erasing users; Segment group rows and PostHog $groupidentify rows carrying a real person's distinct_id keep their person distinct_id_kind."
       },
       "pii": "none",
       "example": "user",
-      "description": "Whether distinct_id is an account ID or an anonymous one. Use it to split logged-in from logged-out activity."
+      "description": "Whether distinct_id is an account ID, an anonymous ID, an unknown person ID, or a synthetic group actor. Use it to split logged-in from logged-out activity and to exclude synthetic group actors (distinct_id_kind <> 'group') from user queries."
     },
     {
       "name": "user_id",

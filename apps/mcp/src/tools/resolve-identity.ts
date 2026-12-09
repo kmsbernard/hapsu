@@ -101,6 +101,7 @@ FROM ${qualifiedTable(ctx.namespace, EVENTS_TABLE)}
 WHERE ${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND occurred_at >= now() - INTERVAL '7 days'${projectFilter(project)}
   AND distinct_id IN (${ids.map(sqlString).join(", ")})
+  AND distinct_id_kind <> 'group'
 ORDER BY occurred_at
 LIMIT 500`;
 }

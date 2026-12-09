@@ -4,10 +4,12 @@ import type { QueryEngine } from "../../src/sql/engine.ts";
 import { guardSql } from "../../src/sql/guard.ts";
 import { firstEdgeCte } from "../../src/tools/common.ts";
 import { schemaGuide } from "../../src/tools/get-schema.ts";
+import { userTimelineEventsSql } from "../../src/tools/get-user-timeline.ts";
 import { createToolRegistry } from "../../src/tools/index.ts";
 import { listEventsSql } from "../../src/tools/list-events.ts";
+import { metricTimeseriesSql, startOfUtcBucket } from "../../src/tools/metric-timeseries.ts";
 import { resolveIdentitySql } from "../../src/tools/resolve-identity.ts";
-import { context, expectSuccess, fakeEngine, rowsResult } from "./helpers.ts";
+import { context, expectSuccess, fakeEngine, NOW, rowsResult } from "./helpers.ts";
 
 // Local SQLite executes the actual window/join SQL. Only dialect-specific timestamps,
 // JSON getters and approximate aggregates are translated; identity logic is unchanged.
@@ -22,6 +24,7 @@ function sqlite(sql: string): string {
     )
     .replace(/TIMESTAMP ('[^']*')/g, "$1")
     .replaceAll("approx_distinct(", "COUNT(DISTINCT ")
+    .replace(/date_trunc\('day', ([^)]+)\)/g, "substr($1, 1, 10)")
     .replaceAll(
       "json_get_str(e.properties, 'category')",
       "json_extract(e.properties, '$.category')",
@@ -58,7 +61,7 @@ beforeEach(async () => {
     "CREATE TABLE identity_edges (project_id TEXT, from_id TEXT, to_id TEXT, received_at TEXT, edge_type TEXT);",
   );
   await db.exec(
-    "CREATE TABLE events (project_id TEXT, event_id TEXT, distinct_id TEXT, event_kind TEXT, event_name TEXT, occurred_at TEXT, __ingest_ts TEXT, properties TEXT);",
+    "CREATE TABLE events (project_id TEXT, event_id TEXT, distinct_id TEXT, distinct_id_kind TEXT, event_kind TEXT, event_name TEXT, view_name TEXT, page_path TEXT, platform TEXT, os_name TEXT, app_version TEXT, session_id TEXT, occurred_at TEXT, __ingest_ts TEXT, properties TEXT, context TEXT);",
   );
 });
 
@@ -74,10 +77,24 @@ async function event(
   distinct: string,
   name = "product_viewed",
   time = "2026-11-29 10:00:00",
+  distinctIdKind = "user",
+  eventKind = "track",
 ) {
   await db
-    .prepare("INSERT INTO events VALUES (?, ?, ?, 'track', ?, ?, ?, ?)")
-    .bind(project, id, distinct, name, time, time, '{"category":"electronics"}')
+    .prepare(
+      "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 'web', NULL, NULL, NULL, ?, ?, ?, '{}')",
+    )
+    .bind(
+      project,
+      id,
+      distinct,
+      distinctIdKind,
+      eventKind,
+      name,
+      time,
+      time,
+      '{"category":"electronics"}',
+    )
     .run();
 }
 
@@ -219,4 +236,120 @@ describe("project-scoped identity and event counts", () => {
     await event("p1", "e5", "u", "order_completed");
     expect(await query(example("funnels"))).toEqual([{ step1: 1, step2: 1, step3: 1 }]);
   });
+});
+
+describe("group actor scoping in executable SQL (Decision #20 / #77)", () => {
+  it.each(["$company_acme", '$group:["company","acme"]'])(
+    "excludes synthetic group actor %s from resolve_identity timeline, get_user_timeline, active_users, and get_schema recipes even on ID collision",
+    async (collidingId) => {
+      // Synthetic group actor row colliding with a real user account of identical text.
+      await event(
+        "p1",
+        "ev-synthetic-group",
+        collidingId,
+        "$groupidentify",
+        "2026-11-29 09:00:00",
+        "group",
+        "group",
+      );
+      // Real user's own track event + real-person Segment/PostHog JS group call.
+      await event(
+        "p1",
+        "ev-user-track",
+        collidingId,
+        "Order Completed",
+        "2026-11-29 10:00:00",
+        "user",
+        "track",
+      );
+      await event(
+        "p1",
+        "ev-user-group-call",
+        collidingId,
+        "$groupidentify",
+        "2026-11-29 10:05:00",
+        "user",
+        "group",
+      );
+      // Another user whose only event is bookkeeping ($identify): excluded from default active_users.
+      await event(
+        "p1",
+        "ev-bookkeeping-only",
+        "user-identify-only",
+        "$identify",
+        "2026-11-29 10:10:00",
+        "user",
+        "identify",
+      );
+      // Standalone synthetic group actor with no colliding user.
+      await event(
+        "p1",
+        "ev-other-group",
+        "$company_other",
+        "$groupidentify",
+        "2026-11-29 10:15:00",
+        "group",
+        "group",
+      );
+
+      // 1. resolve_identity timeline_sql: includes real user rows (track + real-person group), excludes synthetic group row.
+      const resolved = await resolve(collidingId, "p1");
+      const timelineRows = await query(resolved.data?.timeline_sql as string);
+      expect(timelineRows.map((r) => [r.event_name, r.occurred_at])).toEqual([
+        ["Order Completed", "2026-11-29 10:00:00"],
+        ["$groupidentify", "2026-11-29 10:05:00"],
+      ]);
+
+      // 2. get_user_timeline SQL: excludes synthetic group row, preserves real-person rows.
+      const utSql = userTimelineEventsSql(ctx, {
+        distinctIds: [collidingId],
+        project: "p1",
+        days: 7,
+        cursor: undefined,
+        eventNames: undefined,
+        fetchLimit: 50,
+      });
+      const utRows = await query(utSql);
+      expect(utRows.map((r) => r.event_id)).toEqual(["ev-user-group-call", "ev-user-track"]);
+
+      // 3. metric_timeseries active_users (unmerged & merged): excludes synthetic group actors AND bookkeeping rows by default.
+      const dayStart = startOfUtcBucket(NOW, "day");
+      for (const merge of [false, true]) {
+        const auSql = metricTimeseriesSql(
+          ctx,
+          {
+            metric: "active_users",
+            interval: "day",
+            days: 1,
+            merge_identity: merge,
+            include_sandbox: false,
+            project_id: "p1",
+          },
+          dayStart,
+          50,
+        );
+        expect(await query(auSql)).toEqual([{ bucket: "2026-11-29", value: 1 }]);
+      }
+
+      // 4. metric_timeseries active_users with explicit event_kind='group': counts only the real person, not synthetic group actors.
+      const explicitGroupSql = metricTimeseriesSql(
+        ctx,
+        {
+          metric: "active_users",
+          interval: "day",
+          days: 1,
+          event_kind: "group",
+          merge_identity: false,
+          include_sandbox: false,
+          project_id: "p1",
+        },
+        dayStart,
+        50,
+      );
+      expect(await query(explicitGroupSql)).toEqual([{ bucket: "2026-11-29", value: 1 }]);
+
+      // 5. get_schema identity_merge & unique_counts exclude synthetic group actors.
+      expect(await query(example("unique_counts"))).toEqual([{ project_id: "p1", persons: 2 }]);
+    },
+  );
 });

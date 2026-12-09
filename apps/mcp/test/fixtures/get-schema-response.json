@@ -173,7 +173,7 @@
       "distinct_id",
       "string",
       true,
-      "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor (exclude source_protocol = 'mixpanel' AND event_kind = 'group' when counting users). Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges.",
+      "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor with distinct_id_kind = 'group' (as do PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). Exclude distinct_id_kind = 'group' when filtering or counting users. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges.",
       null,
       200,
       "identifier",
@@ -184,8 +184,8 @@
       "distinct_id_kind",
       "string",
       true,
-      "Whether distinct_id is an account ID or an anonymous one. Use it to split logged-in from logged-out activity.",
-      "user|anonymous|unknown",
+      "Whether distinct_id is an account ID, an anonymous ID, an unknown person ID, or a synthetic group actor. Use it to split logged-in from logged-out activity and to exclude synthetic group actors (distinct_id_kind <> 'group') from user queries.",
+      "user|anonymous|unknown|group",
       null,
       "none",
       "user"
@@ -552,19 +552,25 @@
           "hapsu.events",
           "distinct_id_kind",
           "user",
-          "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true, a Mixpanel non-$device: ID on $identify or matching $user_id, or a webhook source identified an account ID."
+          "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true (other than synthetic group actors), a Mixpanel non-$device: ID on $identify or matching $user_id, or a webhook source identified an account ID."
         ],
         [
           "hapsu.events",
           "distinct_id_kind",
           "anonymous",
-          "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false, a Mixpanel $device: ID, or a webhook source's anonymous ID."
+          "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false (other than synthetic group actors), a Mixpanel $device: ID, or a webhook source's anonymous ID."
         ],
         [
           "hapsu.events",
           "distinct_id_kind",
           "unknown",
-          "A PostHog event without $is_identified, a Mixpanel /groups row or non-$device: ID that is neither $identify nor $user_id, or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows."
+          "A PostHog event without $is_identified (other than synthetic group actors), a Mixpanel non-$device: ID that is neither $identify nor $user_id (and not a /groups row), or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows."
+        ],
+        [
+          "hapsu.events",
+          "distinct_id_kind",
+          "group",
+          "distinct_id is a synthetic group actor, not a person: a Mixpanel /groups row ($group:[\"<$group_key>\",\"<$group_id>\"]) or a PostHog $groupidentify row whose distinct_id equals \"$\" + $group_type + \"_\" + $group_key (with non-empty $group_type and $group_key). Exclude distinct_id_kind = 'group' when filtering, counting, or erasing users; Segment group rows and PostHog $groupidentify rows carrying a real person's distinct_id keep their person distinct_id_kind."
         ],
         [
           "hapsu.events",
@@ -1071,9 +1077,9 @@
       },
       {
         "topic": "distinct_id",
-        "text": "User identity is (project_id, distinct_id): always preserve project_id when grouping or joining users across projects. Within a project, distinct_id is the only user key. user_id and anonymous_id are filled only when the payload states them (PostHog rows often leave both NULL), so filtering on them alone silently drops rows; the server warns when you do. distinct_id_kind tells whether a distinct_id is a user, anonymous or unknown ID. To see one person across anonymous and account IDs, merge through hapsu.identity_edges (topic identity_merge) or call resolve_identity.",
+        "text": "User identity is (project_id, distinct_id): always preserve project_id when grouping or joining users across projects. Within a project, distinct_id is the only user key. user_id and anonymous_id are filled only when the payload states them (PostHog rows often leave both NULL), so filtering on them alone silently drops rows; the server warns when you do. distinct_id_kind tells whether a distinct_id is a user, anonymous, unknown person ID, or a synthetic group actor ('group', used by Mixpanel /groups rows and PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). Always add distinct_id_kind <> 'group' when filtering or counting users so synthetic group actors never collide with user accounts. To see one person across anonymous and account IDs, merge through hapsu.identity_edges (topic identity_merge) or call resolve_identity.",
         "sql": [
-          "SELECT project_id, COUNT(DISTINCT distinct_id) AS users\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '30 days'\nGROUP BY project_id"
+          "SELECT project_id, COUNT(DISTINCT distinct_id) AS users\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '30 days'\n  AND distinct_id_kind <> 'group'\nGROUP BY project_id"
         ]
       },
       {
@@ -1089,7 +1095,7 @@
         "topic": "identity_merge",
         "text": "hapsu.identity_edges links an anonymous from_id to an account to_id. Standard reading: keep only the first link per from_id within project_id, ordered by received_at, then tombstones before real accounts, then to_id. Use edge_type identify and observed only (alias is recorded but not merged), and drop any from_id that also appears as the to_id of an identify or observed edge: this blocks user -> user cycles (A -> B and B -> A). An alias edge neither merges nor blocks. Then LEFT JOIN events on distinct_id = from_id and use COALESCE(to_id, distinct_id) as the person. MIN_BY is not supported by Basin SQL; use ROW_NUMBER as below. Known limit: on a shared device whose app never resets the SDK on logout, anonymous events before the next login go to the first user. After a GDPR deletion on a shared device, to_id may hold a placeholder 'hapsu:erased:<random>': an erased user, not a person; keep tombstones during ROW_NUMBER ranking, with CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END before to_id to preserve ownership on equal received_at. Only AFTER rn = 1, apply to_id NOT LIKE 'hapsu:erased:%'. Never filter them before ranking: that would transfer a shared device to another account. The LEFT JOIN then leaves the anonymous distinct_id unattributed.",
         "sql": [
-          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id,\n       COUNT(DISTINCT e.event_id) AS events\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '7 days'\nGROUP BY 1, 2\nORDER BY events DESC"
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id,\n       COUNT(DISTINCT e.event_id) AS events\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '7 days'\n  AND e.distinct_id_kind <> 'group'\nGROUP BY 1, 2\nORDER BY events DESC"
         ]
       },
       {
@@ -1110,14 +1116,14 @@
         "topic": "unique_counts",
         "text": "A single COUNT(DISTINCT distinct_id) or COUNT(DISTINCT event_id) over six months runs. The engine refuses with budget_rejected (HTTP 422, 'scan budget exceeded') before running: COUNT(DISTINCT) over the identity-merge join, several COUNT(DISTINCT) in one SELECT, and unbounded window functions over long ranges. Use approx_distinct for those (PoC 1: 0.3 to 1.0% error, never refused), or add a GROUP BY. Unique users from separate time ranges cannot be added together: a person active in two months is counted twice, and a funnel split by month misses steps that cross a month boundary (PoC 1: the summed monthly funnel was +43% at step 1 and -30% at step 3). Query the whole range at once.",
         "sql": [
-          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\nGROUP BY e.project_id"
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\n  AND e.distinct_id_kind <> 'group'\nGROUP BY e.project_id"
         ]
       },
       {
         "topic": "user_timeline",
         "text": "For one person's events use two steps: call resolve_identity with project_id and the ID you have to get every linked distinct_id, then filter events with distinct_id IN (...) and a bounded __ingest_ts range (default: the last 7 days).",
         "sql": [
-          "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'your-project'\n  AND distinct_id IN ('anon-123', 'user-42')\nORDER BY occurred_at\nLIMIT 200"
+          "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'your-project'\n  AND distinct_id IN ('anon-123', 'user-42')\n  AND distinct_id_kind <> 'group'\nORDER BY occurred_at\nLIMIT 200"
         ]
       },
       {
@@ -1153,9 +1159,9 @@
       },
       {
         "topic": "active_users",
-        "text": "An active user is a person who did something the project counts as use, so the list of qualifying events belongs to the project: ask for it or propose one from list_events. Counting every row overstates activity, because SDKs send events of their own (PostHog names its own with a leading '$', for example '$feature_flag_called'; lifecycle events such as 'Application Opened' have no prefix), and identify, group and alias rows are bookkeeping. The '$' prefix is a hint, not a rule: an app may use it too. Count merged people (topic identity_merge), per project, over the whole range at once (topic unique_counts).",
+        "text": "An active user is a person who did something the project counts as use, so the list of qualifying events belongs to the project: ask for it or propose one from list_events. Counting every row overstates activity, because SDKs send events of their own (PostHog names its own with a leading '$', for example '$feature_flag_called'; lifecycle events such as 'Application Opened' have no prefix), and identify, group and alias rows are bookkeeping. Always exclude synthetic group actors (distinct_id_kind <> 'group'). The '$' prefix is a hint, not a rule: an app may use it too. Count merged people (topic identity_merge), per project, over the whole range at once (topic unique_counts).",
         "sql": [
-          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\n  AND e.event_kind IN ('track', 'screen', 'page')\n  AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')\nGROUP BY e.project_id"
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\n  AND e.distinct_id_kind <> 'group'\n  AND e.event_kind IN ('track', 'screen', 'page')\n  AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')\nGROUP BY e.project_id"
         ]
       },
       {

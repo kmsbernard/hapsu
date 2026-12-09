@@ -839,9 +839,33 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
       expect(group.kind).toBe("row");
       if (group.kind === "row") {
         expect(group.row.event_kind).toBe("group");
+        expect(group.row.distinct_id_kind).toBe("unknown");
         expect(group.row.traits).toEqual({ name: "Acme Corp" });
         expect(group.row.context.groupId).toBe("acme");
         expect(group.row.context.hapsu).toEqual({ group_type: "company" });
+      }
+
+      const syntheticGroup = await normalizeStoredPostHogEvent(
+        {
+          uuid: "grp-synthetic-1",
+          event: "$groupidentify",
+          distinct_id: "$company_acme",
+          timestamp: "2026-06-01T00:00:00Z",
+          created_at: "2026-06-01T00:00:01Z",
+          properties: JSON.stringify({
+            $group_type: "company",
+            $group_key: "acme",
+            $group_set: { name: "Acme Corp" },
+          }),
+        },
+        { projectId: PROJECT },
+      );
+      expect(syntheticGroup.kind).toBe("row");
+      if (syntheticGroup.kind === "row") {
+        expect(syntheticGroup.row.event_kind).toBe("group");
+        expect(syntheticGroup.row.distinct_id_kind).toBe("group");
+        expect(syntheticGroup.row.user_id).toBeUndefined();
+        expect(syntheticGroup.row.anonymous_id).toBeUndefined();
       }
 
       const protoRes = await normalizeStoredPostHogEvent(

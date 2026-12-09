@@ -48,6 +48,7 @@ describe("get_user_timeline", () => {
     expect(sql).toContain(
       "(occurred_at < TIMESTAMP '2026-12-01 12:34:56.789' OR (occurred_at = TIMESTAMP '2026-12-01 12:34:56.789' AND event_id < 'ev-42'))",
     );
+    expect(sql).toContain("AND distinct_id_kind <> 'group'");
     expect(sql).toContain("event_name IN ('Purchase', 'Signup')");
     expect(guardSql(sql).ok).toBe(true);
   });

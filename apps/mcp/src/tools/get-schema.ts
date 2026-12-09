@@ -178,12 +178,16 @@ ORDER BY events DESC`,
         "across projects. Within a project, distinct_id is the only user key. user_id and " +
         "anonymous_id are filled only when the payload states them (PostHog rows often leave both NULL), so " +
         "filtering on them alone silently drops rows; the server warns when you do. distinct_id_kind tells " +
-        `whether a distinct_id is a user, anonymous or unknown ID. To see one person across anonymous and account ` +
-        `IDs, merge through ${ed} (topic identity_merge) or call resolve_identity.`,
+        "whether a distinct_id is a user, anonymous, unknown person ID, or a synthetic group actor ('group', " +
+        "used by Mixpanel /groups rows and PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). " +
+        "Always add distinct_id_kind <> 'group' when filtering or counting users so synthetic group actors never " +
+        `collide with user accounts. To see one person across anonymous and account IDs, merge through ${ed} ` +
+        "(topic identity_merge) or call resolve_identity.",
       sql: [
         `SELECT project_id, COUNT(DISTINCT distinct_id) AS users
 FROM ${ev}
 WHERE ${last30}
+  AND distinct_id_kind <> 'group'
 GROUP BY project_id`,
       ],
     },
@@ -251,6 +255,7 @@ LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE e.${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '7 days'
+  AND e.distinct_id_kind <> 'group'
 GROUP BY 1, 2
 ORDER BY events DESC`,
       ],
@@ -345,6 +350,7 @@ FROM ${ev} e
 LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE ${e30("")}
+  AND e.distinct_id_kind <> 'group'
 GROUP BY e.project_id`,
       ],
     },
@@ -360,6 +366,7 @@ FROM ${ev}
 WHERE ${last7}
   AND project_id = 'your-project'
   AND distinct_id IN ('anon-123', 'user-42')
+  AND distinct_id_kind <> 'group'
 ORDER BY occurred_at
 LIMIT 200`,
       ],
@@ -523,7 +530,8 @@ ORDER BY project_id, device_id, occurred_at, event_id`,
         "events belongs to the project: ask for it or propose one from list_events. Counting every row " +
         "overstates activity, because SDKs send events of their own (PostHog names its own with a leading " +
         "'$', for example '$feature_flag_called'; lifecycle events such as 'Application Opened' have no " +
-        "prefix), and identify, group and alias rows are bookkeeping. The '$' prefix is a hint, not a rule: " +
+        "prefix), and identify, group and alias rows are bookkeeping. Always exclude synthetic group actors " +
+        "(distinct_id_kind <> 'group'). The '$' prefix is a hint, not a rule: " +
         "an app may use it too. Count merged people (topic identity_merge), per project, over the whole range " +
         "at once (topic unique_counts).",
       sql: [
@@ -531,6 +539,7 @@ ORDER BY project_id, device_id, occurred_at, event_id`,
 SELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons
 ${merged("")}
 WHERE ${e30("")}
+  AND e.distinct_id_kind <> 'group'
   AND e.event_kind IN ('track', 'screen', 'page')
   AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
 GROUP BY e.project_id`,

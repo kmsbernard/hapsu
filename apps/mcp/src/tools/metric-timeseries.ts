@@ -88,7 +88,9 @@ export const metricTimeseriesInput = z.strictObject({
     ),
   event_kind: eventKindField
     .optional()
-    .describe("Optional event_kind filter (for active_users or events)."),
+    .describe(
+      "Optional event_kind filter (for active_users or events; active_users defaults to track/screen/page when omitted).",
+    ),
   breakdown_by: z
     .enum(BREAKDOWN_COLUMNS)
     .optional()
@@ -172,10 +174,16 @@ function buildBaseGroupedSql(
   ].join("\n  AND ");
 
   const extraFilters: string[] = [];
+  if (input.metric === "active_users") {
+    extraFilters.push(`${qualifier}distinct_id_kind <> 'group'`);
+  }
   if (input.event_name)
     extraFilters.push(`${qualifier}event_name = ${sqlString(input.event_name)}`);
-  if (input.event_kind)
+  if (input.event_kind) {
     extraFilters.push(`${qualifier}event_kind = ${sqlString(input.event_kind)}`);
+  } else if (input.metric === "active_users") {
+    extraFilters.push(`${qualifier}event_kind IN ('track', 'screen', 'page')`);
+  }
   const extraSql = extraFilters.length > 0 ? `\n  AND ${extraFilters.join("\n  AND ")}` : "";
   const bdCol = input.breakdown_by;
 
@@ -281,7 +289,7 @@ LIMIT ${sqlInteger(fetchLimit)}`;
 export const metricTimeseriesTool = defineTool({
   name: "metric_timeseries",
   description:
-    "Computes a UTC time-series for active_users (approx_distinct), events (approx_distinct event_id), or " +
+    "Computes a UTC time-series for active_users (approx_distinct, excluding distinct_id_kind = 'group' and defaulting to event_kind IN ('track', 'screen', 'page')), events (approx_distinct event_id), or " +
     "RevenueCat revenue (source_protocol = 'revenuecat', deduplicated by event_id, PRODUCTION by default) " +
     "at hour/day/week granularity with empty UTC buckets zero-filled. Optional promoted-column breakdowns rank " +
     "the top 8 series in SQL (collapsing the tail into '(other)' for additive metrics). Renders an interactive " +

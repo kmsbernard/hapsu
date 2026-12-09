@@ -193,7 +193,8 @@ export function userTimelineEventsSql(ctx: ToolContext, opts: TimelineEventsSqlO
        platform, os_name, app_version, distinct_id, session_id, properties, context
 FROM ${qualifiedTable(ctx.namespace, EVENTS_TABLE)}
 WHERE ${where.join("\n  AND ")}${projectFilter(opts.project)}
-  AND distinct_id IN (${opts.distinctIds.map(sqlString).join(", ")})${eventFilter}
+  AND distinct_id IN (${opts.distinctIds.map(sqlString).join(", ")})
+  AND distinct_id_kind <> 'group'${eventFilter}
 ORDER BY occurred_at DESC, event_id DESC
 LIMIT ${sqlInteger(opts.fetchLimit)}`;
 }

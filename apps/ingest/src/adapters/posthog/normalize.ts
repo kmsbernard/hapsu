@@ -403,7 +403,19 @@ export async function normalizePostHogEvent(
     }
   }
   // `$groupidentify` names the group it describes: its key lands where Segment's groupId does.
+  let syntheticGroupActor = false;
   if (eventKind === "group") {
+    const rawGroupType = raw.$group_type;
+    const rawGroupKey = raw.$group_key;
+    if (
+      typeof rawGroupType === "string" &&
+      rawGroupType.trim() !== "" &&
+      typeof rawGroupKey === "string" &&
+      rawGroupKey.trim() !== "" &&
+      distinctId.value === `$${rawGroupType}_${rawGroupKey}`
+    ) {
+      syntheticGroupActor = true;
+    }
     const groupKey = normalizeId(properties.$group_key);
     if (groupKey.status === "ok" && claimPath(rawContext, GROUP_ID_PATH, groupKey.value)) {
       about.$group_key = groupKey.value;
@@ -438,7 +450,8 @@ export async function normalizePostHogEvent(
   }
   const rowContext = contextResult.status === "ok" ? contextResult.value : {};
 
-  // Identity: `$identify` is always `user`; other rows follow `$is_identified`.
+  // Identity: `$identify` is always `user`; synthetic `$groupidentify` actors (`$<type>_<key>`)
+  // are `group` (not a person, even if `$is_identified` is present); other rows follow `$is_identified`.
   let distinctIdKind: Row["distinct_id_kind"] = "unknown";
   let userId: string | null = null;
   let anonymousId: string | null = null;
@@ -446,6 +459,8 @@ export async function normalizePostHogEvent(
     distinctIdKind = "user";
     userId = distinctId.value;
     anonymousId = anon.status === "ok" ? anon.value : null;
+  } else if (syntheticGroupActor) {
+    distinctIdKind = "group";
   } else if (isIdentified === true) {
     distinctIdKind = "user";
     userId = distinctId.value;

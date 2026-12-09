@@ -249,6 +249,111 @@ describe("distinct_id_kind / user_id / anonymous_id", () => {
     const row = await one({ event: "$screen", properties: { $is_identified: true } });
     expect(row.distinct_id_kind).toBe("user");
   });
+  it("$groupidentify with synthetic $<type>_<key> distinct_id sets distinct_id_kind = 'group'", async () => {
+    const row = await one({
+      event: "$groupidentify",
+      distinct_id: "$company_acme",
+      properties: {
+        $group_type: "company",
+        $group_key: "acme",
+        $group_set: { name: "Acme" },
+      },
+    });
+    expect([row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([
+      "group",
+      undefined,
+      undefined,
+    ]);
+  });
+  it("$groupidentify with synthetic $<type>_<key> stays 'group' with NULL user_id/anonymous_id even if $is_identified is set", async () => {
+    for (const flag of [true, false]) {
+      const row = await one({
+        event: "$groupidentify",
+        distinct_id: "$company_acme",
+        properties: {
+          $group_type: "company",
+          $group_key: "acme",
+          $is_identified: flag,
+        },
+      });
+      expect([row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([
+        "group",
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+  it.each([
+    [
+      "real person distinct_id with $is_identified=true (PostHog JS)",
+      "$groupidentify",
+      "user-42",
+      { $group_type: "company", $group_key: "acme", $is_identified: true },
+      "user",
+      "user-42",
+      undefined,
+    ],
+    [
+      "real person distinct_id with $is_identified=false",
+      "$groupidentify",
+      "anon-42",
+      { $group_type: "company", $group_key: "acme", $is_identified: false },
+      "anonymous",
+      undefined,
+      "anon-42",
+    ],
+    [
+      "real person distinct_id without $is_identified (PostHog RN / Python UUID)",
+      "$groupidentify",
+      "4f222b6d-5a99-478c-b536-7b50889f5aec",
+      { $group_type: "company", $group_key: "acme" },
+      "unknown",
+      undefined,
+      undefined,
+    ],
+    [
+      "empty $group_type does not match",
+      "$groupidentify",
+      "$_acme",
+      { $group_type: "", $group_key: "acme" },
+      "unknown",
+      undefined,
+      undefined,
+    ],
+    [
+      "empty $group_key does not match",
+      "$groupidentify",
+      "$company_",
+      { $group_type: "company", $group_key: "" },
+      "unknown",
+      undefined,
+      undefined,
+    ],
+    [
+      "non-string $group_type / $group_key does not match",
+      "$groupidentify",
+      "$company_42",
+      { $group_type: "company", $group_key: 42 },
+      "unknown",
+      undefined,
+      undefined,
+    ],
+    [
+      "track event with colliding distinct_id '$company_acme' is NOT marked 'group'",
+      "Order Completed",
+      "$company_acme",
+      { $group_type: "company", $group_key: "acme", $is_identified: true },
+      "user",
+      "$company_acme",
+      undefined,
+    ],
+  ])(
+    "distinct_id_kind non-synthetic group case: %s",
+    async (_label, eventName, distinctId, props, kind, userId, anonId) => {
+      const row = await one({ event: eventName, distinct_id: distinctId, properties: props });
+      expect([row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([kind, userId, anonId]);
+    },
+  );
 });
 
 describe("identity_edges", () => {
