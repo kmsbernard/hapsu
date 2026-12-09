@@ -1147,3 +1147,222 @@ def test_streaming_rewrite_projects_evolved_schema_columns(tables, make_ctx):
         for r in rows
     )
     assert any(r["project_id"] == "p2" and r["distinct_id"] == TARGET for r in rows)
+
+
+@pytest.mark.parametrize("order", [(TARGET, OTHER), (OTHER, TARGET)], ids=["first-then-second", "second-then-first"])
+def test_shared_device_erasure_is_order_independent_end_to_end(tables, make_ctx, order):
+    """Erasing both owners of SHARED in either order across separate batches preserves SHARED's
+    user_id IS NULL events, deletes each user's own rows, and tombstones both shared edges."""
+    events, edges = tables["events"], tables["identity_edges"]
+    first_user, second_user = order
+
+    out1 = gdpr.run(make_ctx(), queue_file=queue_doc(("req-1", "p1", first_user)), now=later(4))
+    assert out1["ok"] is True, out1
+    out2 = gdpr.run(make_ctx(), queue_file=queue_doc(("req-2", "p1", second_user)), now=later(11))
+    assert out2["ok"] is True, out2
+
+    ev_rows = events.refresh().scan().to_arrow().to_pylist()
+    # Shared user_id IS NULL row is preserved regardless of erasure order.
+    assert any(
+        r["project_id"] == "p1" and r["distinct_id"] == SHARED and r["user_id"] is None for r in ev_rows
+    )
+    # Neither erased user has any identified or direct events left in p1.
+    assert not any(
+        r["project_id"] == "p1" and (r["distinct_id"] in (TARGET, OTHER) or r["user_id"] in (TARGET, OTHER))
+        for r in ev_rows
+    )
+    # Both shared edges were rewritten to tombstones; neither erased user ID remains in p1 edges.
+    ed_rows = [r for r in edges.refresh().scan().to_arrow().to_pylist() if r["project_id"] == "p1"]
+    shared_edges = [r for r in ed_rows if r["from_id"] == SHARED]
+    assert len(shared_edges) == 2
+    assert all(r["to_id"].startswith(TOMBSTONE_PREFIX) and r["event_id"] == r["to_id"] for r in shared_edges)
+    assert not any(r["from_id"] in (TARGET, OTHER) or r["to_id"] in (TARGET, OTHER) for r in ed_rows)
+    assert first_edge_owner(ed_rows, "p1", SHARED).startswith(TOMBSTONE_PREFIX)
+
+
+def test_carry_over_relinked_sole_anon_still_deletes_deferred_rows(tables, make_ctx):
+    """A sole anonymous ID resolved in batch 1 stays sticky during carry-over even if a new
+    account links that anonymous ID before the open partition closes."""
+    events, edges = tables["events"], tables["identity_edges"]
+    late = at(OPEN, 20)
+    events.append(records(events, [{"__ingest_ts": late, "project_id": "p1", "event_id": "late-sole", "distinct_id": SOLE}]))
+
+    first = gdpr.run(make_ctx(), queue_file=TARGET_QUEUE, now=NOW)
+    assert first["ok"] is True and first["report"]["carry_over"] is True
+    assert "late-sole" in event_ids(events)
+
+    # Before the open partition closes, a new account links the already-deleted SOLE anonymous ID.
+    edges.append(
+        records(
+            edges,
+            [
+                {
+                    "__ingest_ts": at(TODAY, 15),
+                    "received_at": at(TODAY, 15),
+                    "occurred_at": at(TODAY, 15),
+                    "project_id": "p1",
+                    "from_id": SOLE,
+                    "to_id": "u-relink-c",
+                    "edge_type": "identify",
+                    "event_id": "edge-relink-c",
+                }
+            ],
+        )
+    )
+    events.append(
+        records(
+            events,
+            [
+                {
+                    "__ingest_ts": at(TODAY, 16),
+                    "project_id": "p1",
+                    "event_id": "c-identified",
+                    "distinct_id": "u-relink-c",
+                    "user_id": "u-relink-c",
+                }
+            ],
+        )
+    )
+
+    second = gdpr.run(make_ctx(), now=later(4))
+    assert second["ok"] is True, second
+    remaining_ids = event_ids(events)
+    assert "late-sole" not in remaining_ids
+    assert "c-identified" in remaining_ids
+    assert any(
+        r["project_id"] == "p1" and r["from_id"] == SOLE and r["to_id"] == "u-relink-c"
+        for r in edges.refresh().scan().to_arrow().to_pylist()
+    )
+
+
+@pytest.mark.parametrize("alias_dir", ["forward", "reverse"])
+@pytest.mark.parametrize("order", [("u-alias-a", "u-alias-b"), ("u-alias-b", "u-alias-a")], ids=["a-then-b", "b-then-a"])
+def test_shared_device_alias_erasure_is_order_independent_end_to_end(tables, make_ctx, alias_dir, order):
+    """End-to-end Iceberg rewrite for shared anonymous IDs linked via identify + forward/reverse alias:
+    both orders preserve shared NULL events, remove both users' identifiers, and leave two tombstones;
+    subsequently targeting the anonymous ID deletes both the NULL event and all tombstones."""
+    events, edges = tables["events"], tables["identity_edges"]
+    anon = "anon-shared-alias"
+    alias_from, alias_to = (anon, "u-alias-b") if alias_dir == "forward" else ("u-alias-b", anon)
+    events.append(
+        records(
+            events,
+            [
+                {"__ingest_ts": at(OLD, 10), "project_id": "p1", "event_id": "ev-alias-null", "distinct_id": anon},
+                {"__ingest_ts": at(OLD, 11), "project_id": "p1", "event_id": "ev-alias-a", "distinct_id": "u-alias-a", "user_id": "u-alias-a"},
+                {"__ingest_ts": at(OLD, 12), "project_id": "p1", "event_id": "ev-alias-b", "distinct_id": "u-alias-b", "user_id": "u-alias-b"},
+            ],
+        )
+    )
+    edges.append(
+        records(
+            edges,
+            [
+                {
+                    "__ingest_ts": at(OLD, 10),
+                    "received_at": at(OLD, 10),
+                    "occurred_at": at(OLD, 10),
+                    "project_id": "p1",
+                    "from_id": anon,
+                    "to_id": "u-alias-a",
+                    "edge_type": "identify",
+                    "event_id": "edge-alias-a",
+                },
+                {
+                    "__ingest_ts": at(OLD, 11),
+                    "received_at": at(OLD, 11),
+                    "occurred_at": at(OLD, 11),
+                    "project_id": "p1",
+                    "from_id": alias_from,
+                    "to_id": alias_to,
+                    "edge_type": "alias",
+                    "event_id": "edge-alias-b",
+                },
+            ],
+        )
+    )
+
+    first_user, second_user = order
+    out1 = gdpr.run(make_ctx(), queue_file=queue_doc(("req-1", "p1", first_user)), now=later(4))
+    assert out1["ok"] is True, out1
+    assert out1["report"]["tables"]["identity_edges"]["rows_tombstoned"] == 1
+    out2 = gdpr.run(make_ctx(), queue_file=queue_doc(("req-2", "p1", second_user)), now=later(11))
+    assert out2["ok"] is True, out2
+    assert out2["report"]["tables"]["identity_edges"]["rows_tombstoned"] == 1
+
+    ev_ids = event_ids(events)
+    assert "ev-alias-null" in ev_ids
+    assert "ev-alias-a" not in ev_ids and "ev-alias-b" not in ev_ids
+
+    ed_rows = [r for r in edges.refresh().scan().to_arrow().to_pylist() if r["project_id"] == "p1"]
+    touching = [r for r in ed_rows if r["from_id"] == anon or r["to_id"] == anon]
+    assert len(touching) == 2
+    assert not any(
+        r["from_id"] in ("u-alias-a", "u-alias-b")
+        or r["to_id"] in ("u-alias-a", "u-alias-b")
+        or r["event_id"] in ("edge-alias-a", "edge-alias-b")
+        for r in ed_rows
+    )
+    by_type = {r["edge_type"]: r for r in touching}
+    assert by_type["identify"]["from_id"] == anon
+    assert by_type["identify"]["to_id"].startswith(TOMBSTONE_PREFIX)
+    assert by_type["identify"]["event_id"] == by_type["identify"]["to_id"]
+    if alias_dir == "forward":
+        assert by_type["alias"]["from_id"] == anon
+        assert by_type["alias"]["to_id"].startswith(TOMBSTONE_PREFIX)
+        assert by_type["alias"]["event_id"] == by_type["alias"]["to_id"]
+    else:
+        assert by_type["alias"]["from_id"].startswith(TOMBSTONE_PREFIX)
+        assert by_type["alias"]["to_id"] == anon
+        assert by_type["alias"]["event_id"] == by_type["alias"]["from_id"]
+
+    # Explicit anonymous-ID erasure removes the shared NULL row and both tombstones (forward & reverse).
+    out3 = gdpr.run(make_ctx(), queue_file=queue_doc(("req-3", "p1", anon)), now=later(18))
+    assert out3["ok"] is True, out3
+    assert "ev-alias-null" not in event_ids(events)
+    ed_after_explicit = [r for r in edges.refresh().scan().to_arrow().to_pylist() if r["project_id"] == "p1"]
+    assert not any(r["from_id"] == anon or r["to_id"] == anon for r in ed_after_explicit)
+
+
+def test_carry_over_sole_anon_survives_incoming_identify_end_to_end(tables, make_ctx):
+    """A carried sole anonymous ID still deletes its deferred open-partition NULL row even if
+    an incoming identify edge targets it (making it appear in user_ids) before batch 2."""
+    events, edges = tables["events"], tables["identity_edges"]
+    late = at(OPEN, 20)
+    events.append(records(events, [{"__ingest_ts": late, "project_id": "p1", "event_id": "late-sole", "distinct_id": SOLE}]))
+
+    first = gdpr.run(make_ctx(), queue_file=TARGET_QUEUE, now=NOW)
+    assert first["ok"] is True and first["report"]["carry_over"] is True
+    assert "late-sole" in event_ids(events)
+
+    edges.append(
+        records(
+            edges,
+            [
+                {
+                    "__ingest_ts": at(TODAY, 15),
+                    "received_at": at(TODAY, 15),
+                    "occurred_at": at(TODAY, 15),
+                    "project_id": "p1",
+                    "from_id": "anon-x",
+                    "to_id": SOLE,
+                    "edge_type": "identify",
+                    "event_id": "edge-incoming-sole",
+                },
+                {
+                    "__ingest_ts": at(TODAY, 16),
+                    "received_at": at(TODAY, 16),
+                    "occurred_at": at(TODAY, 16),
+                    "project_id": "p1",
+                    "from_id": SOLE,
+                    "to_id": "u-relink-b",
+                    "edge_type": "identify",
+                    "event_id": "edge-outgoing-sole",
+                },
+            ],
+        )
+    )
+
+    second = gdpr.run(make_ctx(), now=later(4))
+    assert second["ok"] is True, second
+    assert "late-sole" not in event_ids(events)

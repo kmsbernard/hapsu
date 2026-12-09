@@ -268,7 +268,7 @@ Per request (project `P`, user `U`), with the identifiers resolved once at `plan
 of `identity_edges` (every partition, open or closed):
 
 ```sql
--- anonymous IDs the target solely and first owns (brief 6.3 standard interpretation)
+-- anonymous IDs the target solely owns (brief 6.3 standard interpretation; sticky across carry-over)
 sole(P, U) = SELECT e.from_id FROM identity_edges e
              WHERE e.project_id = P AND e.to_id = U AND e.edge_type IN ('identify', 'observed')
                AND e.from_id NOT IN (SELECT to_id FROM identity_edges WHERE project_id = P
@@ -279,7 +279,7 @@ sole(P, U) = SELECT e.from_id FROM identity_edges e
                AND NOT EXISTS (SELECT 1 FROM identity_edges e3                          -- nor an alias from
                                WHERE e3.project_id = P AND e3.to_id = e.from_id        -- anyone else
                                  AND e3.edge_type = 'alias' AND e3.from_id <> U)
-conflicts(P, U) = shared candidates whose first attributing owner is U,
+conflicts(P, U) = shared anonymous IDs linked to U and at least one other owner/tombstone,
                   or a conflict tombstone carried from an earlier batch
 
 DELETE FROM events WHERE project_id = P AND (
@@ -288,26 +288,37 @@ DELETE FROM events WHERE project_id = P AND (
 
 DELETE FROM identity_edges WHERE project_id = P AND (from_id = U OR to_id = U)
   AND NOT (to_id = U AND from_id IN conflicts(P, U) AND from_id NOT IN <targets of P>)
+  AND NOT (from_id = U AND to_id IN conflicts(P, U) AND to_id NOT IN <targets of P>
+           AND edge_type NOT IN ('identify', 'observed'))
 UPDATE identity_edges SET to_id = <tombstone>, event_id = <tombstone>
   WHERE project_id = P AND to_id = U AND from_id IN conflicts(P, U) AND from_id NOT IN <targets of P>
+UPDATE identity_edges SET from_id = <tombstone>, event_id = <tombstone>
+  WHERE project_id = P AND from_id = U AND to_id IN conflicts(P, U) AND to_id NOT IN <targets of P>
+    AND edge_type NOT IN ('identify', 'observed')
 ```
 
 **Shared devices.** An anonymous ID linked to multiple owners (any edge type, including
-`alias` in either direction) keeps its `user_id IS NULL` rows. Only erasing its first identify/observed owner
-rewrites that owner's edge to `hapsu:erased:<16 hex>`; later owners' edges are deleted.
+`alias` in either direction, or an existing tombstone) keeps its `user_id IS NULL` rows.
+Erasing **any** owner of a shared anonymous ID rewrites that owner's edge to
+`hapsu:erased:<16 hex>` (`to_id` and `event_id` on `anon -> U` rows; `from_id` and
+`event_id` on reverse `U -> anon` `alias` rows), never silently deleting it, making
+shared-device erasure order-independent (`A->B`, `B->A`, and same-batch erasures all
+preserve shared `user_id IS NULL` rows and leave tombstones so a remaining owner is never
+reinterpreted as sole owner).
 The shared MCP/cleanup ordering is `(received_at, tombstone-first, to_id)`, where the middle
 key is 0 for `hapsu:erased:` and 1 otherwise. MCP removes tombstone winners only after
-ranking, leaving that anonymous ID unattributed. Thus equal timestamps neither transfer
-the erased first owner's events nor let erasing a later owner steal the first owner's
-events. When all owners are erased together, the first owner's tombstone still protects
-shared-device NULL events; they are not treated as sole-owner events.
+ranking, leaving the anonymous ID unattributed when the first owner is erased while keeping
+an earlier surviving owner's attribution when a strictly later owner is erased. Operators who
+explicitly want to erase a shared anonymous ID's `user_id IS NULL` rows and tombstones can
+queue the anonymous ID itself as a deletion target.
 
 **Closed partitions only.** A partition is rewritten when its `day(__ingest_ts)` ended at
 least 48 hours before `plan` (plan at 2026-11-29 10:00 UTC: up to 2026-11-26). Matching
 rows in newer partitions are listed in the report as `deferred` (table, day, rows), found
 by scanning those partitions at `finalize`. The batch is then marked `carry_over` in
 `index.json`, keeps the resolved identifiers of those users only, and they are planned
-again (with the stored resolution, re-checked against current edges) by the first `plan`
+again (keeping carried `anonymous_ids` and `conflicts` sticky even if another account links
+a carried anonymous ID before the open partition closes) by the first `plan`
 after one of those partitions has closed, also when the queue is empty. That happens once
 per user; see "Identifiers at rest". Rows ingested after the request are the app's
 responsibility (brief: "Preventing re-ingestion after deletion").
