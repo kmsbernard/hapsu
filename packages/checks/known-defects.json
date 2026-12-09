@@ -1,20 +1,3 @@
 {
-  "pins": [
-    {
-      "id": "d14-latest-traits",
-      "kind": "defect",
-      "issue": 66,
-      "description": "The latest-traits recipe hides a plan that was set on an earlier identify",
-      "layer": "Guide SQL, and any get_schema template of the same shape, run by the quality DuckDB evaluator",
-      "test": "harness/test/known-defects/d14-recipes.test.ts"
-    },
-    {
-      "id": "d14-traffic-sources",
-      "kind": "defect",
-      "issue": 66,
-      "description": "The traffic-source recipe counts distinct_id, so one signed-up visitor is counted twice",
-      "layer": "Guide SQL and the get_schema web template, same evaluator, with the identity edge present",
-      "test": "harness/test/known-defects/d14-recipes.test.ts"
-    }
-  ]
+  "pins": []
 }

@@ -100,6 +100,8 @@ from hapsu_jobs.gdpr_reports import (
     _plan_summary,
     _PlanInputs,
     _resolve_plan_inputs,
+    _resolve_resumed_targets,
+    _table_committed,
     build_report,
     preview,
     status,
@@ -191,9 +193,10 @@ def _plan_leased(ctx: GdprContext, lease: Lease, *, queue_file: bytes | None, no
             return _plan_leased(ctx, lease, queue_file=queue_file, now=now)
         _reconcile_commits(ctx, batch)
         healed = _heal_compaction(ctx, batch)
+        refreshed = _refresh_resumed_plan(ctx, batch)
         if queue_file is None:
             _remove_claimed_from_queue(ctx, index.claimed_request_ids())
-        return {**_plan_summary(batch, "resumed"), "compaction_healed": healed}
+        return {**_plan_summary(batch, "resumed"), "compaction_healed": healed, "plan_refreshed": refreshed}
 
     inputs = _plan_inputs(ctx, index, queue_file, now, resolve=False)
     if inputs.empty:
@@ -243,6 +246,7 @@ def _plan_leased(ctx: GdprContext, lease: Lease, *, queue_file: bytes | None, no
         "tables": inputs.tables,
         "requests": requests,
         "targets": [t.as_dict() for t in inputs.targets],
+        **({"carried_targets": [t.as_dict() for t in carried]} if carried else {}),
         "carried_from": [e.batch_id for e in carry_entries],
         "units": inputs.units,
         "compaction": {},
@@ -263,6 +267,120 @@ def _plan_leased(ctx: GdprContext, lease: Lease, *, queue_file: bytes | None, no
     state["history"].append(_note_unit(batch, "plan", started))
     save_batch(ctx, batch)
     return _plan_summary(batch, "planned")
+
+
+def _refresh_resumed_plan(ctx: GdprContext, batch: Batch) -> dict[str, Any]:
+    """Reconcile a resumed batch's targets and closed-day units against current Iceberg tables.
+
+    Keeps `eligible_through_day` fixed at the batch's original plan clock, preserves all
+    claimed and carried targets, keeps conflict tombstones stable, and leaves already-prepared
+    units untouched whenever neither targets nor that partition's live files changed. Once any
+    table in the batch has committed, targets and committed tables stay frozen so `events` and
+    `identity_edges` always commit under the same target resolution.
+    """
+    started = time.monotonic()
+    through = date.fromisoformat(batch.state["eligible_through_day"])
+    candidate_tables = [t for t in TABLE_ORDER if t in ctx.settings.tables or t in batch.tables]
+    loaded: dict[str, Table] = {}
+    live_by_table: dict[str, dict[date, list[DataFile]]] = {}
+    for table_name in candidate_tables:
+        if _table_committed(batch, table_name):
+            continue
+        table = ctx.load(table_name)
+        if table is None:
+            continue
+        live_by_day = live_files_by_day(table)
+        if table_name in batch.tables and _committed_elsewhere(
+            ctx, batch, table, table_name, live_paths=_paths_from(live_by_day)
+        ):
+            continue
+        loaded[table_name] = table
+        live_by_table[table_name] = live_by_day
+
+    any_committed = any(_table_committed(batch, t) for t in batch.tables)
+    targets_changed = False
+    units_invalidated = 0
+    if not any_committed:
+        refreshed_targets = _resolve_resumed_targets(ctx, batch)
+        refreshed_dicts = [t.as_dict() for t in refreshed_targets]
+        if refreshed_dicts != batch.state["targets"]:
+            targets_changed = True
+            for table_name in list(batch.tables):
+                if _table_committed(batch, table_name):
+                    continue
+                table_units = batch.units_of(table_name)
+                if any(u["status"] in ("prepared", "skipped") or u.get("intended_paths") for u in table_units):
+                    had_work = sum(1 for u in table_units if u["status"] in ("prepared", "skipped"))
+                    _discard_uncommitted(ctx, batch, table_name)
+                    units_invalidated += had_work
+            batch.state["targets"] = refreshed_dicts
+            ctx.remember_targets(batch.batch_id, refreshed_targets)
+
+    tables_changed = False
+    units_added: list[str] = []
+    for table_name in candidate_tables:
+        if table_name not in loaded:
+            continue
+        if table_name not in batch.tables:
+            batch.state["tables"] = [t for t in TABLE_ORDER if t in set(batch.tables) | {table_name}]
+            tables_changed = True
+        live_by_day = live_by_table[table_name]
+        stale_units: list[dict[str, Any]] = []
+        for day, files in sorted(live_by_day.items()):
+            if day > through:
+                continue
+            key = f"{table_name}/{day.isoformat()}"
+            if key not in batch.units:
+                batch.units[key] = {
+                    "table": table_name,
+                    "day": day.isoformat(),
+                    "status": "pending",
+                    "intended_paths": [],
+                }
+                units_added.append(key)
+                continue
+            unit = batch.units[key]
+            if unit["status"] in ("prepared", "skipped"):
+                paths = [f.file_path for f in files]
+                if unit.get("partition_files") != paths:
+                    stale_units.append(unit)
+        # Invalidate prepared/skipped units whose partition disappeared (e.g. operator TTL drop).
+        for unit in batch.units_of(table_name):
+            if unit["status"] in ("prepared", "skipped"):
+                day = date.fromisoformat(unit["day"])
+                if day not in live_by_day and unit.get("partition_files"):
+                    stale_units.append(unit)
+        if stale_units:
+            stale_paths = [p for u in stale_units for p in u.get("intended_paths", [])]
+            if stale_paths:
+                _delete_paths(ctx, loaded[table_name], stale_paths)
+            for unit in stale_units:
+                unit.update(status="pending", sources=[], replacements=[], partition_files=None)
+            units_invalidated += len(stale_units)
+
+    if targets_changed or tables_changed or units_added or units_invalidated:
+        order = {name: i for i, name in enumerate(TABLE_ORDER)}
+        batch.state["units"] = dict(
+            sorted(
+                batch.units.items(),
+                key=lambda kv: (order.get(kv[1]["table"], len(TABLE_ORDER)), kv[1]["day"]),
+            )
+        )
+        batch.history.append(
+            {
+                **_note_unit(batch, "refresh_plan", started),
+                "targets_changed": targets_changed,
+                "units_added": len(units_added),
+                "units_invalidated": units_invalidated,
+            }
+        )
+        _fence(ctx)
+        save_batch(ctx, batch)
+    return {
+        "targets_changed": targets_changed,
+        "units_added": len(units_added),
+        "units_invalidated": units_invalidated,
+    }
 
 
 def rewrite(ctx: GdprContext, batch_id: str, unit_key: str) -> dict[str, Any]:
