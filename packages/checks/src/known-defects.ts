@@ -1,14 +1,17 @@
 /**
- * G-12. Every defect row in docs/work-plan.md has a pin, and every pin names that row
- * and an it.fails test that exists.
+ * G-12. Every Found row in docs/work-plan.md has a registry entry.
  *
- * A defect row is a table row whose cells contain "Found" and a YYYY-MM-DD date, or a
+ * A Found row is a table row whose cells contain "Found" and a YYYY-MM-DD date, or a
  * bullet that records the finding as "(found ...". The date form is what the open-task
  * and open-decision tables use. The bullet form is the shared-anonymous-ID note, which
- * has no task id. These are not defect rows: a task note that only says "found in review"
+ * has no task id. These are not Found rows: a task note that only says "found in review"
  * (I11), the Mixpanel group-actor exposure, and the GdprWorkflow bounded-wait follow-up.
  * They are not marked Found. D14 parts (3) and (4) are the same Found row as the two
  * wrong recipes; a missing recipe has no result to pin.
+ *
+ * A `defect` entry points at `it.fails` of the correct behavior. An `undecided` entry
+ * points at a plain `it` whose title is the entry id, and its work-plan row must say
+ * Undecided. When that mark is gone, the check asks for the entry to be reclassified.
  *
  * The functions take text so a test can pass an in-memory copy.
  */
@@ -19,10 +22,15 @@ export interface DefectRow {
   readonly kind: "table" | "bullet";
   /** A short excerpt, for the failure message. */
   readonly text: string;
+  /** The row's cells contain the stance word Undecided. */
+  readonly undecided: boolean;
 }
+
+export type PinKind = "defect" | "undecided";
 
 export interface KnownDefectPin {
   readonly id: string;
+  readonly kind: PinKind;
   readonly row: string;
   readonly description: string;
   readonly layer: string;
@@ -31,7 +39,10 @@ export interface KnownDefectPin {
 
 const FOUND_DATE = /Found \d{4}-\d{2}-\d{2}/;
 const BULLET_FOUND = /\(found\b/i;
+const UNDECIDED = /\bUndecided\b/;
 const FAILING_TEST = /it\.fails\s*\(\s*(['"])([^'"]+)\1/g;
+/** A plain `it("title")`, not `it.fails` or `it.skip`. */
+const PLAIN_TEST = /(?:^|[^.\w])it\s*\(\s*(['"])([^'"]+)\1/g;
 
 export function splitTableRow(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
@@ -109,6 +120,7 @@ export function parseDefectRows(markdown: string): DefectRow[] {
           line: index + 1,
           kind: "bullet",
           text: excerpt(title),
+          undecided: UNDECIDED.test(bullet[1]),
         });
       }
       continue;
@@ -125,6 +137,7 @@ export function parseDefectRows(markdown: string): DefectRow[] {
       line: index + 1,
       kind: "table",
       text: excerpt(cells.find((cell) => FOUND_DATE.test(cell)) ?? cells.join(" ")),
+      undecided: cells.some((cell) => UNDECIDED.test(cell)),
     });
   }
   return rows;
@@ -133,6 +146,13 @@ export function parseDefectRows(markdown: string): DefectRow[] {
 /** Titles of it.fails tests in a source file. The title is the pin id. */
 export function failingTestNames(source: string): string[] {
   return [...source.matchAll(FAILING_TEST)]
+    .map((match) => match[2] ?? "")
+    .filter((name) => name.length > 0);
+}
+
+/** Titles of plain it tests. it.fails and it.skip are not included. */
+export function plainTestNames(source: string): string[] {
+  return [...source.matchAll(PLAIN_TEST)]
     .map((match) => match[2] ?? "")
     .filter((name) => name.length > 0);
 }
@@ -159,8 +179,14 @@ export function parsePins(body: unknown): { pins: KnownDefectPin[]; problems: st
       continue;
     }
     const record = item as Record<string, unknown>;
+    const id = typeof record.id === "string" ? record.id : "";
+    if (record.kind !== "defect" && record.kind !== "undecided") {
+      problems.push(`pin ${id || "(missing id)"} kind must be "defect" or "undecided"`);
+      continue;
+    }
     const pin: KnownDefectPin = {
-      id: typeof record.id === "string" ? record.id : "",
+      id,
+      kind: record.kind,
       row: typeof record.row === "string" ? record.row : "",
       description: typeof record.description === "string" ? record.description : "",
       layer: typeof record.layer === "string" ? record.layer : "",
@@ -184,9 +210,11 @@ export function defectPinProblems(
   const problems: string[] = [];
   const rows = parseDefectRows(markdown);
   const seenRows = new Set<string>();
+  const rowById = new Map<string, DefectRow>();
   for (const row of rows) {
     if (seenRows.has(row.id)) problems.push(`duplicate defect row ${row.id} (line ${row.line})`);
     seenRows.add(row.id);
+    if (!rowById.has(row.id)) rowById.set(row.id, row);
   }
   const seenPins = new Set<string>();
   const covered = new Set<string>();
@@ -203,6 +231,11 @@ export function defectPinProblems(
       problems.push(`pin ${pin.id} names row ${pin.row}, which is not a defect row`);
     } else {
       covered.add(pin.row);
+      if (pin.kind === "undecided" && !rowById.get(pin.row)?.undecided) {
+        problems.push(
+          `pin ${pin.id} is undecided, but row ${pin.row} is not marked Undecided; reclassify the pin`,
+        );
+      }
     }
     if (!testPathOk(pin.test)) {
       problems.push(`pin ${pin.id} test path must stay inside the repo`);
@@ -213,7 +246,11 @@ export function defectPinProblems(
       problems.push(`pin ${pin.id} test ${pin.test} does not exist`);
       continue;
     }
-    if (!failingTestNames(source).includes(pin.id)) {
+    if (pin.kind === "undecided") {
+      if (!plainTestNames(source).includes(pin.id)) {
+        problems.push(`pin ${pin.id} test ${pin.test} has no plain it("${pin.id}")`);
+      }
+    } else if (!failingTestNames(source).includes(pin.id)) {
       problems.push(`pin ${pin.id} test ${pin.test} has no it.fails("${pin.id}")`);
     }
   }

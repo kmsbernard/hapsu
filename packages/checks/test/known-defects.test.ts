@@ -8,6 +8,7 @@ import {
   type KnownDefectPin,
   parseDefectRows,
   parsePins,
+  plainTestNames,
 } from "../src/known-defects.ts";
 import { repoRoot } from "./repo.ts";
 
@@ -99,6 +100,45 @@ describe("known-defect mapping mutations", () => {
     ).toBe(true);
     expect(problems.some((problem) => problem.includes('it.fails("renamed-pin")'))).toBe(true);
   });
+
+  it("fails when an undecided row is no longer Undecided", () => {
+    const from =
+      "| 16 | Events older than 30 days sent through an SDK or the HTTP API | — | Undecided.";
+    const to =
+      "| 16 | Events older than 30 days sent through an SDK or the HTTP API | — | Recorded.";
+    const mutated = workPlan.replace(from, to);
+    expect(mutated).not.toBe(workPlan);
+    const problems = defectPinProblems(mutated, pins, tests);
+    expect(
+      problems.some((problem) => problem.includes("decision:16") && problem.includes("reclassify")),
+    ).toBe(true);
+  });
+
+  it("fails when an undecided entry points at it.fails", () => {
+    const pin = pins.find((item) => item.row === "decision:16");
+    if (!pin) throw new Error("decision 16 entry missing");
+    const replaced = new Map(tests);
+    replaced.set(pin.test, `it.fails(${JSON.stringify(pin.id)}, () => {});\n`);
+    const problems = defectPinProblems(workPlan, pins, replaced);
+    expect(problems.some((problem) => problem.includes(`plain it("${pin.id}")`))).toBe(true);
+  });
+
+  it("fails when a defect entry points at a plain it", () => {
+    const pin = pins.find((item) => item.id === "m10-quarantine-not-visible");
+    if (!pin) throw new Error("m10 entry missing");
+    const replaced = new Map(tests);
+    replaced.set(pin.test, `it(${JSON.stringify(pin.id)}, () => {});\n`);
+    const problems = defectPinProblems(workPlan, pins, replaced);
+    expect(problems.some((problem) => problem.includes(`it.fails("${pin.id}")`))).toBe(true);
+  });
+
+  it("rejects a registry entry with no kind", () => {
+    const parsed = parsePins({
+      pins: [{ id: "x", row: "M10", description: "d", layer: "l", test: "t.ts" }],
+    });
+    expect(parsed.problems.some((problem) => problem.includes("kind"))).toBe(true);
+    expect(parsed.pins).toEqual([]);
+  });
 });
 
 describe("it.fails titles", () => {
@@ -110,6 +150,7 @@ describe("it.fails titles", () => {
       it.fails('pin-b', () => {});
     `;
     expect(failingTestNames(source)).toEqual(["pin-a", "pin-b"]);
+    expect(plainTestNames(source)).toEqual(["plain"]);
   });
 });
 

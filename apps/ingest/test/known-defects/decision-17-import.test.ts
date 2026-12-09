@@ -1,9 +1,9 @@
 /**
- * Open decision 17. Segment POST /v1/import is not a route, so the worker answers 404.
- * analytics-ruby, analytics-java, Analytics.NET, and the classic Android SDK are reported
- * to post historical batches there. None of those SDKs was run. The pin sends the same
- * batch body POST /v1/batch accepts, which is the body those SDKs post, and expects the
- * route to store it. A 404 drops the batch.
+ * Current behavior, decision 17 undecided.
+ *
+ * POST /v1/import answers 404. The SDKs were not run; the body is the batch shape
+ * POST /v1/batch accepts. The work-plan row is Undecided. This test records that
+ * behavior and names no option. When the decision is made, update this test deliberately.
  */
 import { describe, expect, it } from "vitest";
 import { basic, captureLogs, fakeStreams, json, post, SEGMENT_KEY } from "../shell/helpers.ts";
@@ -21,24 +21,14 @@ const body = {
   ],
 };
 
-async function postImport(): Promise<{ status: number; stored: number }> {
-  const streams = fakeStreams();
-  captureLogs();
-  const res = await post("/v1/import", json(body), {
-    headers: { authorization: basic(SEGMENT_KEY) },
-  });
-  return { status: res.status, stored: streams.eventRows.length };
-}
-
-describe("decision 17 Segment import", () => {
-  it("the import path answers", async () => {
-    const outcome = await postImport();
-    expect(outcome.status).toBeGreaterThanOrEqual(200);
-  });
-
-  it.fails("decision-17-segment-import", async () => {
-    const outcome = await postImport();
-    expect(outcome.status).toBe(200);
-    expect(outcome.stored).toBeGreaterThan(0);
+describe("decision 17", () => {
+  it("current behavior, decision 17 undecided", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/v1/import", json(body), {
+      headers: { authorization: basic(SEGMENT_KEY) },
+    });
+    expect(res.status).toBe(404);
+    expect(streams.eventRows).toHaveLength(0);
   });
 });

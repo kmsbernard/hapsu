@@ -173,6 +173,9 @@ function runSql(sql: string): QueryTable {
       ],
       { cwd: repoRoot, encoding: "utf8" },
     );
+    if (result.error && "code" in result.error && result.error.code === "ENOENT") {
+      throw new Error("evaluate.py could not run: uv is not on PATH");
+    }
     if (result.status !== 0) {
       throw new Error(`evaluate.py exited ${result.status}: ${result.stderr || result.stdout}`);
     }
