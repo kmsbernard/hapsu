@@ -385,5 +385,5 @@ The `funnel` tool agreed: U1's anonymous view followed by a logged-in purchase c
   | `/mcp`, `/healthz` | 302 to the Access login | 401, `WWW-Authenticate: Bearer realm="OAuth"` with a `resource_metadata` URL |
   | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` | 302 | 200, OAuth metadata |
 
-  The CLI accepts only 302 and 403 as an Access answer, so `hapsu status` showed `/healthz HTTP 401`. Tracked in [#192](https://github.com/kmsbernard/hapsu/issues/192).
+  At the time of this run the CLI accepted only 302 and 403 as an Access answer, so `hapsu status` showed `/healthz HTTP 401`. This was filed as [#192](https://github.com/kmsbernard/hapsu/issues/192) and fixed afterwards in [PR #195](https://github.com/kmsbernard/hapsu/pull/195), which was tested offline only and not re-run on a live Managed OAuth instance.
 - **Client registration** accepted `https://claude.ai/api/mcp/auth_callback` (201) and refused a redirect URI that was not allowed (400 `invalid_client_metadata`). This check left two test OAuth clients without tokens. It is not known whether deleting the Access application removed them.

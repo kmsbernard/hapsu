@@ -78,7 +78,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 1. Create the publishing namespace on Docker Hub (`kmsbernard`) and a **public** repository named `hapsu-jobs`.
 2. **Enable Immutable Tags (recommended)**: Because npm packages reference `:<version>` tags, enable immutable tags (or enforce a team rule) in Docker Hub repo settings to prevent overwriting published version tags.
 3. The default image is `docker.io/kmsbernard/hapsu-jobs:<version>`. If the namespace ever changes, update it in `packages/cli/build.mjs` (and `packages/cli/test/package-source.test.ts`) first.
-4. Create a Docker Hub Access Token (PAT) scoped only to write `hapsu-jobs`, and add it to the GitHub **`release` Environment**:
+4. Create a Docker Hub Access Token (PAT) scoped only to write `kmsbernard/hapsu-jobs`, and add it to the GitHub **`release` Environment**:
    - **Environment Variable (`vars`):** `DOCKERHUB_USERNAME` *(must be in `vars`, not `secrets`, so matching namespace strings do not mask job outputs)*
    - **Environment Secret (`secrets`):** `DOCKERHUB_TOKEN`
 
@@ -193,7 +193,7 @@ Check:
 - **Critical defect discovered after publishing**:
   - Rather than unpublishing on npm, run `npm deprecate hapsu@<ver> "<reason and replacement version>"`.
   - Fix and publish a patch version (`v0.1.1`). Never overwrite an existing Docker tag.
-  - Operators needing an immediate workaround can pin a known-good container image via `HAPSU_JOBS_IMAGE=docker.io/<ns>/hapsu-jobs:<good-ver>`.
+  - Operators needing an immediate workaround can pin a known-good container image via `HAPSU_JOBS_IMAGE=docker.io/kmsbernard/hapsu-jobs:<good-ver>`.
 
 ---
 
