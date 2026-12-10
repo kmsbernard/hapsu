@@ -23,7 +23,7 @@ An open-source, serverless, self-hosted event collector built for AI agents to a
 2. **One canonical event schema** for every source.
 3. **Multi-SDK adapter layer.** Segment, PostHog and Mixpanel protocols in v0, for React Native, web and Python server SDKs, plus webhooks from third-party services (RevenueCat first). Adding an adapter must stay easy.
 4. **One query engine, open format.** Basin SQL only. Data is standard Apache Iceberg on R2, with zero egress and no lock-in.
-5. **Zero-ops self-hosting.** Cloudflare managed components only: no custom stateful code except the per-write-key byte quota Durable Object, no always-on containers, no external cron, no KV. One `npx hapsu` path deploys, upgrades and tears down.
+5. **Zero-ops self-hosting.** Cloudflare managed components only: no custom stateful code except the per-write-key byte quota Durable Object, no always-on containers, no external cron, no KV. One `npx @hapsu/cli` path deploys, upgrades and tears down.
 6. **Low cost.** $5.51/month at 10M events/month, $8.07–$14.71/month at 50M, and $17.86–$32.65/month at 100M (confirmed at G2; §6.8).
 7. **Incremental scale-up.** v0 handles millions to tens of millions of events per month. Beyond that, a curation module is added next to the existing tables without touching the ingest path.
 8. **Keep history when moving off PostHog.** Change the SDK `host`, then one CLI command copies the events the PostHog project already holds into the same tables.
@@ -34,7 +34,7 @@ An open-source, serverless, self-hosted event collector built for AI agents to a
 - PostHog features other than ingestion: feature flags, session replay (`$snapshot`), surveys.
 - CDP routing to other destinations. Segment's `integrations` field is ignored.
 - Multiple database backends, multiple clouds, or two query engines. Vendor-neutral on-premises deployment.
-- Terraform in v0. `npx hapsu` is the only deployment path; full-stack Terraform is reconsidered in v1.
+- Terraform in v0. `npx @hapsu/cli` is the only deployment path; full-stack Terraform is reconsidered in v1.
 - Sub-10-second freshness, zero physical duplicates, and sorted tables.
 - Security isolation between projects. Multi-project is an organizational label only.
 - History backfill from anything other than a PostHog project. A webhook source stores only what it delivers after it is connected.
