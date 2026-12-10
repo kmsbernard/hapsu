@@ -1,7 +1,7 @@
 # M3 v0 Release Runbook (Draft)
 
 > **Maintainer runbook:** For publishing the `@hapsu/cli` npm package and `hapsu-jobs` container image. Self-hosters do not need this file — see [Getting Started](./guides/getting-started.md).
-> **Status:** Pre-release. G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09, recorded in [`docs/gates.json`](gates.json)). Actual publishing happens only after **M3 human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
+> **Status:** Pre-release (`v0.1.0-rc.1` published via OIDC on 2026-12-10; `v0.1.0` GA pending). G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09, recorded in [`docs/gates.json`](gates.json)). Stable `v0.1.0` publishing happens only after **M3 fresh-account verification and human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
 > **Workflow:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) · **Work tracking:** [issue tracking](issue-tracking.md)
 
 This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-jobs` container image** and **npm `@hapsu/cli` package**, which installs the `hapsu` command) and run the final fresh-account verification.
@@ -18,7 +18,7 @@ This runbook defines how to validate and publish the two Hapsu v0 release artifa
   1. Make the GitHub repository **Public** (required by `npm --provenance`)
   2. Create the public Docker Hub repository (`kmsbernard/hapsu-jobs`), enable immutable tags, and issue a PAT
   3. Create the GitHub `release` Environment (required reviewers, tag pattern `v*.*.*`, `vars.DOCKERHUB_USERNAME`, `secrets.DOCKERHUB_TOKEN`)
-  4. Locally bootstrap-publish the first RC once → link **Trusted Publisher (OIDC)** on npmjs.com (`release.yml` / `release` environment)
+  4. Locally bootstrap-publish the first RC once → link **Trusted Publisher (OIDC)** on npmjs.com (`release.yml` / `release` environment, with **Direct publishing (`npm publish`)** enabled)
 - **Every release (details in Section 5):**
   1. Bump `version` in `packages/cli/package.json` (on the first release, also remove `private: true`; `repository`, `homepage`, `bugs`, and `keywords` are already set) and merge to `main` *(the image tag tracks this version automatically—do not edit `pyproject.toml`)*
   2. Push the tag:
@@ -82,11 +82,13 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
    - **Environment Variable (`vars`):** `DOCKERHUB_USERNAME` *(must be in `vars`, not `secrets`, so matching namespace strings do not mask job outputs)*
    - **Environment Secret (`secrets`):** `DOCKERHUB_TOKEN`
 
-### 2.3 GitHub `release` Environment and Tag Protection
+### 2.3 GitHub `release` Environment, Branch Protection, and Tag Protection
 1. Create the `release` environment under **Settings > Environments > New environment**.
 2. Add human release approvers under **Required reviewers**.
 3. Under **Deployment branches and tags**, choose `Selected branches and tags` and allow only the tag pattern `v*.*.*`.
-4. Under **Settings > Rules > Rulesets**, restrict creation and deletion of `v*.*.*` tags to admins / release managers.
+4. Under **Settings > Rules > Rulesets**, configure both repository rulesets:
+   - **`Protect main`** (`refs/heads/main`, active): enforce for admins as well (`bypass_actors: []`), block deletion and non-fast-forward (force push), and require the GitHub Actions `check` status check (`strict` / up-to-date branch required). Keep required PR review count unset so single-owner merges work cleanly once `check` passes and independent review is recorded.
+   - **`Protect release tags (v*.*.*)`** (`refs/tags/v*.*.*`, active): restrict creation, update, and deletion of `v*.*.*` tags, allowing bypass only for the Repository Admin role.
 
 ### 2.4 Bootstrap npm `@hapsu/cli` and Configure Trusted Publisher (OIDC)
 > npm Trusted Publishers (OIDC) can only be configured **after the package has been published to npmjs.com at least once**.
@@ -102,13 +104,32 @@ The package is scoped because the npm registry rejected the unscoped name `hapsu
    ```
    *(Publish a minimal stub or the first RC once locally. Never store a long-lived `NPM_TOKEN` in CI.)*
    - This local publish does not push a container image: only a `v*.*.*` tag does. `docker.io/kmsbernard/hapsu-jobs:0.1.0-rc.0` therefore does not exist, and `@hapsu/cli@0.1.0-rc.0` exists only to create the npm package. Do not run `init` or `upgrade --source package` with it unless `HAPSU_JOBS_IMAGE` points to a published image.
-   - Afterward, run `npm dist-tag ls @hapsu/cli` and check whether the registry also pointed `latest` at this first version. If it did, `npx @hapsu/cli` without a version resolves to the bootstrap until the stable release.
-2. **Configure Trusted Publisher** (<https://www.npmjs.com/package/@hapsu/cli/access> > Trusted Publisher > GitHub Actions):
-   - **Organization / User:** GitHub owner (e.g., `kmsbernard` or `hapsu-dev` if transferred)
-   - **Repository:** `hapsu` *(the GitHub repository name, not the npm package name)*
-   - **Workflow filename:** `release.yml`
-   - **Environment name:** `release`
+   - **First-publish `latest` dist-tag quirk:** On a brand-new npm package's initial `--tag next` bootstrap publish (`0.1.0-rc.0`), npm also assigns `latest` to that first version (`npm dist-tag ls @hapsu/cli` will show both `latest` and `next` pointing to `0.1.0-rc.0`). Subsequent RC publishes (`0.1.0-rc.1`) advance only `next`, leaving `latest` on `0.1.0-rc.0` until `latest` advances to stable `0.1.0` at GA. Maintainers can deprecate `0.1.0-rc.0` (`npm deprecate @hapsu/cli@0.1.0-rc.0 "<reason and replacement version>"`) once `0.1.0-rc.1` is live.
+2. **Configure Trusted Publisher with Direct publishing (`npm publish`) enabled (CRITICAL):**
+
+   > [!IMPORTANT]
+   > **npm Trusted Publishers created after September 2026 default to `stage publish` only.** Without enabling direct publishing, `npm publish` in GitHub Actions fails with:
+   >
+   > ```text
+   > 403 Forbidden - PUT https://registry.npmjs.org/@hapsu%2fcli - OIDC permission denied for this action
+   > ```
+   >
+   > even after OIDC token exchange and Sigstore provenance signing succeed.
+
+   - **Option A — npmjs.com UI** (<https://www.npmjs.com/package/@hapsu/cli/access> > Trusted Publisher > GitHub Actions):
+     - **Organization / User:** GitHub owner (e.g., `kmsbernard` or `hapsu-dev` if transferred)
+     - **Repository:** `hapsu` *(the GitHub repository name, not the npm package name)*
+     - **Workflow filename:** `release.yml`
+     - **Environment name:** `release`
+     - **Publishing permissions:** Enable **Direct publishing (`npm publish`)** (not `stage publish` only).
+   - **Option B — npm CLI (`npm >= 11.15.0`)** (to inspect an existing Trusted Publisher, revoke a stage-only entry, or configure with `--allow-publish`):
+     ```bash
+     npm trust list @hapsu/cli
+     npm trust revoke --id <id> @hapsu/cli
+     npm trust github @hapsu/cli --repo <owner>/<repo> --file release.yml --env release --allow-publish --allow-stage-publish --yes
+     ```
 3. Every subsequent RC and stable release publishes strictly via GitHub Actions OIDC + Sigstore provenance with no long-lived tokens.
+   - **Async post-publish indexing delay:** After `+ @hapsu/cli@<version>` succeeds (`Your package is being processed and may take a few minutes to become available`), npm's async processing can take several minutes (~3–10 minutes) before `npm view @hapsu/cli@<version>` or `npx @hapsu/cli@<version>` resolves the newly published version.
 
 ---
 
@@ -122,7 +143,7 @@ The package is scoped because the npm registry rejected the unscoped name `hapsu
 - [x] **Apply production resource naming policy**: Single-form `hapsu-<label>` naming, ownership markers (`_hapsu/instance.json` + `HAPSU_INSTANCE`), `--disposable`, and `--allow-non-disposable` landed in N1 (`#57`)
 - [ ] **Update publish metadata in `packages/cli/package.json`**:
   - [x] Remove `"private": true`
-  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`). It is `0.1.0-rc.0` for the one-time bootstrap (Section 2.4); bump it to `0.1.0-rc.1` on `main` before pushing `v0.1.0-rc.1`, because `prepare` rejects a tag that does not match
+  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`). `packages/cli/package.json` is at `0.1.0-rc.1` (published via `v0.1.0-rc.1`); bump it to `0.1.0` on `main` before pushing `v0.1.0`, because `prepare` rejects a tag that does not match
   - [x] Add `"repository"` (`{ "type": "git", "url": "git+https://github.com/kmsbernard/hapsu.git", "directory": "packages/cli" }`), `"homepage"`, `"bugs"`, and `"keywords"` ([#173](https://github.com/kmsbernard/hapsu/issues/173))
   - [x] Confirm `packages/cli/README.md` and `LICENSE` inclusion (`files`: `["dist", "README.md", "LICENSE"]`, parity-tested in `package-source.test.ts`)
 - [x] **Confirm Docker Hub namespace**: `kmsbernard/hapsu-jobs` matches `packages/cli/build.mjs` and is public (verified 2026-12-10)
@@ -158,7 +179,8 @@ Check:
    git push origin v0.1.0-rc.1
    ```
    - Once `prepare`, `ci`, `image`, and `package` pass, **approve once** in the `release` Environment.
-   - RCs publish only to npm dist-tag `next` and Docker Hub `:<version>`, leaving `latest` untouched.
+   - RCs publish only to npm dist-tag `next` and Docker Hub `:<version>`, leaving `latest` untouched (for the initial bootstrap quirk where `latest` starts on `0.1.0-rc.0`, see Section 2.4).
+   - Allow ~3–10 minutes after `+ @hapsu/cli@<version>` succeeds (`Your package is being processed and may take a few minutes to become available`) for npm's async indexing before verifying with `npm view` or `npx @hapsu/cli@<version>`.
 3. **Fresh Cloudflare account final check (M3 exit criteria, [M3 #107](https://github.com/kmsbernard/hapsu/issues/107))**:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
    - `npx @hapsu/cli@0.1.0-rc.1 init` (confirm public Docker Hub image pull without local Docker)
@@ -191,7 +213,7 @@ Check:
 ## 6. Partial Failures, Rollback, and Hotfixes
 
 - **Docker push or anonymous public verification fails**: npm publish does not run. Fix the root cause (e.g., switch repo to public and rerun, or cut the next patch/RC tag if code changed).
-- **Docker push succeeds but `npm publish` fails**: Keep the immutable Docker tag intact, fix the root cause, and either cut the next patch/RC version (recommended) or fix OIDC settings and check tag-overwrite policies before any manual rerun.
+- **Docker push succeeds but `npm publish` fails**: Keep the immutable Docker tag intact, fix the root cause (for example, enabling Direct publishing / `--allow-publish` on the Trusted Publisher per Section 2.4 if npm fails with `403 ... OIDC permission denied for this action`), and either cut the next patch/RC version (recommended) or fix OIDC settings and check tag-overwrite policies before any manual rerun.
 - **Critical defect discovered after publishing**:
   - Rather than unpublishing on npm, run `npm deprecate @hapsu/cli@<ver> "<reason and replacement version>"`.
   - Fix and publish a patch version (`v0.1.1`). Never overwrite an existing Docker tag.
