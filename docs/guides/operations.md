@@ -1,10 +1,8 @@
 # Production Operations & Lifecycle
 
-> **G2 Confirmed (2026-12-09).** This guide documents production hardening, upgrades, CI/CD, credential rotation, observability, troubleshooting, and teardown for the G2-frozen schema and current `main` implementation. The npm-based CI/CD example below requires the M3 (`#107`) publish of the `hapsu` npm package and `hapsu-jobs` container image.
+Use this guide to take a working Hapsu instance from [Getting Started](./getting-started.md) to a hardened production deployment and operate it day to day: Custom Domains, Cloudflare Access, disabling `workers.dev`, upgrades & CI/CD, zero-downtime credential rotation, monitoring, troubleshooting, and teardown.
 
-Use this guide to take a working Hapsu instance from [Getting started](./getting-started.md) to a hardened production deployment and operate it day to day.
-
-**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · **4. Production operations** · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
+**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · **4. Production Operations** · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -12,7 +10,7 @@ Use this guide to take a working Hapsu instance from [Getting started](./getting
 
 Apply these steps **in order** before pointing production mobile or web apps at your instance.
 
-### Step 1: Attach Custom Domains (strongly recommended)
+### Step 1: Attach Custom Domains (Strongly Recommended)
 
 Attach Custom Domains to `<instance>-ingest` (e.g. `events.example.com`) and `<instance>-mcp` (e.g. `mcp.example.com`) directly with `hapsu init` (both during initial setup and on an existing instance):
 
@@ -29,23 +27,29 @@ hapsu init --name <instance>
 
 Pass `--keep-workers-dev` if you want to leave `workers.dev` enabled after attaching. (`hapsu status --name <instance>` shows attached Custom Domains and checks `/healthz` against them; `hapsu teardown --name <instance>` detaches them automatically, though Cloudflare does not automatically delete associated Advanced Certificates on your zone.)
 
-After attaching a new Custom Domain, `hapsu init` pauses 5 seconds and then asks Cloudflare's public DNS over HTTPS (`cloudflare-dns.com`) for the hostname before it requests `/healthz`. This keeps your computer from looking the name up too early and remembering it as missing. The whole wait takes at most 60 seconds, or `--verify-timeout` if that is shorter. On a network that blocks DNS over HTTPS, it pauses a little longer instead and continues.
+#### Public DNS Propagation Wait
 
-This protection is best effort. `--verify-timeout 0` skips the wait, and 5 seconds or less leaves no time for a DNS query. If you interrupt `hapsu init` during the wait, give it about 10 seconds before you run it again: the domain then counts as already attached, so the new run does not wait.
+After attaching a new Custom Domain, `hapsu init` pauses 5 seconds and then queries Cloudflare's public DNS over HTTPS (`cloudflare-dns.com`) for the hostname before requesting `/healthz`. This keeps your local resolver from looking the name up too early and negatively caching it as missing. The whole wait takes at most 60 seconds (or `--verify-timeout` if shorter). On a network that blocks DNS over HTTPS, it pauses slightly longer instead and continues.
 
-> **If a new Custom Domain still answers `ENOTFOUND` on your computer only:** your DNS resolver has probably remembered that the name did not exist, for up to 30 minutes. Flush your local DNS cache or try another network, or wait, then run the retry command `hapsu init` printed.
+This protection is best effort: `--verify-timeout 0` skips the wait, and 5 seconds or less leaves no time for a DNS query. If you interrupt `hapsu init` during the wait, give it about 10 seconds before running it again — the domain then counts as already attached, so the retry does not wait.
 
-You can also attach them manually in **Cloudflare Dashboard > Workers & Pages > `<worker>` > Settings > Domains & Routes > Add > Custom Domain**.
+> **If a new Custom Domain still answers `ENOTFOUND` on your computer only:** Your local DNS resolver likely cached the missing name (for up to 30 minutes). Flush your local DNS cache, try another network, or wait, then run the retry command `hapsu init` printed.
 
-Why this matters in production:
+You can also attach domains manually in **Cloudflare Dashboard > Workers & Pages > `<worker>` > Settings > Domains & Routes > Add > Custom Domain**.
+
+#### Why Custom Domains Matter in Production
 
 - **Stable SDK endpoint:** Mobile apps keep sending to `events.example.com` even if you later rotate to a new Hapsu instance.
 - **First-party web collection:** Serving `events.example.com` under your own domain reduces ad-blocker interference compared to third-party endpoints.
-- **Activates MCP metadata caching:** `hapsu-mcp` caches `get_status` (5 min), `resolve_identity` (5 min), `get_user_timeline` (5 min), `list_events` (10 min), `metric_timeseries` (10 min), `funnel` (10 min), and `list_property_keys` (15 min) via the Cloudflare Workers Cache API. `get_schema`, `run_sql`, and `render_chart` are not cached. **The Workers Cache API is inactive on `*.workers.dev` hostnames** and only caches per Cloudflare data center on custom domains. (Without a custom domain, tools still work normally; each of the original metadata queries scans ~10 MB, under $0.0001.)
+- **Enables Cloudflare Access:** Required to place a Self-hosted Cloudflare Access application in front of `<instance>-mcp` (Step 2 below) and retire its public `workers.dev` route.
 
-> **Measured cache latency (PoC 4, 2026-12-01):** On a Custom Domain, warm MCP metadata cache hits measured **p50 4 ms / p95 34 ms** inside Worker `ToolResultCache.fetch` (`cache.lookup_ms`, target p95 < 50 ms) versus **2,165 ms** on a cold Basin SQL miss.
+#### MCP Tool Result Caching (Workers Caching)
 
-### Step 2: Protect `hapsu-mcp` with Cloudflare Access (recommended for teams)
+**Activates MCP metadata caching automatically on both `*.workers.dev` and Custom Domains:** `hapsu-mcp` uses **Cloudflare Workers Caching** (not the legacy Workers Cache API), so tool-result caching works out of the box with no Custom Domain prerequisite. After authentication on the public `default` entrypoint (where caching is disabled so auth and MCP transport responses are never cached), cacheable tool calls make an internal `ctx.exports` loopback `GET` request to the dedicated `ToolResultCache` entrypoint (where caching is enabled, with tiered caching by default). Workers Caching keys on the entrypoint, path/query, `ctx.props`, and Worker version — not on the public hostname or request headers — and caches `get_status` (5 min), `resolve_identity` (5 min), `get_user_timeline` (5 min), `list_events` (10 min), `metric_timeseries` (10 min), `funnel` (10 min), and `list_property_keys` (15 min), while `get_schema`, `run_sql`, and `render_chart` are not cached. Only successful responses are stored (`max-age=<ttl>`); errors use `no-store`, new deploys start cold because the Worker version is part of the key, and caching is inactive in local dev or CLI `hapsu tool call`. (On a cache miss, scan volume depends on the tool and queried time window — from small metadata probes to multi-month funnels.)
+
+> **Measured cache latency:** Warm MCP tool cache hits measured **p50 4 ms / p95 34 ms** inside Worker `ToolResultCache.fetch` (`cache.lookup_ms`) versus **2,165 ms** on a cold Basin SQL miss.
+
+### Step 2: Protect `hapsu-mcp` with Cloudflare Access (Recommended for Teams)
 
 By default, `hapsu-mcp` authenticates callers with static Bearer tokens (`MCP_AUTH_TOKENS`). For shared team access or web connectors, put Cloudflare Access in front of `mcp.example.com` directly with `hapsu init` (requires Cloudflare Zero Trust enabled on your account and `Account > Access: Apps and Policies > Edit` on your deploy token):
 
@@ -64,9 +68,9 @@ hapsu init --name <instance> --access-allow @example.com --yes
 hapsu init --name <instance>
 ```
 
-Use `--access` without `--access-allow` to create a Service-Token-only policy (`non_identity`, `any_valid_service_token`). (`--access-allow` applies when creating the Access application; on subsequent runs against an existing app, pass `--access` to keep existing policies and manage policy edits in Zero Trust.) Note that `any_valid_service_token` accepts **any valid Service Token** in your Zero Trust account — if other internal apps share the same Zero Trust account and you want tighter scoping, narrow the policy to specific Service Tokens in **Zero Trust > Access > Applications**. Under this policy a request without a Service Token gets HTTP 403 from the edge, not a login redirect, and one with an unknown or wrong Service Token gets HTTP 401; a newly created Service Token can also answer 401 for a few seconds. (`hapsu status --name <instance>` shows the Access application and `ACCESS_AUD` match status; `hapsu upgrade` recognizes Access edge challenges on `/healthz`; `hapsu teardown --name <instance>` deletes the instance's Access application automatically when your token has `Access: Apps and Policies Edit`.)
+Use `--access` without `--access-allow` to create a Service-Token-only policy (`non_identity`, `any_valid_service_token`). (`--access-allow` applies when creating the Access application; on subsequent runs against an existing app, pass `--access` to keep existing policies and manage policy edits in Zero Trust.) Note that `any_valid_service_token` accepts **any valid Service Token** in your Zero Trust account — if other internal apps share the same Zero Trust account and you want tighter scoping, narrow the policy to specific Service Tokens in **Zero Trust > Access > Applications**. Under a Service-Token-only policy, a request without a Service Token receives HTTP `403` from the edge (not a login redirect), and one with an unknown or wrong Service Token receives HTTP `401`; a newly created Service Token can also answer `401` for a few seconds. (`hapsu status --name <instance>` shows the Access application and `ACCESS_AUD` match status; `hapsu upgrade` recognizes Access edge challenges on `/healthz`; `hapsu teardown --name <instance>` deletes the instance's Access application automatically when your token has `Access: Apps and Policies Edit`.)
 
-> **If `hapsu init --access` says the token may not read Access applications:** Cloudflare answers with an empty list, not an error, when a token has no Access permission. `hapsu` checks for this and stops before creating anything, because an application that already covers your hostname would stay hidden. Add `Account > Access: Apps and Policies > Edit` to the deploy token and run it again. `hapsu status` reports the same case as "could not be checked". `hapsu teardown` still runs, but warns you to delete this instance's Access application in Zero Trust yourself: a later teardown cannot, because the ownership markers are gone by then.
+> **If `hapsu init --access` says the token may not read Access applications:** Cloudflare returns an empty list, not an error, when a token lacks Access read permission. `hapsu` checks for this and stops before creating anything so an existing application covering your hostname is not hidden. Add `Account > Access: Apps and Policies > Edit` to your deploy token and re-run. `hapsu status` reports the same condition as "could not be checked". `hapsu teardown` still runs, but warns you to delete the instance's Access application in Zero Trust manually because ownership markers will be gone afterward.
 
 You can also configure Access manually:
 
@@ -76,7 +80,7 @@ You can also configure Access manually:
 
 When `ACCESS_AUD` is set, `hapsu-mcp` verifies Cloudflare's runtime-injected `ctx.access.aud` (it **never** trusts raw `Cf-Access-*` HTTP headers) and accepts requests authenticated for that audience without requiring a Bearer token.
 
-#### Connecting MCP clients behind Cloudflare Access
+#### Connecting MCP Clients Behind Cloudflare Access
 
 Because CLI and IDE MCP clients cannot complete an interactive browser login on their own, choose one of these patterns:
 
@@ -109,24 +113,24 @@ Because CLI and IDE MCP clients cannot complete an interactive browser login on 
 
 > **Note:** Native OAuth (`OAuthResourceServer`) on the Worker is out of scope for v0.
 
-### Step 3: Disable `workers.dev` after verifying your Custom Domains
+### Step 3: Disable `workers.dev` After Verifying Your Custom Domains
 
 `hapsu init` disables `workers.dev` automatically on each Worker whose Custom Domain verifies `/healthz` (unless `--keep-workers-dev` is passed). If you attached Custom Domains manually in the dashboard, verify `https://events.example.com/healthz` and `https://mcp.example.com/mcp` work, then **disable the `workers.dev` route** on `<instance>-mcp` (and optionally `<instance>-ingest`) under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
 
 - **Why:** If Cloudflare Access protects `mcp.example.com` while `<instance>-mcp.<subdomain>.workers.dev` remains enabled, callers could still hit the `workers.dev` hostname directly.
 - **`hapsu-jobs` is always private** (`workers_dev: false`, `preview_urls: false`) and never has a public URL.
-- **`upgrade` preserves your `workers.dev` setting:** Before deploying, `hapsu upgrade` queries each Worker's remote `workers.dev` state (failing closed if unreadable) so future upgrades never accidentally re-enable `workers.dev`.
+- **`hapsu upgrade` preserves your `workers.dev` setting:** Before deploying, `hapsu upgrade` queries each Worker's remote `workers.dev` state (failing closed if unreadable) so future upgrades never accidentally re-enable `workers.dev`.
 
-### Step 4: Tune spend bounds, privacy variables, and project keys
+### Step 4: Tune Spend Bounds, Privacy Variables & Project Keys
 
 Before sending production traffic, review these Worker settings:
 
 | Setting | Worker | Production recommendation |
 |---|---|---|
-| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key (worst case ~$6/day ≈ $180/mo per key). For smaller apps, lower to e.g. `10GB`/`2GB` (~$0.60/day cap). See [Costs & spend bounds](./costs-and-quotas.md). |
+| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key (worst case ~$6/day ≈ $180/mo per key). For smaller apps, lower to e.g. `10GB`/`2GB` (~$0.60/day cap). See [Costs & Spend Bounds](./costs-and-quotas.md). |
 | `INGEST_WRITE_KEYS` | `<instance>-ingest` | Create separate keys per app/platform (mobile, web, backend) and per environment (`app-prod`, `app-staging`) so you can revoke one key without touching others. See [Connecting SDKs](./sdks.md#5-write-keys--multi-project-routing). |
-| `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, `PRIVACY_STRIP_URL_QUERY` | `<instance>-ingest` | Defaults: `false`, `true`, `false`. Must be exact `"true"` or `"false"` (anything else, including empty string, returns `503`). See [Privacy, security & GDPR](./privacy-security-gdpr.md#1-ip-address--geolocation-policy). |
-| `DEFAULT_PROJECT_ID` | `<instance>-mcp` | Optional. Sets the default `project_id` filter for convenience tools (`get_status`, `list_events`, `list_property_keys`, `resolve_identity`). Remember `project_id` is **not** a security boundary. |
+| `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, `PRIVACY_STRIP_URL_QUERY` | `<instance>-ingest` | Defaults: `false`, `true`, `false`. Must be exact `"true"` or `"false"` (anything else, including empty string, returns `503`). See [Privacy, Security & GDPR](./privacy-security-gdpr.md#1-ip-address--geolocation-policy). |
+| `DEFAULT_PROJECT_ID` | `<instance>-mcp` | Optional. Sets the default `project_id` filter for convenience tools (`get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `get_user_timeline`, `metric_timeseries`, `funnel`). Remember `project_id` is **not** a security boundary. |
 | `MAX_SCAN_BYTES` | `<instance>-mcp` | Default `200000000000` (200 GB ≈ `$0.50` worst case per query). Lower if you want stricter per-query cost control. |
 | Cloudflare Billing Notifications | Account | Set up monthly usage alerts in **Cloudflare Dashboard > Notifications** (Cloudflare has no account-wide hard spending cap). |
 
@@ -149,15 +153,17 @@ hapsu upgrade --name <instance>
 hapsu upgrade --name <instance> --only ingest
 ```
 
-### What `hapsu upgrade` preserves and checks
+*(In an interactive terminal, `--name` is optional when Hapsu can auto-discover your instance; non-interactive mutations always require `--name`.)*
 
-- **Secrets:** Preserves all existing Worker Secrets (`INGEST_WRITE_KEYS`, `MCP_AUTH_TOKENS`, `BASIN_SQL_TOKEN`, `HAPSU_CATALOG_TOKEN`, etc.).
+### What `hapsu upgrade` Preserves and Checks
+
+- **Secrets:** Preserves all existing Worker Secrets (`INGEST_WRITE_KEYS`, `INGEST_WEBHOOK_*`, `MCP_AUTH_TOKENS`, `BASIN_SQL_TOKEN`, `HAPSU_CATALOG_TOKEN`, etc.).
 - **Plain variables:** Preserves all operator-configured plain variables (`QUOTA_*`, `PRIVACY_*`, `MAX_SCAN_BYTES`, `HAPSU_NAMESPACE`, `ACCESS_AUD`, `DEFAULT_PROJECT_ID`, etc.). If a new Hapsu release changes a default variable value, apply it explicitly in the Cloudflare Dashboard or via Wrangler if you want the new default.
-- **`workers.dev` setting:** Preserves each Worker's remote `workers.dev` enabled/disabled state (fails closed if Cloudflare's API cannot be read). When `workers.dev` is disabled, `hapsu upgrade` still verifies the active deployment and automatically skips the `workers.dev` `/healthz` probe. Pass `--skip-verify` only if `workers.dev` is still enabled behind Cloudflare Access or private ingress that blocks unauthenticated `/healthz`.
+- **`workers.dev` setting:** Preserves each Worker's remote `workers.dev` enabled/disabled state (fails closed if Cloudflare's API cannot be read). When `workers.dev` is disabled, `hapsu upgrade` still verifies the active deployment and checks `/healthz` on any attached Custom Domain. Pass `--skip-verify` only if private ingress blocks unauthenticated `/healthz`.
 - **Stream schema guard (no bypass):** Basin Pipelines stream schemas cannot be modified in place after creation. Before deploying any Worker, `hapsu upgrade` compares both remote stream schemas (`events`, `identity_edges`) against the selected checkout or npm package (column names, types, required flags). Any mismatch or unreadable schema stops the upgrade across `--dry-run`, `--only`, and `--skip-verify`.
-  - **Example:** Instances created with an older 27-column `events` schema cannot be upgraded in place to a 30-column release. Either keep deploying assets matching the existing schema, or provision a new instance with `hapsu init`, migrate SDK traffic, and retire the old instance with `hapsu teardown` once its data is no longer needed.
+  - **Example:** Instances created with an older schema cannot be upgraded in place to a release with new columns. Either keep deploying matching assets, or provision a new instance with `hapsu init`, migrate SDK traffic, and retire the old instance with `hapsu teardown` once its data is no longer needed.
 
-### CI/CD automation example (GitHub Actions)
+### CI/CD Automation Example (GitHub Actions)
 
 Once the npm `hapsu` package is published (`--source package`), you can automate upgrades and daily health checks in CI without Docker or a Hapsu repo checkout:
 
@@ -174,7 +180,7 @@ on:
         default: status
       hapsu_version:
         description: "npm version of hapsu to deploy (e.g. 0.1.0)"
-        default: "latest"
+        default: "0.1.0"
   schedule:
     - cron: "15 1 * * *" # daily status check (UTC)
 
@@ -186,6 +192,7 @@ jobs:
       HAPSU_ANALYTICS_TOKEN: ${{ secrets.HAPSU_ANALYTICS_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       HAPSU_INSTANCE: ${{ vars.HAPSU_INSTANCE }}
+      HAPSU_NO_STORED_AUTH: "1"
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -193,7 +200,7 @@ jobs:
 
       - name: Check instance status & Pipelines drops
         if: github.event_name == 'schedule' || inputs.action == 'status'
-        run: npx -y "hapsu@${{ inputs.hapsu_version || 'latest' }}" status --name "$HAPSU_INSTANCE" --hours 24
+        run: npx -y "hapsu@${{ inputs.hapsu_version }}" status --name "$HAPSU_INSTANCE" --hours 24
 
       - name: Upgrade dry-run
         if: inputs.action == 'upgrade-dry-run'
@@ -204,7 +211,7 @@ jobs:
         run: npx -y "hapsu@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package
 ```
 
-> **Pinning versions after M3 (`#107`):** The `npx -y "hapsu@..."` commands above use the `hapsu` npm package (`--source package`), which is not yet published until M3 (`#107`). Once v0 is published, replace `default: "latest"` with a pinned release version (for example `0.1.0`) for reproducible CI upgrades; until then, check out the repository and run `node packages/cli/dist/hapsu.js` with `--source repo`.
+> **Pre-release note:** The `npx -y "hapsu@..."` commands above use the published `hapsu` npm package (`--source package`). Until v0 publishes to npm, check out the repository and run `node packages/cli/dist/hapsu.js` with `--source repo`. Once published, always pin a specific release version (such as `0.1.0`) rather than `latest` for reproducible CI upgrades.
 
 ---
 
@@ -214,76 +221,76 @@ Rotate credentials without downtime using the procedures below. Never commit tok
 
 > **Note on Terraform token management:** If you manage Cloudflare Account API Tokens with Terraform, be aware that token values are stored in `terraform.tfstate`. Only do so with encrypted, strictly access-controlled remote state — otherwise prefer creating and rotating tokens manually in the Cloudflare Dashboard.
 
-### 1. Ingest write keys (`INGEST_WRITE_KEYS`) — zero downtime
+### 1. Ingest Write Keys (`INGEST_WRITE_KEYS`) — Zero Downtime
 
 `INGEST_WRITE_KEYS` on `<instance>-ingest` is a JSON map of `{"<write-key>": "<project-id>"}`.
 
 1. Generate a new key (e.g. `printf 'hk_%s\n' "$(openssl rand -hex 20)"`).
 2. Add the new key **alongside** the old key:
    ```bash
-   wrangler secret put INGEST_WRITE_KEYS --name <instance>-ingest
-   # Paste full JSON map containing BOTH old and new keys:
+   npx wrangler secret put INGEST_WRITE_KEYS --name <instance>-ingest
+   # Paste the full JSON map containing BOTH old and new keys:
    # {"hk_old...":"app-prod","hk_new...":"app-prod"}
    ```
-3. Roll out the new key to your apps/servers.
-4. Once traffic on the old key stops (or immediately if leaked — see [Troubleshooting FAQ](#5-troubleshooting-faq)), run `wrangler secret put INGEST_WRITE_KEYS` again with only the active keys.
+3. Roll out the new key to your apps and servers.
+4. Once traffic on the old key stops (or immediately if leaked — see [Troubleshooting FAQ](#5-troubleshooting-faq)), run `npx wrangler secret put INGEST_WRITE_KEYS` again with only the active keys.
 
-### 1b. Webhook source tokens & HMAC signing secrets (`INGEST_WEBHOOK_<SOURCE>`)
+### 1b. Webhook Source Tokens & HMAC Signing Secrets (`INGEST_WEBHOOK_<SOURCE>`)
 
 Each webhook source has its own optional JSON-array secret on `<instance>-ingest` (for example `INGEST_WEBHOOK_REVENUECAT`, holding `[{"project":"...","token":"...","signing_secret":"..."}]`). `hapsu status` reports which sources have a secret configured (never values), and `hapsu upgrade` preserves them.
 
-- **Token rotation (zero downtime):** Worker secrets cannot be read back, so keep the token (and signing secret, if set) printed by `hapsu webhook add` in a secret manager. To rotate without downtime, write both the old and new `{project, token, signing_secret?}` entries with `wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
+- **Token rotation (zero downtime):** Worker secrets cannot be read back, so keep the token (and signing secret, if set) printed by `hapsu webhook add` in a secret manager. To rotate without downtime, write both the old and new `{project, token, signing_secret?}` entries with `npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
 - **HMAC signing secret rotation:** RevenueCat invalidates the previous signing secret immediately when rotated; deliveries return `401` until `INGEST_WEBHOOK_REVENUECAT` is updated and are recovered automatically by RevenueCat's retries (up to ~80 minutes).
 
-### 2. MCP Bearer tokens (`MCP_AUTH_TOKENS`) — zero downtime
+### 2. MCP Bearer Tokens (`MCP_AUTH_TOKENS`) — Zero Downtime
 
-`MCP_AUTH_TOKENS` on `<instance>-mcp` accepts multiple comma- or whitespace-separated tokens (each must be ≥ 32 characters; shorter tokens are ignored, and an empty secret fails closed).
+`MCP_AUTH_TOKENS` on `<instance>-mcp` accepts multiple comma- or whitespace-separated tokens (each must be `>= 32` characters; shorter tokens are ignored, and an empty secret fails closed).
 
 1. Generate a new token (`openssl rand -hex 32`).
 2. Add the new token alongside the old one:
    ```bash
-   wrangler secret put MCP_AUTH_TOKENS --name <instance>-mcp
+   npx wrangler secret put MCP_AUTH_TOKENS --name <instance>-mcp
    # Paste: <new-token>,<old-token>
    ```
 3. Update your MCP clients (Claude Code, Cursor, MCP Server Portal).
-4. Run `wrangler secret put MCP_AUTH_TOKENS --name <instance>-mcp` again with `<new-token>` only.
+4. Run `npx wrangler secret put MCP_AUTH_TOKENS --name <instance>-mcp` again with `<new-token>` only.
 
-### 3. Basin SQL read token (`HAPSU_SQL_TOKEN` → `BASIN_SQL_TOKEN`) — zero downtime
+### 3. Basin SQL Read Token (`HAPSU_SQL_TOKEN` → `BASIN_SQL_TOKEN`) — Zero Downtime
 
 1. Create a new token with **Basin SQL Read**, **Basin Catalog Read**, and **R2 Storage Read**.
 2. Update the secret on `<instance>-mcp`:
    ```bash
-   wrangler secret put BASIN_SQL_TOKEN --name <instance>-mcp
+   npx wrangler secret put BASIN_SQL_TOKEN --name <instance>-mcp
    ```
 3. Verify a query (`get_status` via MCP or `hapsu tool call get_status`), then revoke the old token in the Cloudflare Dashboard.
 
-### 4. R2 Data / Catalog token (`HAPSU_DATA_TOKEN`) — multi-location update
+### 4. R2 Data / Catalog Token (`HAPSU_DATA_TOKEN`) — Multi-Location Update
 
 `HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) is stored in **three places** during `hapsu init`. When rotating it, create the new R2 API token first and update all three **before** revoking the old token:
 
-1. **Cleanup Worker secret:**
+1. **Jobs Worker secret:**
    ```bash
-   wrangler secret put HAPSU_CATALOG_TOKEN --name <instance>-jobs
+   npx wrangler secret put HAPSU_CATALOG_TOKEN --name <instance>-jobs
    ```
 2. **Basin Catalog maintenance credentials** (re-register compaction and snapshot-expiration with the new token):
    ```bash
-   wrangler basin catalog compaction enable <instance> --target-size 128 --token "<new-data-token>"
-   wrangler basin catalog snapshot-expiration enable <instance> --older-than-days 1 --retain-last 5 --token "<new-data-token>"
+   npx wrangler basin catalog compaction enable <instance> --target-size 128 --token "<new-data-token>"
+   npx wrangler basin catalog snapshot-expiration enable <instance> --older-than-days 1 --retain-last 5 --token "<new-data-token>"
    ```
 3. **Basin Pipelines sinks (`events` and `identity_edges`):**
    Update the catalog token configured on both `<instance>_events_sink` and `<instance>_identity_edges_sink` in the Cloudflare Dashboard (*Pipelines > Sinks*) or via Wrangler. Verify with `hapsu status --name <instance>` that Pipelines drop metrics stay at `0` before revoking the old R2 token.
 
 *(If you did not set a separate `HAPSU_SQL_TOKEN` during `hapsu init`, also update `BASIN_SQL_TOKEN` on `<instance>-mcp` as in step 3 above.)*
 
-### 5. Deploy & Analytics tokens (`CLOUDFLARE_API_TOKEN`, `HAPSU_ANALYTICS_TOKEN`)
+### 5. Deploy & Analytics Tokens (`CLOUDFLARE_API_TOKEN`, `HAPSU_ANALYTICS_TOKEN`)
 
-Neither token is stored inside any Worker. Create a replacement token with the same permissions in the Cloudflare Dashboard, update your local shell / CI secrets, verify with `hapsu status --name <instance>`, and revoke the old token.
+Neither token is stored inside any Worker. Create a replacement token with the same permissions in the Cloudflare Dashboard, update your local keychain (`hapsu auth login`) or shell / CI secrets, verify with `hapsu status --name <instance>`, and revoke the old token.
 
 ---
 
 ## 4. Observability & Cleanup Monitoring
 
-### Instance health & Pipelines drop metrics (`hapsu status`)
+### Instance Health & Pipelines Drop Metrics (`hapsu status`)
 
 ```bash
 export CLOUDFLARE_API_TOKEN="<deploy-token>"
@@ -298,22 +305,22 @@ hapsu status --name <instance> --json
 `hapsu status` checks:
 - R2 bucket, Basin Catalog, compaction & snapshot expiration (`1d`) settings.
 - Both streams, sinks, and pipelines (`events`, `identity_edges`).
-- All three Workers and all `hapsu-jobs` Workflows (TTL, GDPR, and `ImportWorkflow` — including live batch progress while a PostHog import is running, the latest watermark day when complete, and a reminder if temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`).
+- All three Workers, attached Custom Domains, Cloudflare Access status, configured webhook source names, and all `hapsu-jobs` Workflows (TTL, GDPR, and `ImportWorkflow` — including live batch progress while a PostHog import is running, the latest watermark day when complete, and a reminder if temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`).
 - **Pipelines drop metrics** (`pipelinesOperatorAdaptiveGroups` + `pipelinesUserErrorsAdaptiveGroups`): `records_in`, `decode_errors`, `dropped`, and per-`errorFamily/errorType` breakdown.
 
-### Runtime signals
+### Runtime Signals
 
 | Signal | Where | What to watch |
 |---|---|---|
 | `GET /healthz` | `<instance>-ingest`, `<instance>-mcp` | Unauthenticated liveness probe (`{"ok":true,"service":"..."}`). `<instance>-jobs` has no public URL. |
-| `ingest.quarantine_sample` | `<instance>-ingest` Workers Logs (`wrangler tail <instance>-ingest`) | Primary indicator for rejected/invalid events. Emitted on the first occurrence of every `(stage, stream, reason)` per isolate and at `QUARANTINE_SAMPLE_RATE` (default `0.1`, `0` disables, `1` logs every request) thereafter. Logs only stage, stream, reason, schema column/issue codes, counts, `project_id`, and non-secret `key_id` — **never** payload values, event names, user IDs, write keys, or IPs. |
-| `get_status` tool | `hapsu-mcp` / `hapsu tool call` | Data freshness (latest `__ingest_ts` / `received_at`), lag in seconds, 365-day TTL retention window, and approximate row counts. |
+| `ingest.quarantine_sample` | `<instance>-ingest` Workers Logs (`npx wrangler tail <instance>-ingest`) | Primary indicator for rejected/invalid events. Emitted on the first occurrence of every `(stage, stream, reason)` per isolate and at `QUARANTINE_SAMPLE_RATE` (default `0.1`, `0` disables, `1` logs every request) thereafter. Logs only stage, stream, reason, schema column/issue codes, counts, `project_id`, and non-secret `key_id` — **never** payload values, event names, user IDs, write keys, or IPs. |
+| `get_status` tool | `hapsu-mcp` / `hapsu tool call` | Data freshness (latest `__ingest_ts` / `received_at`), lag in seconds, 365-day TTL retention window, approximate row counts, quarantine counters, `reset_past` warnings, and unknown/inferred SDK counts. |
 | Pipelines drop metrics | `hapsu status` | Should stay `0` because `hapsu-ingest` pre-validates every record before `send()`. Non-zero drops indicate schema drift or sink credential issues. |
 
-### Monitoring weekly TTL & GDPR jobs (`hapsu-jobs`)
+### Monitoring Weekly TTL & GDPR Jobs (`hapsu-jobs`)
 
 - **Schedule:** `TtlWorkflow` runs every **Sunday at 18:37 UTC** and chains `GdprWorkflow` as its final step.
-- **Workflow execution history:** Inspect `<instance>-jobs-ttl` and `<instance>-jobs-gdpr` runs in **Cloudflare Dashboard > Workflows** (or `wrangler workflows instances list <instance>-jobs-ttl`).
+- **Workflow execution history:** Inspect `<instance>-jobs-ttl` and `<instance>-jobs-gdpr` runs in **Cloudflare Dashboard > Workflows** (or `npx wrangler workflows instances list <instance>-jobs-ttl`).
 - **GDPR batch audit reports:** Every completed GDPR batch writes an identifier-free report to `r2://<instance>/hapsu-jobs/gdpr/batches/<batch_id>/report.json` with counts of deleted rows, tombstones, rewritten files, `deferred` partitions, `reingested_after_deletion`, `duration_ms`, and `peak_memory_mb`.
 - **Self-healing compaction:** If a GDPR batch crashes while Basin Catalog compaction is paused, the next `GdprWorkflow` `plan` step automatically detects and restores the saved compaction setting before proceeding.
 
@@ -323,11 +330,13 @@ hapsu status --name <instance> --json
 
 | Symptom | Likely cause | How to diagnose & fix |
 |---|---|---|
-| **Events returned `200`, but do not appear in MCP / SQL** | 1. Ingestion lag (~2 min).<br>2. Query `__ingest_ts` window missed the write time.<br>3. Wrong `project_id` filter.<br>4. Event was **quarantined** (batch still returns `200`). | 1. Wait ~2 minutes and call `get_status` to check `latest_ingest_ts`.<br>2. Stream live logs with `wrangler tail <instance>-ingest` and look for `ingest.quarantine_sample` (shows exact schema column/reason).<br>3. Run `hapsu status --name <instance>` to verify `dropped = 0`. |
+| **Events returned `200`, but do not appear in MCP / SQL** | 1. Ingestion lag (~2 min).<br>2. Query `__ingest_ts` window missed the write time.<br>3. Wrong `project_id` filter.<br>4. Event was **quarantined** (batch still returns `200`). | 1. Wait ~2 minutes and call `get_status` to check `latest_ingest_ts` and quarantine counters.<br>2. Stream live logs with `npx wrangler tail <instance>-ingest` and look for `ingest.quarantine_sample` (shows exact schema column/reason).<br>3. Run `hapsu status --name <instance>` to verify `dropped = 0`. |
 | **`401 unknown_write_key` or `missing_write_key`** | Key typo, revoked key, or Segment Web SDK missing `apiKey` inside `integrations["Segment.io"]`. | Confirm the key exists in `INGEST_WRITE_KEYS`. For `@segment/analytics-next`, ensure `integrations["Segment.io"].apiKey` is set (see [Connecting SDKs](./sdks.md#segment--web-segmentanalytics-next)). |
-| **`429 quota_exceeded` or leaked write key** | Key hit its UTC hourly (`QUOTA_HOURLY_BYTES`) or daily (`QUOTA_DAILY_BYTES`) output byte budget, or a key is under abuse. | Find the key's `key_id` (printed by `hapsu init`, logged in `ingest.request`, or first 32 hex chars of `SHA-256(write_key)`). Open **Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio** for that `key_id` to inspect `usage`, raise/reset the budget, or set `budget` to `0` to immediately block the key while rotating `INGEST_WRITE_KEYS`. Exact SQL in [Costs & spend bounds](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
+| **`429 quota_exceeded` or leaked write key** | Key hit its UTC hourly (`QUOTA_HOURLY_BYTES`) or daily (`QUOTA_DAILY_BYTES`) output byte budget, or a key is under abuse. | Find the key's `key_id` (printed by `hapsu init`, logged in `ingest.request`, or first 32 hex chars of `SHA-256(write_key)`). Open **Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio** for that `key_id` to inspect `usage`, raise/reset the budget, or set `budget` to `0` to immediately block the key while rotating `INGEST_WRITE_KEYS`. Exact SQL in [Costs & Spend Bounds](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
 | **`503 config_error` on ingest** | Missing `INGEST_WRITE_KEYS`, missing `WRITE_KEY_QUOTA` binding, or invalid value on `PRIVACY_COLLECT_IP` / `PRIVACY_COLLECT_USER_AGENT` / `PRIVACY_STRIP_URL_QUERY` (empty string or typo). | Check `<instance>-ingest` secrets and variables in Cloudflare Dashboard. Every `PRIVACY_*` variable must be strictly `"true"` or `"false"` (or unset). |
-| **MCP query rejected by `EXPLAIN` ceiling or `HTTP 422 (40015)`** | Query scans too many days, references a CTE over `events` multiple times, or runs `COUNT(DISTINCT ...)` over an identity-merge join. | Narrow `__ingest_ts`, avoid referencing an `events` CTE more than once (Basin SQL inlines CTEs), and replace heavy `COUNT(DISTINCT ...)` with `approx_distinct(...)`. See [Basin SQL cost optimization](./sql-guide.md#6-basin-sql-cost-optimization-poc-1). |
+| **New Custom Domain answers `ENOTFOUND` locally** | Your local DNS resolver negatively cached the hostname before propagation finished. | Flush your local DNS cache, try another network, or wait, then re-run the retry command printed by `hapsu init`. |
+| **`hapsu init --access` says token may not read Access apps** | Deploy token lacks `Account > Access: Apps and Policies > Edit` (Cloudflare returns an empty list instead of 403). | Add `Account > Access: Apps and Policies > Edit` to your deploy token and re-run `hapsu init --name <instance> --access`. |
+| **MCP query rejected by `EXPLAIN` ceiling or `HTTP 422 (40015)`** | Query scans too many days, references a CTE over `events` multiple times, or runs `COUNT(DISTINCT ...)` over an identity-merge join. | Narrow `__ingest_ts`, avoid referencing an `events` CTE more than once (Basin SQL inlines CTEs), and replace heavy `COUNT(DISTINCT ...)` with `approx_distinct(...)`. See [Basin SQL Cost Optimization](./sql-guide.md#6-basin-sql-cost-optimization). |
 | **`hapsu init` preflight fails** | Missing API token permission, `workers.dev` subdomain never registered, or Docker not running (repo checkout). | Fix every `FAIL` line printed by preflight (each prints the exact permission or dashboard step) and re-run `hapsu init --name <instance>`. |
 | **`hapsu upgrade` refuses with stream schema mismatch** | Remote stream columns differ from the selected checkout/package schema. | Basin Pipelines streams are immutable. Deploy matching assets, or stand up a new instance with `hapsu init` and migrate traffic. |
 
@@ -335,21 +344,25 @@ hapsu status --name <instance> --json
 
 ## 6. Tearing Down an Instance
 
-`hapsu teardown` permanently deletes every resource belonging to an instance: container applications, Workers (including their Durable Object namespaces), Workflows, registry images, pipelines, sinks, streams, Iceberg tables, **every object in the R2 bucket**, and the R2 bucket itself, then re-lists the account to confirm nothing remains.
+`hapsu teardown` permanently deletes every resource belonging to an instance: container applications, Cloudflare Access applications, Custom Domains, Workers (including their Durable Object namespaces), Workflows, registry images, pipelines, sinks, streams, Iceberg tables, **every object in the R2 bucket** (deleting `_hapsu/instance.json` last), and the R2 bucket itself, then re-lists the account to confirm nothing remains. (Cloudflare does not auto-delete Advanced Certificates on your zone.)
 
-> **Warning:** Teardown deletes all collected event data and cannot be undone.
+> [!WARNING]
+> Teardown deletes all collected event data and cannot be undone.
 
 ```bash
 # Preview everything that would be deleted
 hapsu teardown --name <instance> --dry-run
 
-# Interactive teardown (prompts you to type the instance name)
+# Interactive teardown (prompts you to type the instance name for non-disposable instances)
 hapsu teardown --name <instance>
 
-# Non-interactive teardown (for CI / scripts)
-hapsu teardown --name <instance> --yes
+# Non-interactive teardown (for disposable CI / test instances; requires CLOUDFLARE_API_TOKEN in env)
+export CLOUDFLARE_API_TOKEN="<deploy-token>"
+hapsu teardown --name <disposable-instance> --yes
 ```
+
+Non-interactive teardown (`--yes` or non-TTY without `--dry-run`) never uses stored keychain credentials, always requires `CLOUDFLARE_API_TOKEN` in the environment plus `--name <instance>`, and refuses instances not marked `"disposable": true` unless `--allow-non-disposable` is also passed.
 
 ---
 
-**Next:** Review [Costs, spend bounds & scaling](./costs-and-quotas.md) and [Privacy, security, TTL & GDPR](./privacy-security-gdpr.md) before launching to production.
+**Next:** Review [Costs, Spend Bounds & Scaling](./costs-and-quotas.md) and [Privacy, Security, TTL & GDPR](./privacy-security-gdpr.md) before launching to production.

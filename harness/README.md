@@ -1,10 +1,12 @@
 # Hapsu Verification Harness
 
+> **Contributor & maintainer guide:** For testing ingest adapters and history imports. Self-hosters do not need this directory — start with [`docs/guides/getting-started.md`](../docs/guides/getting-started.md).
+
 Protocol-agnostic verification harness for Hapsu's ingest adapters (SDK protocols and webhook sources) and history imports.
 
 - **Design & guarantees:** [docs/designs/protocol-verification-harness.md](../docs/designs/protocol-verification-harness.md)
 - **Agent invariants & safety rules:** [AGENTS.md](../AGENTS.md)
-- **Task status:** [GitHub issues](https://github.com/kmsbernard/hapsu/issues) (open Track H; [update protocol](../docs/issue-tracking.md)) · [docs/completed-work.md](../docs/completed-work.md) (completed Track H)
+- **Task status:** [GitHub issues](https://github.com/kmsbernard/hapsu/issues) ([issue workflow](../docs/issue-tracking.md)) · [docs/completed-work.md](../docs/completed-work.md)
 
 ---
 
@@ -305,6 +307,7 @@ harness/
 ├── services/       Per-vendor modules (oracle probes, comparison tables, import specs, sample inventories)
 ├── runtimes/       Sender runtime descriptors (python-uv, web-playwright, rn-expo, vendor-webhook)
 ├── import/         Protocol-agnostic seed & Check B / Check C runners
+├── quality/        Simulated-app & documented-SQL analysis quality check (`quality/README.md`)
 ├── reporters/      Vitest Level 1 reporter
 ├── test/           Harness unit tests (`pnpm --filter @hapsu/harness test`)
 └── credentials.json  Fake test write keys & throwaway webhook credentials shared across tests and recorders

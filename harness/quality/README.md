@@ -1,5 +1,7 @@
 # Analysis Quality Check
 
+> **Contributor & maintainer guide:** Validates whether stored rows answer product analytics questions correctly using the documented SQL. Self-hosters do not need this directory — see [`docs/guides/sql-guide.md`](../../docs/guides/sql-guide.md).
+
 `pnpm harness quality` asks whether the rows Hapsu stores can answer product questions correctly.
 
 The rest of the harness checks that the Worker stores what the spec says. That passes even when the spec's mapping is a poor one. This check takes its expectation from outside the spec: it simulates an app, so it knows who did what and when, and holds the stored rows to that.
@@ -49,7 +51,7 @@ uv run --script harness/quality/evaluate.py /tmp/q/posthog --sql "SELECT event_n
 |---|---|
 | `PASS` | The answer equals the simulation's |
 | `FAIL` | It does not. Either the mapping lost or changed something, or the documented SQL is wrong |
-| `KNOWN_GAP` | The check or question is known to disagree with simulation truth today, for all protocols or for the ones named — either because of an open work-plan task (which fails with `GAP_CLOSED` once fixed) or an inherent wire-protocol limitation such as Mixpanel lacking `sent_at` and omitting `$time`/`$insert_id` on Web `/engage` & `/groups` (§6.3). A query that does not run is a `FAIL` even then |
+| `KNOWN_GAP` | The check or question is known to disagree with simulation truth today, for all protocols or for the ones named — either because of an open GitHub issue (which fails with `GAP_CLOSED` once fixed) or an inherent wire-protocol limitation such as Mixpanel lacking `sent_at` and omitting `$time`/`$insert_id` on Web `/engage` & `/groups` (§6.3). A query that does not run is a `FAIL` even then |
 | `GAP_CLOSED` | A fixable known gap now answers correctly. The run fails until the `knownGap` marker is removed |
 | `NOT_RUN` | No SQL engine. Not a pass |
 
@@ -77,7 +79,7 @@ One more consequence is modelled per question: on Mixpanel, an account-switching
 
 Two renderers may share a protocol and a project, for example `posthog` (legacy `/batch/`) and a Capture v1 one: each is replayed and evaluated on its own.
 
-**A question.** Append to `QUESTIONS` in `questions.ts`: the SQL as the guide would have it written, and `expected`, computed from the scenario. If the question cannot be answered correctly yet, give it a `knownGap` with the work plan task, so the gap stays visible and the marker cannot outlive the fix.
+**A question.** Append to `QUESTIONS` in `questions.ts`: the SQL as the guide would have it written, and `expected`, computed from the scenario. If the question cannot be answered correctly yet, give it a `knownGap` referencing the tracking issue, so the gap stays visible and the marker cannot outlive the fix.
 
 **A situation** (say, a logout without an SDK reset). Add it to `buildScenario`. Every renderer then has to say what its SDK sends in that situation, and every expectation is recomputed from the new truth.
 
@@ -125,7 +127,7 @@ On 2026-12-09 two agents (one per protocol) answered 12 questions each and got a
 
 ## What it does not show
 
-- **Basin SQL**, unless the live run above is made (last made on 2026-12-10). The SQL runs on DuckDB with the guide's functions emulated. DuckDB accepts more than Basin SQL, and nothing here measures scan cost. `json_get_float` is emulated as reading whole numbers too, which is what the guide says and what work plan task M7 has yet to confirm on Basin.
+- **Basin SQL**, unless the live run above is made (last made on 2026-12-10). The SQL runs on DuckDB with the guide's functions emulated. DuckDB accepts more than Basin SQL, and nothing here measures scan cost. `json_get_float` is emulated as reading whole numbers too, matching the guide's guidance (verified on live Basin SQL in the 2026-12-10 run).
 - **SDK behaviour the recordings lack.** Events are shaped from the fixtures and from what `scenario.ts` assumes the SDKs do. A wrong assumption there is a wrong test.
 - **Requests the Worker does not accept at all.** An SDK version that posts to another endpoint has no renderer until someone writes one; `pnpm harness drift` is the check that notices new SDK versions.
 - **Other SDKs and hand-written clients** of the same protocols.

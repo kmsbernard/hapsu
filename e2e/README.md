@@ -1,6 +1,8 @@
 # Hapsu Nightly Staging E2E (`e2e/`)
 
-Per Project Brief §6.6 ("Local development & CI") and Work Plan D4, this suite provisions an ephemeral Cloudflare instance (`hapsu-e2e<6-random-chars>`) and validates **Ingest (Segment + PostHog) → Pipelines delivery → Remote MCP / Basin SQL queries & guardrails → `hapsu-jobs` (TTL & GDPR workflows) → full teardown (`hapsu teardown`)** in a single command.
+> **Maintainer & CI staging suite:** Provisions and tears down disposable Cloudflare instances against a real staging account. Self-hosters and offline contributors do not need to run this.
+
+Per Project Brief §6.6 ("Local development & CI"), this suite provisions an ephemeral Cloudflare instance (`hapsu-e2e<6-random-chars>`) and validates **Ingest (Segment + PostHog) → Pipelines delivery → Remote MCP / Basin SQL queries & guardrails → `hapsu-jobs` (TTL & GDPR workflows) → full teardown (`hapsu teardown`)** in a single command.
 
 ## How to Run
 
@@ -33,7 +35,7 @@ pnpm --filter @hapsu/e2e test
 
 ## Required Token Permissions
 
-Because the runner invokes `hapsu init --label e2e --single-token` for the ephemeral staging instance, a single `CF_API_TOKEN` needs the following Account permissions (matching preflight checks in `packages/cli/src/cf/context.ts` and Workflows/R2 calls):
+Because the runner invokes `hapsu init --disposable --label e2e --single-token` for the ephemeral staging instance, a single `CF_API_TOKEN` needs the following Account permissions (matching preflight checks in `packages/cli/src/cf/context.ts` and Workflows/R2 calls):
 
 | Permission | Purpose |
 |---|---|

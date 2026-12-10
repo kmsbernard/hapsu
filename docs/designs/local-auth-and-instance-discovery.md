@@ -1,5 +1,7 @@
 # Design: Local Deploy Token Management & Instance Auto-Discovery
 
+> **Architecture design record (implemented):** For current `hapsu auth` usage, see [Getting Started](../guides/getting-started.md#2-create-cloudflare-api-tokens).
+
 - **Status:** Implemented (v2, 2026-12-05) — revised after Claude (`claude-fable-5-2`) architectural & security review (all 7 blocking items B1–B7 resolved; v1 scope tightened), human-approved on 2026-12-05, recorded as `D12` in `docs/completed-work.md`.
 - **North Star:** Maintain Hapsu's least-privilege security posture while eliminating the two biggest recurring local-CLI friction points: re-exporting `CLOUDFLARE_API_TOKEN` before every command, and memorizing random instance names (`hapsu-<label>-<6chars>`).
 - **Model:** GitHub CLI (`gh`) model — **OS Keychain first** (prompted on save, via `@napi-rs/keyring`), **explicit `--insecure-storage`** plaintext fallback on POSIX (`hapsu auth login --insecure-storage` only, never silent), **non-secret metadata separated** into `config.json`, and **live Cloudflare API discovery** as the sole source of truth for instances.

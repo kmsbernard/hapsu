@@ -1,10 +1,8 @@
 # Agent & Analyst SQL Guide (Basin SQL)
 
-> **G2 Frozen Schema (2026-12-09).** Production stream schemas for `events` (30 user columns + `__ingest_ts`, including all 7 core promoted columns and 3 web promoted columns) and `identity_edges` (9 user columns + `__ingest_ts`) are frozen at Gate G2.
-
 Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin SQL** — no virtual views, no `UNION ALL` seams, and no hidden SQL rewriting beyond enforcing safety guardrails. Every agent session should start by calling `get_schema`, which returns this specification and copy-paste SQL dynamically qualified for your deployment's namespace.
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · **3. Agent & analyst SQL guide** · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
+**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · **3. Agent & Analyst SQL Guide** · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -44,9 +42,9 @@ Six core MCP tools cover a 4-step exploration loop that keeps query costs low an
 
 ## 2. MCP Tools Reference
 
-`hapsu-mcp` (and `hapsu tool call`) provides ten read-only tools. The first six are the core query tools. The last four are MCP Apps views (spec 6.5, added 2026-12-05).
+`hapsu-mcp` (and `hapsu tool call`) provides ten read-only tools. The first six are core discovery and query tools; the last four render interactive views in MCP Apps hosts (and still return structured data in text-only clients).
 
-| Tool | Key parameters | Cache TTL (custom domain) | Role |
+| Tool | Key parameters | Cache TTL (Workers Caching) | Role |
 |---|---|---|---|
 | `get_schema` | *(none)* | Static (free, offline) | Full schema for `events` and `identity_edges`, enum definitions, documented `context` paths, and verified SQL templates dynamically qualified for your namespace. **Start here.** |
 | `get_status` | `project_id?` | 5 min | Data freshness (`latest_ingest_ts`, `latest_received_at`, lag in seconds), 365-day TTL retention window, and approximate row counts (`COUNT(*)`, includes duplicates). |
@@ -103,9 +101,9 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `sdk_version` | `string` | `NULL` | Sending SDK version. |
 | `normalization_version` | `int32` | `NOT NULL` | Adapter normalization rule version. |
 
-#### Frozen promoted columns (G2, 2026-12-09)
+#### Promoted Columns & Observed Fill Rates
 
-All **10 promoted columns** in `events` — 7 core (`session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code`) and 3 web (`page_host`, `page_path`, `referrer_host`) — are frozen at Gate G2 (`platform` is `string NOT NULL`; the other nine are `string NULL`; single source of truth: `packages/schema/tables/events.json`). Measured PoC 5 eligible-row fill rates (`poc/5/report.json`, verified locally across all 8 SDK profiles and live on Cloudflare Basin SQL for 153 rows):
+`events` includes **10 promoted top-level columns** — 7 core (`session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code`) and 3 web (`page_host`, `page_path`, `referrer_host`) — so Parquet reads can filter and group without scanning JSON payloads (`platform` is `string NOT NULL`; the other nine are `string NULL`). Observed eligible-row fill rates across tested SDK profiles:
 
 - **`platform`**: `100%` across all client, web, and server SDKs (`ios`, `android`, `web`, `server`, `unknown`).
 - **`country_code`**: `100%` on client & web traffic (`144/144` live Cloudflare `request.cf` Geo); `0%` (`NULL`) on Python server SDK rows (`0/9` live).
@@ -169,7 +167,7 @@ Retries can produce duplicate rows for the same event, and duplicates may differ
 
 | Metric type | Rule |
 |---|---|
-| **Unique users** (DAU/MAU, funnels, retention) | No deduplication needed: duplicates do not change `COUNT(DISTINCT ...)` (exact) or `approx_distinct(...)` (an estimate: see "Engine scan budget" in [Basin SQL Cost Optimization](#6-basin-sql-cost-optimization-poc-1)). |
+| **Unique users** (DAU/MAU, funnels, retention) | No deduplication needed: duplicates do not change `COUNT(DISTINCT ...)` (exact) or `approx_distinct(...)` (an estimate: see "Engine scan budget" in [Basin SQL Cost Optimization](#6-basin-sql-cost-optimization)). |
 | **Event counts** | Use `COUNT(DISTINCT event_id)` (exact) or `approx_distinct(event_id)` (an estimate). Never `COUNT(*)`. |
 | **Sums / revenue** | First reduce to **one row per `(project_id, event_id)`** using `QUALIFY ROW_NUMBER() ... = 1` or a `GROUP BY project_id, event_id` subquery, then `SUM(...)`. |
 
@@ -773,7 +771,7 @@ LIMIT 100
 
 *(To number every event's session sequence instead, keep `event_id, occurred_at` in `marked` and compute `SUM(is_start) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS session_seq` — see `get_schema`'s `sessions` topic.)*
 
-### Ordered 3-step funnel (two-scan, PoC 1 verified)
+### Ordered 3-step funnel (two-scan, verified at 600M rows)
 
 Verified at 600M rows over 6 months (0% error under 1% duplicates, **47.5 GB / $0.12** in **5.8 seconds**, vs 142.5 GB / $0.36 for a 3-reference CTE):
 
@@ -1151,13 +1149,13 @@ LIMIT 100
 
 ---
 
-## 6. Basin SQL Cost Optimization (PoC 1)
+## 6. Basin SQL Cost Optimization
 
-Basin SQL bills **$0.0025 per GB scanned** (10 MB minimum per query). Empirical benchmarking at 100M–600M rows (PoC 1) established four critical engine behaviors:
+Basin SQL bills **$0.0025 per GB scanned** (10 MB minimum per query). Empirical benchmarking at 100M–600M rows established four critical engine behaviors:
 
 ### 1. CTEs are inlined and re-scanned on every reference
 
-Basin SQL does **not** materialize CTEs. Referencing a CTE over `events` three times scans `events` three times (PoC 1 at 600M rows over 6 months: 3-reference CTE scanned **142.5 GB / $0.36**, whereas the two-scan funnel above scanned **47.5 GB / $0.12** in **5.8 seconds**). Reference any large-range CTE over `events` once, and compute multiple steps inside one scan with `CASE` aggregates.
+Basin SQL does **not** materialize CTEs. Referencing a CTE over `events` three times scans `events` three times (at 600M rows over 6 months, a 3-reference CTE scanned **142.5 GB / $0.36**, whereas the two-scan funnel above scanned **47.5 GB / $0.12** in **5.8 seconds**). Reference any large-range CTE over `events` once, and compute multiple steps inside one scan with `CASE` aggregates.
 
 ### 2. Avoid table-reading scalar subqueries in `SELECT`
 
@@ -1169,7 +1167,7 @@ Basin SQL enforces an internal scan budget and refuses overly heavy plans before
 
 - A single `COUNT(DISTINCT distinct_id)` or `COUNT(DISTINCT event_id)` over 6 months succeeds.
 - `COUNT(DISTINCT ...)` over an identity-merge join, multiple `COUNT(DISTINCT ...)` expressions in one `SELECT`, or unbounded window functions over long ranges can be refused.
-- **Fix:** Use `approx_distinct(...)` (never refused) or add a `GROUP BY`. `approx_distinct` is an estimate, not an exact count: PoC 1 measured 0.3–1.0% error on large tables, and the live quality run of 2026-12-09 (issue #67) measured 0.5% on about 2,900 distinct values and an error of one on groups of 38 to 177 (up to 2.6%). Use `COUNT(DISTINCT ...)` where an exact number matters and the plan is not refused (for example a single distinct count without an identity-merge join).
+- **Fix:** Use `approx_distinct(...)` (never refused) or add a `GROUP BY`. `approx_distinct` is an estimate, not an exact count: benchmarks measured 0.3–1.0% error on large tables, 0.5% on ~2,900 distinct values, and an error of 1 on small groups of 38–177 (up to 2.6%). Use `COUNT(DISTINCT ...)` where an exact number matters and the plan is not refused (for example a single distinct count without an identity-merge join).
 
 ```sql
 WITH first_edge AS (
@@ -1205,7 +1203,7 @@ GROUP BY e.project_id
 
 ### 4. Never split unique-user counts or funnels by month and sum them
 
-Adding monthly unique user counts double-counts users active in multiple months, and splitting funnels by month misses conversions crossing month boundaries (PoC 1: summed monthly funnel was **+43% at step 1** and **−30% at step 3**). Query the full time window in one query.
+Adding monthly unique user counts double-counts users active in multiple months, and splitting funnels by month misses conversions crossing month boundaries (at 600M rows, a summed monthly funnel was **+43% at step 1** and **−30% at step 3**). Query the full time window in one query.
 
 ---
 

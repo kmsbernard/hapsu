@@ -1,5 +1,6 @@
 # M3 v0 Release Runbook (Draft)
 
+> **Maintainer runbook:** For publishing the `hapsu` npm package and `hapsu-jobs` container image. Self-hosters do not need this file — see [Getting Started](./guides/getting-started.md).
 > **Status:** Pre-release. G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09, recorded in [`docs/gates.json`](gates.json)). Actual publishing happens only after **M3 human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
 > **Workflow:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) · **Work tracking:** [issue tracking](issue-tracking.md)
 
@@ -125,7 +126,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 
 ---
 
-## 4. Dry-Run Rehearsal (Executable Before G2)
+## 4. Dry-Run Rehearsal (No Publishing)
 
 Validates the entire `prepare` → `ci` → `image` & `package` pipeline with no tokens and no publishing.
 

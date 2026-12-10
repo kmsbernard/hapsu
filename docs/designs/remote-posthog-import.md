@@ -1,5 +1,7 @@
 # Design: Remote-Only PostHog History Import on Cloudflare (`hapsu-jobs`)
 
+> **Architecture design record (implemented):** For current operator instructions, see [Migrating from PostHog](../guides/migrating-from-posthog.md).
+
 - **Status:** Design finalized (v4, 2026-12-05) after 3 rounds of review with Claude Fable (`claude-fable-5-2`), aligned with merged `main` DX infrastructure (`6ccd8b3`) and **Brief Amendment 6** (`docs/hapsu-project-brief.md` §6.9).
 - **North Star:** Give existing PostHog users a **seamless, low-friction developer experience** — one Cloudflare token across every mode, zero memorization of IDs or privacy flags, safe detach/re-attach, and clear cutover guidance from `npx hapsu init` to PostHog retirement.
 - **Container Sizing Locked (§8.1 measured 2026-12-05):** `ImportContainer` = **`standard-2`** (`1 vCPU`, `6 GiB RAM`, `12 GB disk`), `IMPORT_STAGE_POLICY.timeoutMs` = **`30 min`**, default `--batch-days` = **`5`**. Remaining live checks (§8.2) run during implementation / X5 rehearsal.
