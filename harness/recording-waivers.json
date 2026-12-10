@@ -26,13 +26,5 @@
     "reason": "Live RevenueCat webhook deliveries are not recorded yet (deferred by human decision 2026-12-07, Option A; recording is #129 on a throwaway project). The 11 Format 2 fixtures are rendered from RevenueCat published sample events, cross-checked against the official webhook, sample-event and event-field docs and an independent Python HMAC vector. #129 replaces them with recorded deliveries.",
     "approved_by": "maintainer",
     "approved_on": "2026-12-10"
-  },
-  {
-    "id": "posthog-export-v2-2026-12-05",
-    "scope": "posthog/export",
-    "fixtures": ["fixtures/posthog/export/v2/2026-12-05.seed.json"],
-    "reason": "The PostHog history-import export slice (2026-12-05.seed.json and 2026-12-05.jsonl) is constructed from the deterministic v2 seed in the 10-column File Download Export shape, because the v2 seeded day 2026-12-07 had not closed. #84 replaces it with real export lines after 2026-12-10 UTC.",
-    "approved_by": "maintainer",
-    "approved_on": "2026-12-10"
   }
 ]
