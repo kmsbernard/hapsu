@@ -1329,6 +1329,9 @@ describe("Cloudflare Access Managed OAuth 401 (issue #192)", () => {
     ["quoted-pair escapes", meta(META.replaceAll("/", "\\/"))],
     ["a second challenge after Basic", `Basic realm="a, b", ${MANAGED}`],
     ["a challenge before a token68 one", `${MANAGED}, Negotiate YWJj==`],
+    ["a challenge after a token68 one", `Negotiate YWJj==, ${MANAGED}`],
+    ["a challenge after a token68 one of the same scheme", `Bearer YWJj, ${MANAGED}`],
+    ["an empty list element before the parameter", `Bearer , resource_metadata="${META}"`],
   ])("accepts %s", (_name, header) => {
     expect(isAccessChallengeResponse(unauthorized(header), undefined, HOST)).toBe(true);
     expect(isAccessChallengeResponse(unauthorized(header), "any-aud", HOST.toUpperCase())).toBe(
@@ -1373,6 +1376,25 @@ describe("Cloudflare Access Managed OAuth 401 (issue #192)", () => {
     ["text after the closing quote", `Bearer resource_metadata="${META}"x`],
     ["a missing comma", `Bearer realm="OAuth" resource_metadata="${META}"`],
     ["a repeated parameter", `${MANAGED}, resource_metadata="${META}"`],
+    ["the parameter after a token68 value", `Bearer YWJj, resource_metadata="${META}"`],
+    ["the parameter after a padded token68 value", `Bearer YWJj==, resource_metadata="${META}"`],
+    [
+      "the parameter after a token68 value and an empty list element",
+      `Bearer YWJj==, , resource_metadata="${META}"`,
+    ],
+    [
+      "the parameter later in a list after a token68 value",
+      `Bearer YWJj==, realm="OAuth", resource_metadata="${META}"`,
+    ],
+    [
+      "the parameter after a token68 challenge that follows one with parameters",
+      `Bearer realm="OAuth", Bearer YWJj==, resource_metadata="${META}"`,
+    ],
+    [
+      "a token68 value with a parameter, next to an Access challenge",
+      `Negotiate YWJj==, realm="x", ${MANAGED}`,
+    ],
+    ["a token68 value after a parameter", `Bearer resource_metadata="${META}", YWJj==`],
   ])("rejects %s", (_name, header) => {
     expect(isAccessChallengeResponse(unauthorized(header), undefined, HOST)).toBe(false);
     expect(isAccessChallengeResponse(unauthorized(header))).toBe(false);

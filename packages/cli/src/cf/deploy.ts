@@ -119,26 +119,34 @@ const LIST_ELEMENT = new RegExp(`(?:[^",]|${QUOTED})+`, "g");
 /** `name=value`, with the auth scheme in front when it starts a new challenge. */
 const AUTH_PARAM = new RegExp(`^(?:(${TOKEN}) +)?(${TOKEN})[ \\t]*=[ \\t]*(${TOKEN}|${QUOTED})$`);
 /** A challenge without parameters: the scheme alone or with a token68 value. */
-const BARE_CHALLENGE = new RegExp(`^(${TOKEN})(?: +[A-Za-z0-9._~+/-]+=*)?$`);
+const BARE_CHALLENGE = new RegExp(`^(${TOKEN})(?: +([A-Za-z0-9._~+/-]+=*))?$`);
 
 /**
  * Parses a `WWW-Authenticate` value (RFC 9110 section 11.6.1), which may list several
  * challenges. Returns null when any part is malformed or a challenge repeats a parameter.
+ * A challenge has either a token68 value or parameters (section 11.3), so a parameter that
+ * follows a token68 value is malformed too.
  */
 function parseAuthChallenges(header: string): AuthChallenge[] | null {
   if (!HEADER_LIST.test(header)) return null;
-  const challenges: { scheme: string; params: Map<string, string> }[] = [];
+  const challenges: AuthChallenge[] = [];
+  /** Parameters of the current challenge, or null when it cannot take any. */
+  let params: Map<string, string> | null = null;
   for (const raw of header.match(LIST_ELEMENT) ?? []) {
     const element = raw.trim();
     if (!element) continue;
     const param = AUTH_PARAM.exec(element);
-    const scheme = param ? param[1] : BARE_CHALLENGE.exec(element)?.[1];
-    if (scheme) challenges.push({ scheme: scheme.toLowerCase(), params: new Map() });
+    const bare = param ? null : BARE_CHALLENGE.exec(element);
+    const scheme = (param ?? bare)?.[1];
+    if (scheme) {
+      const own = new Map<string, string>();
+      challenges.push({ scheme: scheme.toLowerCase(), params: own });
+      params = bare?.[2] === undefined ? own : null;
+    }
     if (!param) {
       if (!scheme) return null;
       continue;
     }
-    const params = challenges.at(-1)?.params;
     const name = (param[2] as string).toLowerCase();
     const value = param[3] as string;
     if (!params || params.has(name)) return null;
