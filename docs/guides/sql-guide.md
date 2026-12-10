@@ -44,7 +44,7 @@ Six core MCP tools cover a 4-step exploration loop that keeps query costs low an
 
 `hapsu-mcp` (and `hapsu tool call`) provides ten read-only tools. The first six are core discovery and query tools; the last four render interactive views in MCP Apps hosts (and still return structured data in text-only clients).
 
-| Tool | Key parameters | Cache TTL (custom domain) | Role |
+| Tool | Key parameters | Cache TTL (Workers Caching) | Role |
 |---|---|---|---|
 | `get_schema` | *(none)* | Static (free, offline) | Full schema for `events` and `identity_edges`, enum definitions, documented `context` paths, and verified SQL templates dynamically qualified for your namespace. **Start here.** |
 | `get_status` | `project_id?` | 5 min | Data freshness (`latest_ingest_ts`, `latest_received_at`, lag in seconds), 365-day TTL retention window, and approximate row counts (`COUNT(*)`, includes duplicates). |

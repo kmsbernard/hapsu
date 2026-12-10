@@ -41,9 +41,13 @@ You can also attach domains manually in **Cloudflare Dashboard > Workers & Pages
 
 - **Stable SDK endpoint:** Mobile apps keep sending to `events.example.com` even if you later rotate to a new Hapsu instance.
 - **First-party web collection:** Serving `events.example.com` under your own domain reduces ad-blocker interference compared to third-party endpoints.
-- **Activates MCP metadata caching:** `hapsu-mcp` caches `get_status` (5 min), `resolve_identity` (5 min), `get_user_timeline` (5 min), `list_events` (10 min), `metric_timeseries` (10 min), `funnel` (10 min), and `list_property_keys` (15 min) via the Cloudflare Workers Cache API. `get_schema`, `run_sql`, and `render_chart` are not cached. **The Workers Cache API is inactive on `*.workers.dev` hostnames** and only caches per Cloudflare data center on custom domains. (Without a custom domain, tools still work normally; each metadata query scans ~10 MB, under $0.0001.)
+- **Enables Cloudflare Access:** Required to place a Self-hosted Cloudflare Access application in front of `<instance>-mcp` (Step 2 below) and retire its public `workers.dev` route.
 
-> **Measured cache latency:** On a Custom Domain, warm MCP metadata cache hits measured **p50 4 ms / p95 34 ms** inside Worker `ToolResultCache.fetch` (`cache.lookup_ms`) versus **2,165 ms** on a cold Basin SQL miss.
+#### MCP Tool Result Caching (Workers Caching)
+
+**Activates MCP metadata caching automatically on both `*.workers.dev` and Custom Domains:** `hapsu-mcp` uses **Cloudflare Workers Caching** (not the legacy Workers Cache API), so tool-result caching works out of the box with no Custom Domain prerequisite. After authentication on the public `default` entrypoint (where caching is disabled so auth and MCP transport responses are never cached), cacheable tool calls make an internal `ctx.exports` loopback `GET` request to the dedicated `ToolResultCache` entrypoint (where caching is enabled, with tiered caching by default). Workers Caching keys on the entrypoint, path/query, `ctx.props`, and Worker version — not on the public hostname or request headers — and caches `get_status` (5 min), `resolve_identity` (5 min), `get_user_timeline` (5 min), `list_events` (10 min), `metric_timeseries` (10 min), `funnel` (10 min), and `list_property_keys` (15 min), while `get_schema`, `run_sql`, and `render_chart` are not cached. Only successful responses are stored (`max-age=<ttl>`); errors use `no-store`, new deploys start cold because the Worker version is part of the key, and caching is inactive in local dev or CLI `hapsu tool call`. (On a cache miss, scan volume depends on the tool and queried time window — from small metadata probes to multi-month funnels.)
+
+> **Measured cache latency:** Warm MCP tool cache hits measured **p50 4 ms / p95 34 ms** inside Worker `ToolResultCache.fetch` (`cache.lookup_ms`) versus **2,165 ms** on a cold Basin SQL miss.
 
 ### Step 2: Protect `hapsu-mcp` with Cloudflare Access (Recommended for Teams)
 
