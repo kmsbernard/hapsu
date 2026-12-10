@@ -1,3 +1,4 @@
+// spec: 6.2.webhooks
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -253,11 +254,11 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
     expect(segPy?.wireKeyPaths.some((p) => p.path === "batch[].traits.plan")).toBe(true);
 
     const rcInv = await buildProtocolInventory(revenuecatManifest);
-    expect(rcInv.senders[0]?.ingestFixtures).toBe(11);
-    expect(rcInv.senders[0]?.rowCount).toBe(10);
+    expect(rcInv.senders[0]?.ingestFixtures).toBe(13);
+    expect(rcInv.senders[0]?.rowCount).toBe(11);
     expect(
       rcInv.senders[0]?.columnFillRates.find((c) => c.column === "country_code")?.fillRatePct,
-    ).toBe(80);
+    ).toBe(81.8);
   });
 });
 
@@ -347,46 +348,57 @@ describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)"
     }
   });
 
-  it("6.2.webhooks#contract-tests-proposed commits the unsigned live INITIAL_PURCHASE and keeps TEST and signed deliveries uncovered", () => {
-    const uncovered = revenuecatManifest.uncovered ?? [];
-    expect(uncovered.map((entry) => [entry.target, entry.recordingWaiverId])).toEqual([
-      ["recorded-deliveries", undefined],
-      ["webhook:constructed-scenarios", "revenuecat-webhook-deliveries"],
-    ]);
-    const residual = uncovered[0]?.reason ?? "";
-    for (const gap of ["#129", "TEST event", "HMAC-signed live delivery"]) {
-      expect(residual).toContain(gap);
-    }
-
-    const root = path.resolve(import.meta.dirname, "../../fixtures/revenuecat/webhook/1.0");
-    const rel = "fixtures/revenuecat/webhook/1.0/recorded/initial-purchase-01.json";
-    const raw = JSON.parse(
-      fs.readFileSync(path.join(root, "recorded/initial-purchase-01.json"), "utf8"),
-    ) as Format2FixtureFile;
-    const loaded = loadFixtureFile(rel, raw, revenuecatManifest);
-    expect(loaded.origin).toBe("recorded");
-    expect(loaded.wire).toBe("original");
-    // The base64 body is the wire bytes; the readable copy must say the same thing.
-    const bytes = Buffer.from(raw.request.body_base64, "base64");
-    expect(bytes.toString("utf8")).toBe(raw.request.body_text);
-    // Body digest from the recorder's provenance.json: the committed bytes are the delivered bytes.
-    expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-      "c275aba0f5538aead99cb93b35b2d66d1637e2e711d63aacf11973a93074fd4c",
-    );
-    const { event } = JSON.parse(raw.request.body_text ?? "{}") as {
-      event: Record<string, unknown>;
-    };
-    expect(event).toMatchObject({
-      type: "INITIAL_PURCHASE",
-      store: "TEST_STORE",
-      environment: "SANDBOX",
-      subscriber_attributes: {},
-    });
-    expect(event.app_user_id).toMatch(/^hapsu_l2_[0-9a-f]{8}$/);
-    // Unsigned: this recording is no evidence for the HMAC scheme.
-    expect(Object.keys(raw.request.headers)).not.toContain("x-revenuecat-webhook-signature");
-    expect(fs.existsSync(path.join(root, "constructed/initial-purchase-01.json"))).toBe(false);
+  it("6.2.webhooks#contract-tests-proposed leaves only constructed scenarios uncovered", () => {
+    expect(
+      (revenuecatManifest.uncovered ?? []).map((entry) => [entry.target, entry.recordingWaiverId]),
+    ).toEqual([["webhook:constructed-scenarios", "revenuecat-webhook-deliveries"]]);
   });
+
+  // Body digests come from each recorder session's provenance.json: the committed bytes are the
+  // delivered bytes. RevenueCat's real signing secret is not committed, so the signatures
+  // themselves are verified in the run report, not here.
+  it.each([
+    {
+      file: "initial-purchase-01.json",
+      type: "INITIAL_PURCHASE",
+      signed: false,
+      sha256: "c275aba0f5538aead99cb93b35b2d66d1637e2e711d63aacf11973a93074fd4c",
+    },
+    {
+      file: "initial-purchase-signed-01.json",
+      type: "INITIAL_PURCHASE",
+      signed: true,
+      sha256: "480bdbf9892b635b79b33f439bf06532b1b0fe046cf7d3121c6a5f322d99f6af",
+    },
+    {
+      file: "test-event-01.json",
+      type: "TEST",
+      signed: true,
+      sha256: "fbaa7d5b7a8714f958608caae899dbd483e32b90e924883df93e7a748eae49bd",
+    },
+  ])(
+    "6.2.webhooks#contract-tests-proposed commits the live delivery $file byte for byte",
+    ({ file, type, signed, sha256 }) => {
+      const rel = `fixtures/revenuecat/webhook/1.0/recorded/${file}`;
+      const raw = JSON.parse(
+        fs.readFileSync(path.resolve(import.meta.dirname, "../..", rel), "utf8"),
+      ) as Format2FixtureFile;
+      const loaded = loadFixtureFile(rel, raw, revenuecatManifest);
+      expect(loaded.origin).toBe("recorded");
+      expect(loaded.wire).toBe("original");
+      const bytes = Buffer.from(raw.request.body_base64, "base64");
+      expect(bytes.toString("utf8")).toBe(raw.request.body_text);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(sha256);
+      const { event } = JSON.parse(raw.request.body_text ?? "{}") as {
+        event: Record<string, unknown>;
+      };
+      expect(event.type).toBe(type);
+      expect(event.environment).toBe("SANDBOX");
+      const signature = raw.request.headers["x-revenuecat-webhook-signature"];
+      if (signed) expect(signature).toMatch(/^t=\d{10},v1=[0-9a-f]{64}$/);
+      else expect(signature).toBeUndefined();
+    },
+  );
 
   it("records real HTTP webhook deliveries to Format 2 files and refuses non-fake keys (B5)", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-rc-recorder-"));

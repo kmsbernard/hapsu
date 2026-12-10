@@ -267,7 +267,7 @@ Test Store is not a source for these, and this session does not construct them e
 | `INVOICE_ISSUANCE` | An unpaid invoice. The event-types table marks it for RevenueCat Billing, not for a Test Store purchase. |
 | Refund `CANCELLATION` | A `CANCELLATION` whose `cancel_reason` is a refund (`CUSTOMER_SUPPORT` in the docs). Test Store has no refund control in this session. A Test Store subscription ending after its renewals is not this row. |
 
-`recorded-deliveries` stays unverified for those types. It also stays unverified as a manifest entry until a later change records deliveries. This agent does not edit the manifest.
+These types stay in the `revenuecat-webhook-deliveries` recording waiver. This agent does not edit the manifest.
 
 ## Teardown
 

@@ -139,5 +139,15 @@
     "files_written": 1,
     "new_fixtures": 1,
     "summary": "First generation: 1 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-10T03:27:00.653Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "First golden rows for the HMAC-signed live RevenueCat INITIAL_PURCHASE and dashboard TEST deliveries recorded on 2026-12-10 from a throwaway project (#129). TEST is discarded on purpose, so its rows are empty.",
+    "protocol": "revenuecat",
+    "files_written": 2,
+    "new_fixtures": 2,
+    "summary": "First generation: 2 new fixture(s)"
   }
 ]

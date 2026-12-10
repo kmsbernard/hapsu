@@ -1,0 +1,37 @@
+{
+  "format": 2,
+  "scenario": "test-event",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "webhook",
+    "version": "1.0"
+  },
+  "received_at": "2026-12-10T03:24:46.625Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/webhooks/revenuecat",
+    "query": "",
+    "headers": {
+      "user-agent": "RevenueCat",
+      "authorization": "Bearer FAKE_WEBHOOK_TOKEN_revenuecat",
+      "content-type": "application/json",
+      "x-revenuecat-webhook-signature": "t=1796873086,v1=543c6506c598e9e61c72b69339addbfc92890b5b6734fdd122c8b0a99dd8f461"
+    },
+    "body_base64": "eyJldmVudCI6IHsiZXZlbnRfdGltZXN0YW1wX21zIjogMTc5Njg3MzA4NjQ2NywgInByb2R1Y3RfaWQiOiAidGVzdF9wcm9kdWN0IiwgInBlcmlvZF90eXBlIjogIk5PUk1BTCIsICJwdXJjaGFzZWRfYXRfbXMiOiAxNzk2ODczMDg2NDY2LCAiZXhwaXJhdGlvbl9hdF9tcyI6IDE3OTY4ODAyODY0NjYsICJlbnZpcm9ubWVudCI6ICJTQU5EQk9YIiwgImVudGl0bGVtZW50X2lkIjogbnVsbCwgImVudGl0bGVtZW50X2lkcyI6IG51bGwsICJwcmVzZW50ZWRfb2ZmZXJpbmdfaWQiOiBudWxsLCAidHJhbnNhY3Rpb25faWQiOiBudWxsLCAib3JpZ2luYWxfdHJhbnNhY3Rpb25faWQiOiBudWxsLCAiaXNfZmFtaWx5X3NoYXJlIjogbnVsbCwgImNvdW50cnlfY29kZSI6ICJVUyIsICJhcHBfdXNlcl9pZCI6ICI3OWZiY2RlMi01ZTAzLTQxNzEtYWI3ZC1lNThhYWRiNjhjMDkiLCAiYWxpYXNlcyI6IFsiNzlmYmNkZTItNWUwMy00MTcxLWFiN2QtZTU4YWFkYjY4YzA5IiwgImJjOGFkMmY3LThhZGQtNDBlYi05NDY0LWYyNWY2ZDgwMjNlOCJdLCAib3JpZ2luYWxfYXBwX3VzZXJfaWQiOiAiNzlmYmNkZTItNWUwMy00MTcxLWFiN2QtZTU4YWFkYjY4YzA5IiwgImN1cnJlbmN5IjogbnVsbCwgInByaWNlIjogbnVsbCwgInByaWNlX2luX3B1cmNoYXNlZF9jdXJyZW5jeSI6IG51bGwsICJzdWJzY3JpYmVyX2F0dHJpYnV0ZXMiOiB7IiRlbWFpbCI6IHsidmFsdWUiOiAidHV4ZWRvQHJldmVudWVjYXQuY29tIiwgInVwZGF0ZWRfYXRfbXMiOiAxNzk2ODczMDg2NDY2fSwgIiRkaXNwbGF5TmFtZSI6IHsidmFsdWUiOiAiTWlzdGVyIE1pc3RvZmZlbGVlcyIsICJ1cGRhdGVkX2F0X21zIjogMTc5Njg3MzA4NjQ2Nn0sICIkcGhvbmVOdW1iZXIiOiB7InZhbHVlIjogIisxOTc5NTU1MTIzNCIsICJ1cGRhdGVkX2F0X21zIjogMTc5Njg3MzA4NjQ2Nn0sICJteV9jdXN0b21fYXR0cmlidXRlXzEiOiB7InZhbHVlIjogImNhdG5pcCIsICJ1cGRhdGVkX2F0X21zIjogMTc5Njg3MzA4NjQ2Nn19LCAic3RvcmUiOiAiUExBWV9TVE9SRSIsICJ0YWtlaG9tZV9wZXJjZW50YWdlIjogbnVsbCwgIm9mZmVyX2NvZGUiOiBudWxsLCAidGF4X3BlcmNlbnRhZ2UiOiBudWxsLCAiY29tbWlzc2lvbl9wZXJjZW50YWdlIjogbnVsbCwgIm1ldGFkYXRhIjogbnVsbCwgInJlbmV3YWxfbnVtYmVyIjogbnVsbCwgInR5cGUiOiAiVEVTVCIsICJpZCI6ICJDMjdBRjZDQi04RDMzLTQyN0EtOUVBMi0yREVDNDM4NkUyMEMiLCAiYXBwX2lkIjogImFwcDQ3ODcxOTBhNTMifSwgImFwaV92ZXJzaW9uIjogIjEuMCJ9",
+    "body_text": "{\"event\": {\"event_timestamp_ms\": 1796873086467, \"product_id\": \"test_product\", \"period_type\": \"NORMAL\", \"purchased_at_ms\": 1796873086466, \"expiration_at_ms\": 1796880286466, \"environment\": \"SANDBOX\", \"entitlement_id\": null, \"entitlement_ids\": null, \"presented_offering_id\": null, \"transaction_id\": null, \"original_transaction_id\": null, \"is_family_share\": null, \"country_code\": \"US\", \"app_user_id\": \"79fbcde2-5e03-4171-ab7d-e58aadb68c09\", \"aliases\": [\"79fbcde2-5e03-4171-ab7d-e58aadb68c09\", \"bc8ad2f7-8add-40eb-9464-f25f6d8023e8\"], \"original_app_user_id\": \"79fbcde2-5e03-4171-ab7d-e58aadb68c09\", \"currency\": null, \"price\": null, \"price_in_purchased_currency\": null, \"subscriber_attributes\": {\"$email\": {\"value\": \"tuxedo@revenuecat.com\", \"updated_at_ms\": 1796873086466}, \"$displayName\": {\"value\": \"Mister Mistoffelees\", \"updated_at_ms\": 1796873086466}, \"$phoneNumber\": {\"value\": \"+19795551234\", \"updated_at_ms\": 1796873086466}, \"my_custom_attribute_1\": {\"value\": \"catnip\", \"updated_at_ms\": 1796873086466}}, \"store\": \"PLAY_STORE\", \"takehome_percentage\": null, \"offer_code\": null, \"tax_percentage\": null, \"commission_percentage\": null, \"metadata\": null, \"renewal_number\": null, \"type\": \"TEST\", \"id\": \"C27AF6CB-8D33-427A-9EA2-2DEC4386E20C\", \"app_id\": \"app4787190a53\"}, \"api_version\": \"1.0\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "expect": {
+    "discarded": {
+      "revenuecat_test": 1
+    }
+  }
+}
