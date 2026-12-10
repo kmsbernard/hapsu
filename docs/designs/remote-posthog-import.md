@@ -3,7 +3,7 @@
 > **Architecture design record (implemented):** For current operator instructions, see [Migrating from PostHog](../guides/migrating-from-posthog.md).
 
 - **Status:** Design finalized (v4, 2026-12-05) after 3 rounds of review with Claude Fable (`claude-fable-5-2`), aligned with merged `main` DX infrastructure (`6ccd8b3`) and **Brief Amendment 6** (`docs/hapsu-project-brief.md` §6.9).
-- **North Star:** Give existing PostHog users a **seamless, low-friction developer experience** — one Cloudflare token across every mode, zero memorization of IDs or privacy flags, safe detach/re-attach, and clear cutover guidance from `npx hapsu init` to PostHog retirement.
+- **North Star:** Give existing PostHog users a **seamless, low-friction developer experience** — one Cloudflare token across every mode, zero memorization of IDs or privacy flags, safe detach/re-attach, and clear cutover guidance from `npx @hapsu/cli init` to PostHog retirement.
 - **Container Sizing Locked (§8.1 measured 2026-12-05):** `ImportContainer` = **`standard-2`** (`1 vCPU`, `6 GiB RAM`, `12 GB disk`), `IMPORT_STAGE_POLICY.timeoutMs` = **`30 min`**, default `--batch-days` = **`5`**. Remaining live checks (§8.2) run during implementation / X5 rehearsal.
 
 ---
@@ -26,7 +26,7 @@ A real 365-day PostHog rehearsal (PoC 6: 53 export windows, 177 `.jsonl.gz` file
 ### End-to-End Flow
 
 ```text
-Developer CLI (`npx hapsu import posthog ...`) — thin, resilient client; needs ONLY CLOUDFLARE_API_TOKEN (+ POSTHOG_API_KEY once)
+Developer CLI (`npx @hapsu/cli import posthog ...`) — thin, resilient client; needs ONLY CLOUDFLARE_API_TOKEN (+ POSTHOG_API_KEY once)
   │ 1. Guided auth & discovery (TTY) / strict flag+env resolution (CI/`--yes`/`--json`):
   │      - Resolve CF token & account (purpose-scoped `tokens-guide` helper: Workers Scripts Edit only)
   │      - Auto-discover Hapsu instances (`hapsu-*-jobs`): auto-select if 1 exists (TTY AND `--yes`/`--json`),
@@ -158,7 +158,7 @@ All import objects in the instance bucket live under clearly separated prefixes 
   - Reject local/private PostHog hosts (`localhost`, `127.0.0.1`, RFC 1918) up front — container cannot reach them (`posthog_host_unreachable`).
   - When validating a newly pasted key before `putWorkerSecret`, probe using endpoints covered by the actually required scopes (`GET /api/projects/{id}/file_download_batch_exports/?limit=1` or batch-export list + trivial `SELECT 1` HogQL query — NOT `GET /api/projects/{id}/`, which requires `project:read`).
   - Distinguish: `401` (bad key or wrong US/EU region → automatically probe the opposite Cloud region and tell the user if the key belongs to EU/US!), `403` (missing scope → list exact missing scope), `404` (wrong project ID).
-- **Version-skew check before secret PUT:** Check `<instance>-jobs` Worker metadata/settings before calling `putWorkerSecret` (or check a deployed capability marker set on `<instance>-jobs`, e.g., `limits.subrequests` / `version_metadata` binding) so an outdated pre-remote Worker fails fast with `jobs_worker_outdated` (`npx hapsu upgrade --name <instance> --only jobs`) before storing the secret.
+- **Version-skew check before secret PUT:** Check `<instance>-jobs` Worker metadata/settings before calling `putWorkerSecret` (or check a deployed capability marker set on `<instance>-jobs`, e.g., `limits.subrequests` / `version_metadata` binding) so an outdated pre-remote Worker fails fast with `jobs_worker_outdated` (`npx @hapsu/cli upgrade --name <instance> --only jobs`) before storing the secret.
 
 ### 3.8 Container Disk, Memory, Timeouts & Step Budget
 - **Part-by-part streaming in `stage`:** Download 1 part → `stager.addFile(part)` → delete raw part immediately (accumulating `windowRowsRead` for `recordsCompleted`). Peak disk: `1 raw part (<= 128 MB) + 5d compressed spool + single-day merge-sort runs`.
@@ -209,33 +209,33 @@ Primary flag is `--name <instance>` (matching `init`, `upgrade`, `status`, `webh
 
 ```bash
 # 1. Guided interactive start (zero flags — discovers account, instance, privacy, saved profile)
-npx hapsu import posthog
+npx @hapsu/cli import posthog
 
 # 2. Scripted / CI initial 365-day backfill (non-TTY detaches by default; add --wait to block)
-npx hapsu import posthog \
+npx @hapsu/cli import posthog \
   --name "hapsu-prod-abc123" \
   --posthog-project "12345" \
   --project "default" \
   --yes
 
 # 3. Re-attach / watch progress (ID optional: defaults to active or most recent run)
-npx hapsu import posthog --name "hapsu-prod-abc123" --attach
-npx hapsu import posthog --name "hapsu-prod-abc123" --attach "<instance-id>"
+npx @hapsu/cli import posthog --name "hapsu-prod-abc123" --attach
+npx @hapsu/cli import posthog --name "hapsu-prod-abc123" --attach "<instance-id>"
 
 # 4. Dry run (preflight + plan only; zero secret writes, zero Workflow triggers)
-npx hapsu import posthog --name "hapsu-prod-abc123" --dry-run
+npx @hapsu/cli import posthog --name "hapsu-prod-abc123" --dry-run
 
 # 5. Weekly incremental import (reads saved R2 profile & watermark; no POSTHOG_API_KEY needed)
-npx hapsu import posthog --name "hapsu-prod-abc123" --yes
+npx @hapsu/cli import posthog --name "hapsu-prod-abc123" --yes
 
 # 6. Verify counts (short Workflow inside hapsu-jobs; no local PostHog/SQL keys needed)
-npx hapsu import posthog --name "hapsu-prod-abc123" --verify
+npx @hapsu/cli import posthog --name "hapsu-prod-abc123" --verify
 
 # 7. Cancel an active import cleanly (Workflow terminate -> triggers Step 0 rollback)
-npx hapsu import posthog --name "hapsu-prod-abc123" --cancel
+npx @hapsu/cli import posthog --name "hapsu-prod-abc123" --cancel
 
 # 8. Delete temporary POSTHOG_API_KEY secret after retiring PostHog
-npx hapsu import posthog --name "hapsu-prod-abc123" --cleanup-secret
+npx @hapsu/cli import posthog --name "hapsu-prod-abc123" --cleanup-secret
 ```
 
 ### 5.3 Five-Phase Interactive Journey (Phases A–E)
@@ -255,16 +255,16 @@ npx hapsu import posthog --name "hapsu-prod-abc123" --cleanup-secret
    - `--dry-run` exits `0` here.
    - Confirm → only **then** run version-skew check, secret-busy guard, `putWorkerSecret`, and `triggerWorkflow`.
 4. **Phase D — Live Progress Tailing & Clean Detach:**
-   - Print `run_id`, `instance_id`, and `npx hapsu import posthog --name <instance> --attach` upfront, reassuring the user that Cloudflare continues running if they detach or close the terminal.
+   - Print `run_id`, `instance_id`, and `npx @hapsu/cli import posthog --name <instance> --attach` upfront, reassuring the user that Cloudflare continues running if they detach or close the terminal.
    - Live progress line (`Batch 12/73 · 2026-01-25..2026-01-29 · stage: 42k rows, 180 discarded · load 3/5`) updated on every poll.
    - Keyboard controls: `Enter` = refresh now, `d` or `Ctrl+C` = **clean detach (exit `0`)** printing the `--attach` command, `m` = menu (`Refresh now / Detach / Cancel import on Cloudflare`).
 5. **Phase E — Completion & Cutover Guidance (Also Shown on "Up to Date"):**
    - Prints a concise **Next steps** box tailored to the instance:
      1. Switch SDK `host` / `api_host` to the instance's actual ingest URL (derived via `workerIngressUrl`, same helper as `snippets.ts`).
-     2. If stage reports observed RevenueCat event names, print `npx hapsu webhook add revenuecat --name <instance> --project <id>`.
-     3. Exact weekly incremental command (`npx hapsu import posthog --name <instance> --yes`).
-     4. Verification command (`npx hapsu import posthog --name <instance> --verify`).
-     5. Post-cutover cleanup (`npx hapsu import posthog --name <instance> --cleanup-secret`) **plus** an explicit reminder to revoke the Personal API Key in PostHog (deleting the Worker secret does not revoke the key at PostHog).
+     2. If stage reports observed RevenueCat event names, print `npx @hapsu/cli webhook add revenuecat --name <instance> --project <id>`.
+     3. Exact weekly incremental command (`npx @hapsu/cli import posthog --name <instance> --yes`).
+     4. Verification command (`npx @hapsu/cli import posthog --name <instance> --verify`).
+     5. Post-cutover cleanup (`npx @hapsu/cli import posthog --name <instance> --cleanup-secret`) **plus** an explicit reminder to revoke the Personal API Key in PostHog (deleting the Worker secret does not revoke the key at PostHog).
    - **`hapsu status` integration:** Add an `import` row in `hapsu status --name <instance>` showing the last import run status, watermark day, and a gentle reminder whenever temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`.
 
 ### 5.4 Structured Blocker Catalog & `RemediationJson`
@@ -273,12 +273,12 @@ Extend `BlockerCode` in `packages/cli/src/cf/blockers.ts` (keeping full `Blocker
 
 | `BlockerCode` | Trigger | Interactive (TTY) recovery | Non-interactive / `--json` `remediation` |
 |---|---|---|---|
-| `import_already_running` | Non-terminal `ImportWorkflow` exists | `[Attach & watch (Recommended) / Cancel active run / Exit]` | Exact `npx hapsu import posthog --name <instance> --attach` |
+| `import_already_running` | Non-terminal `ImportWorkflow` exists | `[Attach & watch (Recommended) / Cancel active run / Exit]` | Exact `npx @hapsu/cli import posthog --name <instance> --attach` |
 | `jobs_workflow_busy_for_secret` | Non-terminal TTL/GDPR/import blocks secret `PUT`/`DELETE` | `ui.waitForCondition()` auto-poll until idle (`Enter`/`m`/`Ctrl+C`) | Explain immediate-deploy guard; retry once active Workflow ends |
 | `cf_token_missing_workers_edit` | `HTTP 403` on secret `PUT`/`DELETE` | `renderBlockerNote` (`:account/api-tokens`) + `[Paste updated CF token / Print wrangler cmd / Cancel]` | Exact `wrangler secret put POSTHOG_API_KEY --name <jobs-worker>` |
 | `posthog_auth_failed` | `401`/`403`/`404` on key validation or `export-start` (`posthog_auth`) | Auto-probe US/EU on `401`; show missing scope on `403`; inline `pasteAndVerify` retry | Point to `--update-posthog-key` and required PostHog scopes |
 | `posthog_host_unreachable` | Local/private host rejected or container cannot reach self-hosted URL | Explain Cloudflare container requires public HTTPS PostHog host | `fix` naming public HTTPS requirement |
-| `jobs_worker_outdated` | Pre-remote `hapsu-jobs` detected before secret PUT or on trigger | `renderBlockerNote` pointing to upgrade | `fix: "Run: npx hapsu upgrade --name <instance> --only jobs"` |
+| `jobs_worker_outdated` | Pre-remote `hapsu-jobs` detected before secret PUT or on trigger | `renderBlockerNote` pointing to upgrade | `fix: "Run: npx @hapsu/cli upgrade --name <instance> --only jobs"` |
 | `verify_baseline_missing` | `--verify` finds days in `[from, to]` missing `import/verify/<scope>/<day>.json` | List missing day ranges + re-import command | `fix` with missing days and `hapsu import posthog --from ... --to ...` |
 
 ### 5.5 Required Refactors to Shared `main` DX Primitives

@@ -138,8 +138,8 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
       if (active) {
         throw new Error(
           `cannot upgrade ${o.names.worker.jobs} while PostHog import Workflow "${active.id}" is ${active.status}; ` +
-            `wait for it to finish (\`npx hapsu import posthog --name ${o.names.instance} --attach\`) ` +
-            `or cancel it first (\`npx hapsu import posthog --name ${o.names.instance} --cancel\`).`,
+            `wait for it to finish (\`npx @hapsu/cli import posthog --name ${o.names.instance} --attach\`) ` +
+            `or cancel it first (\`npx @hapsu/cli import posthog --name ${o.names.instance} --cancel\`).`,
         );
       }
     }

@@ -764,10 +764,10 @@ export function buildPreflightBlocker(
           "Another ImportWorkflow instance is still active on Cloudflare. Attach to watch it or cancel it before starting a new import.",
         mode: "cli_direct",
         steps: [
-          `Run \`npx hapsu import posthog --name ${inst} --attach\` to watch progress, or \`--cancel\` to terminate it cleanly.`,
+          `Run \`npx @hapsu/cli import posthog --name ${inst} --attach\` to watch progress, or \`--cancel\` to terminate it cleanly.`,
         ],
         nonInteractiveFix: fix(
-          `Attach with \`npx hapsu import posthog --name ${inst} --attach\` or cancel with \`--cancel\`.`,
+          `Attach with \`npx @hapsu/cli import posthog --name ${inst} --attach\` or cancel with \`--cancel\`.`,
         ),
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),
@@ -813,10 +813,10 @@ export function buildPreflightBlocker(
           "PostHog rejected the Personal API Key (wrong US/EU Cloud region, revoked key, wrong project ID, or missing `batch_export:read`, `batch_export:write`, or `query:read` scope).",
         mode: "token_fix",
         steps: [
-          `Check your PostHog region (US vs EU), project ID, and Personal API Key scopes (\`batch_export:read\`, \`batch_export:write\`, \`query:read\`), then re-run \`npx hapsu import posthog --name ${inst} --update-posthog-key\`.`,
+          `Check your PostHog region (US vs EU), project ID, and Personal API Key scopes (\`batch_export:read\`, \`batch_export:write\`, \`query:read\`), then re-run \`npx @hapsu/cli import posthog --name ${inst} --update-posthog-key\`.`,
         ],
         nonInteractiveFix: fix(
-          `Verify your PostHog host/project ID and update the key with \`npx hapsu import posthog --name ${inst} --update-posthog-key\` (scopes: batch_export:read, batch_export:write, query:read).`,
+          `Verify your PostHog host/project ID and update the key with \`npx @hapsu/cli import posthog --name ${inst} --update-posthog-key\` (scopes: batch_export:read, batch_export:write, query:read).`,
         ),
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),
@@ -843,8 +843,8 @@ export function buildPreflightBlocker(
         title: "hapsu-jobs Worker must be upgraded before remote import",
         explanation: `The deployed ${inst}-jobs Worker predates remote PostHog import support. Upgrade it before storing POSTHOG_API_KEY or triggering ImportWorkflow.`,
         mode: "cli_direct",
-        steps: [`Run \`npx hapsu upgrade --name ${inst} --only jobs\` and then retry.`],
-        nonInteractiveFix: fix(`Run: npx hapsu upgrade --name ${inst} --only jobs`),
+        steps: [`Run \`npx @hapsu/cli upgrade --name ${inst} --only jobs\` and then retry.`],
+        nonInteractiveFix: fix(`Run: npx @hapsu/cli upgrade --name ${inst} --only jobs`),
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),
       };
@@ -856,10 +856,10 @@ export function buildPreflightBlocker(
           "Remote `--verify` requires per-day verification baseline files written during remote staging. Days imported before remote staging or never imported have no baseline file.",
         mode: "cli_direct",
         steps: [
-          `Re-import the missing day range with \`npx hapsu import posthog --name ${inst} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` (safe & idempotent), then re-run \`--verify\`.`,
+          `Re-import the missing day range with \`npx @hapsu/cli import posthog --name ${inst} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` (safe & idempotent), then re-run \`--verify\`.`,
         ],
         nonInteractiveFix: fix(
-          `Re-import the missing day range with \`npx hapsu import posthog --name ${inst} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` and re-run \`--verify\`.`,
+          `Re-import the missing day range with \`npx @hapsu/cli import posthog --name ${inst} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` and re-run \`--verify\`.`,
         ),
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),

@@ -7,16 +7,16 @@
  */
 
 import { spawn } from "node:child_process";
-import { CloudflareApi } from "hapsu/src/cf/api.ts";
+import { CloudflareApi } from "@hapsu/cli/src/cf/api.ts";
 import {
   APPS,
   belongsTo as belongsToInstance,
   belongsToWorkerResource,
   instanceNames,
   TABLES,
-} from "hapsu/src/cf/naming.ts";
+} from "@hapsu/cli/src/cf/naming.ts";
 
-export { CF_API } from "hapsu/src/cf/api.ts";
+export { CF_API } from "@hapsu/cli/src/cf/api.ts";
 export { buildIngestFixture, type ExpectedEvent, type IngestFixture } from "./fixture.ts";
 export { belongsToInstance };
 

@@ -99,7 +99,7 @@ jobs:
         if: steps.creds.outputs.configured == 'true'
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter hapsu build
+          pnpm --filter @hapsu/cli build
 
       - name: Check seed age
         if: steps.creds.outputs.configured == 'true'

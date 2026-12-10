@@ -1,4 +1,4 @@
-# hapsu
+# @hapsu/cli
 
 CLI for deploying, upgrading, inspecting, and querying self-hosted **Hapsu** — serverless product analytics on Cloudflare Workers, Basin Pipelines, R2 (Apache Iceberg), and Remote MCP.
 
@@ -18,10 +18,10 @@ Hapsu accepts events from existing **Segment**, **PostHog** (legacy and Capture 
 # Guided setup: walks through Cloudflare token creation, offers to save your
 # Deploy token in your OS keychain, and provisions R2, Basin Catalog, Pipelines,
 # Workers, and optional Custom Domains / Cloudflare Access
-npx hapsu init
+npx @hapsu/cli init
 ```
 
-`npx hapsu init` prints your Ingest URL, MCP URL, one-time Write key and MCP token, and ready-to-paste setup snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor.
+`npx @hapsu/cli init` prints your Ingest URL, MCP URL, one-time Write key and MCP token, and ready-to-paste setup snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor.
 
 ## Common Commands
 
@@ -29,46 +29,46 @@ npx hapsu init
 
 ```bash
 # Inspect instance health, Custom Domains, Access, webhooks, and Pipelines drop metrics
-npx hapsu status
+npx @hapsu/cli status
 
 # Upgrade Workers without touching data, secrets, variables, or workers.dev settings
-npx hapsu upgrade --source package
+npx @hapsu/cli upgrade --source package
 
 # Permanently remove all Cloudflare resources for an instance
-npx hapsu teardown --name <instance>
+npx @hapsu/cli teardown --name <instance>
 ```
 
 ### Local Authentication
 
 ```bash
 # Manage your local Cloudflare Deploy token (stored in your OS keychain by default)
-npx hapsu auth login
-npx hapsu auth status
-npx hapsu auth logout
+npx @hapsu/cli auth login
+npx @hapsu/cli auth status
+npx @hapsu/cli auth logout
 ```
 
 ### Webhooks & PostHog History Import
 
 ```bash
 # Connect a RevenueCat webhook to <instance>-ingest
-npx hapsu webhook add revenuecat
+npx @hapsu/cli webhook add revenuecat
 
 # Import historical PostHog events remotely on Cloudflare (safe to detach; re-runs resume)
-npx hapsu import posthog --name <instance> --posthog-project <posthog-project-id>
+npx @hapsu/cli import posthog --name <instance> --posthog-project <posthog-project-id>
 ```
 
 ### Querying & GDPR Deletion
 
 ```bash
 # List or call any of the 10 read-only MCP tools directly from your terminal
-npx hapsu tool list --pretty
-npx hapsu tool call get_schema --pretty
+npx @hapsu/cli tool list --pretty
+npx @hapsu/cli tool call get_schema --pretty
 
 # Queue a GDPR user deletion for the next weekly batch (--bucket is your instance name)
-npx hapsu queue-delete-user <user-id> --project <project-id> --bucket <instance>
+npx @hapsu/cli queue-delete-user <user-id> --project <project-id> --bucket <instance>
 ```
 
-Run `npx hapsu --help` or `npx hapsu help <command>` for every flag and environment variable.
+Run `npx @hapsu/cli --help` or `npx @hapsu/cli help <command>` for every flag and environment variable.
 
 ## Documentation
 

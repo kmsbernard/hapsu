@@ -453,7 +453,7 @@ describe("Step 4: blockers, workflow statuses, API endpoints, upgrade guard & st
 
     const withOverride = buildPreflightBlocker("verify_baseline_missing", {
       instanceName: NAME,
-      fixOverride: `Run: npx hapsu import posthog --name ${NAME} --from 2026-06-09 --to 2026-06-09`,
+      fixOverride: `Run: npx @hapsu/cli import posthog --name ${NAME} --from 2026-06-09 --to 2026-06-09`,
     });
     expect(toRemediationJson(withOverride, NAME).fix).toContain(
       "--from 2026-06-09 --to 2026-06-09",

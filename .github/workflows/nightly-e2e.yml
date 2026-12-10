@@ -70,7 +70,7 @@ jobs:
         if: steps.creds.outputs.configured == 'true'
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter hapsu build
+          pnpm --filter @hapsu/cli build
 
       - name: Run nightly staging E2E
         if: steps.creds.outputs.configured == 'true'

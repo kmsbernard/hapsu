@@ -436,10 +436,10 @@ export async function runStatus(
         (urls.ingest ? `Ingest URL  ${urls.ingest}\n` : "") +
         (urls.mcp ? `MCP URL     ${urls.mcp}\n` : "") +
         (importActive
-          ? `Import run  watch live progress with \`npx hapsu import posthog --name ${n.instance} --attach\`\n`
+          ? `Import run  watch live progress with \`npx @hapsu/cli import posthog --name ${n.instance} --attach\`\n`
           : "") +
         (posthogKeyStored
-          ? `Import key  temporary POSTHOG_API_KEY is stored on ${n.worker.jobs} (remove with \`npx hapsu import posthog --name ${n.instance} --cleanup-secret\` after cutover)\n`
+          ? `Import key  temporary POSTHOG_API_KEY is stored on ${n.worker.jobs} (remove with \`npx @hapsu/cli import posthog --name ${n.instance} --cleanup-secret\` after cutover)\n`
           : "") +
         (drops ? `${formatPipelineDrops(drops)}\n` : "") +
         (bucketMarkerStatus === "unverified"

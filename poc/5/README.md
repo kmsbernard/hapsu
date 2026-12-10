@@ -48,7 +48,7 @@ Ensure PoC 3 is not deploying concurrently, then load `.env` (`CF_API_TOKEN`, `C
 ```sh
 nvm use
 pnpm install --frozen-lockfile
-pnpm --filter hapsu build
+pnpm --filter @hapsu/cli build
 set -a; . ./.env; set +a
 ```
 

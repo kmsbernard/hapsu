@@ -10,16 +10,16 @@
   },
   "scripts": {
     "start": "node src/run.ts",
-    "e2e": "pnpm --filter hapsu build && node src/run.ts",
+    "e2e": "pnpm --filter @hapsu/cli build && node src/run.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@hapsu/cli": "workspace:*",
     "@hapsu/harness": "workspace:*",
     "@hapsu/schema": "workspace:*",
     "@types/node": "^22.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.0",
-    "hapsu": "workspace:*"
+    "vitest": "^4.1.0"
   }
 }

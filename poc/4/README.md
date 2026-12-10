@@ -18,7 +18,7 @@ The self-test uses a loopback HTTP server, fake CLI, and synthetic clock. Locall
 
 1. Prepare a Cloudflare Paid account with R2, Basin, Pipelines, Workers, and Containers enabled, plus a `workers.dev` subdomain.
 2. Prepare Node 24, pnpm 10, and a running Docker daemon.
-3. From the repository root, run `pnpm install --frozen-lockfile` and `pnpm --filter hapsu build`.
+3. From the repository root, run `pnpm install --frozen-lockfile` and `pnpm --filter @hapsu/cli build`.
 4. Export deploy credentials `CF_API_TOKEN` and `CF_ACCOUNT_ID`. Exact permissions checked by the CLI are listed in `node packages/cli/dist/hapsu.js init --help`.
 5. Set `HAPSU_DATA_TOKEN` to a data token with R2 Admin Read & Write and catalog permissions. Optionally set a separate SQL token in `HAPSU_SQL_TOKEN`. For a disposable account where the deploy token is also stored for sinks and Workers, explicitly pass `--single-token`.
 6. The formal cache gate requires an operator-managed dedicated HTTPS host. When started, the command below prints the generated `hapsu-p5-xxxxxx-mcp` Worker name from the CLI. Once that Worker is deployed, attach the Custom Domain for this host to it. Right before the cache phase, the harness polls `/healthz` and an `initialize` call using this run's MCP Bearer token every 10 s for up to 10 min until both return 200; otherwise it fails with `CUSTOM_DOMAIN_NOT_READY`. The harness sends this run's MCP Bearer token to the specified URL. DNS and domain setup are the operator's responsibility. Deleting a Custom Domain does not automatically remove Cloudflare's Advanced Certificate, so clean that up manually after the run. [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)

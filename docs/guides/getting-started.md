@@ -22,14 +22,14 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 - **R2** enabled on the account (requires a payment method on file).
 - A **`workers.dev` subdomain** registered on your account.
 - **Node.js `>= 22.12`** (Node 24 recommended; see `.nvmrc`).
-- **Pre-release only** (until the `hapsu` npm package and `hapsu-jobs` container image are published): **pnpm 10** and **Docker** running locally to build the `hapsu-jobs` container image from a repository checkout.
+- **Pre-release only** (until the `@hapsu/cli` npm package and `hapsu-jobs` container image are published): **pnpm 10** and **Docker** running locally to build the `hapsu-jobs` container image from a repository checkout.
 
 > [!TIP]
 > **Interactive guided setup:** If your account is not yet on Workers Paid, does not have R2 enabled, or does not have a `workers.dev` subdomain, running `hapsu init` in a terminal detects each missing prerequisite during preflight, opens the exact Cloudflare Dashboard page (or registers `workers.dev` directly via API), waits for activation, and continues automatically without restarting.
 
 ### CLI Invocation
 
-Once v0 publishes to npm and Docker Hub, you can run every command in these guides directly via **`npx hapsu <command>`** with no repository checkout or local Docker required.
+Once v0 publishes to npm and Docker Hub, you can run every command in these guides directly via **`npx @hapsu/cli <command>`** with no repository checkout or local Docker required.
 
 Until then, clone the repo, build the CLI once, and alias `hapsu` in your shell:
 
@@ -37,7 +37,7 @@ Until then, clone the repo, build the CLI once, and alias `hapsu` in your shell:
 git clone https://github.com/kmsbernard/hapsu.git
 cd hapsu
 pnpm install
-pnpm --filter hapsu build
+pnpm --filter @hapsu/cli build
 alias hapsu="node $PWD/packages/cli/dist/hapsu.js"
 ```
 

@@ -18,7 +18,7 @@ Today, `packages/cli` stores nothing locally:
 Unlike SaaS CLIs (`gh`, `vercel`, `supabase`, `wrangler`) with first-party OAuth re-login, Hapsu is a **BYOC (Bring Your Own Cloudflare)** tool using user-created Custom API Tokens shown only once. Losing the deploy token forces a manual dashboard trip.
 
 **Confirmed Decisions:**
-1. **Use a proven keyring library (`@napi-rs/keyring`, exact-pinned to `2.1.2`)** via `optionalDependencies` + lazy loading rather than hand-rolled OS shell wrappers, minimizing cross-platform maintenance while keeping `npx hapsu` installable on unsupported platforms.
+1. **Use a proven keyring library (`@napi-rs/keyring`, exact-pinned to `2.1.2`)** via `optionalDependencies` + lazy loading rather than hand-rolled OS shell wrappers, minimizing cross-platform maintenance while keeping `npx @hapsu/cli` installable on unsupported platforms.
 2. **Store ONLY the full Deploy token locally (prompted; default Yes for OS keychain, never silent for plaintext).** Only tokens passing full `checkDeployTokenDetailed` may be saved under `cf-deploy:<accountId>`. Never persist `HAPSU_DATA_TOKEN`, `HAPSU_SQL_TOKEN`, `BASIN_SQL_TOKEN`, narrow import-only tokens, `writeKey`/`mcpToken`, `POSTHOG_API_KEY`, or webhook signing secrets locally.
 3. **Never silently fall back to plaintext.** Plaintext storage is POSIX-only, exposed through one explicit entry point (`hapsu auth login --insecure-storage`) with an honest warning, stored in `$XDG_STATE_HOME/hapsu/credentials.json` (`0600`), and refused inside a git work tree. Not supported on Windows (where Credential Manager is always available and `0600` has no effect).
 4. **Separate non-secret metadata (`config.json`) from secrets**, and keep **Cloudflare API live discovery as the sole source of truth** for target selection. `config.json` is never used to select a mutation target without live verification.
@@ -141,7 +141,7 @@ Today, `main.ts:105` constructs a redactor solely from environment variables, wh
 
 1. **Pin exact version `"@napi-rs/keyring": "2.1.2"` under `optionalDependencies`** in `packages/cli/package.json`.
    - Exact pinning is **mandatory**: the Linux `{ linux: { store: "secret-service" } }` option exists in `2.1.2`; an older version would silently ignore the options bag and fall back to ephemeral `keyutils`. Exact pinning also locks the companion platform packages.
-   - Placing it in `optionalDependencies` ensures `npx hapsu` never fails to install on unsupported architectures or `--omit=optional` CI installs.
+   - Placing it in `optionalDependencies` ensures `npx @hapsu/cli` never fails to install on unsupported architectures or `--omit=optional` CI installs.
 2. **Externalize in `packages/cli/build.mjs`:**
    ```js
    external: [
@@ -356,7 +356,7 @@ Add `auth` to `COMMANDS` in `packages/cli/src/main.ts` with 3 subcommands (cutti
   - `discovery.test.ts`: Eligibility matrix (B6) across Workers + PoC bucket-only stacks + partial instances, 403 and `10042` bucket tolerance, non-interactive mutation refusing auto-select, `teardown` picker not pre-selecting `defaultInstance`.
   - `auth-command.test.ts`: `auth login` (TTY, `--with-token`, `--insecure-storage`, env-override warning), `auth status` (exit 0/1, `--json`, `expires_on`, insecure warning), `auth logout` (`--all`, revoke reminder).
 - **Packaging & Live Smoke Checks:**
-  - `pnpm --filter hapsu build` verifies `@napi-rs/keyring` is externalized cleanly.
+  - `pnpm --filter @hapsu/cli build` verifies `@napi-rs/keyring` is externalized cleanly.
   - `pnpm check` passes across workspace.
   - Clean-install release check: normal install (binding loads) AND `--omit=optional` install (`hapsu --version` and env-token commands pass).
   - Linux CI smoke test without D-Bus asserting `new AsyncEntry(..., { linux: { store: "secret-service" } })` throws as expected (no silent `keyutils` fallback).

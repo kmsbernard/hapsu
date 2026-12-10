@@ -64,14 +64,14 @@ See [example prompts](./docs/guides/getting-started.md#see-charts-funnels--timel
 git clone https://github.com/kmsbernard/hapsu.git
 cd hapsu
 pnpm install
-pnpm --filter hapsu build
+pnpm --filter @hapsu/cli build
 
 # Interactive setup: opens pre-filled Cloudflare token links, saves your deploy token
 # in your OS keychain, and provisions R2, Basin Catalog, Pipelines, and all 3 Workers (~5 min)
 node packages/cli/dist/hapsu.js init
 ```
 
-`hapsu init` sends one verification event (`hapsu_init_check`) and prints your **Ingest URL**, **MCP URL**, one-time **Write key** + **MCP token**, and ready-to-paste SDK/client snippets. *(Once v0 publishes to npm, this collapses to `npx hapsu init` with no local clone or Docker.)*
+`hapsu init` sends one verification event (`hapsu_init_check`) and prints your **Ingest URL**, **MCP URL**, one-time **Write key** + **MCP token**, and ready-to-paste SDK/client snippets. *(Once v0 publishes to npm, this collapses to `npx @hapsu/cli init` with no local clone or Docker.)*
 
 <details>
 <summary>Non-interactive / CI setup (using environment variables)</summary>

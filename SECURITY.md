@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Hapsu is pre-1.0. Security fixes are released only for the latest `0.x` minor version of the `hapsu` npm package and its matching `hapsu-jobs` container image. Run `hapsu upgrade` before reporting an issue against an older release.
+Hapsu is pre-1.0. Security fixes are released only for the latest `0.x` minor version of the `@hapsu/cli` npm package and its matching `hapsu-jobs` container image. Run `hapsu upgrade` before reporting an issue against an older release.
 
 | Version | Supported |
 |---|---|

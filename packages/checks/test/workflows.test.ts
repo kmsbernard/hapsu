@@ -80,6 +80,22 @@ describe("workflow fail-closed secrets and drift issues", () => {
       expect(releaseDoc.jobs.ci.permissions?.[perm], `release.jobs.ci.${perm}`).toBe(level);
     }
 
+    // The CLI is the scoped package `@hapsu/cli`: npm publishes scoped packages as restricted
+    // unless access is public, and pnpm packs it as `hapsu-cli-<version>.tgz`.
+    const releaseRun = (job: string) =>
+      (releaseDoc.jobs[job].steps as { run?: string }[]).map((step) => step.run ?? "").join("\n");
+    expect(releaseRun("package")).toContain("pnpm --filter @hapsu/cli pack ");
+    expect(releaseRun("package")).toContain("/hapsu-cli-${EXPECTED_VERSION}.tgz");
+    expect(releaseRun("publish")).toContain(
+      'npm publish "$TARBALL" --access public --provenance --tag "$DIST_TAG"',
+    );
+    expect(releaseRun("github-release")).toContain("npx @hapsu/cli@${VERSION} init");
+
+    // `pnpm --filter <name>` exits 0 when no package matches, so a stale name skips the build.
+    for (const file of ["nightly-e2e.yml", "import-verify.yml"]) {
+      expect(workflow(file).raw, file).toContain("pnpm --filter @hapsu/cli build");
+    }
+
     const unblock = workflow("issue-unblock.yml");
     const unblockDoc = parse(unblock.raw);
     expect(unblockDoc.permissions).toEqual({ contents: "read", issues: "write" });
