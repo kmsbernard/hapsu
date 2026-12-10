@@ -82,7 +82,7 @@ When `ACCESS_AUD` is set, `hapsu-mcp` verifies Cloudflare's runtime-injected `ct
 
 #### Connecting MCP Clients Behind Cloudflare Access
 
-Because CLI and IDE MCP clients cannot complete an interactive browser login on their own, choose one of these patterns:
+With only the setup above, Access answers a client that has no credentials with a login redirect (HTTP `302`), or `403` under a Service-Token-only policy. MCP clients cannot log in from either. Choose one of these patterns:
 
 - **Option A — Access Service Token (Claude Code, Cursor, `mcp-remote`, CI):**
   1. Create a **Service Token** in *Zero Trust > Access > Service Auth > Service Tokens* and add a **Service Auth** policy to your `mcp.example.com` Access application.
@@ -106,9 +106,33 @@ Because CLI and IDE MCP clients cannot complete an interactive browser login on 
        }
      }
      ```
-- **Option B — Cloudflare Zero Trust MCP Server Portal (web connectors / OAuth clients):**
-  Configure a Cloudflare MCP Server Portal in Zero Trust that handles user OAuth login and forwards authenticated requests to `https://mcp.example.com/mcp` with a Bearer token from `MCP_AUTH_TOKENS`.
-- **Option C — Bearer tokens only (solo / small team):**
+- **Option B — Access Managed OAuth (Claude Desktop and other OAuth connectors):**
+  People log in through Access, and the client needs no token or header. This needs an Allow policy for those people (`--access-allow`). `hapsu init` does not turn Managed OAuth on, so do it once after Access is set up:
+  1. In **Zero Trust > Access controls > Applications**, edit the `<instance>-mcp` application, open **Advanced settings**, and turn on **[Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)**.
+  2. Under **Allowed redirect URIs**, add `https://claude.ai/api/mcp/auth_callback`. Claude Desktop uses this URL too. Access refuses to register a client whose redirect URI is not allowed.
+  3. In Claude Desktop, open **Settings > Connectors > Add custom connector**, enter `https://mcp.example.com/mcp`, leave the OAuth client fields empty, and connect.
+
+  To use the API instead, send `GET` and then `PUT` to `/accounts/<account-id>/access/apps/<app-id>`. `PUT` replaces the application, so send back the fields from `GET` and add:
+  ```json
+  {
+    "oauth_configuration": {
+      "enabled": true,
+      "dynamic_client_registration": {
+        "enabled": true,
+        "allowed_uris": ["https://claude.ai/api/mcp/auth_callback"]
+      },
+      "grant": { "access_token_lifetime": "15m", "session_duration": "24h" }
+    }
+  }
+  ```
+  **Tested live on 2026-12-10** with the API method and the Claude Desktop app on macOS: the login worked and all four MCP Apps tools showed interactive views ([details](../completed-work.md#9-mcp-apps-over-access-managed-oauth-2026-12-10)). **NOT OBSERVED**: renewing the login after the access token expires.
+
+  > **Known issue ([#192](https://github.com/kmsbernard/hapsu/issues/192)):** With Managed OAuth on, Access answers requests without credentials with HTTP `401` instead of `302`. `hapsu status` then shows `/healthz HTTP 401` for `<instance>-mcp` even though the instance is healthy. `hapsu upgrade` and a repeated `hapsu init` are expected to fail their health check for the same reason; neither was run.
+- **Option C — Cloudflare Zero Trust MCP Server Portal (NOT OBSERVED):**
+  A [portal](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/) puts several MCP servers behind one URL. Hapsu has not been tested behind one, so it is not known whether a portal passes `_meta` and `resources/read` through, which the interactive views need. Cloudflare's docs say MCP Apps are available through portals. How the portal signs in to Hapsu depends on your setup:
+  - **Access does not protect `mcp.example.com`:** the portal can send a Bearer token from `MCP_AUTH_TOKENS`.
+  - **Access protects `mcp.example.com`:** a Hapsu Bearer token alone is stopped by Access before it reaches the Worker. Cloudflare documents two ways that should fit: the portal signs in through Managed OAuth (Option B, with the portal's callback URLs also allowed), or it sends the two Service Token headers from Option A as custom headers.
+- **Option D — Bearer tokens only (solo / small team):**
   Leave `ACCESS_AUD` unset and distribute rotated tokens via `MCP_AUTH_TOKENS`.
 
 > **Note:** Native OAuth (`OAuthResourceServer`) on the Worker is out of scope for v0.
