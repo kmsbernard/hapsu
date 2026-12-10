@@ -1,13 +1,18 @@
 # Live SDK contract suite
 
+> **Contributor guide:** Runs the real Python SDKs unmodified against a local `hapsu-ingest` Worker. Self-hosters do not need this directory.
+
 The second tier of brief 6.2 common rule 6: the **real** Python SDKs, unmodified, against
-`hapsu-ingest` running locally. Run it whenever a pinned SDK version changes; it is not part
-of `pnpm check` or CI (it downloads packages and takes several minutes).
+`hapsu-ingest` running locally (discovers every protocol manifest in `@hapsu/harness/protocols`
+with a `python-uv` sender: Segment, PostHog legacy & Capture v1, and Mixpanel). Run it whenever a
+pinned SDK version changes; it is not part of `pnpm check` or CI (it downloads packages and takes
+several minutes).
 
 ```bash
-pnpm --filter @hapsu/ingest contract            # both SDKs, ~5 minutes
+pnpm --filter @hapsu/ingest contract            # all Python SDKs (~5 minutes)
 pnpm --filter @hapsu/ingest contract segment    # segment-analytics-python only
 pnpm --filter @hapsu/ingest contract posthog    # posthog (Python) only
+pnpm --filter @hapsu/ingest contract mixpanel   # mixpanel (Python) only
 ```
 
 Needs Node 22.12+ (the script runs as TypeScript through Node's type stripping), `uv` on

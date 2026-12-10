@@ -1,49 +1,85 @@
 # Contributing to Hapsu
 
-Thanks for your interest in Hapsu. This guide covers what you need to build, test, and submit a change.
+Thanks for your interest in contributing to Hapsu! This guide covers how to set up the repo locally, understand the layout, run checks, and submit a pull request.
 
 ## Prerequisites
 
-- **Node.js 24** (see [`.nvmrc`](.nvmrc))
-- **pnpm 10**
-- Optional: `uv` or `python3` for the Python parity and container tests
+- **Node.js 24** (see [`.nvmrc`](.nvmrc); minimum `22.12`)
+- **pnpm 10** (`corepack enable` or install pnpm 10)
+- **Optional:** [`uv`](https://docs.astral.sh/uv/) or `python3` to run the Python container tests, parity checks, and SQL quality evaluations locally
 
 ```bash
+git clone https://github.com/kmsbernard/hapsu.git
+cd hapsu
 pnpm install
 ```
 
-## Local Checks
+No Cloudflare account or vendor credentials are needed to build the repo or pass the full local test suite.
 
-Run these before opening a pull request:
+## Repository Layout
+
+| Path | What lives here |
+|---|---|
+| `apps/ingest/` | Public collector Worker (`hapsu-ingest`): Segment, PostHog, Mixpanel, and RevenueCat adapters, row validation, and `WriteKeyQuota` / `QuarantineCounters` Durable Objects. |
+| `apps/mcp/` | Private Remote MCP Worker (`hapsu-mcp`): 10 read-only MCP tools, SQL static guard, `EXPLAIN` scan ceiling, Basin SQL client, and MCP Apps UI views. |
+| `apps/jobs/` | Private scheduled/on-demand Worker (`hapsu-jobs`) + Python PyIceberg container (`apps/jobs/container/`) for weekly TTL, GDPR batch deletion, and remote PostHog history import. |
+| `packages/cli/` | The `hapsu` CLI (`init`, `auth`, `status`, `upgrade`, `webhook`, `import`, `queue-delete-user`, `tool`, `teardown`). |
+| `packages/core/` | Shared normalization, time-invariant, and validation utilities. |
+| `packages/schema/` | Single source of truth for table schemas (`packages/schema/tables/*.json`) and schema code generation. |
+| `packages/checks/` | Repository-wide invariant tests (doc links, schema column tables, spec traceability, secret scanning, workflow safety). |
+| `harness/` | Protocol verification harness (`pnpm harness check`, `verify`, `quality`, `drift`). See [`harness/README.md`](harness/README.md). |
+| `fixtures/` | Recorded and constructed wire fixtures + golden normalized rows (`*.rows.json`). |
+| `e2e/` | Live staging E2E runner (only for maintainer/CI staging runs). |
+| `docs/` | User-facing self-hosting guides (`docs/guides/`), normative specs (`docs/spec/`), and architecture designs (`docs/designs/`). |
+
+## Running Local Checks
+
+Run the full check suite before opening a pull request:
 
 ```bash
 pnpm check       # lint + typecheck + every workspace test
-pnpm lint        # lint only
-pnpm typecheck   # TypeScript only
+pnpm lint        # Biome lint & format check only
+pnpm typecheck   # TypeScript typecheck only
 ```
 
-CI (`.github/workflows/ci.yml`) runs more than `pnpm check`, so a green local run is necessary but not sufficient. A check that could not run is reported as not run, never as passed.
+Additional useful checks depending on what you touched:
 
-No change needs a Cloudflare account to pass the local checks. Never commit Cloudflare tokens, account IDs, vendor credentials, or write keys.
+```bash
+# Ingest adapter fixtures, golden rows, and manifest conformance
+pnpm harness check
+
+# End-to-end simulated app + documented SQL quality check (requires uv)
+pnpm harness quality --persons 120
+
+# Python PyIceberg TTL/GDPR/import container tests (requires uv)
+pnpm --filter @hapsu/jobs test:container
+```
+
+CI (`.github/workflows/ci.yml`) runs `pnpm check`, the analysis quality suite, Python container/provision/generator tests, skip-guard checks, and live issue/waiver checks. If a check could not run locally (for example because `uv` is not installed), report it honestly as **not run** rather than passed.
+
+## Key Invariants & Contracts
+
+- **Single schema source:** Edit `packages/schema/tables/*.json` and regenerate rather than hand-editing generated outputs (`packages/schema/streams/`, `packages/schema/src/generated/tables.ts`, `apps/mcp/src/generated/viewer-html.ts`).
+- **Component contracts:** `packages/schema/`, the public interface of `packages/core`, and the public interface of `harness/core` are contracts between components and require maintainer/PM review.
+- **No secrets in code or logs:** Never commit Cloudflare API tokens, account IDs, R2 keys, vendor credentials, or write keys. In automated or agent sessions, set `HAPSU_NO_STORED_AUTH=1` so local `hapsu auth` credentials are never touched.
+- **Tests for spec rules:** Every spec rule your change touches should have a corresponding test.
 
 ## Where Things Are Decided
 
-- [`AGENTS.md`](AGENTS.md): repository invariants, safety rules, and how work is reviewed. It applies to human contributors as well as agents.
-- [`docs/hapsu-project-brief.md`](docs/hapsu-project-brief.md) and [`docs/spec/`](docs/spec/): what Hapsu is and how each part must behave. Every spec rule a change touches needs a test.
-- [`docs/guides/`](docs/guides/): user-facing guides, starting with [Getting Started](docs/guides/getting-started.md).
-- [Issue tracking](docs/issue-tracking.md): labels, queues, and the work-packet format.
+- [`docs/guides/`](docs/guides/): User-facing guides, starting with [Getting Started](docs/guides/getting-started.md).
+- [`docs/hapsu-project-brief.md`](docs/hapsu-project-brief.md) and [`docs/spec/`](docs/spec/): Product scope, decision history, and normative behavior contracts.
+- [`AGENTS.md`](AGENTS.md): Repository invariants, account/vendor safety rules, and review expectations (applies to both human and agent contributors).
+- [`docs/issue-tracking.md`](docs/issue-tracking.md): Maintainer issue labels, queues, and work-packet workflow.
 
-Some paths are contracts between components (`packages/schema/`, the public interfaces of `packages/core` and `harness/core`). Generated files are never edited by hand. Changes to these follow the extra review rules in `AGENTS.md`.
+## Reporting Bugs & Security Issues
 
-## Reporting Bugs and Vulnerabilities
-
-- Bugs: open a **Bug report** issue. A maintainer triages it before it enters the work queue.
-- Security vulnerabilities: follow [`SECURITY.md`](SECURITY.md). Do not open a public issue.
+- **Bugs & feature issues:** Open a **Bug report** using the GitHub issue template. Redact all tokens, keys, and account IDs before posting.
+- **Security vulnerabilities:** Follow [`SECURITY.md`](SECURITY.md) to report privately via GitHub Private Vulnerability Reporting. Do not open a public issue.
 
 ## Pull Requests
 
-- Keep each pull request focused on one change, and link the issue it closes (`Closes #N`).
-- Write down anything you built differently from the spec, or any decision the spec did not cover, in the pull request description.
-- Every pull request is reviewed by the maintainer before merge, and must pass the full CI `check` job.
+- Keep each pull request focused on a single change and link the issue it addresses (`Closes #N` or `Refs #N`).
+- Note any intentional deviation from [`docs/spec/`](docs/spec/), or any edge case the spec does not cover, in the PR description.
+- Report the exact checks you ran (and any checks not run). Every PR must pass the full CI `check` job and receive maintainer review before merge.
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

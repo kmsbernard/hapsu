@@ -1,18 +1,18 @@
 # hapsu-jobs container
 
 PyIceberg jobs that the `hapsu-jobs` Worker runs in a Cloudflare Container (brief 6.4):
-the weekly TTL (`ttl`) and the weekly GDPR batch delete (`gdpr`). Both share `config`,
-`catalog`, `retry` and `report`. Wiring into Cron, Workflows and Containers is C3.
+the weekly TTL (`ttl`), weekly GDPR batch delete (`gdpr`), and PostHog history import (`import`). All share `config`,
+`catalog`, `retry`, and `report`, and are wired into Cloudflare Cron, Workflows, and Containers by `apps/jobs/`.
 
 ```bash
 cd apps/jobs/container
 uv run --frozen pytest                      # local tests, no Cloudflare account (~8 s)
 uv run --frozen hapsu-jobs ttl --help
 uv run --frozen hapsu-jobs gdpr --help
-pnpm --filter @hapsu/jobs test:container # same tests from the repo root
+pnpm --filter @hapsu/jobs test:container    # same tests from the repo root
 ```
 
-The Python tests are not part of `pnpm --filter @hapsu/jobs test` (CI has no `uv`).
+The Python tests are run separately from `pnpm --filter @hapsu/jobs test` via `pnpm --filter @hapsu/jobs test:container` (which also runs in `.github/workflows/ci.yml` via `uv`).
 
 ## TTL
 

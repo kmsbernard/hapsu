@@ -1,5 +1,7 @@
 # Hapsu v0 — Completed Work
 
+> **Internal historical record:** Completed engineering tasks, gate decisions, and PoC measurements. Self-hosters looking to deploy or use Hapsu should start with [`README.md`](../README.md) and [Getting Started](./guides/getting-started.md).
+>
 > Finished tasks, gate decisions and measurements, moved out of the work plan on 2026-12-07 (the work plan has since been retired). Open work is in [GitHub issues](https://github.com/kmsbernard/hapsu/issues) (see [issue tracking](./issue-tracking.md)); requirements are in the [brief](./hapsu-project-brief.md) and [`docs/spec/`](./spec/).
 >
 > The text below is kept as it was written, so read it with these changes in mind:

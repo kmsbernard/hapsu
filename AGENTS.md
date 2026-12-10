@@ -1,5 +1,7 @@
 # Hapsu — Agent Guide
 
+> **Maintainer & contributor guide:** Operating rules and repository invariants for AI agents and contributors working on Hapsu. Self-hosters looking to deploy Hapsu should start with [README.md](./README.md) and [Getting Started](./docs/guides/getting-started.md).
+
 Hapsu is a serverless, self-hosted event collector on Cloudflare that AI agents query over Remote MCP.
 
 ## Where Things Are Decided

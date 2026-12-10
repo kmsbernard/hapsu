@@ -1,5 +1,7 @@
 # Mac recording agent
 
+> **Internal maintainer runbook:** Procedure for the headless coding agent running iOS Simulator / Android Emulator recordings on the maintainer's dev Mac. Self-hosters and external contributors do not need this directory.
+
 This directory is the procedure for the local coding agent on Minsik's always-on dev Mac. The agent is a Claude Code-style process run headless as `claude -p`. It is not a Grok bot. It runs iOS Simulator and Android Emulator recordings. It does not use a physical device.
 
 Amendment 15 puts those recordings, drift candidates, and RevenueCat live-delivery recording in scope for this Mac. That brief row is on main. Where this directory disagrees with it, the brief wins and this directory is updated.

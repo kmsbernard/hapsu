@@ -1,5 +1,7 @@
 # Work tracking with GitHub issues
 
+> **Maintainer & contributor guide:** Documents Hapsu's internal issue labels, agent queues, and CI issue audit. External users reporting a bug only need the **Bug report** issue template (and [`SECURITY.md`](../SECURITY.md) for security vulnerabilities).
+
 [GitHub issues](https://github.com/kmsbernard/hapsu/issues) are the single source of truth for open work, product decisions, and confirmed defects. There is no committed issue snapshot or work-plan mirror in Git.
 
 - **Product requirements**: [hapsu-project-brief.md](./hapsu-project-brief.md) and [`docs/spec/`](./spec/)
@@ -81,6 +83,6 @@ node --experimental-strip-types packages/checks/src/issue-audit.ts
 
 ## Recorded gate decisions
 
-`docs/gates.json` is the authoritative record of the G2 production schema-freeze decision; [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror. Changing the GitHub issue alone does not flip the gate or unblock G2-dependent issues until `docs/gates.json` records `"G2": "done"` on `main`. [M3](https://github.com/kmsbernard/hapsu/issues/107) requires G2, `N1` (`#57`), `D5` (`#68`), Mixpanel, Capture v1, RevenueCat verification, and human publication approval.
+`docs/gates.json` is the authoritative record of the G2 production schema-freeze decision (`"G2": "done"` on `main`); [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror. [M3](https://github.com/kmsbernard/hapsu/issues/107) builds on the completed G2, `N1` (`#57`), `D5` (`#68`), Mixpanel, Capture v1, and RevenueCat verification work and awaits human publication approval and the final fresh-account release check.
 
 PRs follow the [independent-review workflow](./reviews/README.md).

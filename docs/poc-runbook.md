@@ -1,5 +1,6 @@
 # Hapsu PoC Execution Runbook — Dedicated Long-Running Machine
 
+> **Historical maintainer runbook:** Used to execute PoC 2 (24-hour soak) and PoC 3 (TTL & GDPR verification), both now complete (see [completed work](./completed-work.md)). Self-hosters do not need this file.
 > Audience: An agent running only the PoCs on a dedicated machine that can stay powered on continuously.
 > Scope: **PoC 2 (24-hour soak)** and **PoC 3 (TTL & GDPR, same-day main run + ~4 days of follow-up checks)**. PoC 1 is complete (`poc/1/report.md`, verdict `PASS`). Product implementation is out of scope for this document.
 > Requirements live in [hapsu-project-brief.md](./hapsu-project-brief.md) §6.8, overall progress in [issue tracking](issue-tracking.md), and working rules in the repo root's `AGENTS.md`.

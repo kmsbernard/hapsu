@@ -1,5 +1,7 @@
 # Account resources — do not touch
 
+> **Internal maintainer reference:** Lists protected resources on the maintainers' shared development Cloudflare account. Self-hosters deploying Hapsu into their own Cloudflare account do not need this file.
+
 Last confirmed by listing the account on 2026-12-03. Entries added since then (`hapsu-seg-rx-f62435`) are recorded from their deployment and have not been re-listed. Check with `uv run --script poc/lib/provision/provision.py list`.
 
 - **PoC 5 instance `hapsu-p6-q1upzm`**: torn down on 2026-12-09 in 63.91 s (0 leftovers, 0 DO namespaces). Do not modify, upgrade or delete a resource of this name. The PoC 6 harness also names its instances `hapsu-p6-<6 chars>`; they are different instances.

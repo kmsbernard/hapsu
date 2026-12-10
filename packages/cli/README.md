@@ -2,60 +2,85 @@
 
 CLI for deploying, upgrading, inspecting, and querying self-hosted **Hapsu** — serverless product analytics on Cloudflare Workers, Basin Pipelines, R2 (Apache Iceberg), and Remote MCP.
 
+Hapsu accepts events from existing **Segment**, **PostHog** (legacy and Capture v1), and **Mixpanel** SDKs (React Native, Web, Python, and Node), plus **RevenueCat** webhooks, and exposes them to AI agents over Remote MCP.
+
 ## Requirements
 
-- Node.js `>= 22.12` (Node 24 recommended)
-- A Cloudflare Workers Paid account with R2 enabled and a registered `workers.dev` subdomain
+- **Node.js `>= 22.12`** (Node 24 recommended)
+- A **Cloudflare Workers Paid** account ($5/mo) with **R2** enabled and a registered `workers.dev` subdomain
 
-## Usage
+## Quickstart
 
 ```bash
-# Guided setup: creates R2 bucket, Basin Catalog, Pipelines, and Workers,
-# plus optional Custom Domains and Cloudflare Access (offers to save your Deploy token in your OS keychain)
+# Guided setup: walks through Cloudflare token creation, offers to save your
+# Deploy token in your OS keychain, and provisions R2, Basin Catalog, Pipelines,
+# Workers, and optional Custom Domains / Cloudflare Access
 npx hapsu init
+```
 
-# Manage local Cloudflare Deploy token authentication (OS keychain by default)
-npx hapsu auth status
-npx hapsu auth login
-npx hapsu auth logout
+`npx hapsu init` prints your Ingest URL, MCP URL, one-time Write key and MCP token, and ready-to-paste setup snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor.
 
-# Check instance health, Custom Domains, Access, and Pipelines drop metrics (--name auto-discovered)
+## Common Commands
+
+### Deployment & Lifecycle
+
+```bash
+# Inspect instance health, Custom Domains, Access, webhooks, and Pipelines drop metrics
 npx hapsu status
 
 # Upgrade Workers without touching data, secrets, variables, or workers.dev settings
 npx hapsu upgrade --source package
 
-# Configure a RevenueCat webhook secret on <instance>-ingest
-npx hapsu webhook add revenuecat
-
-# Import PostHog history remotely on Cloudflare (safe to detach; re-runs resume)
-npx hapsu import posthog --name <instance> --posthog-project <posthog-project-id>
-
-# Queue a GDPR user deletion for the next weekly batch (--bucket is your data bucket, named after the instance)
-npx hapsu queue-delete-user <user-id> --project <project-id> --bucket <instance>
-
-# Invoke any of the 10 MCP tools directly from your terminal
-npx hapsu tool list
-npx hapsu tool call get_schema --pretty
-
 # Permanently remove all Cloudflare resources for an instance
 npx hapsu teardown --name <instance>
 ```
 
+### Local Authentication
+
+```bash
+# Manage your local Cloudflare Deploy token (stored in your OS keychain by default)
+npx hapsu auth login
+npx hapsu auth status
+npx hapsu auth logout
+```
+
+### Webhooks & PostHog History Import
+
+```bash
+# Connect a RevenueCat webhook to <instance>-ingest
+npx hapsu webhook add revenuecat
+
+# Import historical PostHog events remotely on Cloudflare (safe to detach; re-runs resume)
+npx hapsu import posthog --name <instance> --posthog-project <posthog-project-id>
+```
+
+### Querying & GDPR Deletion
+
+```bash
+# List or call any of the 10 read-only MCP tools directly from your terminal
+npx hapsu tool list --pretty
+npx hapsu tool call get_schema --pretty
+
+# Queue a GDPR user deletion for the next weekly batch (--bucket is your instance name)
+npx hapsu queue-delete-user <user-id> --project <project-id> --bucket <instance>
+```
+
+Run `npx hapsu --help` or `npx hapsu help <command>` for every flag and environment variable.
+
 ## Documentation
 
-Hapsu accepts events from existing **Segment**, **PostHog**, and **Mixpanel** SDKs (React Native, web, and Python). `npx hapsu init` prints copy-paste setup snippets for each.
+Full self-hosting guides live in the Hapsu repository:
 
-Full guides live in the Hapsu repository:
-
-- [Getting started](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/getting-started.md)
-- [Connecting SDKs (Segment, PostHog, and Mixpanel)](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sdks.md)
-- [Agent SQL guide](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sql-guide.md)
-- [Production operations](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md)
-- [Costs & quotas](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/costs-and-quotas.md)
-- [Privacy, security & GDPR](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/privacy-security-gdpr.md)
+- [Getting Started](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/getting-started.md)
+- [Connecting SDKs (Segment, PostHog, and Mixpanel) & RevenueCat Webhooks](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sdks.md)
+- [Agent & Analyst SQL Guide](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sql-guide.md)
+- [Production Operations](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md)
+- [Costs, Spend Bounds & Scaling](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/costs-and-quotas.md)
+- [Privacy, Security, TTL & GDPR](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/privacy-security-gdpr.md)
 - [Migrating from PostHog](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-posthog.md)
 
-## License
+## Security & License
 
-[MIT](./LICENSE)
+Never paste Cloudflare tokens, R2 keys, write keys, or MCP tokens into public issues or logs. To report a security vulnerability privately, see [SECURITY.md](https://github.com/kmsbernard/hapsu/blob/main/SECURITY.md).
+
+Licensed under the [MIT License](./LICENSE).
