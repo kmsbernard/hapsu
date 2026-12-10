@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { waitForPublicDns } from "../src/cf/dns.ts";
 import { matchZoneForHostname, validateHostname } from "../src/cf/domains.ts";
 import { instanceNames } from "../src/cf/naming.ts";
 import { CANCEL_ANSWER, createClackUi } from "../src/cf/ui.ts";
@@ -967,5 +968,320 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     expect(res.code).toBe(1);
     expect(res.stdout).toContain(`Ingest URL  https://${N.worker.ingest}.acme.workers.dev`);
     expect(res.stdout).not.toContain("Ingest URL  https://events.example.com");
+  });
+});
+
+describe("DNS wait before the first local lookup of a new Custom Domain (issue #188)", () => {
+  const HOST = "events.example.com";
+  const ARGS = ["init", "--name", NAME, "--ingest-domain", HOST, "--yes"];
+  const address = () =>
+    Response.json({ Status: 0, Answer: [{ name: HOST, type: 1, TTL: 300, data: "104.16.0.1" }] });
+
+  /** Runs the CLI with a clock that only `sleep` advances, recording events in order. */
+  async function traced(
+    argv: string[],
+    fake: FakeCloudflare,
+    options: { advanceClock?: boolean; healthz?: () => Response } = {},
+  ) {
+    const events: string[] = [];
+    let clock = Date.parse("2026-12-10T00:00:00.000Z");
+    const { io, out, err } = fakeIo({
+      env: env(),
+      fetch: async (input, init) => {
+        const u = new URL(input instanceof Request ? input.url : String(input));
+        if (u.hostname === HOST) events.push(`local ${u.pathname}`);
+        if (u.hostname === "cloudflare-dns.com") events.push(`doh ${u.searchParams.get("type")}`);
+        if (u.hostname === HOST && options.healthz) return options.healthz();
+        return fake.fetch(input, init);
+      },
+      cf: deps(fake),
+    });
+    const code = await main(argv, {
+      ...io,
+      now: () => new Date(clock),
+      sleep: async (ms) => {
+        events.push(`sleep ${ms}`);
+        if (options.advanceClock !== false) clock += ms;
+      },
+    });
+    return { code, events, stdout: out.join(""), stderr: err.join("") };
+  }
+
+  function zoned(): FakeCloudflare {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    return fake;
+  }
+
+  it("does not request /healthz until DoH stops answering NXDOMAIN", async () => {
+    const fake = zoned();
+    let queries = 0;
+    fake.doh = () => (++queries <= 2 ? Response.json({ Status: 3 }) : address());
+    const res = await traced(ARGS, fake);
+    expect(res.code).toBe(0);
+    const firstLocal = res.events.indexOf("local /healthz");
+    expect(res.events.slice(0, firstLocal)).toEqual([
+      "sleep 5000", // before the first query: the DoH resolver caches NXDOMAIN too
+      "doh A",
+      "sleep 2000",
+      "doh A",
+      "sleep 3000",
+      "doh A",
+    ]);
+    expect(fake.dohQueries.every((q) => q.name === HOST)).toBe(true);
+  });
+
+  it("treats NOERROR without an address as not ready, and accepts an AAAA-only name", async () => {
+    const fake = zoned();
+    let round = 0;
+    fake.doh = (_name, type) => {
+      if (type === "A") {
+        round++;
+        return Response.json({ Status: 0, Answer: [{ type: 5, data: "elsewhere.example.net" }] });
+      }
+      return round === 1
+        ? Response.json({ Status: 0 })
+        : Response.json({ Status: 0, Answer: [{ type: 28, data: "2606:4700::1" }] });
+    };
+    const res = await traced(ARGS, fake);
+    expect(res.code).toBe(0);
+    expect(res.events.slice(0, res.events.indexOf("local /healthz"))).toEqual([
+      "sleep 5000",
+      "doh A",
+      "doh AAAA",
+      "sleep 2000",
+      "doh A",
+      "doh AAAA",
+    ]);
+  });
+
+  it("skips the wait for a Custom Domain that is already attached", async () => {
+    const fake = zoned();
+    expect((await traced(ARGS, fake)).code).toBe(0);
+    fake.dohQueries.length = 0;
+    const again = await traced(ARGS, fake);
+    expect(again.code).toBe(0);
+    expect(again.events).toEqual(["local /healthz"]);
+    expect(fake.dohQueries).toEqual([]);
+  });
+
+  it.each<[string, () => Response]>([
+    [
+      "network failure",
+      () => {
+        throw new TypeError("fetch failed");
+      },
+    ],
+    [
+      "request timeout",
+      () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      },
+    ],
+    ["HTTP 403 from a proxy", () => new Response("blocked", { status: 403 })],
+    ["HTML from a captive portal", () => new Response("<html>login</html>")],
+    ["JSON null", () => Response.json(null)],
+    ["SERVFAIL", () => Response.json({ Status: 2 })],
+  ])("falls back to a fixed pause when DoH is unusable: %s", async (_label, doh) => {
+    const fake = zoned();
+    fake.doh = doh;
+    const res = await traced([...ARGS, "--json"], fake);
+    expect(res.code).toBe(0);
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: true });
+    expect(res.events.slice(0, res.events.indexOf("local /healthz"))).toEqual([
+      "sleep 5000",
+      "doh A",
+      "sleep 2000",
+      "doh A",
+      "sleep 10000",
+    ]);
+  });
+
+  it.each([true, false])(
+    "stops waiting after 60 s and still checks /healthz (clock advances: %s)",
+    async (advanceClock) => {
+      const fake = zoned();
+      fake.doh = () => Response.json({ Status: 3 });
+      const res = await traced(ARGS, fake, { advanceClock });
+      expect(res.code).toBe(0);
+      const before = res.events.slice(0, res.events.indexOf("local /healthz"));
+      const slept = before
+        .filter((e) => e.startsWith("sleep "))
+        .reduce((sum, e) => sum + Number(e.slice(6)), 0);
+      expect(slept).toBe(60_000);
+    },
+  );
+
+  /**
+   * Runs the wait alone on a clock moved only by pauses and by requests that take `requestMs`.
+   * A request whose own time limit is shorter ends at that limit with a timeout.
+   */
+  async function timedWait(maxWaitMs: number, requestMs: number, answer: () => Response) {
+    let clock = 0;
+    let limit = 0;
+    const starts: number[] = [];
+    const sleeps: number[] = [];
+    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limit = ms;
+      return new AbortController().signal;
+    });
+    try {
+      const { io } = fakeIo({
+        fetch: async () => {
+          starts.push(clock);
+          clock += Math.min(requestMs, limit);
+          if (limit < requestMs) throw new DOMException("timed out", "TimeoutError");
+          return answer();
+        },
+      });
+      const outcome = await waitForPublicDns(
+        {
+          ...io,
+          now: () => new Date(clock),
+          sleep: async (ms) => {
+            sleeps.push(ms);
+            clock += ms;
+          },
+        },
+        HOST,
+        maxWaitMs,
+      );
+      return { outcome, elapsed: clock, starts, sleeps };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  const noData = () => Response.json({ Status: 0 });
+  const fails = () => {
+    throw new TypeError("fetch failed");
+  };
+
+  it.each([0, -1])("limit %i ms: no pause and no query", async (limit) => {
+    expect(await timedWait(limit, 0, address)).toEqual({
+      outcome: "not_checked",
+      elapsed: 0,
+      starts: [],
+      sleeps: [],
+    });
+  });
+
+  it("limit 1,000 ms: a shortened first pause and no query", async () => {
+    expect(await timedWait(1_000, 0, address)).toEqual({
+      outcome: "not_checked",
+      elapsed: 1_000,
+      starts: [],
+      sleeps: [1_000],
+    });
+  });
+
+  it("limit 60,000 ms with 4,999 ms A and AAAA answers: requests count toward the limit", async () => {
+    const res = await timedWait(60_000, 4_999, noData);
+    expect(res.outcome).toBe("not_visible");
+    expect(res.elapsed).toBe(60_000);
+    expect(res.starts.length).toBeGreaterThan(2);
+    expect(Math.max(...res.starts)).toBeLessThan(60_000);
+  });
+
+  it("limit 8,000 ms with immediate DoH failures: the fallback pause is shortened", async () => {
+    expect(await timedWait(8_000, 0, fails)).toEqual({
+      outcome: "unavailable",
+      elapsed: 8_000,
+      starts: [5_000, 7_000],
+      sleeps: [5_000, 2_000, 1_000],
+    });
+  });
+
+  it("does not start the AAAA query once the A query has used up the limit", async () => {
+    const res = await timedWait(6_000, 1_000, noData);
+    expect(res).toMatchObject({ outcome: "not_visible", elapsed: 6_000, starts: [5_000] });
+  });
+
+  it("never exceeds the limit, whatever the limit and request time", async () => {
+    for (const answer of [noData, fails, () => Response.json({ Status: 3 })]) {
+      for (const requestMs of [0, 1, 700, 4_999, 5_000, 30_000]) {
+        for (const limit of [1, 4_999, 5_000, 5_001, 7_500, 12_345, 59_999, 60_000]) {
+          expect((await timedWait(limit, requestMs, answer)).elapsed).toBeLessThanOrEqual(limit);
+        }
+      }
+    }
+  });
+
+  it("--verify-timeout 0 skips the wait and goes straight to /healthz", async () => {
+    const fake = zoned();
+    const res = await traced([...ARGS, "--verify-timeout", "0"], fake);
+    expect(res.code).toBe(0);
+    expect(res.events).toEqual(["local /healthz"]);
+    expect(fake.dohQueries).toEqual([]);
+  });
+
+  it("names the DNS result when /healthz then fails", async () => {
+    const argv = [...ARGS, "--verify-timeout", "8"];
+    const healthz = () => {
+      throw new TypeError("fetch failed");
+    };
+    const missing = zoned();
+    missing.doh = () => Response.json({ Status: 3 });
+    const a = await traced(argv, missing, { healthz });
+    expect(a.code).toBe(1);
+    expect(a.stderr).toContain("public DNS did not return an address for it yet; retry with:");
+    expect(a.events.slice(0, 5)).toEqual([
+      "sleep 5000",
+      "doh A",
+      "sleep 2000",
+      "doh A",
+      "sleep 1000",
+    ]);
+    expect(a.events[5]).toBe("local /healthz");
+
+    const blocked = zoned();
+    blocked.doh = () => {
+      throw new TypeError("fetch failed");
+    };
+    const b = await traced(argv, blocked, { healthz });
+    expect(b.code).toBe(1);
+    expect(b.stderr).toContain("public DNS could not be checked over HTTPS from this network");
+
+    const visible = await traced(argv, zoned(), { healthz });
+    expect(visible.code).toBe(1);
+    expect(visible.stderr).not.toContain("public DNS");
+
+    const short = await traced([...ARGS, "--verify-timeout", "0"], zoned(), { healthz });
+    expect(short.code).toBe(1);
+    expect(short.stderr).toContain("public DNS was not checked because --verify-timeout");
+  });
+
+  it("does not query DoH or wait in --dry-run, or when no domain is requested", async () => {
+    const fake = zoned();
+    const dry = await traced([...ARGS, "--dry-run"], fake);
+    expect(dry.code).toBe(0);
+    expect(dry.events).toEqual([]);
+    const plain = await traced(["init", "--name", NAME, "--yes"], fake);
+    expect(plain.code).toBe(0);
+    expect(fake.dohQueries).toEqual([]);
+  });
+
+  it("Ctrl+C during the DNS wait keeps the one-time credentials and exits 130", async () => {
+    const fake = zoned();
+    const exitCodes: unknown[] = [];
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((code) => {
+      exitCodes.push(code);
+      return undefined as never;
+    });
+    let sent = false;
+    fake.doh = () => {
+      if (!sent) {
+        sent = true;
+        process.emit("SIGINT");
+      }
+      return address();
+    };
+    try {
+      const res = await traced(ARGS, fake);
+      expect(exitCodes).toEqual([130]);
+      expect(res.stdout).toContain("Interrupted after deploy. Save these credentials");
+      expect(res.stdout).toContain("Write key   hk_");
+    } finally {
+      exitSpy.mockRestore();
+    }
   });
 });

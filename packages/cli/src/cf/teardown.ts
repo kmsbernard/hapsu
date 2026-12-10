@@ -186,6 +186,14 @@ function teardownMarkerProblems(
   return problems;
 }
 
+/** What to tell the operator when the account's Access applications could not be read. */
+function accessUncheckedWarning(before: Snapshot, names: InstanceNames): string {
+  const why = before.accessReadError ? ` (${before.accessReadError})` : "";
+  return before.mcpAccessAud
+    ? `Worker ${names.worker.mcp} had ACCESS_AUD set, but Cloudflare Access applications could not be listed${why} — delete any Access app for this instance manually in Zero Trust if needed`
+    : `Cloudflare Access applications could not be checked${why} — if this instance used Access, delete its Access app in Zero Trust manually`;
+}
+
 /**
  * Runs the teardown. `confirmed` skips the prompt (the caller already confirmed, for example
  * a failed init whose operator typed the name).
@@ -242,6 +250,8 @@ export async function runTeardown(
       )
     : [];
   const doomed = [...existing(before, n), ...imageLines];
+  const accessUnchecked = !before.accessReadable && !before.zeroTrustOff;
+  const accessWarning = accessUncheckedWarning(before, n);
 
   if (doomed.length === 0) {
     const verificationErrors = typeof images === "string" ? [`registry images: ${images}`] : [];
@@ -260,9 +270,10 @@ export async function runTeardown(
         : `nothing of ${n.instance} exists in this account`,
     );
     if (typeof images === "string") say(`note: registry images not checked: ${images}`);
+    if (accessUnchecked) io.stderr(`warning: ${accessWarning}\n`);
     if (o.json)
       io.stdout(
-        `${JSON.stringify({ ok: verificationErrors.length === 0, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), deleted: [], leftovers: [], verificationErrors }, null, 2)}\n`,
+        `${JSON.stringify({ ok: verificationErrors.length === 0, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), deleted: [], leftovers: [], access_checked: before.accessReadable, verificationErrors, ...(accessUnchecked ? { warnings: [accessWarning] } : {}) }, null, 2)}\n`,
       );
     return verificationErrors.length === 0 ? EXIT_OK : EXIT_FAILED;
   }
@@ -294,6 +305,7 @@ export async function runTeardown(
       `${doomed.map((l) => `  ${l}`).join("\n")}\n`,
   );
   if (options.dryRun) {
+    if (accessUnchecked) io.stderr(`warning: ${accessWarning}\n`);
     io.stdout("Dry run: nothing was deleted.\n");
     return EXIT_OK;
   }
@@ -384,13 +396,8 @@ export async function runTeardown(
     await step("delete Cloudflare Access applications", async () => {
       for (const app of before.accessApps) await api.deleteAccessApp(app.id);
     });
-  } else if (!before.accessReadable) {
-    const why = before.accessReadError ? ` (${before.accessReadError})` : "";
-    warnings.push(
-      before.mcpAccessAud
-        ? `Worker ${n.worker.mcp} had ACCESS_AUD set, but Cloudflare Access applications could not be listed${why} — delete any Access app for this instance manually in Zero Trust if needed`
-        : `Cloudflare Access applications could not be checked${why} — if this instance used Access, delete its Access app in Zero Trust manually`,
-    );
+  } else if (accessUnchecked) {
+    warnings.push(accessWarning);
   }
   if (before.domains.length > 0) {
     await step("delete Custom Domains", async () => {

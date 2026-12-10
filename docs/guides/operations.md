@@ -29,6 +29,12 @@ hapsu init --name <instance>
 
 Pass `--keep-workers-dev` if you want to leave `workers.dev` enabled after attaching. (`hapsu status --name <instance>` shows attached Custom Domains and checks `/healthz` against them; `hapsu teardown --name <instance>` detaches them automatically, though Cloudflare does not automatically delete associated Advanced Certificates on your zone.)
 
+After attaching a new Custom Domain, `hapsu init` pauses 5 seconds and then asks Cloudflare's public DNS over HTTPS (`cloudflare-dns.com`) for the hostname before it requests `/healthz`. This keeps your computer from looking the name up too early and remembering it as missing. The whole wait takes at most 60 seconds, or `--verify-timeout` if that is shorter. On a network that blocks DNS over HTTPS, it pauses a little longer instead and continues.
+
+This protection is best effort. `--verify-timeout 0` skips the wait, and 5 seconds or less leaves no time for a DNS query. If you interrupt `hapsu init` during the wait, give it about 10 seconds before you run it again: the domain then counts as already attached, so the new run does not wait.
+
+> **If a new Custom Domain still answers `ENOTFOUND` on your computer only:** your DNS resolver has probably remembered that the name did not exist, for up to 30 minutes. Flush your local DNS cache or try another network, or wait, then run the retry command `hapsu init` printed.
+
 You can also attach them manually in **Cloudflare Dashboard > Workers & Pages > `<worker>` > Settings > Domains & Routes > Add > Custom Domain**.
 
 Why this matters in production:
@@ -59,6 +65,8 @@ hapsu init --name <instance>
 ```
 
 Use `--access` without `--access-allow` to create a Service-Token-only policy (`non_identity`, `any_valid_service_token`). (`--access-allow` applies when creating the Access application; on subsequent runs against an existing app, pass `--access` to keep existing policies and manage policy edits in Zero Trust.) Note that `any_valid_service_token` accepts **any valid Service Token** in your Zero Trust account — if other internal apps share the same Zero Trust account and you want tighter scoping, narrow the policy to specific Service Tokens in **Zero Trust > Access > Applications**. Under this policy a request without a Service Token gets HTTP 403 from the edge, not a login redirect, and one with an unknown or wrong Service Token gets HTTP 401; a newly created Service Token can also answer 401 for a few seconds. (`hapsu status --name <instance>` shows the Access application and `ACCESS_AUD` match status; `hapsu upgrade` recognizes Access edge challenges on `/healthz`; `hapsu teardown --name <instance>` deletes the instance's Access application automatically when your token has `Access: Apps and Policies Edit`.)
+
+> **If `hapsu init --access` says the token may not read Access applications:** Cloudflare answers with an empty list, not an error, when a token has no Access permission. `hapsu` checks for this and stops before creating anything, because an application that already covers your hostname would stay hidden. Add `Account > Access: Apps and Policies > Edit` to the deploy token and run it again. `hapsu status` reports the same case as "could not be checked". `hapsu teardown` still runs, but warns you to delete this instance's Access application in Zero Trust yourself: a later teardown cannot, because the ownership markers are gone by then.
 
 You can also configure Access manually:
 
