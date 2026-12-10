@@ -2,7 +2,7 @@
 
 Go from zero to querying live product events with an AI agent over Remote MCP in about **10 minutes**:
 
-1. Check prerequisites and build/run the `hapsu` CLI
+1. Check prerequisites and run or install the `hapsu` CLI
 2. Set up your Cloudflare API tokens (guided interactively or via env vars)
 3. Provision the stack with `hapsu init`
 4. Verify event ingestion (~2 minutes to become queryable)
@@ -18,20 +18,38 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 
 ## 1. Prerequisites
 
-- A **Cloudflare Workers Paid** account ($5/month).
+- A **Cloudflare Workers Paid** account ($5/month, includes Pipelines & Containers).
 - **R2** enabled on the account (requires a payment method on file).
 - A **`workers.dev` subdomain** registered on your account.
 - **Node.js `>= 22.12`** (Node 24 recommended; see `.nvmrc`).
-- **Pre-release only** (until the `@hapsu/cli` npm package and `hapsu-jobs` container image are published): **pnpm 10** and **Docker** running locally to build the `hapsu-jobs` container image from a repository checkout.
+
+No repository clone or local Docker is required when installing from npm — `@hapsu/cli` bundles the Worker assets and references the public `docker.io/kmsbernard/hapsu-jobs` container image. (**pnpm 10** and **Docker** are only needed if you deploy unreleased commits from a local repository checkout with `--source repo`.)
 
 > [!TIP]
-> **Interactive guided setup:** If your account is not yet on Workers Paid, does not have R2 enabled, or does not have a `workers.dev` subdomain, running `hapsu init` in a terminal detects each missing prerequisite during preflight, opens the exact Cloudflare Dashboard page (or registers `workers.dev` directly via API), waits for activation, and continues automatically without restarting.
+> **Interactive guided setup:** If your account is not yet on Workers Paid, does not have R2 enabled, or does not have a `workers.dev` subdomain, running `npx @hapsu/cli@next init` (or `hapsu init`) in a terminal detects each missing prerequisite during preflight, opens the exact Cloudflare Dashboard page (or registers `workers.dev` directly via API), waits for activation, and continues automatically without restarting.
 
 ### CLI Invocation
 
-Once v0 publishes to npm and Docker Hub, you can run every command in these guides directly via **`npx @hapsu/cli <command>`** with no repository checkout or local Docker required.
+> [!NOTE]
+> **v0 Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is currently available as a public prerelease on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`). Use `@next` for now so npm installs the current release candidate (with its matching public `docker.io/kmsbernard/hapsu-jobs` container image) instead of the `0.1.0-rc.0` bootstrap stub on `latest`; once `0.1.0` GA ships, plain `npx @hapsu/cli init` will become the default.
 
-Until then, clone the repo, build the CLI once, and alias `hapsu` in your shell:
+Run any command directly with `npx`:
+
+```bash
+npx @hapsu/cli@next init
+```
+
+Or install globally so you can run the `hapsu` command directly (`hapsu status`, `hapsu upgrade`, `hapsu webhook add`, `hapsu import`, `hapsu teardown`) as shown throughout these guides:
+
+```bash
+npm install -g @hapsu/cli@next
+hapsu --help
+```
+
+<details>
+<summary>Optional: running from a local repository checkout (<code>--source repo</code>)</summary>
+
+To deploy unreleased commits from a local checkout (requires **pnpm 10** and **Docker** running locally):
 
 ```bash
 git clone https://github.com/kmsbernard/hapsu.git
@@ -40,6 +58,8 @@ pnpm install
 pnpm --filter @hapsu/cli build
 alias hapsu="node $PWD/packages/cli/dist/hapsu.js"
 ```
+
+</details>
 
 ---
 
@@ -111,7 +131,9 @@ Every resource created by `hapsu init` derives from the instance name so multipl
 **Interactive (recommended for first-time setup):**
 
 ```bash
-hapsu init
+npx @hapsu/cli@next init
+# Or, if installed globally (`npm install -g @hapsu/cli@next`):
+# hapsu init
 ```
 
 **Non-interactive (scripts & CI):**
@@ -123,10 +145,10 @@ export HAPSU_SQL_TOKEN="<basin-sql-read-token>"         # optional; defaults to 
 export HAPSU_ANALYTICS_TOKEN="<analytics-read-token>"   # optional; defaults to CLOUDFLARE_API_TOKEN
 
 # 1. Inspect the plan without changing anything (runs read-only preflight checks)
-hapsu init --label demo --dry-run
+npx @hapsu/cli@next init --label demo --dry-run
 
 # 2. Provision the instance (typically under 5 minutes)
-hapsu init --label demo --project app-prod --yes
+npx @hapsu/cli@next init --label demo --project app-prod --yes
 ```
 
 > **Measured end-to-end timing:** From a local checkout (excluding one-time prerequisites), `hapsu init` completed in **71.2 s**, events became queryable in Basin SQL in **87.2 s**, and `hapsu teardown` removed all resources in **31.2 s** with **0** leftovers.
@@ -296,4 +318,4 @@ Now that events are flowing end-to-end from ingest to MCP:
 
 1. **Connect your apps & webhooks:** [Connecting SDKs & Webhooks](./sdks.md) — pinned React Native, Web, Python, and Node setup for Segment, PostHog, and Mixpanel, plus RevenueCat webhooks, instrumentation best practices, and live verification.
 2. **Analyze data effectively:** [Agent & Analyst SQL Guide](./sql-guide.md) — configuring your agent (`CLAUDE.md` template), ready-to-run SQL recipes (DAU/MAU, funnels, retention, web traffic, attribution, sessions, revenue), and Basin SQL cost rules.
-3. **Harden before launch:** [Production Operations](./operations.md) — Custom Domains, Cloudflare Access, disabling `workers.dev`, CI/CD upgrades, zero-downtime credential rotation, and troubleshooting.
+3. **Harden or clean up:** [Production Operations](./operations.md) — Custom Domains, Cloudflare Access, disabling `workers.dev`, CI/CD upgrades, zero-downtime credential rotation, troubleshooting, and clean teardown (`npx @hapsu/cli@next teardown --name <instance>`).

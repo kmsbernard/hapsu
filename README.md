@@ -22,7 +22,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 -->
 
 > [!NOTE]
-> **Pre-release (v0 feature-complete; preparing npm & Docker Hub release).** The collector (Segment, PostHog legacy and Capture v1, Mixpanel `/track` / `/engage` / `/groups`, and RevenueCat webhooks), Remote MCP server, weekly TTL/GDPR cleanup job, PostHog history importer, and guided `hapsu` CLI are complete and passing automated tests. Until the first v0 npm package and container image are published, build and run the CLI from a repository checkout as shown below. See [GitHub Issues](https://github.com/kmsbernard/hapsu/issues) for release status.
+> **v0 Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is available on npm under the **`next`** dist-tag, with its matching versioned public `docker.io/kmsbernard/hapsu-jobs` container image on Docker Hub. Try Hapsu now with `npx @hapsu/cli@next init` — no repository clone or local Docker required. See [5-Minute Quickstart](#5-minute-quickstart) for details and [GitHub Issues](https://github.com/kmsbernard/hapsu/issues) for GA release tracking.
 
 ---
 
@@ -56,22 +56,27 @@ See [example prompts](./docs/guides/getting-started.md#see-charts-funnels--timel
 
 ## 5-Minute Quickstart
 
-**Prerequisites:** Cloudflare **Workers Paid** ($5/mo) with **R2** enabled and a `workers.dev` subdomain, **Node.js `>= 22.12`** (Node 24 recommended), **pnpm 10**, and **Docker** *(needed only until the v0 npm package and container image ship)*.
+**Prerequisites:** **Node.js `>= 22.12`** (Node 24 recommended) and a Cloudflare **Workers Paid** account ($5/mo, includes Pipelines & Containers) with **R2** enabled and a `workers.dev` subdomain. No repository clone or local Docker required.
+
+> [!TIP]
+> **v0 Prerelease (`@next`):** Hapsu v0 is currently available as a **public prerelease** on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`). Use `@next` for now so npm installs the current release candidate (with its matching public `docker.io/kmsbernard/hapsu-jobs` container image) instead of the `0.1.0-rc.0` bootstrap stub on `latest`; once `0.1.0` GA ships, plain `npx @hapsu/cli init` will become the default.
 
 ### 1. Run the guided setup
 
 ```bash
-git clone https://github.com/kmsbernard/hapsu.git
-cd hapsu
-pnpm install
-pnpm --filter @hapsu/cli build
-
 # Interactive setup: opens pre-filled Cloudflare token links, saves your deploy token
 # in your OS keychain, and provisions R2, Basin Catalog, Pipelines, and all 3 Workers (~5 min)
-node packages/cli/dist/hapsu.js init
+npx @hapsu/cli@next init
 ```
 
-`hapsu init` sends one verification event (`hapsu_init_check`) and prints your **Ingest URL**, **MCP URL**, one-time **Write key** + **MCP token**, and ready-to-paste SDK/client snippets. *(Once v0 publishes to npm, this collapses to `npx @hapsu/cli init` with no local clone or Docker.)*
+Or install globally to use the `hapsu` command directly (`hapsu status`, `hapsu upgrade`, `hapsu webhook add`, `hapsu import`, `hapsu teardown`):
+
+```bash
+npm install -g @hapsu/cli@next
+hapsu init
+```
+
+`hapsu init` sends one verification event (`hapsu_init_check`) and prints your **Ingest URL**, **MCP URL**, one-time **Write key** + **MCP token**, and ready-to-paste SDK/client snippets. To remove every provisioned Cloudflare resource cleanly when you are done testing, run `npx @hapsu/cli@next teardown --name <instance>` (or `hapsu teardown --name <instance>`).
 
 <details>
 <summary>Non-interactive / CI setup (using environment variables)</summary>
@@ -80,7 +85,7 @@ node packages/cli/dist/hapsu.js init
 export CLOUDFLARE_API_TOKEN="<deploy-token>"
 export HAPSU_DATA_TOKEN="<r2-admin-token>"
 
-node packages/cli/dist/hapsu.js init --label demo --project app-prod --yes
+npx @hapsu/cli@next init --label demo --project app-prod --yes
 ```
 
 See [Getting Started](./docs/guides/getting-started.md#2-create-cloudflare-api-tokens) for the exact Cloudflare token permissions table.
@@ -120,7 +125,7 @@ Mixpanel("<WRITE_KEY>", consumer=BufferedConsumer(api_host="<ingest-host>"))
 
 ```bash
 # RevenueCat webhook (generates a dedicated webhook token and prints setup details)
-node packages/cli/dist/hapsu.js webhook add revenuecat --name hapsu-demo --project app-prod
+npx @hapsu/cli@next webhook add revenuecat --name hapsu-demo --project app-prod
 ```
 
 </details>

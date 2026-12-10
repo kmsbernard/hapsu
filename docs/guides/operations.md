@@ -208,7 +208,7 @@ hapsu upgrade --name <instance> --only ingest
 <details>
 <summary>Expand GitHub Actions workflow template (daily status checks &amp; manual upgrades)</summary>
 
-Once the npm `@hapsu/cli` package is published (`--source package`), you can automate upgrades and daily health checks in CI without Docker or a Hapsu repo checkout:
+With the published `@hapsu/cli` npm package (`--source package`), you can automate upgrades and daily health checks in CI without Docker or a Hapsu repo checkout:
 
 ```yaml
 # .github/workflows/hapsu-ops.yml
@@ -222,8 +222,8 @@ on:
         options: [status, upgrade-dry-run, upgrade]
         default: status
       hapsu_version:
-        description: "npm version of @hapsu/cli to deploy (e.g. 0.1.0)"
-        default: "0.1.0"
+        description: "npm version or dist-tag of @hapsu/cli to deploy (pin a specific version for production, or use 'next' during v0 prerelease)"
+        default: "next"
   schedule:
     - cron: "15 1 * * *" # daily status check (UTC)
 
@@ -243,7 +243,7 @@ jobs:
 
       - name: Check instance status & Pipelines drops
         if: github.event_name == 'schedule' || inputs.action == 'status'
-        run: npx -y "@hapsu/cli@${{ inputs.hapsu_version }}" status --name "$HAPSU_INSTANCE" --hours 24
+        run: npx -y "@hapsu/cli@${{ inputs.hapsu_version || 'next' }}" status --name "$HAPSU_INSTANCE" --hours 24
 
       - name: Upgrade dry-run
         if: inputs.action == 'upgrade-dry-run'
@@ -255,7 +255,7 @@ jobs:
 ```
 
 > [!NOTE]
-> Until v0 publishes to npm, check out the repository and run `node packages/cli/dist/hapsu.js` with `--source repo`. Once published, always pin a specific release version (such as `0.1.0`) rather than `latest` for reproducible CI upgrades.
+> During the v0 prerelease, use the `next` dist-tag (or pin an exact prerelease version from [`@hapsu/cli` on npm](https://www.npmjs.com/package/@hapsu/cli)) rather than `latest`, which still points to the `0.1.0-rc.0` bootstrap stub without a matching container image. For reproducible production CI upgrades, pin an exact published version rather than a moving dist-tag. To deploy unreleased commits from a local checkout instead, run `node packages/cli/dist/hapsu.js` with `--source repo`.
 
 </details>
 
