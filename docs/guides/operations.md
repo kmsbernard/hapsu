@@ -4,6 +4,8 @@ Use this guide to take a working Hapsu instance from [Getting Started](./getting
 
 **Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · **4. Production Operations** · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
+**On this page:** [1. Hardening Checklist](#1-production-hardening-checklist) · [2. Upgrades & CI/CD](#2-upgrading-workers--cicd) · [3. Credential Rotation](#3-credential-rotation-runbook) · [4. Observability](#4-observability--cleanup-monitoring) · [5. Troubleshooting FAQ](#5-troubleshooting-faq) · [6. Teardown](#6-tearing-down-an-instance)
+
 ---
 
 ## 1. Production Hardening Checklist
@@ -27,15 +29,23 @@ hapsu init --name <instance>
 
 Pass `--keep-workers-dev` if you want to leave `workers.dev` enabled after attaching. (`hapsu status --name <instance>` shows attached Custom Domains and checks `/healthz` against them; `hapsu teardown --name <instance>` detaches them automatically, though Cloudflare does not automatically delete associated Advanced Certificates on your zone.)
 
+<details>
+<summary>Public DNS propagation wait &amp; manual Dashboard alternative</summary>
+
 #### Public DNS Propagation Wait
 
 After attaching a new Custom Domain, `hapsu init` pauses 5 seconds and then queries Cloudflare's public DNS over HTTPS (`cloudflare-dns.com`) for the hostname before requesting `/healthz`. This keeps your local resolver from looking the name up too early and negatively caching it as missing. The whole wait takes at most 60 seconds (or `--verify-timeout` if shorter). On a network that blocks DNS over HTTPS, it pauses slightly longer instead and continues.
 
 This protection is best effort: `--verify-timeout 0` skips the wait, and 5 seconds or less leaves no time for a DNS query. If you interrupt `hapsu init` during the wait, give it about 10 seconds before running it again — the domain then counts as already attached, so the retry does not wait.
 
+> [!TIP]
 > **If a new Custom Domain still answers `ENOTFOUND` on your computer only:** Your local DNS resolver likely cached the missing name (for up to 30 minutes). Flush your local DNS cache, try another network, or wait, then run the retry command `hapsu init` printed.
 
+#### Manual Cloudflare Dashboard setup
+
 You can also attach domains manually in **Cloudflare Dashboard > Workers & Pages > `<worker>` > Settings > Domains & Routes > Add > Custom Domain**.
+
+</details>
 
 #### Why Custom Domains Matter in Production
 
@@ -68,17 +78,21 @@ hapsu init --name <instance> --access-allow @example.com --yes
 hapsu init --name <instance>
 ```
 
-Use `--access` without `--access-allow` to create a Service-Token-only policy (`non_identity`, `any_valid_service_token`). (`--access-allow` applies when creating the Access application; on subsequent runs against an existing app, pass `--access` to keep existing policies and manage policy edits in Zero Trust.) Note that `any_valid_service_token` accepts **any valid Service Token** in your Zero Trust account — if other internal apps share the same Zero Trust account and you want tighter scoping, narrow the policy to specific Service Tokens in **Zero Trust > Access > Applications**. Under a Service-Token-only policy, a request without a Service Token receives HTTP `403` from the edge (not a login redirect), and one with an unknown or wrong Service Token receives HTTP `401`; a newly created Service Token can also answer `401` for a few seconds. (`hapsu status --name <instance>` shows the Access application and `ACCESS_AUD` match status; `hapsu upgrade` recognizes Access edge challenges on `/healthz`; `hapsu teardown --name <instance>` deletes the instance's Access application automatically when your token has `Access: Apps and Policies Edit`.)
+- **Service-Token-only policy:** Pass `--access` without `--access-allow` to create a `non_identity` (`any_valid_service_token`) policy. If other internal apps share your Zero Trust account, narrow it to specific Service Tokens in **Zero Trust > Access > Applications**.
+- **Existing Access apps & responses:** `--access-allow` applies on creation; pass `--access` on later runs to preserve policies managed in Zero Trust. Under a Service-Token-only policy, requests without a token get HTTP `403`, wrong tokens get `401`, and newly created tokens can answer `401` for a few seconds.
+- **Lifecycle & verification:** `hapsu status` checks `ACCESS_AUD` alignment, `hapsu upgrade` handles Access challenges on `/healthz`, and `hapsu teardown` deletes the Access app automatically. At runtime, `hapsu-mcp` verifies `ctx.access.aud` (never trusting raw `Cf-Access-*` headers) and accepts authenticated Access callers without a Bearer token.
 
-> **If `hapsu init --access` says the token may not read Access applications:** Cloudflare returns an empty list, not an error, when a token lacks Access read permission. `hapsu` checks for this and stops before creating anything so an existing application covering your hostname is not hidden. Add `Account > Access: Apps and Policies > Edit` to your deploy token and re-run. `hapsu status` reports the same condition as "could not be checked". `hapsu teardown` still runs, but warns you to delete the instance's Access application in Zero Trust manually because ownership markers will be gone afterward.
+> [!NOTE]
+> **If `hapsu init --access` says the token may not read Access applications:** Cloudflare returns an empty list rather than an error when a token lacks Access read permission. Add `Account > Access: Apps and Policies > Edit` to your deploy token and re-run (`hapsu status` reports "could not be checked"; `hapsu teardown` warns you to delete the Access app manually).
 
-You can also configure Access manually:
+<details>
+<summary>Manual Cloudflare Access setup &amp; connecting MCP clients behind Access</summary>
+
+#### Manual Dashboard setup
 
 1. In **Cloudflare Zero Trust > Access > Applications**, create a **Self-hosted** application for `mcp.example.com` and define who is allowed to reach it.
 2. Copy the application's **Application Audience (AUD)** tag.
 3. On `<instance>-mcp`, add the plain Worker variable `ACCESS_AUD` set to that AUD tag (via **Workers & Pages > `<instance>-mcp` > Settings > Variables and Secrets**, or Wrangler).
-
-When `ACCESS_AUD` is set, `hapsu-mcp` verifies Cloudflare's runtime-injected `ctx.access.aud` (it **never** trusts raw `Cf-Access-*` HTTP headers) and accepts requests authenticated for that audience without requiring a Bearer token.
 
 #### Connecting MCP Clients Behind Cloudflare Access
 
@@ -111,7 +125,9 @@ Because CLI and IDE MCP clients cannot complete an interactive browser login on 
 - **Option C — Bearer tokens only (solo / small team):**
   Leave `ACCESS_AUD` unset and distribute rotated tokens via `MCP_AUTH_TOKENS`.
 
-> **Note:** Native OAuth (`OAuthResourceServer`) on the Worker is out of scope for v0.
+*Native OAuth (`OAuthResourceServer`) on the Worker is out of scope for v0.*
+
+</details>
 
 ### Step 3: Disable `workers.dev` After Verifying Your Custom Domains
 
@@ -165,6 +181,9 @@ hapsu upgrade --name <instance> --only ingest
 
 ### CI/CD Automation Example (GitHub Actions)
 
+<details>
+<summary>Expand GitHub Actions workflow template (daily status checks &amp; manual upgrades)</summary>
+
 Once the npm `hapsu` package is published (`--source package`), you can automate upgrades and daily health checks in CI without Docker or a Hapsu repo checkout:
 
 ```yaml
@@ -211,7 +230,10 @@ jobs:
         run: npx -y "hapsu@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package
 ```
 
-> **Pre-release note:** The `npx -y "hapsu@..."` commands above use the published `hapsu` npm package (`--source package`). Until v0 publishes to npm, check out the repository and run `node packages/cli/dist/hapsu.js` with `--source repo`. Once published, always pin a specific release version (such as `0.1.0`) rather than `latest` for reproducible CI upgrades.
+> [!NOTE]
+> Until v0 publishes to npm, check out the repository and run `node packages/cli/dist/hapsu.js` with `--source repo`. Once published, always pin a specific release version (such as `0.1.0`) rather than `latest` for reproducible CI upgrades.
+
+</details>
 
 ---
 

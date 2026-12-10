@@ -12,6 +12,8 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 
 **Guides (in order):** **1. Getting Started** · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
+**On this page:** [1. Prerequisites](#1-prerequisites) · [2. API Tokens](#2-create-cloudflare-api-tokens) · [3. Provision (`hapsu init`)](#3-provision-with-hapsu-init) · [4. Test Event](#4-send-a-test-event-optional) · [5. Connect MCP Client](#5-connect-your-mcp-client--run-your-first-query)
+
 ---
 
 ## 1. Prerequisites
@@ -45,8 +47,28 @@ alias hapsu="node $PWD/packages/cli/dist/hapsu.js"
 
 Hapsu separates credentials by blast radius. Tokens are **never** passed as CLI flags and are never written to repository files or logs.
 
-- **Interactive terminal (`hapsu init`):** If `CLOUDFLARE_API_TOKEN` or `HAPSU_DATA_TOKEN` is unset, `hapsu init` prints (and optionally opens) pre-filled Cloudflare Dashboard links, reads each pasted token without echo, and verifies permissions read-only before creating anything. After verifying a newly pasted Deploy token, `hapsu init` offers to save **only the Deploy token** in your OS keychain (macOS Keychain, Windows Credential Manager, or Linux Secret Service) so follow-up commands (`hapsu status`, `hapsu upgrade`, `hapsu webhook add`, `hapsu import posthog`) work without re-exporting tokens or retyping `--name`. Manage saved credentials anytime with `hapsu auth status`, `hapsu auth login`, and `hapsu auth logout` (on headless POSIX hosts without a keyring daemon, `hapsu auth login --insecure-storage` opts into a `0600` file under `$XDG_STATE_HOME/hapsu/credentials.json`). `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally.
-- **CI, scripts, and AI agents (non-interactive):** Provide tokens via the environment variables below, and pass `-y` / `--yes` or `--json` (or run without a TTY / with `CI=true` or `HAPSU_NON_INTERACTIVE=1`). Environment variables always override stored credentials; set `HAPSU_NO_STORED_AUTH=1` to disable local auth completely. For safety, non-interactive `hapsu teardown` never uses stored credentials and always requires `CLOUDFLARE_API_TOKEN` in the environment plus `--name <instance>`.
+### Recommended: Interactive setup (no manual env vars required)
+
+You do **not** need to pre-create tokens before running `hapsu init`. When `CLOUDFLARE_API_TOKEN` or `HAPSU_DATA_TOKEN` is unset in a terminal, `hapsu init`:
+
+1. Prints (and optionally opens) pre-filled Cloudflare Dashboard links with the exact required permissions.
+2. Reads each pasted token without echo and verifies permissions read-only before creating resources.
+3. Offers to save **only your Deploy token** in your OS keychain (macOS Keychain, Windows Credential Manager, or Linux Secret Service) so follow-up commands (`hapsu status`, `hapsu upgrade`, `hapsu webhook add`, `hapsu import posthog`) work without re-exporting tokens or retyping `--name`.
+
+Manage saved credentials anytime with `hapsu auth status`, `hapsu auth login`, and `hapsu auth logout`. `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally.
+
+> [!NOTE]
+> **`hapsu-ingest` holds zero Cloudflare API tokens.** The public collector Worker only receives `INGEST_WRITE_KEYS` (plus optional webhook secrets) and Cloudflare Pipelines bindings. Even a full compromise of `hapsu-ingest` cannot read R2 or run Basin SQL.
+
+<details>
+<summary>Manual token permissions table, CI / non-interactive setup &amp; security details</summary>
+
+For CI, scripts, and AI agents, provide tokens via the environment variables below and pass `-y` / `--yes` or `--json` (or run without a TTY / with `CI=true` or `HAPSU_NON_INTERACTIVE=1`). Environment variables always override stored credentials; set `HAPSU_NO_STORED_AUTH=1` to disable local auth completely.
+
+- **Headless POSIX hosts without a keyring daemon:** Run `hapsu auth login --insecure-storage` to opt into a `0600` file under `$XDG_STATE_HOME/hapsu/credentials.json`.
+- **Non-interactive teardown safety:** Never uses stored credentials — always requires `CLOUDFLARE_API_TOKEN` in the environment plus `--name <instance>`.
+- **Honest drop metrics (`hapsu status`):** If neither `HAPSU_ANALYTICS_TOKEN` nor your deploy token has `Account > Account Analytics > Read`, `hapsu status` prints `unavailable` for Pipelines drop metrics rather than misreporting `0` drops.
+- **Evaluation shortcut (`--single-token`):** For disposable evaluation instances only, pass `--single-token` to reuse `CLOUDFLARE_API_TOKEN` as both data and SQL token. For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored in a Worker.
 
 | Environment variable | Required for | Stored in Workers? | Where to create & minimum permissions |
 |---|---|---|---|
@@ -56,11 +78,7 @@ Hapsu separates credentials by blast radius. Tokens are **never** passed as CLI 
 | `HAPSU_ANALYTICS_TOKEN` | Optional (`status` Pipelines drop metrics) | **No** (CLI only) | **Account API Tokens** → *Create Custom Token*:<br>**Account > Account Analytics > Read**. Defaults to `CLOUDFLARE_API_TOKEN` if unset. |
 | `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Optional | — | Only needed in non-interactive runs if your deploy token can access more than one Cloudflare account (can also be passed via `--account-id`; interactive `hapsu init` shows an account picker). |
 
-### Key Security Properties
-
-- **`hapsu-ingest` holds zero Cloudflare API tokens.** The public collector Worker only receives `INGEST_WRITE_KEYS` (plus optional webhook secrets) and Cloudflare Pipelines bindings. Even a full compromise of `hapsu-ingest` cannot read R2 or run Basin SQL.
-- **Honest drop metrics (`hapsu status`):** If neither `HAPSU_ANALYTICS_TOKEN` nor your deploy token has `Account > Account Analytics > Read`, `hapsu status` prints `unavailable` for Pipelines drop metrics rather than misreporting `0` drops.
-- **Evaluation shortcut (`--single-token`):** For disposable evaluation instances only, pass `--single-token` to `hapsu init` to reuse `CLOUDFLARE_API_TOKEN` as both data and SQL token. Because the deploy token template includes `Billing Read` and account-wide `Access: Apps and Policies Edit`, `--single-token` stores those broader permissions inside sinks and Workers (`hapsu-mcp`, `hapsu-jobs`). For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored in a Worker.
+</details>
 
 ---
 
@@ -121,6 +139,9 @@ At the end of a successful `hapsu init`, Hapsu prints:
 
 ### `hapsu init` Options Reference
 
+<details>
+<summary>Expand all <code>hapsu init</code> CLI flags (18 options)</summary>
+
 | Option | Default | Description |
 |---|---|---|
 | `--name <instance>` | — | Create or resume a specific instance (`hapsu-<label>`). |
@@ -141,6 +162,8 @@ At the end of a successful `hapsu init`, Hapsu prints:
 | `--teardown-on-failure` | off | Automatically delete the entire instance if any init step fails in non-interactive/CI runs (in interactive mode, the recovery menu still runs first). |
 | `-y`, `--yes` | off | Skip interactive prompts and run non-interactively using flags and environment variables (also automatic with `--json`, `CI=true`, `HAPSU_NON_INTERACTIVE=1`, or non-TTY). |
 | `--dry-run` / `--json` | off | Preview changes or print one machine-readable JSON object on stdout (progress stays on stderr). Failed `--json` runs include a structured `remediation` object (`{ code, title, fix, url? }`). |
+
+</details>
 
 ---
 
@@ -167,6 +190,7 @@ curl -i -H "content-type: application/json" \
   -d '[{"event":"Signed Up","properties":{"token":"<WRITE_KEY>","distinct_id":"user-1","plan":"pro"}}]'
 ```
 
+> [!NOTE]
 > **Ingestion lag (~2 minutes):** Basin Pipelines rolls files every 60 seconds plus commit propagation, so newly sent events become queryable in Basin SQL and MCP after about **2 minutes**. While those 2 minutes pass, connect your MCP client below.
 
 ---
@@ -197,7 +221,8 @@ claude mcp add --transport http hapsu "https://<mcp-host>/mcp" \
 }
 ```
 
-### Local stdio-Only MCP Clients (via `mcp-remote`)
+<details>
+<summary>Local stdio-only MCP clients (via <code>mcp-remote</code>)</summary>
 
 ```json
 {
@@ -216,6 +241,9 @@ claude mcp add --transport http hapsu "https://<mcp-host>/mcp" \
 }
 ```
 
+</details>
+
+> [!TIP]
 > **Team access & web connectors:** To protect `hapsu-mcp` with **Cloudflare Access** (including Access Service Tokens or a Cloudflare Zero Trust MCP Server Portal), see [Production Hardening Checklist](./operations.md#1-production-hardening-checklist). Native OAuth (`OAuthResourceServer`) on the Worker is out of scope for v0.
 
 ### Run Your First Prompt
@@ -226,7 +254,8 @@ Once ~2 minutes have elapsed since `hapsu init` (or your `curl` call), ask your 
 
 Your agent will call `get_status` and `list_events` and report `hapsu_init_check` (plus any `curl` test event you sent).
 
-### Or Query Directly from Your Terminal (`hapsu tool`)
+<details>
+<summary>Or query directly from your terminal (<code>hapsu tool</code>)</summary>
 
 You can also call all 10 read-only MCP tools directly from a shell through the exact same `ToolRegistry`, SQL guard, and `EXPLAIN` scan ceiling used by the Worker:
 
@@ -240,6 +269,8 @@ hapsu tool call get_schema --pretty               # offline, no credentials requ
 hapsu tool call get_status --pretty
 hapsu tool call list_events '{"days": 1}' --pretty
 ```
+
+</details>
 
 ---
 

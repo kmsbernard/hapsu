@@ -1,8 +1,13 @@
 # Agent & Analyst SQL Guide (Basin SQL)
 
-Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin SQL** — no virtual views, no `UNION ALL` seams, and no hidden SQL rewriting beyond enforcing safety guardrails. Every agent session should start by calling `get_schema`, which returns this specification and copy-paste SQL dynamically qualified for your deployment's namespace.
+> [!TIP]
+> **Using an AI agent?** You only need [Section 1 (Analyzing with an AI Agent)](#1-analyzing-with-an-ai-agent) — call `get_schema` at the start of every session so your agent loads exact table columns, `context` paths, and SQL rules automatically. The rest of this guide is a reference and cookbook for analysts and custom queries.
+
+Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin SQL** — no virtual views, no `UNION ALL` seams, and no hidden SQL rewriting beyond enforcing safety guardrails.
 
 **Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · **3. Agent & Analyst SQL Guide** · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
+
+**On this page:** [1. AI Agent Workflow](#1-analyzing-with-an-ai-agent) · [2. MCP Tools](#2-mcp-tools-reference) · [3. Canonical Tables](#3-canonical-tables) · [4. Mandatory Rules](#4-mandatory-query-rules) · [5. SQL Cookbook](#5-production-analysis-recipes-cookbook) · [6. Cost Optimization](#6-basin-sql-cost-optimization) · [7. Server Guardrails](#7-server-guardrails--limits) · [8. DuckDB Queries](#8-querying-directly-with-external-engines-duckdb)
 
 ---
 
@@ -57,6 +62,7 @@ Six core MCP tools cover a 4-step exploration loop that keeps query costs low an
 | `metric_timeseries` | `metric` (`active_users`\|`events`\|`revenue`), `interval?` (`hour`\|`day`\|`week`, def `day`), `days?` (1–180, def `30`; hour max 14), `breakdown_by?`, `merge_identity?`, `project_id?` | 10 min | UTC time series with empty buckets filled as zero. `active_users` excludes `distinct_id_kind = 'group'` and defaults to `event_kind IN ('track', 'screen', 'page')`. `revenue` is RevenueCat (`source_protocol = 'revenuecat'`), production by default. Interactive chart in MCP Apps hosts. |
 | `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template (excluding `distinct_id_kind = 'group'` on both scans). Interactive funnel view in MCP Apps hosts. |
 
+> [!NOTE]
 > **Freshness:** Data becomes queryable roughly **2 minutes** after ingestion (60 s Pipelines roll + commit propagation). All timestamps are **UTC**.
 
 ---
@@ -66,6 +72,9 @@ Six core MCP tools cover a 4-step exploration loop that keeps query costs low an
 Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`) and are partitioned by `day(__ingest_ts)` with 365-day TTL retention.
 
 ### `hapsu.events` (30 user columns + 1 system column `__ingest_ts`)
+
+<details>
+<summary>Expand full <code>hapsu.events</code> column catalog (31 columns) &amp; promoted-column fill rates</summary>
 
 | Column | Iceberg type | Nullable | Description |
 |---|---|---|---|
@@ -112,7 +121,12 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 - **`session_id`**: `100%` on PostHog RN & Web (`7.4%` on PostHog Python when explicitly passed); `0%` on Segment SDKs by default unless `context.sessionId` is set.
 - **`page_host`, `page_path`, `referrer_host`**: `100%` `page_host` and `page_path` on web events (Segment & PostHog); `referrer_host` `66.7%–70%` locally (`63.6%–70%` live; `NULL` on direct visits).
 
+</details>
+
 ### `hapsu.identity_edges` (9 user columns + 1 system column `__ingest_ts`)
+
+<details>
+<summary>Expand full <code>hapsu.identity_edges</code> column catalog (10 columns)</summary>
 
 | Column | Iceberg type | Nullable | Description |
 |---|---|---|---|
@@ -126,6 +140,8 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `edge_type` | `string` | `NOT NULL` | `identify` \| `observed` \| `alias`. Standard merging uses `identify` and `observed` only. |
 | `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog` \| `mixpanel`. |
 | `normalization_version` | `int32` | `NOT NULL` | Normalization version matching the parent event. |
+
+</details>
 
 ---
 
@@ -291,6 +307,8 @@ LIMIT 20
 ---
 
 ## 5. Production Analysis Recipes (Cookbook)
+
+**Jump to a recipe:** [RevenueCat Revenue](#revenuecat-subscription--revenue-queries) · [Mixpanel Events & Groups](#mixpanel-events-profiles--groups) · [DAU / MAU](#active-users-dau--mau) · [Client-Only Activity](#client-only-activity-platform--server) · [Web Traffic](#web-pages--traffic-sources) · [First-Touch Attribution](#first-touch-attribution) · [Sessions](#sessions-coverage--30-minute-inferred-fallback) · [Ordered 3-Step Funnel](#ordered-3-step-funnel-two-scan-verified-at-600m-rows) · [Cohort Retention](#cohort-retention-day-1--day-7-two-scan) · [Account-Level Analysis](#account-level-analysis-segment-group-vs-posthog-contexthapsugroups) · [Backend Country](#backend-event-country-from-a-persons-client-events) · [Latest User Traits](#latest-user-traits-per-user)
 
 All queries below follow Hapsu's mandatory rules (`__ingest_ts` pruning, `distinct_id` keying, `at-least-once` deduplication, tombstone-safe `first_edge`, and minimal `events` scans).
 
@@ -715,7 +733,7 @@ GROUP BY 1, 2
 ORDER BY signed_up_persons DESC
 ```
 
-### Sessions (`session_id` coverage & 30-minute inferred fallback)
+### Sessions (coverage & 30-minute inferred fallback)
 
 PostHog client SDKs normally populate `session_id`, whereas Segment SDKs send none unless your app sets `context.sessionId` and Mixpanel rows always leave `session_id` as `NULL`. Check stated `session_id` coverage first:
 
@@ -1207,7 +1225,7 @@ Adding monthly unique user counts double-counts users active in multiple months,
 
 ---
 
-## 7. Server Guardrails & Limits (`run_sql`)
+## 7. Server Guardrails & Limits
 
 | Guardrail | Default | Configurable via | Behavior |
 |---|---|---|---|

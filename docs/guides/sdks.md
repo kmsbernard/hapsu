@@ -4,6 +4,8 @@ Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segme
 
 **Guides (in order):** [1. Getting Started](./getting-started.md) · **2. Connecting SDKs & Webhooks** · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
+**On this page:** [1. Supported Versions](#1-supported--pinned-sdk-versions-v0) · [2. Setup Snippets](#2-quick-setup-snippets) · [3. Best Practices](#3-instrumentation-best-practices--migration-notes) · [4. Verification](#4-verifying-your-integration-end-to-end) · [5. Write Keys](#5-write-keys--multi-project-routing) · [6. HTTP Routes](#6-supported-http-routes) · [7. Normalization](#7-normalization--mapping-highlights) · [8. Limits & Retries](#8-payload-limits--error-response-policy) · [9. RevenueCat Webhooks](#9-webhook-sources-revenuecat)
+
 ---
 
 ## 1. Supported & Pinned SDK Versions (v0)
@@ -30,6 +32,12 @@ Pin your SDKs to the tested major/minor ranges below. Wire format, normalization
 ---
 
 ## 2. Quick Setup Snippets
+
+**Jump to your SDK:**
+- **Segment:** [React Native](#segment--react-native-segmentanalytics-react-native-224x) · [Web](#segment--web-segmentanalytics-next) · [Python](#segment--python-segment-analytics-python-24x)
+- **PostHog:** [React Native](#posthog--react-native-posthog-react-native-4x--5x) · [Web](#posthog--web-posthog-js) · [Python](#posthog--python-posthog-8x-capture-v1--7x-v0) · [Node](#posthog--node-posthog-node-6x-capture-v1)
+- **Mixpanel:** [React Native](#mixpanel--react-native-mixpanel-react-native-410) · [Web](#mixpanel--web-mixpanel-browser-2870) · [Python](#mixpanel--python-mixpanel-560)
+- **Webhooks:** [RevenueCat](#9-webhook-sources-revenuecat)
 
 Replace `<INGEST_URL>` with your `hapsu-ingest` origin (no trailing slash, e.g. `https://events.example.com` or `https://hapsu-demo-ingest.<subdomain>.workers.dev`) and `<WRITE_KEY>` with a key configured in `INGEST_WRITE_KEYS`.
 
@@ -296,7 +304,8 @@ After wiring an SDK into your app, verify the full path from device to Iceberg b
    hapsu status --name <instance> --hours 1
    ```
 
-### Quick Verification with `curl`
+<details>
+<summary>Quick smoke test with <code>curl</code> (Segment, PostHog v1/legacy, Mixpanel)</summary>
 
 ```bash
 # Segment single-event endpoint (HTTP Basic Auth: write key as username, empty password)
@@ -321,6 +330,8 @@ curl -i -H "content-type: application/json" \
   "<INGEST_URL>/track?verbose=1" \
   -d '[{"event":"Smoke Check","properties":{"token":"<WRITE_KEY>","distinct_id":"user-1","source":"curl"}}]'
 ```
+
+</details>
 
 ---
 
@@ -364,7 +375,8 @@ curl -i -H "content-type: application/json" \
 | Mixpanel | `POST /track`, `POST /track/`, `POST /engage`, `POST /engage/`, `POST /groups`, `POST /groups/` (JSON object/array or form `data=` plain/base64 JSON, optional `Content-Encoding: gzip`; project token inside each record) | `200 {"status": 1, "error": null}` when `verbose=1`, else `200 1` |
 | RevenueCat (webhook) | `POST /webhooks/revenuecat` (authenticated by `INGEST_WEBHOOK_REVENUECAT` + optional `X-RevenueCat-Webhook-Signature` HMAC; uncompressed JSON only) | `200 {"ok": true}` |
 
-### Auxiliary Routes (Fixed Responses, No Body Read, No Quota Consumed)
+<details>
+<summary>Auxiliary routes (fixed responses, no body read, no quota consumed)</summary>
 
 | Protocol | Routes | Fixed response |
 |---|---|---|
@@ -381,11 +393,16 @@ curl -i -H "content-type: application/json" \
 
 Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body.
 
+</details>
+
 ---
 
 ## 7. Normalization & Mapping Highlights
 
-All three SDK protocols land in the exact same `events` and `identity_edges` tables. Key rules to keep in mind when instrumenting your apps:
+All three SDK protocols land in the exact same `events` and `identity_edges` tables.
+
+<details>
+<summary>Expand full Segment / PostHog / Mixpanel normalization comparison table</summary>
 
 | Behavior | Segment | PostHog | Mixpanel |
 |---|---|---|---|
@@ -399,6 +416,8 @@ All three SDK protocols land in the exact same `events` and `identity_edges` tab
 | **Server vs client Geo** | `request.cf` (`country_code`, `context.hapsu.geo.*`) is enriched **only for client senders** (known client SDKs, Android-guarded `analytics-kotlin`, or unlisted mobile-payload inferred clients), never known server SDKs and never via HTTP `User-Agent` headers. | Same (and never when `$geoip_disable: true`). | Client `/track` senders only (`web`, `react-native`, `swift`, `iphone`, `android`), and never when the request sets `ip=0`. `/engage`, `/groups`, server, and unknown senders get no Geo. |
 | **Clock invariant (`occurred_at`)** | Always UTC and bounded to `[received_at - 30 days, received_at + 5 minutes]`. Out-of-bounds timestamps reset to `received_at` (`time_basis` records `reset_future` / `reset_past` / `invalid`; `original_at` is preserved). `get_status` surfaces retained and 7-UTC-calendar-day `reset_past` counts. Segment has **no historical importer in v0**. | Same for ordinary events (`historical_migration: false` or omitted). Authenticated live requests with `historical_migration: true` are rejected with HTTP `400` pointing to `hapsu import posthog` on both legacy and Capture v1 routes. Capture v1 prefers `PostHog-Request-Timestamp` over `created_at` for `sent_at` and supports `options.disable_skew_correction`; legacy `offset` (ms) is converted as `sent_at - offset` when `timestamp` is absent and `$ignore_sent_at=true` skips drift correction. | Same `[received_at - 30 days, received_at + 5 minutes]` clamp, with **no wire `sent_at`** (`sent_at = NULL`, so skew is never corrected: `time_basis` is `client`, `received`, `reset_past`, `reset_future`, or `invalid`). Unix seconds and milliseconds are auto-detected over `[2000, 2200)` with microsecond precision; ISO 8601 strings also accepted. Mixpanel has **no historical importer in v0**. |
 | **IDs & string hygiene** | Numeric IDs are stringified losslessly; non-safe integers, objects/arrays, blank IDs, or `distinct_id` > 200 chars are **quarantined** (never truncated). Invalid UTF-8 / lone surrogates / NUL bytes become `U+FFFD`. | Same. | Same. Web/Python `/track` use `$insert_id` as `event_id`; RN `/track` and timed Python/RN `/engage` & `/groups` get deterministic `h1:` hashes; untimed web `/engage` & `/groups` get random `r1:` IDs. |
+
+</details>
 
 ---
 
@@ -415,9 +434,16 @@ All three SDK protocols land in the exact same `events` and `identity_edges` tab
 | Single serialized Iceberg row | `1,000,000` B (1 MB) | fixed | Event quarantined (`200` batch response) |
 | Single JSON column (`properties` / `traits` / `context`) | `262,144` B (256 KiB), depth `32` | fixed | Event quarantined (`200` batch response) |
 
+> [!NOTE]
 > **Per-event quarantine:** If one event in a batch fails validation (missing/overlong `distinct_id`, invalid JSON depth/size, schema mismatch), Hapsu quarantines **only that event**, emits a sampled `ingest.quarantine_sample` log, and still returns **HTTP `200`** so valid events in the same batch are delivered and bad events do not trigger infinite retry loops.
 
 ### HTTP Error Responses & Measured SDK Retry Behavior
+
+> [!NOTE]
+> **Retry summary:** Revoked/unknown keys return `401`, and keys over byte quota return `429` (`quota_exceeded`, `Retry-After <= 60 s`). PostHog legacy RN (`4.87.3`), Python (`7.91.4` / `8.15.2`), and `posthog-node` (`6.8.3`) drop after 4 attempts; `posthog-react-native` `5.1.0` honors `Retry-After` and persists across restarts. Segment RN `2.24.2` retries up to its cap; Segment Python re-queues for up to 30 min. **Do not use Segment RN `<= 2.22.x`** (retries `401` indefinitely).
+
+<details>
+<summary>Expand Segment &amp; PostHog HTTP error &amp; retry matrix</summary>
 
 Shell error responses return a stable JSON code `{"error":"<code>"}` with no echoed request content. PostHog live ingest rejection of `historical_migration: true` (evaluated only after write-key authentication succeeds) returns a PostHog-shaped `400` validation error `{"type":"validation_error","code":"historical_migration_not_supported","detail":"...","attr":"historical_migration"}` directing operators to `hapsu import posthog`.
 
@@ -432,11 +458,17 @@ Shell error responses return a stable JSON code `{"error":"<code>"}` with no ech
 | `503` | `send_failed`, `quota_unavailable`, `config_error` | Pipelines transient failure, DO outage past fail-open allowance, missing secret | Retried across restarts; 0 duplicates | Retried (exp. backoff, 10 retries / 12 h) | 3 retries ~3 s apart, then dropped | 3 retries w/ backoff, then dropped |
 | `500` | `internal_error` | Unexpected Worker exception | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy |
 
-> **Error-response & retry summary:** A revoked or unregistered write key returns `401`, and a key over its byte quota returns `429` (`quota_exceeded`) with `Retry-After` capped at `60 s`. PostHog legacy RN (`4.87.3`) and Python (`7.91.4` / `8.15.2`) plus `posthog-node` (`6.8.3`) discard a prolonged `429` after 4 attempts (1 try + 3 retries), so they drop events if the quota window has not reset yet; `posthog-react-native` `5.1.0` honors `Retry-After`, uses exponential backoff up to `30 s`, and persists across app restarts. Segment RN `2.24.2` retries up to its cap; Segment Python re-queues for up to 30 minutes. Older Segment RN (`<= 2.22.x`) retries `401` indefinitely — do not use it. On connection loss (distinct from HTTP `429`/`503`), all tested RN SDKs retained queued events across app restarts and delivered them once after recovery.
+</details>
 
 ### Mixpanel Response Exception & Measured SDK Retry Behavior
 
-Mixpanel routes (`/track`, `/engage`, `/groups`) are an intentional exception to the standard `401`/`400` shell policy: mobile Mixpanel SDKs resend `400`/`401` indefinitely, and `mixpanel` 5.6.0 raises `KeyError` on any non-5xx body lacking a `status` key. Therefore every non-5xx error body on Mixpanel routes uses `{"status": 0, "error": "<code>"}`, and both unknown/missing tokens (`"invalid token"`) and undecodable bodies (`malformed_body`, `bad_gzip`) return **`200`** so client SDKs drop bad batches cleanly while Python raises `MixpanelException`.
+Mixpanel routes (`/track`, `/engage`, `/groups`) return `{"status": 0, "error": "<code>"}` for non-5xx errors — and **`200`** for unknown tokens or undecodable bodies — so mobile SDKs drop bad batches cleanly while Python raises `MixpanelException`.
+
+> [!WARNING]
+> **Python `429` blocking caution:** Because `mixpanel` 5.6.0's `Consumer` waits out each `Retry-After` header across 5 total attempts, a prolonged `429 quota_exceeded` at Hapsu's `60 s` cap can block a synchronous `Consumer` call (or `BufferedConsumer.flush()`) for **~4 minutes** before raising `MixpanelException`. Dispatch via a background worker or lower `retry_limit` on latency-sensitive paths.
+
+<details>
+<summary>Expand Mixpanel measured SDK retry matrix</summary>
 
 | Case | Hapsu response | Web `2.87.0` (batched / unbatched) | Python `5.6.0` | RN iOS `4.1.0` (66 s window) | RN Android `4.1.0` (66 s window) | RN JS `4.1.0` (66 s window) |
 |---|---|---|---|---|---|---|
@@ -446,7 +478,7 @@ Mixpanel routes (`/track`, `/engage`, `/groups`) are an intentional exception to
 | Rate limit or byte quota (`429` + `Retry-After`) | `429` `{"status": 0, "error": "<code>"}` + `Retry-After` (10 s rate limit; <= 60 s quota) | 4 attempts in 5 s (~0.5 s doubling, ignores `Retry-After`; measured with `batch_flush_interval_ms: 250` — default `5000` starts at ~10 s) / 1 attempt (no retry) | Retries only when `Retry-After` present: **5 attempts**, waiting out each `Retry-After` (measured: `4,027 ms` at `Retry-After: 1`), then `MixpanelException` | Retried (2 attempts; recovers on transient) | Retried (2 attempts; recovers on transient) | Retried (32 attempts; recovers on transient) |
 | Transient outage (`503` / `500`) | `503` / `500` `{"error": "<code>"}` | 4 attempts in 5 s (~0.5 s doubling; measured with `batch_flush_interval_ms: 250` — default `5000` starts at ~10 s) / 1 attempt (no retry) | 5 attempts (`retry_limit=4` backoff), then `MixpanelException` | Retried (2 attempts; recovers on transient) | Retried (6 attempts; recovers on transient) | Retried (32 attempts; recovers on transient) |
 
-> **Python `429` blocking warning (extrapolated, not measured):** Because `mixpanel` 5.6.0's `Consumer` waits out each `Retry-After` header across 5 total attempts (measured: `4,027 ms` at `Retry-After: 1`), a prolonged `429 quota_exceeded` at Hapsu's `60 s` `Retry-After` cap will block a synchronous `Consumer` call (or `BufferedConsumer.flush()`) for **~4 minutes** (4 × 60 s sleeps) before raising `MixpanelException`. Avoid synchronous `Consumer` calls on latency-sensitive request handlers, or lower `retry_limit` / dispatch via a background worker.
+</details>
 
 ---
 
