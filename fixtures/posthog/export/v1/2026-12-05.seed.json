@@ -1,7 +1,7 @@
 {
   "origin": "recorded",
-  "note": "Real PostHog File Download Batch Export lines from posthog/seeded Day 1 (2026-12-05, v1, captured 2026-12-08 UTC after 48 h close). Server-added $ip and $geoip_*/$initial_geoip_* values from the seeding machine were replaced with synthetic RFC 5737 / placeholder values preserving exact keys and JSON types.",
-  "redactedFields": ["$ip", "$geoip_*", "$initial_geoip_*"],
+  "note": "Real PostHog File Download Batch Export lines from posthog/seeded Day 1 (2026-12-05, v1, captured 2026-12-08 UTC after 48 h close). Server-added $ip and $geoip_*/$initial_geoip_* values from the seeding machine were replaced with synthetic RFC 5737 / placeholder values preserving exact keys and JSON types. Vendor-assigned person_id values were replaced with deterministic synthetic UUIDs that keep which events share a person: deterministicUuid(\"v1\", \"hapsu-seed-v1\", day, \"person:<distinct_id>\") from harness/import/seed-posthog.ts, where <distinct_id> is seed-user-<day> for the merged anon/user/prev person.",
+  "redactedFields": ["$ip", "$geoip_*", "$initial_geoip_*", "person_id"],
   "service": "posthog",
   "generatorVersion": "v1",
   "seed": "hapsu-seed-v1",

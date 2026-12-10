@@ -44,8 +44,8 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 | Service | `ingest` L1 | `ingest` L2 | `ingest` L3 | `import` L1–L3 |
 |---|---|---|---|---|
 | `segment` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `segment/scratch` via standing H13 webhook receiver Worker (`harness/services/segment/receiver/README.md`) | `no tool` (planned) |
-| `posthog` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `posthog/scratch` | L1 ready (`v1` recorded, `v2` constructed until `2026-12-10` UTC) · L2 verified on `2026-12-08` against seed day `2026-12-05` (`v1`) · L3 waits for `approvals.json` & PoC 5 end |
-| `mixpanel` | Wire-only (no adapter yet) | Automated (`python`, `web`, stub); RN runs on the Mac agent | `observe` mode vs `mixpanel/scratch` | `no tool` (planned) |
+| `posthog` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `posthog/scratch` | L1 ready (`v1/2026-12-05` and `v2/2026-12-07` both recorded) · L2 PASS on both seed days: `2026-12-05` (`v1`, 10/10 events, 2/2 edges) and `2026-12-07` (`v2`, 9/9 events, 2/2 edges, [#84](https://github.com/kmsbernard/hapsu/issues/84)) · L3 first live PASS on `2026-12-08` against seed day `2026-12-05`; each run needs the cost approval in `approvals.json` |
+| `mixpanel` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `mixpanel/scratch` (PASS on `2026-12-09`, [report](./services/mixpanel/i14-diff-report.md)) | `no tool` (planned) |
 | `revenuecat` | Full Worker replay (constructed fixtures) | Local webhook recorder on a throwaway project: test-environment deliveries, starting with the dashboard control that sends a test event. The PM approves the project and any tunnel under the $100/month rule. `BLOCKED_NEEDS_HUMAN` only for a step with no agent path | `n/a` (vendor is the sender) | `n/a` (non-goal) |
 
 ---
