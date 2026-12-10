@@ -124,9 +124,9 @@ export const revenuecatManifest: ProtocolHarness = {
   uncovered: [
     {
       kind: "other",
-      target: "recorded-deliveries",
+      target: "webhook:constructed-scenarios",
       reason:
-        "Live RevenueCat deliveries unrecorded (deferred by human decision 2026-12-07, Option A). Cross-checked against official RevenueCat docs (webhooks.md HMAC examples, sample-events.md, event-types-and-fields.md, posthog.md, customer-attributes.md) and covered by 11 constructed Format 2 fixtures + independent Python HMAC vector.",
+        "INITIAL_PURCHASE is recorded from a live Test Store delivery (#129). Ten scenarios stay constructed from RevenueCat published samples: TEST, RENEWAL, trial start, trial conversion, trial cancellation, refund CANCELLATION, TRANSFER, PURCHASE_REDEEMED, INVOICE_ISSUANCE, and an unknown type. The recorded delivery was unsigned (HMAC is off on a webhook created through the API), so signature verification still rests on the constructed fixtures and the independent Python HMAC vector.",
       recordingWaiverId: "revenuecat-webhook-deliveries",
     },
   ],

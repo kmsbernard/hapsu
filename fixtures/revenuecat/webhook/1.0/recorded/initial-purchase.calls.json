@@ -1,0 +1,17 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "INITIAL_PURCHASE",
+      "expectedEventName": "rc_initial_purchase_event",
+      "user": "hapsu_l2_3a221b4a",
+      "properties": {
+        "environment": "SANDBOX",
+        "store": "TEST_STORE",
+        "price": 0.99,
+        "price_in_purchased_currency": 0.99,
+        "country_code": "KR"
+      }
+    }
+  ]
+}
