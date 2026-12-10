@@ -1,9 +1,12 @@
+// spec: 6.2.webhooks
 // spec: 6.7.requirements
 import { env } from "cloudflare:workers";
 import { NORMALIZATION_VERSION } from "@hapsu/core";
 import { eventsRowSchema } from "@hapsu/schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import recordedPurchase from "../../../../../fixtures/revenuecat/webhook/1.0/recorded/initial-purchase-01.json";
+import recordedSignedPurchase from "../../../../../fixtures/revenuecat/webhook/1.0/recorded/initial-purchase-signed-01.json";
+import recordedTestEvent from "../../../../../fixtures/revenuecat/webhook/1.0/recorded/test-event-01.json";
 import {
   mapRevenueCatEventName,
   normalizeRevenueCat,
@@ -217,6 +220,40 @@ describe("RevenueCat HMAC signature verification (brief 6.2)", () => {
     );
     expect(res).toEqual({ ok: true });
   });
+
+  // The vendor signing secret is not committed, so the live `v1` cannot verify here. What CI can
+  // hold: the live header parses (a mismatch, not a malformed header), and the live raw bytes
+  // verify at the live timestamp once signed with a test secret.
+  it.each([
+    ["INITIAL_PURCHASE", recordedSignedPurchase],
+    ["TEST", recordedTestEvent],
+  ] as const)(
+    "6.2.webhooks#authentication 6.2.webhooks#contract-tests-proposed parses the live %s signature header and verifies its raw bytes",
+    async (_type, recorded) => {
+      const raw = new TextEncoder().encode(recorded.request.body_text);
+      const liveHeader = recorded.request.headers[REVENUECAT_SIGNATURE_HEADER];
+      const at = new Date(recorded.received_at);
+      const verify = (header: string, body: Uint8Array) =>
+        verifyRevenueCatSignature(
+          makeReq({ [REVENUECAT_SIGNATURE_HEADER]: header }),
+          body,
+          SECRET,
+          at,
+        );
+      expect(await verify(liveHeader, raw)).toEqual({ ok: false, detail: "signature mismatch" });
+
+      const liveTimestamp = Number(/^t=(\d+),/.exec(liveHeader)?.[1]);
+      const resigned = await signRevenueCatPayload(raw, SECRET, liveTimestamp);
+      expect(await verify(resigned, raw)).toEqual({ ok: true });
+      const reserialized = new TextEncoder().encode(
+        JSON.stringify(JSON.parse(recorded.request.body_text)),
+      );
+      expect(await verify(resigned, reserialized)).toEqual({
+        ok: false,
+        detail: "signature mismatch",
+      });
+    },
+  );
 
   it("accepts timestamps at the exact ±300 s boundary and rejects ±301 s", async () => {
     for (const delta of [-300, 0, 300]) {

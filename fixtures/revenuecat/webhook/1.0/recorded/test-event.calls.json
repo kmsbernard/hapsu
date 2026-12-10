@@ -1,0 +1,13 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "TEST",
+      "discarded": true,
+      "user": "79fbcde2-5e03-4171-ab7d-e58aadb68c09",
+      "properties": {
+        "environment": "SANDBOX"
+      }
+    }
+  ]
+}

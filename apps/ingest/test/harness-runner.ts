@@ -25,7 +25,6 @@ import {
 import credentials from "@hapsu/harness/credentials.json" with { type: "json" };
 import { BUILTIN_PROTOCOLS } from "@hapsu/harness/protocols";
 import { vi } from "vitest";
-import { REVENUECAT_SIGNATURE_HEADER } from "../src/adapters/revenuecat/index.ts";
 import { ADAPTERS } from "../src/index.ts";
 import { observedEdgeCache } from "../src/pipeline/edges.ts";
 import { quarantineSampler } from "../src/shell/quarantine.ts";
@@ -122,17 +121,14 @@ export interface ReplayOnceOptions {
 }
 
 /**
- * A webhook created through the RevenueCat API has HMAC signing off, so its recorded deliveries
- * carry no signature (#129). They replay against the same token without a `signing_secret`, the
- * configuration spec 6.2 allows for that case. Only `origin: "recorded"` qualifies: a constructed
- * fixture that loses its signature still fails with 401.
+ * Recorded RevenueCat deliveries cannot pass the signature check offline: some are unsigned, and
+ * the others were signed with a vendor secret that is never committed (#129). They replay against
+ * the same token without a `signing_secret`, which spec 6.2 allows. The live signatures were
+ * verified once when they were recorded (see the run report). Only `origin: "recorded"` qualifies:
+ * a constructed fixture still has to carry a valid signature.
  */
-export function unsignedWebhookBindings(fixture: LoadedFixture): Record<string, string> {
+export function recordedWebhookBindings(fixture: LoadedFixture): Record<string, string> {
   if (fixture.origin !== "recorded" || fixture.request.path !== "/webhooks/revenuecat") return {};
-  const signed = Object.keys(fixture.request.headers).some(
-    (name) => name.toLowerCase() === REVENUECAT_SIGNATURE_HEADER,
-  );
-  if (signed) return {};
   return {
     INGEST_WEBHOOK_REVENUECAT: JSON.stringify(
       credentials.webhooks.revenuecat.map(({ project, token }) => ({ project, token })),
@@ -166,7 +162,7 @@ export async function replayOnce(
         ...options.privacyOverrides,
       }
     : { ...options.privacyOverrides };
-  Object.assign(envPatch, unsignedWebhookBindings(fixture));
+  Object.assign(envPatch, recordedWebhookBindings(fixture));
 
   const originalEnv: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(envPatch)) {
