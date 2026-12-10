@@ -16,7 +16,7 @@ This runbook defines how to validate and publish the two Hapsu v0 release artifa
   ```
 - **One-time setup (details in Section 2):**
   1. Make the GitHub repository **Public** (required by `npm --provenance`)
-  2. Create the public Docker Hub repository (`hapsu/hapsu-jobs`), enable immutable tags, and issue a PAT
+  2. Create the public Docker Hub repository (`kmsbernard/hapsu-jobs`), enable immutable tags, and issue a PAT
   3. Create the GitHub `release` Environment (required reviewers, tag pattern `v*.*.*`, `vars.DOCKERHUB_USERNAME`, `secrets.DOCKERHUB_TOKEN`)
   4. Locally bootstrap-publish the first RC once → link **Trusted Publisher (OIDC)** on npmjs.com (`release.yml` / `release` environment)
 - **Every release (details in Section 5):**
@@ -75,9 +75,9 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 - Right after switching to Public, enable and verify **Private vulnerability reporting** (Settings > Code security > Private vulnerability reporting), so the `SECURITY.md` link `https://github.com/kmsbernard/hapsu/security/advisories/new` opens a report form.
 
 ### 2.2 Docker Hub Setup
-1. Create the publishing namespace on Docker Hub (default: `hapsu`) and a **public** repository named `hapsu-jobs`.
+1. Create the publishing namespace on Docker Hub (`kmsbernard`) and a **public** repository named `hapsu-jobs`.
 2. **Enable Immutable Tags (recommended)**: Because npm packages reference `:<version>` tags, enable immutable tags (or enforce a team rule) in Docker Hub repo settings to prevent overwriting published version tags.
-3. If the namespace is not `hapsu`, update the default `docker.io/<namespace>/hapsu-jobs` in `packages/cli/build.mjs` (and `packages/cli/test/package-source.test.ts`) first.
+3. The default image is `docker.io/kmsbernard/hapsu-jobs:<version>`. If the namespace ever changes, update it in `packages/cli/build.mjs` (and `packages/cli/test/package-source.test.ts`) first.
 4. Create a Docker Hub Access Token (PAT) scoped only to write `hapsu-jobs`, and add it to the GitHub **`release` Environment**:
    - **Environment Variable (`vars`):** `DOCKERHUB_USERNAME` *(must be in `vars`, not `secrets`, so matching namespace strings do not mask job outputs)*
    - **Environment Secret (`secrets`):** `DOCKERHUB_TOKEN`
@@ -99,6 +99,8 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
    npm publish /tmp/hapsu-bootstrap/hapsu-0.1.0-rc.0.tgz --access public --tag next
    ```
    *(Publish a minimal stub or the first RC once locally. Never store a long-lived `NPM_TOKEN` in CI.)*
+   - This local publish does not push a container image: only a `v*.*.*` tag does. `docker.io/kmsbernard/hapsu-jobs:0.1.0-rc.0` therefore does not exist, and `hapsu@0.1.0-rc.0` exists only to create the npm package. Do not run `init` or `upgrade --source package` with it unless `HAPSU_JOBS_IMAGE` points to a published image.
+   - Afterward, run `npm dist-tag ls hapsu` and check whether the registry also pointed `latest` at this first version. If it did, `npx hapsu` without a version resolves to the bootstrap until the stable release.
 2. **Configure Trusted Publisher** (npmjs.com > `hapsu` > Settings > Trusted Publishers > GitHub Actions):
    - **Organization / User:** GitHub owner (e.g., `kmsbernard` or `hapsu-dev` if transferred)
    - **Repository:** `hapsu`
@@ -111,17 +113,17 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 ## 3. Pre-Release Checklist (G2 → M3)
 
 - [x] **Human approval on G1 & G2 gates** ([G2 #52](https://github.com/kmsbernard/hapsu/issues/52) — G1 approved with exceptions 2026-12-03; G2 done 2026-12-09)
-- [ ] **GitHub repository switched to Public** (prerequisite for `npm --provenance`)
+- [x] **GitHub repository switched to Public** (prerequisite for `npm --provenance`; verified 2026-12-10)
 - [x] **D7–D10 complete**: guided `hapsu init` (questions, browser-guided token creation, custom-domain and Access steps)
 - [x] **D5 complete**: Resolve all remaining `TODO(G2)` / `TODO(M3)` markers in `docs/guides/` and `README.md` (no `TODO(G1)`, `TODO(G2)`, or `TODO(M3)` markers remain as of 2026-12-10)
 - [x] **Review Cloudflare Terraform Provider changelog** (`docs/completed-work.md` decision 14 — re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
 - [x] **Apply production resource naming policy**: Single-form `hapsu-<label>` naming, ownership markers (`_hapsu/instance.json` + `HAPSU_INSTANCE`), `--disposable`, and `--allow-non-disposable` landed in N1 (`#57`)
 - [ ] **Update publish metadata in `packages/cli/package.json`**:
-  - [ ] Remove `"private": true`
-  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`)
+  - [x] Remove `"private": true`
+  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`). It is `0.1.0-rc.0` for the one-time bootstrap (Section 2.4); bump it to `0.1.0-rc.1` on `main` before pushing `v0.1.0-rc.1`, because `prepare` rejects a tag that does not match
   - [x] Add `"repository"` (`{ "type": "git", "url": "git+https://github.com/kmsbernard/hapsu.git", "directory": "packages/cli" }`), `"homepage"`, `"bugs"`, and `"keywords"` ([#173](https://github.com/kmsbernard/hapsu/issues/173))
   - [x] Confirm `packages/cli/README.md` and `LICENSE` inclusion (`files`: `["dist", "README.md", "LICENSE"]`, parity-tested in `package-source.test.ts`)
-- [ ] **Confirm Docker Hub namespace**: Verify it matches `packages/cli/build.mjs`
+- [x] **Confirm Docker Hub namespace**: `kmsbernard/hapsu-jobs` matches `packages/cli/build.mjs` and is public (verified 2026-12-10)
 - [ ] **`pnpm check` + full Python test suites passing**
 
 ---

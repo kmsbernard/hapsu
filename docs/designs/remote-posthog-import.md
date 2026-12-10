@@ -173,7 +173,7 @@ All import objects in the instance bucket live under clearly separated prefixes 
 
 ## 4. Container Build & Release Pipeline
 
-All three container classes (`JobsContainer`, `GdprContainer`, `ImportContainer`) share `apps/jobs/container/Dockerfile` (`hapsu/hapsu-jobs:<version>`):
+All three container classes (`JobsContainer`, `GdprContainer`, `ImportContainer`) share `apps/jobs/container/Dockerfile` (`kmsbernard/hapsu-jobs:<version>`):
 
 1. **Bundle script:** `apps/jobs/container/build-stage.mjs` (esbuild, **zero externals**) writes gitignored `apps/jobs/container/stage/stage.mjs`, importing the single shared `scope-hash` / `watermark` / `window` / `stored.ts` modules.
 2. **Dockerfile (`apps/jobs/container/Dockerfile`):**
