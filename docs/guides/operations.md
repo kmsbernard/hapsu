@@ -29,7 +29,9 @@ hapsu init --name <instance>
 
 Pass `--keep-workers-dev` if you want to leave `workers.dev` enabled after attaching. (`hapsu status --name <instance>` shows attached Custom Domains and checks `/healthz` against them; `hapsu teardown --name <instance>` detaches them automatically, though Cloudflare does not automatically delete associated Advanced Certificates on your zone.)
 
-After attaching a new Custom Domain, `hapsu init` pauses 5 seconds and then asks Cloudflare's public DNS over HTTPS (`cloudflare-dns.com`) for the hostname, for up to 60 seconds (less with a shorter `--verify-timeout`), before it requests `/healthz`. This keeps your computer from looking the name up too early and remembering it as missing. On a network that blocks DNS over HTTPS, it pauses a little longer instead and continues.
+After attaching a new Custom Domain, `hapsu init` pauses 5 seconds and then asks Cloudflare's public DNS over HTTPS (`cloudflare-dns.com`) for the hostname before it requests `/healthz`. This keeps your computer from looking the name up too early and remembering it as missing. The whole wait takes at most 60 seconds, or `--verify-timeout` if that is shorter. On a network that blocks DNS over HTTPS, it pauses a little longer instead and continues.
+
+This protection is best effort. `--verify-timeout 0` skips the wait, and 5 seconds or less leaves no time for a DNS query. If you interrupt `hapsu init` during the wait, give it about 10 seconds before you run it again: the domain then counts as already attached, so the new run does not wait.
 
 > **If a new Custom Domain still answers `ENOTFOUND` on your computer only:** your DNS resolver has probably remembered that the name did not exist, for up to 30 minutes. Flush your local DNS cache or try another network, or wait, then run the retry command `hapsu init` printed.
 

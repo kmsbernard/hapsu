@@ -956,7 +956,8 @@ export class CloudflareApi {
    * `GET /access/policies`. Reading one policy that does not exist does tell the two apart, with
    * the same `Access: Apps and Policies` permission: 404 (12135) when allowed, 403 (1010) when
    * not (live 2026-12-10, issue #188). `GET /access/organizations` is no substitute: it needs
-   * another permission and answers 403 to a correctly scoped deploy token.
+   * another permission and answers 403 to a correctly scoped deploy token. Any other answer, such
+   * as a proxy's HTML page, proves nothing and is an error.
    */
   private async confirmAccessReadable(options: RequestOptions): Promise<void> {
     const path = `/access/policies/${NO_SUCH_ACCESS_POLICY}`;
@@ -968,7 +969,15 @@ export class CloudflareApi {
     );
     const cfDetail = formatCfErrors(body, this.secrets);
     if (!isZeroTrustNotEnabledError(status, cfDetail)) {
-      if (status === 404 || (status === 200 && body?.success !== false)) return;
+      if (status === 200 && body?.success === true) return;
+      if (status === 404 && body?.success === false && isAccessPolicyNotFound(body)) return;
+      if (status === 200 || status === 404) {
+        throw new ApiError(
+          `Cloudflare returned an empty Access application list, and whether this token may read Access applications could not be confirmed (GET ${path}: HTTP ${status}${cfDetail ? `: ${cfDetail}` : ", unrecognized response"}).`,
+          status,
+          extractEnvelopeErrorCodes(body),
+        );
+      }
       if (status === 401 || status === 403) {
         throw new ApiError(
           `Cloudflare returned an empty Access application list, but this token may not read Access applications (HTTP ${status}${cfDetail ? `: ${cfDetail}` : ""}): grant Account > Access: Apps and Policies > Edit on your deploy token.`,
@@ -1127,8 +1136,18 @@ export function formatEnvelopeErrors(
   return formatCfErrors(body ?? null, secrets);
 }
 
+/** True for the error Cloudflare sends when an Access policy ID does not exist. */
+function isAccessPolicyNotFound(body: Envelope<unknown>): boolean {
+  return (
+    extractEnvelopeErrorCodes(body).includes(12135) ||
+    /\baccess\.api\.error\.not_found\b/.test(formatCfErrors(body, []))
+  );
+}
+
 function formatCfErrors(body: Envelope<unknown> | null, secrets: readonly string[]): string {
-  const raw = (body?.errors ?? [])
+  // A response that is not from Cloudflare can carry any JSON here.
+  const errors = Array.isArray(body?.errors) ? body.errors.filter(Boolean) : [];
+  const raw = errors
     .map((e) => `${e.code ?? "?"} ${envelopeErrorText(e)}`.trim())
     .filter(Boolean)
     .join("; ");
@@ -1159,10 +1178,7 @@ function apiError(
   } = {},
 ): ApiError {
   const secrets = meta.secrets ?? [];
-  const errors = redactSecrets(
-    (body?.errors ?? []).map((e) => `${e.code ?? "?"} ${envelopeErrorText(e)}`.trim()).join("; "),
-    secrets,
-  );
+  const errors = formatCfErrors(body, secrets);
   const notes: string[] = [];
   if (meta.retryAfterExceededSec !== undefined) {
     notes.push(`Retry-After ${meta.retryAfterExceededSec}s exceeds retry limit`);

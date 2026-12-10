@@ -8,7 +8,8 @@
  *
  * The check is DNS over HTTPS through the injected `io.fetch`, so this computer only ever resolves
  * the DoH server's own name. The DoH resolver caches `NXDOMAIN` too, which is why there is a pause
- * before the first query. The wait never fails the step: when it ends without an answer, the
+ * before the first query. This is best effort: a limit shorter than that pause leaves no room for
+ * a query, and a domain that was already attached is not waited for. The wait never fails the step: when it ends without an answer, the
  * `/healthz` check still runs and decides.
  */
 
@@ -20,7 +21,7 @@ export const DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
 export const DNS_SETTLE_MS = 5_000;
 /** Pauses between DoH queries; the last one repeats. */
 const DNS_BACKOFF_MS = [2_000, 3_000, 5_000] as const;
-/** Longest wait for the record, the settle pause included. */
+/** Longest wait in total: every pause and every request. */
 export const DNS_MAX_WAIT_MS = 60_000;
 /** Per-request limit, so a silently dropped connection cannot stall the step. */
 const DOH_REQUEST_TIMEOUT_MS = 5_000;
@@ -43,16 +44,27 @@ export type DnsWaitOutcome =
   /** DoH answered, but without an address, until the limit. */
   | "not_visible"
   /** DoH could not be used (offline, blocked, proxy page, resolver error). */
-  | "unavailable";
+  | "unavailable"
+  /** The time limit left no room for a query. */
+  | "not_checked";
 
-/** One DoH check. True when the name has an address; throws when DoH gives no usable answer. */
-async function hasPublicAddress(io: Io, hostname: string): Promise<boolean> {
+/**
+ * One DoH check. True when the name has an address; throws when DoH gives no usable answer.
+ * `remaining` is the time left in ms: no request starts, or runs on, after it is used up.
+ */
+async function hasPublicAddress(
+  io: Io,
+  hostname: string,
+  remaining: () => number,
+): Promise<boolean> {
   for (const [name, type] of ADDRESS_QUERIES) {
+    const budget = remaining();
+    if (budget <= 0) return false;
     const res = await io.fetch(
       `${DOH_ENDPOINT}?name=${encodeURIComponent(hostname)}&type=${name}`,
       {
         headers: { accept: "application/dns-json" },
-        signal: AbortSignal.timeout(DOH_REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.min(DOH_REQUEST_TIMEOUT_MS, budget)),
       },
     );
     if (res.status !== 200) {
@@ -71,38 +83,45 @@ async function hasPublicAddress(io: Io, hostname: string): Promise<boolean> {
 }
 
 /**
- * Waits until `hostname` has an address in public DNS, for at most `maxWaitMs`. Never throws and
- * never resolves `hostname` on this computer.
+ * Waits until `hostname` has an address in public DNS. `maxWaitMs` is one limit for all pauses
+ * and requests together; with 0 it returns at once. Never throws and never resolves `hostname`
+ * on this computer.
  */
 export async function waitForPublicDns(
   io: Io,
   hostname: string,
   maxWaitMs: number = DNS_MAX_WAIT_MS,
 ): Promise<DnsWaitOutcome> {
+  const budget = Math.max(0, maxWaitMs);
   const start = io.now().getTime();
   // Pauses are counted as well, so the loop also ends under a clock that does not advance.
   let paused = 0;
+  const remaining = () => budget - Math.max(paused, io.now().getTime() - start);
   const pause = async (ms: number) => {
-    paused += ms;
-    await io.sleep(ms);
+    const clamped = Math.min(ms, remaining());
+    if (clamped <= 0) return;
+    paused += clamped;
+    await io.sleep(clamped);
   };
-  let failures = 0;
 
+  let failures = 0;
+  let outcome: DnsWaitOutcome = "not_checked";
   await pause(DNS_SETTLE_MS);
-  for (let i = 0; ; i++) {
+  for (let i = 0; remaining() > 0; i++) {
     try {
-      if (await hasPublicAddress(io, hostname)) return "visible";
+      if (await hasPublicAddress(io, hostname, remaining)) return "visible";
       failures = 0;
+      outcome = "not_visible";
     } catch {
       failures++;
+      // A request cut off by the limit does not undo an earlier answer.
+      if (outcome === "not_checked") outcome = "unavailable";
       if (failures >= DOH_MAX_FAILURES) {
         await pause(DNS_FALLBACK_MS);
         return "unavailable";
       }
     }
-    const delay = DNS_BACKOFF_MS[Math.min(i, DNS_BACKOFF_MS.length - 1)] as number;
-    const waited = Math.max(paused, io.now().getTime() - start);
-    if (waited + delay > maxWaitMs) return failures > 0 ? "unavailable" : "not_visible";
-    await pause(delay);
+    await pause(DNS_BACKOFF_MS[Math.min(i, DNS_BACKOFF_MS.length - 1)] as number);
   }
+  return outcome;
 }

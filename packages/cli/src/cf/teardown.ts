@@ -396,7 +396,7 @@ export async function runTeardown(
     await step("delete Cloudflare Access applications", async () => {
       for (const app of before.accessApps) await api.deleteAccessApp(app.id);
     });
-  } else if (!before.accessReadable) {
+  } else if (accessUnchecked) {
     warnings.push(accessWarning);
   }
   if (before.domains.length > 0) {

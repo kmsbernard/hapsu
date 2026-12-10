@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { waitForPublicDns } from "../src/cf/dns.ts";
 import { matchZoneForHostname, validateHostname } from "../src/cf/domains.ts";
 import { instanceNames } from "../src/cf/naming.ts";
 import { CANCEL_ANSWER, createClackUi } from "../src/cf/ui.ts";
@@ -1111,8 +1112,110 @@ describe("DNS wait before the first local lookup of a new Custom Domain (issue #
     },
   );
 
-  it("names the DNS result when /healthz then fails, and --verify-timeout bounds the wait", async () => {
-    const argv = [...ARGS, "--verify-timeout", "0"];
+  /**
+   * Runs the wait alone on a clock moved only by pauses and by requests that take `requestMs`.
+   * A request whose own time limit is shorter ends at that limit with a timeout.
+   */
+  async function timedWait(maxWaitMs: number, requestMs: number, answer: () => Response) {
+    let clock = 0;
+    let limit = 0;
+    const starts: number[] = [];
+    const sleeps: number[] = [];
+    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limit = ms;
+      return new AbortController().signal;
+    });
+    try {
+      const { io } = fakeIo({
+        fetch: async () => {
+          starts.push(clock);
+          clock += Math.min(requestMs, limit);
+          if (limit < requestMs) throw new DOMException("timed out", "TimeoutError");
+          return answer();
+        },
+      });
+      const outcome = await waitForPublicDns(
+        {
+          ...io,
+          now: () => new Date(clock),
+          sleep: async (ms) => {
+            sleeps.push(ms);
+            clock += ms;
+          },
+        },
+        HOST,
+        maxWaitMs,
+      );
+      return { outcome, elapsed: clock, starts, sleeps };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  const noData = () => Response.json({ Status: 0 });
+  const fails = () => {
+    throw new TypeError("fetch failed");
+  };
+
+  it.each([0, -1])("limit %i ms: no pause and no query", async (limit) => {
+    expect(await timedWait(limit, 0, address)).toEqual({
+      outcome: "not_checked",
+      elapsed: 0,
+      starts: [],
+      sleeps: [],
+    });
+  });
+
+  it("limit 1,000 ms: a shortened first pause and no query", async () => {
+    expect(await timedWait(1_000, 0, address)).toEqual({
+      outcome: "not_checked",
+      elapsed: 1_000,
+      starts: [],
+      sleeps: [1_000],
+    });
+  });
+
+  it("limit 60,000 ms with 4,999 ms A and AAAA answers: requests count toward the limit", async () => {
+    const res = await timedWait(60_000, 4_999, noData);
+    expect(res.outcome).toBe("not_visible");
+    expect(res.elapsed).toBe(60_000);
+    expect(res.starts.length).toBeGreaterThan(2);
+    expect(Math.max(...res.starts)).toBeLessThan(60_000);
+  });
+
+  it("limit 8,000 ms with immediate DoH failures: the fallback pause is shortened", async () => {
+    expect(await timedWait(8_000, 0, fails)).toEqual({
+      outcome: "unavailable",
+      elapsed: 8_000,
+      starts: [5_000, 7_000],
+      sleeps: [5_000, 2_000, 1_000],
+    });
+  });
+
+  it("does not start the AAAA query once the A query has used up the limit", async () => {
+    const res = await timedWait(6_000, 1_000, noData);
+    expect(res).toMatchObject({ outcome: "not_visible", elapsed: 6_000, starts: [5_000] });
+  });
+
+  it("never exceeds the limit, whatever the limit and request time", async () => {
+    for (const answer of [noData, fails, () => Response.json({ Status: 3 })]) {
+      for (const requestMs of [0, 1, 700, 4_999, 5_000, 30_000]) {
+        for (const limit of [1, 4_999, 5_000, 5_001, 7_500, 12_345, 59_999, 60_000]) {
+          expect((await timedWait(limit, requestMs, answer)).elapsed).toBeLessThanOrEqual(limit);
+        }
+      }
+    }
+  });
+
+  it("--verify-timeout 0 skips the wait and goes straight to /healthz", async () => {
+    const fake = zoned();
+    const res = await traced([...ARGS, "--verify-timeout", "0"], fake);
+    expect(res.code).toBe(0);
+    expect(res.events).toEqual(["local /healthz"]);
+    expect(fake.dohQueries).toEqual([]);
+  });
+
+  it("names the DNS result when /healthz then fails", async () => {
+    const argv = [...ARGS, "--verify-timeout", "8"];
     const healthz = () => {
       throw new TypeError("fetch failed");
     };
@@ -1121,7 +1224,14 @@ describe("DNS wait before the first local lookup of a new Custom Domain (issue #
     const a = await traced(argv, missing, { healthz });
     expect(a.code).toBe(1);
     expect(a.stderr).toContain("public DNS did not return an address for it yet; retry with:");
-    expect(a.events.slice(0, 3)).toEqual(["sleep 5000", "doh A", "local /healthz"]);
+    expect(a.events.slice(0, 5)).toEqual([
+      "sleep 5000",
+      "doh A",
+      "sleep 2000",
+      "doh A",
+      "sleep 1000",
+    ]);
+    expect(a.events[5]).toBe("local /healthz");
 
     const blocked = zoned();
     blocked.doh = () => {
@@ -1134,6 +1244,10 @@ describe("DNS wait before the first local lookup of a new Custom Domain (issue #
     const visible = await traced(argv, zoned(), { healthz });
     expect(visible.code).toBe(1);
     expect(visible.stderr).not.toContain("public DNS");
+
+    const short = await traced([...ARGS, "--verify-timeout", "0"], zoned(), { healthz });
+    expect(short.code).toBe(1);
+    expect(short.stderr).toContain("public DNS was not checked because --verify-timeout");
   });
 
   it("does not query DoH or wait in --dry-run, or when no domain is requested", async () => {

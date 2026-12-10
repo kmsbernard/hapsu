@@ -1084,10 +1084,86 @@ describe("empty Access list from a token without Access permission (issue #188)"
     });
   });
 
+  const html = (status: number) => () =>
+    new Response("<html>blocked</html>", { status, headers: { "content-type": "text/html" } });
+  const unrecognized: [string, () => Response][] = [
+    ["404 HTML", html(404)],
+    ["200 HTML", html(200)],
+    [
+      "404 with another error code",
+      () => Response.json(failure(10000, "Not found"), { status: 404 }),
+    ],
+    ["404 with an empty body", () => new Response(null, { status: 404 })],
+    [
+      "404 without success: false",
+      () => Response.json({ errors: [{ code: 12135 }] }, { status: 404 }),
+    ],
+    [
+      "404 with errors that are not a list",
+      () => Response.json({ success: false, errors: {} }, { status: 404 }),
+    ],
+    ["200 JSON null", () => Response.json(null)],
+    ["200 without success", () => Response.json({ result: {} })],
+  ];
+
+  it("accepts the not-found message without the code", async () => {
+    await expect(
+      apiAnswering({
+        status: 404,
+        body: failure(1, "access.api.error.not_found"),
+      }).listAccessApps(),
+    ).resolves.toEqual([]);
+  });
+
+  it.each(unrecognized)(
+    "does not take an unrecognized policy read as proof: %s",
+    async (_l, read) => {
+      const fake = zeroTrustAccount();
+      fake.accessPolicyRead = read;
+      const status = read().status;
+
+      for (const extra of [["--dry-run"], []]) {
+        const res = await cf(fake, [...INIT, ...extra]);
+        expect(res.code).toBe(1);
+        expect(res.stderr).toContain("Cloudflare Access preflight");
+        expect(res.stderr).toContain("could not be confirmed");
+        expect(res.stderr).toContain(`HTTP ${status}`);
+        expect(fake.inventory()).toEqual([]);
+        expect(fake.api.filter((a) => a.method !== "GET")).toEqual([]);
+      }
+
+      expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+      const st = await cf(fake, ["status", "--name", NAME]);
+      expect(st.code).toBe(0);
+      expect(st.stdout).toContain("Access apps  could not be checked (");
+      const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--allow-non-disposable"]);
+      expect(td.code).toBe(0);
+      expect(td.stderr).toContain("Cloudflare Access applications could not be checked");
+    },
+  );
+
+  it("teardown does not ask for manual Access cleanup when Zero Trust is not set up", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    const td = await cf(fake, [
+      "teardown",
+      "--name",
+      NAME,
+      "--yes",
+      "--allow-non-disposable",
+      "--json",
+    ]);
+    expect(td.code).toBe(0);
+    expect(JSON.parse(td.stdout)).toMatchObject({ ok: true, access_checked: false, warnings: [] });
+  });
+
   it("rejects an empty list when the policy read fails, or reports Zero Trust as not set up", async () => {
     await expect(
       apiAnswering({ status: 500, body: failure(10001, "internal") }).listAccessApps(),
     ).rejects.toMatchObject({ status: 500 });
+    await expect(
+      apiAnswering({ status: 502, body: { success: false, errors: {} } }).listAccessApps(),
+    ).rejects.toMatchObject({ name: "ApiError", status: 502 });
     await expect(
       apiAnswering({
         status: 404,

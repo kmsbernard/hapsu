@@ -592,6 +592,7 @@ const DNS_WAIT_NOTES: Readonly<Record<DnsWaitOutcome, string>> = {
   visible: "",
   not_visible: "; public DNS did not return an address for it yet",
   unavailable: "; public DNS could not be checked over HTTPS from this network",
+  not_checked: "; public DNS was not checked because --verify-timeout is too short",
 };
 
 /**

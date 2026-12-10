@@ -96,6 +96,8 @@ export class FakeCloudflare {
    * the application and policy lists answer 200 with an empty list, everything else 403.
    */
   accessPermission = true;
+  /** Overrides the answer to reading one Access policy. */
+  accessPolicyRead?: (() => Response) | undefined;
   /** Cloudflare Zero Trust Access applications (GET/POST/DELETE /access/apps). */
   readonly accessApps: {
     id: string;
@@ -820,6 +822,7 @@ export class FakeCloudflare {
           { status: 400 },
         );
       }
+      if (seg[1] === "policies" && seg[2] && this.accessPolicyRead) return this.accessPolicyRead();
       if (!this.accessPermission) {
         if (m === "GET" && !seg[2])
           return this.json([], 200, { result_info: { page: 1, total_pages: 1 } });
