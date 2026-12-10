@@ -1,4 +1,3 @@
-// spec: 6.2.webhooks
 // spec: 6.7.requirements
 import { env } from "cloudflare:workers";
 import { NORMALIZATION_VERSION } from "@hapsu/core";

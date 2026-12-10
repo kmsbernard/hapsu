@@ -1,5 +1,11 @@
 [
   {
+    "id": "6.2.webhooks",
+    "reason": "Partly met: an unsigned live INITIAL_PURCHASE was recorded on 2026-12-10 and is replayed in CI. The Contract tests row also needs the dashboard TEST event and an HMAC-signed live delivery checked against its signing secret; neither is recorded yet, and both are pending under #129.",
+    "issue": 129,
+    "expires_when": { "kind": "issue_closed", "issue": 129 }
+  },
+  {
     "id": "6.9.checks",
     "reason": "not yet traced",
     "issue": 73,

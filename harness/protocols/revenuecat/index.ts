@@ -124,9 +124,15 @@ export const revenuecatManifest: ProtocolHarness = {
   uncovered: [
     {
       kind: "other",
+      target: "recorded-deliveries",
+      reason:
+        "Partly recorded, pending #129. An unsigned live INITIAL_PURCHASE was recorded on 2026-12-10. The dashboard TEST event and an HMAC-signed live delivery are not recorded, so signature verification rests on the constructed fixtures and the independent Python HMAC vector.",
+    },
+    {
+      kind: "other",
       target: "webhook:constructed-scenarios",
       reason:
-        "INITIAL_PURCHASE is recorded from a live Test Store delivery (#129). Ten scenarios stay constructed from RevenueCat published samples: TEST, RENEWAL, trial start, trial conversion, trial cancellation, refund CANCELLATION, TRANSFER, PURCHASE_REDEEMED, INVOICE_ISSUANCE, and an unknown type. The recorded delivery was unsigned (HMAC is off on a webhook created through the API), so signature verification still rests on the constructed fixtures and the independent Python HMAC vector.",
+        "Ten scenarios stay constructed from RevenueCat published samples: TEST, RENEWAL, trial start, trial conversion, trial cancellation, refund CANCELLATION, TRANSFER, PURCHASE_REDEEMED, INVOICE_ISSUANCE, and an unknown type. Live capture is tracked in #129.",
       recordingWaiverId: "revenuecat-webhook-deliveries",
     },
   ],

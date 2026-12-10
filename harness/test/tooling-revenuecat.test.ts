@@ -1,4 +1,3 @@
-// spec: 6.2.webhooks
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -348,12 +347,16 @@ describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)"
     }
   });
 
-  it("6.2.webhooks#contract-tests-proposed commits the live INITIAL_PURCHASE and waives only constructed scenarios", () => {
+  it("6.2.webhooks#contract-tests-proposed commits the unsigned live INITIAL_PURCHASE and keeps TEST and signed deliveries uncovered", () => {
     const uncovered = revenuecatManifest.uncovered ?? [];
-    expect(uncovered.some((entry) => entry.target === "recorded-deliveries")).toBe(false);
-    expect(uncovered.map((entry) => entry.recordingWaiverId)).toEqual([
-      "revenuecat-webhook-deliveries",
+    expect(uncovered.map((entry) => [entry.target, entry.recordingWaiverId])).toEqual([
+      ["recorded-deliveries", undefined],
+      ["webhook:constructed-scenarios", "revenuecat-webhook-deliveries"],
     ]);
+    const residual = uncovered[0]?.reason ?? "";
+    for (const gap of ["#129", "TEST event", "HMAC-signed live delivery"]) {
+      expect(residual).toContain(gap);
+    }
 
     const root = path.resolve(import.meta.dirname, "../../fixtures/revenuecat/webhook/1.0");
     const rel = "fixtures/revenuecat/webhook/1.0/recorded/initial-purchase-01.json";
