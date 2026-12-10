@@ -662,7 +662,11 @@ export class FakeCloudflare {
             success: false,
             result: null,
             errors: [
-              { code: 100117, message: "Hostname already has externally managed DNS records" },
+              // Verbatim live payload (2026-12-10, issue #80 LC3).
+              {
+                code: 100117,
+                message: `Hostname '${host}' already has externally managed DNS records (A, CNAME, etc). Delete them first or try a different hostname.`,
+              },
             ],
           },
           { status: 409 },
@@ -822,6 +826,19 @@ export class FakeCloudflare {
     if (customService) {
       const accessApp = this.accessApps.find((a) => a.domain === url.hostname.toLowerCase());
       if (accessApp && !request.headers.get("cf-access-client-id")) {
+        // With only Service Auth policies there is no login to redirect to: the live edge answers
+        // 403 with no Location header (2026-12-10, issue #80 LC4).
+        const policies = accessApp.policies as { decision?: string }[];
+        if (policies.length > 0 && policies.every((x) => x.decision === "non_identity")) {
+          return new Response("<title>Error ・ Cloudflare Access</title>", {
+            status: 403,
+            headers: {
+              "content-type": "text/html;charset=UTF-8",
+              "cf-access-domain": accessApp.domain,
+              "cf-access-aud": accessApp.aud,
+            },
+          });
+        }
         return new Response(null, {
           status: 302,
           headers: {

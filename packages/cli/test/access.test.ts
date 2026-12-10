@@ -619,6 +619,38 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     expect(upJson.health_skipped).toEqual(["jobs"]);
   });
 
+  it("service-token-only policy: init, status and upgrade accept the edge's 403 without a login redirect (issue #80 LC4)", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    const init = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--yes",
+      "--json",
+    ]);
+    expect(init.code).toBe(0);
+    const { steps } = JSON.parse(init.stdout) as {
+      steps: { id: string; status: string; detail?: string }[];
+    };
+    expect(steps.find((s) => s.id === "access_verify")).toMatchObject({
+      status: "verified",
+      detail: "HTTP 403 Access challenge",
+    });
+
+    const status = await cf(fake, ["status", "--name", NAME]);
+    expect(status.code).toBe(0);
+    expect(status.stdout).toContain("HTTP 403 (Access-protected)");
+
+    const upgrade = await cf(fake, ["upgrade", "--name", NAME, "--json"]);
+    expect(upgrade.code).toBe(0);
+  });
+
   it("cf teardown deletes instance Access app while preserving foreign Access apps, and warns if Access is unreadable", async () => {
     const fake = new FakeCloudflare();
     fake.seedForeign();
