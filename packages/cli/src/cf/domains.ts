@@ -6,7 +6,8 @@
  *   1. Validates hostnames, foreign Worker ownership, and active Cloudflare zone matches
  *      (read-only, runnable in preflight / `--dry-run` before any resource is created).
  *   2. Attaches each Custom Domain (`PUT /accounts/{id}/workers/domains`), skipping ones
- *      already attached to the same Worker.
+ *      already attached to the same Worker. After a new attach, waits until public DNS has the
+ *      record before this computer looks the name up (dns.ts).
  *   3. Verifies `https://<hostname>/healthz` answers HTTP 200.
  *   4. Unless `--keep-workers-dev` is set, disables `workers.dev` (and preview URLs) on each
  *      Worker whose Custom Domain verified.
@@ -19,6 +20,7 @@ import { type Io, UsageError } from "../io.ts";
 import { ApiError, type CloudflareApi, type ZoneInfo } from "./api.ts";
 import { tokenEditLinks } from "./blockers.ts";
 import { verifyHealth } from "./deploy.ts";
+import { DNS_MAX_WAIT_MS, type DnsWaitOutcome, waitForPublicDns } from "./dns.ts";
 import { discover, isMcpAccessProtected, type Snapshot, workerDomains } from "./instance.ts";
 import type { InstanceNames } from "./naming.ts";
 import { isSshSession, launchDashboardUrl } from "./remediate.ts";
@@ -585,6 +587,13 @@ export async function promptCustomDomains(options: {
   return { targets, disableWorkersDev };
 }
 
+/** What the DNS wait found, for the error text when `/healthz` then fails. */
+const DNS_WAIT_NOTES: Readonly<Record<DnsWaitOutcome, string>> = {
+  visible: "",
+  not_visible: "; public DNS did not return an address for it yet",
+  unavailable: "; public DNS could not be checked over HTTPS from this network",
+};
+
 /**
  * Attaches each planned Custom Domain, verifies `https://<hostname>/healthz`, and optionally
  * disables `workers.dev` on each Worker whose Custom Domain verified.
@@ -645,6 +654,7 @@ export async function applyCustomDomains(options: {
     onSpinner?.(spin);
     try {
       let resolvedZoneName = target.zone?.name ?? null;
+      let dnsNote = "";
       if (!target.alreadyAttached) {
         const attached = await api.attachWorkerDomain({
           ...(target.zone ? { zoneId: target.zone.id } : {}),
@@ -652,6 +662,17 @@ export async function applyCustomDomains(options: {
           service: workerName,
         });
         if (attached.zoneName) resolvedZoneName = attached.zoneName;
+        // Must come before any request to the hostname: an early lookup can be cached as missing.
+        spin.message?.(`${stepLabel}: waiting for public DNS...`);
+        dnsNote =
+          DNS_WAIT_NOTES[
+            await waitForPublicDns(
+              io,
+              target.hostname,
+              Math.min(DNS_MAX_WAIT_MS, verifyTimeoutSeconds * 1000),
+            )
+          ];
+        spin.message?.(`${stepLabel}...`);
       }
 
       const accessProtected = target.app === "mcp" && isMcpAccessProtected(options.snapshot);
@@ -662,7 +683,7 @@ export async function applyCustomDomains(options: {
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         throw new Error(
-          `${detail} (TLS certificate or DNS propagation for Custom Domains can take a few minutes; retry with: ${resumeCommand})`,
+          `${detail} (TLS certificate or DNS propagation for Custom Domains can take a few minutes${dnsNote}; retry with: ${resumeCommand})`,
         );
       }
 

@@ -11,6 +11,7 @@ import {
   type CloudflareApi,
   type ContainerApp,
   type DurableObjectNamespaceInfo,
+  isZeroTrustNotEnabledError,
   type PipelineResource,
   type WorkerDomain,
 } from "./api.ts";
@@ -75,6 +76,8 @@ export interface Snapshot {
   readonly accessReadable: boolean;
   /** Reason `accessReadable` is false (for honest diagnostics/warnings). */
   readonly accessReadError?: string;
+  /** True when the reason is that Zero Trust is not set up, so there are no applications. */
+  readonly zeroTrustOff?: boolean;
   /** Value of the MCP Worker's `ACCESS_AUD` plain variable if configured, else null. */
   readonly mcpAccessAud: string | null;
   readonly subdomain: string | null;
@@ -104,6 +107,7 @@ export async function discover(
 ): Promise<Snapshot> {
   let accessReadable = true;
   let accessReadError: string | undefined;
+  let zeroTrustOff = false;
   const [
     buckets,
     streams,
@@ -132,6 +136,7 @@ export async function discover(
       if (err instanceof ApiError) {
         accessReadable = false;
         accessReadError = err.message;
+        zeroTrustOff = isZeroTrustNotEnabledError(err.status, err.message);
         return [] as AccessApp[];
       }
       throw err;
@@ -210,6 +215,7 @@ export async function discover(
     accessApps,
     accessReadable,
     ...(accessReadError ? { accessReadError } : {}),
+    ...(zeroTrustOff ? { zeroTrustOff } : {}),
     mcpAccessAud,
     subdomain,
   };

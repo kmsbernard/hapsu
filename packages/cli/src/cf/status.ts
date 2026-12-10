@@ -417,6 +417,7 @@ export async function runStatus(
   const accessJson = {
     aud: s.mcpAccessAud,
     readable: s.accessReadable,
+    ...(s.accessReadError ? { read_error: s.accessReadError } : {}),
     apps: s.accessApps.map((a) => ({
       id: a.id,
       name: a.name,
@@ -443,6 +444,9 @@ export async function runStatus(
         (drops ? `${formatPipelineDrops(drops)}\n` : "") +
         (bucketMarkerStatus === "unverified"
           ? `Bucket marker  unverified (set ${DATA_TOKEN_ENV} to verify ${BUCKET_MARKER_KEY})\n`
+          : "") +
+        (!s.accessReadable && !s.zeroTrustOff
+          ? `Access apps  could not be checked (${s.accessReadError ?? "unknown error"})\n`
           : "") +
         (ownershipWarnings.length > 0
           ? `Ownership warnings:\n${ownershipWarnings.map((w) => `  - ${w}`).join("\n")}\n`

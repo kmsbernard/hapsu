@@ -77,6 +77,13 @@ export class FakeCloudflare {
     service: string;
     environment: string;
   }[] = [];
+  /** DNS-over-HTTPS queries received, in order. */
+  readonly dohQueries: { readonly name: string; readonly type: string }[] = [];
+  /**
+   * Overrides the DNS-over-HTTPS answer (return undefined for the default: an address for every
+   * attached Custom Domain, NXDOMAIN for any other name).
+   */
+  doh?: ((name: string, type: string) => Response | undefined) | undefined;
   /** Hostnames that simulate an existing conflicting DNS record (HTTP 409 / code 100117). */
   readonly conflictingHostnames = new Set<string>();
   /**
@@ -84,6 +91,11 @@ export class FakeCloudflare {
    * False by default so non-Access interactive tests skip the Access prompt cleanly.
    */
   zeroTrustEnabled = false;
+  /**
+   * False models a token without any Access permission, as seen live (2026-12-10, issue #188):
+   * the application and policy lists answer 200 with an empty list, everything else 403.
+   */
+  accessPermission = true;
   /** Cloudflare Zero Trust Access applications (GET/POST/DELETE /access/apps). */
   readonly accessApps: {
     id: string;
@@ -334,6 +346,7 @@ export class FakeCloudflare {
     const url = new URL(request.url);
     const auth = request.headers.get("authorization") ?? "";
     if (url.hostname === "api.cloudflare.com") return this.cfApi(request, url, auth);
+    if (url.hostname === "cloudflare-dns.com") return this.dnsQuery(request, url);
     if (this.subdomain && url.hostname.endsWith(`.${this.subdomain}.workers.dev`))
       return this.workerHttp(request, url, auth);
     const customDomain = this.domains.find((d) => d.hostname === url.hostname.toLowerCase());
@@ -342,6 +355,30 @@ export class FakeCloudflare {
     if (url.hostname === "catalog.fake.test") return this.iceberg(request, url);
     throw new Error(`fake: unexpected ${url.origin}`);
   };
+
+  private accessError(status: number, code: number, message: string): Response {
+    return Response.json({ success: false, result: null, errors: [{ code, message }] }, { status });
+  }
+
+  private dnsQuery(request: Request, url: URL): Response {
+    const name = (url.searchParams.get("name") ?? "").toLowerCase();
+    const type = url.searchParams.get("type") ?? "A";
+    this.dohQueries.push({ name, type });
+    if (request.headers.get("accept") !== "application/dns-json")
+      return new Response("bad request", { status: 400 });
+    const override = this.doh?.(name, type);
+    if (override) return override;
+    return this.domains.some((d) => d.hostname === name)
+      ? Response.json({
+          Status: 0,
+          Answer: [
+            type === "AAAA"
+              ? { name, type: 28, TTL: 300, data: "2606:4700::1" }
+              : { name, type: 1, TTL: 300, data: "104.16.0.1" },
+          ],
+        })
+      : Response.json({ Status: 3 });
+  }
 
   private json(result: unknown, status = 200, extra: Record<string, unknown> = {}): Response {
     return Response.json(
@@ -765,7 +802,9 @@ export class FakeCloudflare {
       this.containerApps.splice(i, 1);
       return this.json(null);
     }
-    if (seg[0] === "access" && seg[1] === "apps") {
+    // Needs "Access: Organizations, Identity Providers, and Groups", which Hapsu never asks for.
+    if (p === "/access/organizations") return this.accessError(403, 10000, "Authentication error");
+    if (seg[0] === "access" && (seg[1] === "apps" || seg[1] === "policies")) {
       if (!this.zeroTrustEnabled) {
         return Response.json(
           {
@@ -780,6 +819,21 @@ export class FakeCloudflare {
           },
           { status: 400 },
         );
+      }
+      if (!this.accessPermission) {
+        if (m === "GET" && !seg[2])
+          return this.json([], 200, { result_info: { page: 1, total_pages: 1 } });
+        if (m === "GET" && seg[1] === "apps") return this.accessError(404, 12045, "not found");
+        // This payload carries its text in `error`, not `message`.
+        return Response.json(
+          { success: false, errors: [{ code: 1010, error: "auth.forbidden" }] },
+          { status: 403 },
+        );
+      }
+      if (seg[1] === "policies") {
+        return seg[2]
+          ? this.accessError(404, 12135, "access.api.error.not_found")
+          : this.json([], 200, { result_info: { page: 1, total_pages: 1 } });
       }
       if (m === "GET" && !seg[2]) {
         return this.json(this.accessApps, 200, { result_info: { page: 1, total_pages: 1 } });

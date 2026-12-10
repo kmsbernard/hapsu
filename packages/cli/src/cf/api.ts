@@ -22,6 +22,9 @@ const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set([
   "DELETE",
 ]);
 
+/** An ID no Access policy has: reading it tells "not found" apart from "not allowed". */
+const NO_SUCH_ACCESS_POLICY = "00000000-0000-0000-0000-000000000000";
+
 export interface CloudflareApiOptions extends RetryDeps {
   readonly maxAttempts?: number;
   readonly baseDelayMs?: number;
@@ -938,10 +941,47 @@ export class CloudflareApi {
     }
   }
 
-  /** Lists Cloudflare Zero Trust Access applications in the account. */
+  /**
+   * Lists Cloudflare Zero Trust Access applications in the account. An empty result means there
+   * are none: when the token may not read them, this throws a 401/403 `ApiError`.
+   */
   async listAccessApps(options: RequestOptions = {}): Promise<AccessApp[]> {
     const items = await this.list<RawAccessApp>("/access/apps", 50, options);
+    if (items.length === 0) await this.confirmAccessReadable(options);
     return items.map(parseAccessApp).filter((a): a is AccessApp => a !== null);
+  }
+
+  /**
+   * Without any Access permission `GET /access/apps` answers 200 with an empty list, and so does
+   * `GET /access/policies`. Reading one policy that does not exist does tell the two apart, with
+   * the same `Access: Apps and Policies` permission: 404 (12135) when allowed, 403 (1010) when
+   * not (live 2026-12-10, issue #188). `GET /access/organizations` is no substitute: it needs
+   * another permission and answers 403 to a correctly scoped deploy token.
+   */
+  private async confirmAccessReadable(options: RequestOptions): Promise<void> {
+    const path = `/access/policies/${NO_SUCH_ACCESS_POLICY}`;
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "GET",
+      path,
+      undefined,
+      options,
+    );
+    const cfDetail = formatCfErrors(body, this.secrets);
+    if (!isZeroTrustNotEnabledError(status, cfDetail)) {
+      if (status === 404 || (status === 200 && body?.success !== false)) return;
+      if (status === 401 || status === 403) {
+        throw new ApiError(
+          `Cloudflare returned an empty Access application list, but this token may not read Access applications (HTTP ${status}${cfDetail ? `: ${cfDetail}` : ""}): grant Account > Access: Apps and Policies > Edit on your deploy token.`,
+          status,
+          extractEnvelopeErrorCodes(body),
+        );
+      }
+    }
+    throw apiError("GET", path, status, body, {
+      attempts,
+      secrets: this.secrets,
+      ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+    });
   }
 
   /** Creates a Self-hosted Cloudflare Access application with inline policies. */

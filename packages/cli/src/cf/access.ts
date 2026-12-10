@@ -288,7 +288,7 @@ export async function preflightAccess(options: {
       }
       if (err.status === 403) {
         throw new Error(
-          `permission denied listing Cloudflare Access applications (HTTP 403): grant Account > Access: Apps and Policies > Edit on your deploy token.`,
+          `permission denied reading Cloudflare Access applications (HTTP 403), so an existing application that covers "${domain}" cannot be ruled out: grant Account > Access: Apps and Policies > Edit on your deploy token.`,
         );
       }
     }
