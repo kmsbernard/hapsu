@@ -12,7 +12,7 @@ export default defineConfig({
     ? {
         test: {
           reporters: ["default", "json"],
-          outputFile: { json: `${reportDir}/hapsu.json` },
+          outputFile: { json: `${reportDir}/hapsu-cli.json` },
         },
       }
     : {}),
