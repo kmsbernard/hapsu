@@ -254,6 +254,22 @@ Once ~2 minutes have elapsed since `hapsu init` (or your `curl` call), ask your 
 
 Your agent will call `get_status` and `list_events` and report `hapsu_init_check` (plus any `curl` test event you sent).
 
+### See Charts, Funnels & Timelines in the Chat
+
+Hapsu has no dashboard to open. In an MCP Apps-capable client, four tools show their results as interactive views inside the conversation. Try:
+
+- **Time series** (`metric_timeseries`): *"Chart daily event volume for the last 7 days, broken down by event name."*
+- **User timeline** (`get_user_timeline`): *"Show the event timeline for `user-1`."* This uses the `curl` test events from step 4. Expand an event to inspect it. If there are more events, **Load older events** adds them.
+- **Your own SQL** (`render_chart`): *"Write SQL that counts today's events by platform, and render it as a bar chart."*
+- **Funnel** (`funnel`), once your app sends events: *"Show a 30-day funnel from `Signed Up` to `Order Completed`."* Use your own event names. The range buttons rerun the funnel in place.
+
+> [!NOTE]
+> **Which clients show the views:** all four were tested live in **`claude.ai`** and **Claude Desktop**. Add `https://<mcp-host>/mcp` as a custom connector:
+> - **`claude.ai`** was tested with a static request header, `Authorization: Bearer <mcp-token>`.
+> - **Claude Desktop** was tested with a Custom Domain and [Access Managed OAuth](./operations.md#connecting-mcp-clients-behind-cloudflare-access) (Option B).
+>
+> In MCP clients without MCP Apps support, the same prompts work and the agent gets the results as structured JSON text. `hapsu tool call` prints the same kind of JSON.
+
 <details>
 <summary>Or query directly from your terminal (<code>hapsu tool</code>)</summary>
 

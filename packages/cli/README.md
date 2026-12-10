@@ -4,6 +4,9 @@ CLI for deploying, upgrading, inspecting, and querying self-hosted **Hapsu** —
 
 Hapsu accepts events from existing **Segment**, **PostHog** (legacy and Capture v1), and **Mixpanel** SDKs (React Native, Web, Python, and Node), plus **RevenueCat** webhooks, and exposes them to AI agents over Remote MCP.
 
+> **No dashboard to host or maintain.** In MCP Apps-capable clients such as Claude Desktop and `claude.ai`, Hapsu draws interactive charts, funnels, and user timelines directly in the chat (`metric_timeseries`, `funnel`, `get_user_timeline`, `render_chart`).
+> Other MCP clients and `hapsu tool call` get the results as structured JSON text. [Try the example prompts](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/getting-started.md).
+
 ## Requirements
 
 - **Node.js `>= 22.12`** (Node 24 recommended)

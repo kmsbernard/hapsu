@@ -9,13 +9,15 @@
 
 Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** SDKs — plus **RevenueCat** webhooks — on Cloudflare Workers, stores them in one canonical **Apache Iceberg** schema on Cloudflare R2 (Basin), and exposes them to AI agents over **Remote MCP** (Streamable HTTP) backed by Basin SQL.
 
+**There is no web dashboard to host or maintain.** In clients that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), Hapsu draws [interactive charts, funnels, and user timelines](#visualizations-without-a-dashboard) directly in the chat.
+
 *Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
 [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
-<!-- TODO(demo): Replace this placeholder with a screenshot or GIF of Claude Code / Cursor querying Hapsu and rendering MCP Apps charts (funnel / metric_timeseries / get_user_timeline).
+<!-- TODO(demo): Replace this placeholder with a screenshot or GIF of Claude Desktop or claude.ai querying Hapsu and rendering MCP Apps charts (funnel / metric_timeseries / get_user_timeline).
 <p align="center">
-  <img src="./assets/demo/hapsu-mcp-demo.png" alt="Querying Hapsu from Claude Code with interactive MCP Apps charts" width="800">
+  <img src="./assets/demo/hapsu-mcp-demo.png" alt="Querying Hapsu from Claude Desktop with interactive MCP Apps charts" width="800">
 </p>
 -->
 
@@ -26,10 +28,29 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 
 ## Why Hapsu
 
-- **Built for agents, not dashboards.** Query product data directly from Claude Code, Cursor, or any MCP client instead of maintaining a human BI frontend.
+- **Built for agents, with no dashboard to host.** Ask questions from Claude Code, Cursor, or any MCP client instead of maintaining a BI frontend. When a picture helps, Hapsu [draws it in the chat](#visualizations-without-a-dashboard).
 - **Zero stateful infrastructure.** No Kafka, ClickHouse, Postgres, or database backups to run — everything deploys serverless into your own Cloudflare account in minutes.
 - **Drop-in SDK compatibility.** Point existing Segment, PostHog, or Mixpanel SDKs (React Native, Web, Python, Node) — and RevenueCat webhooks — at your ingest URL without rewriting instrumentation.
 - **No data lock-in.** Events live as standard **Apache Iceberg v2 (Parquet)** tables in R2 with **$0 egress**, ready for DuckDB, ClickHouse, Trino, or Spark at any time.
+
+---
+
+## Visualizations Without a Dashboard
+
+Hapsu intentionally ships no standalone dashboard. Instead, `hapsu-mcp` serves one self-contained viewer over the same authenticated MCP connection. When your agent calls one of these four tools, an MCP Apps-capable client shows the result as an interactive view in the conversation:
+
+| Tool | What you see | What you can do in the view |
+|---|---|---|
+| `metric_timeseries` | Active users, event volume, or RevenueCat revenue over time, optionally broken down by platform, country, OS, app version, or event name | Change the time range or interval, focus one series, stack event or revenue breakdowns |
+| `funnel` | Ordered 2- or 3-step conversion funnel with the drop-off between steps | Change the time range, which reruns the funnel |
+| `get_user_timeline` | One person's events, newest first, including linked anonymous activity | Change the time range, search and filter, expand an event to inspect its properties and context, load older events |
+| `render_chart` | A chart of your own SQL query: `line`, `bar`, `stacked_bar`, `area`, `heatmap`, `table`, or `kpi` | Hover for exact values, switch between chart and data table. To change the query, ask your agent |
+
+- **Verified clients:** all four views were tested live in **Claude Desktop** and **`claude.ai`**. Other MCP Apps clients have not been tested. See [how to connect them](./docs/guides/getting-started.md#see-charts-funnels--timelines-in-the-chat).
+- **Numbers you can check:** every view built from a Basin query has an **SQL** button that shows the exact query it ran.
+- **Everywhere else:** MCP clients without MCP Apps support, and `hapsu tool call` in a terminal, get the tool results as structured JSON text.
+
+See [example prompts](./docs/guides/getting-started.md#see-charts-funnels--timelines-in-the-chat) for each view.
 
 ---
 
@@ -138,7 +159,7 @@ See [Getting Started](./docs/guides/getting-started.md) for Cursor / `mcp-remote
 |---|---|
 | **Canonical storage** | Two Apache Iceberg v2 tables on R2 + Basin Catalog: `events` (30 columns + `__ingest_ts`) and `identity_edges` (9 columns + `__ingest_ts`). |
 | **Identity merging** | Records anonymous → account links at `identify` time in `identity_edges` for cross-login funnels, retention, and user timelines. |
-| **Remote MCP (10 tools)** | Six core read-only tools (`get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql`) plus four interactive MCP Apps tools (`render_chart`, `get_user_timeline`, `metric_timeseries`, `funnel`). |
+| **Remote MCP (10 tools)** | Six core read-only tools (`get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql`) plus four tools with [interactive MCP Apps views](#visualizations-without-a-dashboard) (`metric_timeseries`, `funnel`, `get_user_timeline`, `render_chart`). |
 | **Retention & GDPR** | Weekly automated 365-day metadata-only TTL drop and batched copy-on-write GDPR user deletion (with shared-device tombstone protection). |
 | **PostHog migration** | Remote-only historical backfill (`hapsu import posthog`) running inside Cloudflare Workflows & Containers with incremental watermarks and count verification. |
 | **Spend bounds** | Per-write-key Durable Object byte quota (`WriteKeyQuota`, default 100 GB/day) on ingest and per-query `EXPLAIN` scan ceiling (default 200 GB) on MCP. |
