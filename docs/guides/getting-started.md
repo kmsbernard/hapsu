@@ -264,7 +264,11 @@ Hapsu has no dashboard to open. In an MCP Apps-capable client, four tools show t
 - **Funnel** (`funnel`), once your app sends events: *"Show a 30-day funnel from `Signed Up` to `Order Completed`."* Use your own event names. The range buttons rerun the funnel in place.
 
 > [!NOTE]
-> **Which clients show the views:** all four were tested live in **Claude Desktop** and **`claude.ai`**. To connect Claude Desktop, set up a Custom Domain and [Access Managed OAuth](./operations.md#connecting-mcp-clients-behind-cloudflare-access) (Option B). In clients without MCP Apps support, and with `hapsu tool call`, the same prompts and tools work, and the results come back as structured JSON text.
+> **Which clients show the views:** all four were tested live in **`claude.ai`** and **Claude Desktop**. Add `https://<mcp-host>/mcp` as a custom connector:
+> - **`claude.ai`** was tested with a static request header, `Authorization: Bearer <mcp-token>`.
+> - **Claude Desktop** was tested with a Custom Domain and [Access Managed OAuth](./operations.md#connecting-mcp-clients-behind-cloudflare-access) (Option B).
+>
+> In MCP clients without MCP Apps support, the same prompts work and the agent gets the results as structured JSON text. `hapsu tool call` prints the same kind of JSON.
 
 <details>
 <summary>Or query directly from your terminal (<code>hapsu tool</code>)</summary>

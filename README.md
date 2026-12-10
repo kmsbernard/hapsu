@@ -46,7 +46,7 @@ Hapsu intentionally ships no standalone dashboard. Instead, `hapsu-mcp` serves o
 | `get_user_timeline` | One person's events, newest first, including linked anonymous activity | Change the time range, search and filter, expand an event to inspect its properties and context, load older events |
 | `render_chart` | A chart of your own SQL query: `line`, `bar`, `stacked_bar`, `area`, `heatmap`, `table`, or `kpi` | Hover for exact values, switch between chart and data table. To change the query, ask your agent |
 
-- **Verified clients:** all four views were tested live in **Claude Desktop** and **`claude.ai`**. Other MCP Apps clients have not been tested. For Claude Desktop, follow the [Access Managed OAuth setup](./docs/guides/operations.md#connecting-mcp-clients-behind-cloudflare-access).
+- **Verified clients:** all four views were tested live in **Claude Desktop** and **`claude.ai`**. Other MCP Apps clients have not been tested. See [how to connect them](./docs/guides/getting-started.md#see-charts-funnels--timelines-in-the-chat).
 - **Numbers you can check:** every view built from a Basin query has an **SQL** button that shows the exact query it ran.
 - **Everywhere else:** MCP clients without MCP Apps support, and `hapsu tool call` in a terminal, get the tool results as structured JSON text.
 
