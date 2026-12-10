@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a problem with the hapsu CLI, ingest, MCP, jobs, or the guides. A maintainer triages it before it enters the work queue.
+labels: ["kind:bug-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste secrets.** Redact Cloudflare API tokens, R2 keys, Hapsu write keys, MCP tokens, and account IDs from everything below.
+        Security vulnerabilities go to [private vulnerability reporting](https://github.com/kmsbernard/hapsu/security/advisories/new), not a public issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands, SDK calls, or MCP queries that reproduce the problem.
+      placeholder: |
+        1. hapsu init --label demo ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Hapsu version
+      description: Output of `hapsu --version`, or the commit SHA if you built from a checkout.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - hapsu CLI (init, upgrade, status, teardown, ...)
+        - Ingest (Segment, PostHog, Mixpanel, RevenueCat)
+        - MCP server / query
+        - Jobs container (TTL, GDPR, maintenance)
+        - Documentation
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Node version, OS, SDK name and version, and whether you use a custom domain or Cloudflare Access.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output
+      description: Redact secrets before pasting.
+      render: shell
+    validations:
+      required: false

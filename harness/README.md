@@ -44,8 +44,8 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 | Service | `ingest` L1 | `ingest` L2 | `ingest` L3 | `import` L1–L3 |
 |---|---|---|---|---|
 | `segment` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `segment/scratch` via standing H13 webhook receiver Worker (`harness/services/segment/receiver/README.md`) | `no tool` (planned) |
-| `posthog` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `posthog/scratch` | L1 ready (`v1` recorded, `v2` constructed until `2026-12-10` UTC) · L2 verified on `2026-12-08` against seed day `2026-12-05` (`v1`) · L3 waits for `approvals.json` & PoC 5 end |
-| `mixpanel` | Wire-only (no adapter yet) | Automated (`python`, `web`, stub); RN runs on the Mac agent | `observe` mode vs `mixpanel/scratch` | `no tool` (planned) |
+| `posthog` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `posthog/scratch` | L1 ready (`v1/2026-12-05` and `v2/2026-12-07` both recorded) · L2 PASS on both seed days: `2026-12-05` (`v1`, 10/10 events, 2/2 edges) and `2026-12-07` (`v2`, 9/9 events, 2/2 edges, [#84](https://github.com/kmsbernard/hapsu/issues/84)) · L3 first live PASS on `2026-12-08` against seed day `2026-12-05`; each run needs the cost approval in `approvals.json` |
+| `mixpanel` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `mixpanel/scratch` (PASS on `2026-12-09`, [report](./services/mixpanel/i14-diff-report.md)) | `no tool` (planned) |
 | `revenuecat` | Full Worker replay (constructed fixtures) | Local webhook recorder on a throwaway project: test-environment deliveries, starting with the dashboard control that sends a test event. The PM approves the project and any tunnel under the $100/month rule. `BLOCKED_NEEDS_HUMAN` only for a step with no agent path | `n/a` (vendor is the sender) | `n/a` (non-goal) |
 
 ---
@@ -218,7 +218,7 @@ pnpm harness seed posthog
 
 That writes the new day into `<stateDir>/ledger/seed-posthog.json`. For CI (Nightly Import Verification), copy the state-directory file into the repository secret `HARNESS_SEED_LEDGER_JSON`. Do not print the secret, and do not commit it.
 
-The readable horizon is the oldest Check D age that has passed (`observedHorizonDays` in `harness/import/seed-age.ts`). The only measured read so far passed at age 3. `POSTHOG_SEED_HORIZON_ASSUMPTION` is 365 days with `measured: false`: that number is free-plan retention, not the readableDays window, and seed-age prints `horizon unverified` while it stays false. A measured horizon would still return `BLOCKED_STALE_SEED` at horizon − 1 day. The check also returns `BLOCKED_STALE_SEED` when the ledger is missing, unparseable, or for another service. If Check D fails while seed-age said fresh, the report verdict is `BLOCKED_STALE_SEED_SUSPECTED`, which Ops Alert names on the ci-failure issue.
+The readable horizon is the oldest Check D age that has passed (`observedHorizonDays` in `harness/import/seed-age.ts`). The only measured read so far passed at age 3. `POSTHOG_SEED_HORIZON_ASSUMPTION` is 365 days with `measured: false`: that number is free-plan retention, not the readableDays window, and seed-age prints `horizon unverified` while it stays false. A measured horizon would still return `BLOCKED_STALE_SEED` at horizon − 1 day. The check also returns `BLOCKED_STALE_SEED` when the ledger is missing, unparseable, or for another service. If Check D fails in a stage that reads the seeded export (`import_run`, `verify_rows`, `import_verify`, `import_rerun`) while seed-age said fresh, the report verdict is `BLOCKED_STALE_SEED_SUSPECTED`, which Ops Alert names on the ci-failure issue. A failure in `cf_init`, `wait_tables` or teardown never read the seed and stays `FAIL`.
 
 ### `pnpm harness seed-age`
 

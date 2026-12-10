@@ -1,6 +1,6 @@
 # Getting Started (Quickstart)
 
-> **Pre-M3 Release Guide (G2 Frozen).** Stream schemas and error/cost policies are frozen at Gate G2 (2026-12-09). Until the `hapsu` npm package and `hapsu-jobs` container image are published in M3 (`#107`), build the CLI from a repository checkout as shown below; single-form instance naming (`hapsu-<label>`) lands separately in N1 (`#57`).
+> **Pre-M3 Release Guide (G2 Frozen).** Stream schemas and error/cost policies are frozen at Gate G2 (2026-12-09). Until the `hapsu` npm package and `hapsu-jobs` container image are published in M3 (`#107`), build the CLI from a repository checkout as shown below.
 
 Go from zero to querying live events with an AI agent over remote MCP in about **10 minutes**:
 
@@ -32,7 +32,7 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 > ```bash
 > pnpm install
 > pnpm --filter hapsu build
-> alias hapsu="node packages/cli/dist/hapsu.js"
+> alias hapsu="node $PWD/packages/cli/dist/hapsu.js"
 > ```
 
 ---
@@ -74,15 +74,15 @@ One command provisions the entire stack in your Cloudflare account:
 
 ### Instance naming
 
-`hapsu` creates and deletes only instances matching:
+Every Hapsu instance uses a single name form:
 
 ```text
-hapsu-<label>-<6 random lowercase alphanumeric chars>   # e.g. hapsu-prod-k3x9qa
+hapsu-<label>   # e.g. hapsu-prod, hapsu-demo
 ```
 
-`<label>` is 1–12 lowercase letters or digits. Every resource created by `hapsu init` derives from the instance name so multiple instances can safely coexist in one account, and `hapsu teardown` refuses any non-matching name.
+`<label>` is 1–18 lowercase letters or digits (no hyphen, no underscore) and cannot be one of the reserved Worker names (`ingest`, `mcp`, `jobs`). There is no default label: guided `hapsu init` prompts for one and checks that it is available, while non-interactive `hapsu init` requires `--label <label>`, `--name <instance>`, or `--disposable`.
 
-A later form, `hapsu-<label>` with no suffix, was approved on 2026-12-08. It is not in force until work-plan task N1 lands. Do not create instances under that form yet.
+Every resource created by `hapsu init` derives from the instance name so multiple instances can safely coexist in one account. Hapsu writes two explicit ownership markers — `_hapsu/instance.json` in the R2 bucket and `HAPSU_INSTANCE=<instance>` on all three Workers — and refuses to modify or delete any resource whose marker is missing or belongs to another instance. For CI or disposable test runs, pass `--disposable` (optionally with `--label <tag>` of 1–12 characters, generating `hapsu-<tag><6 random chars>` and marking `_hapsu/instance.json` with `"disposable": true`); non-interactive `hapsu teardown` refuses non-disposable instances unless `--allow-non-disposable` is passed.
 
 ### Preview and deploy
 
@@ -111,8 +111,9 @@ At the end of a successful `hapsu init`, Hapsu prints:
 
 | Option | Default | Description |
 |---|---|---|
-| `--name <instance>` | auto-generated | Create or resume a specific instance name. |
-| `--label <label>` | `cf` | Generate `hapsu-<label>-<6 chars>`. Cannot be combined with `--name`. |
+| `--name <instance>` | — | Create or resume a specific instance (`hapsu-<label>`). |
+| `--label <label>` | none (prompted in TTY) | Create `hapsu-<label>` (1–18 lowercase letters or digits; refuses if taken). With `--disposable`, a 1–12 char tag generating `hapsu-<tag><6 chars>`. Cannot be combined with `--name`. |
+| `--disposable` | off | Generate a disposable instance with a random label and mark `_hapsu/instance.json` `disposable: true` (for CI / automated runs). |
 | `--project <id>` | `default` | `project_id` mapped to the initial write key (1–64 chars: `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`). |
 | `--quota-daily <size>` | `100GB` | Per-write-key UTC daily output byte cap (decimal `B`/`KB`/`MB`/`GB`/`TB`; worst case ~$6/day at default). See [Costs & spend bounds](./costs-and-quotas.md). |
 | `--quota-hourly <size>` | `12GB` | Per-write-key UTC hourly output byte cap. |
@@ -227,6 +228,6 @@ hapsu tool call list_events '{"days": 1}' --pretty
 
 Now that events are flowing end-to-end from ingest to MCP:
 
-1. **Connect your apps:** [Connecting SDKs (Segment, PostHog, and Mixpanel)](./sdks.md) — pinned React Native, Web, and Python setup for Segment and PostHog (Mixpanel is planned for v0 and not available yet), instrumentation best practices, and live verification.
+1. **Connect your apps:** [Connecting SDKs (Segment, PostHog, and Mixpanel)](./sdks.md) — pinned React Native, Web, and Python setup for Segment, PostHog, and Mixpanel, instrumentation best practices, and live verification.
 2. **Analyze data effectively:** [Agent & analyst SQL guide](./sql-guide.md) — configuring your agent (`CLAUDE.md` template), ready-to-run SQL recipes (DAU/MAU, funnels, retention, web traffic, sessions), and cost rules.
 3. **Harden before going live:** [Production operations](./operations.md) — attaching Custom Domains, enabling Cloudflare Access, disabling `workers.dev`, setting up CI/CD upgrades, rotating credentials, and troubleshooting.

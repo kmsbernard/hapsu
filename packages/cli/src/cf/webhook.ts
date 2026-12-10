@@ -14,6 +14,7 @@ import { CloudflareApi } from "./api.ts";
 import type { AuthSourceKind } from "./auth-resolver.ts";
 import { deps, type Tokens } from "./context.ts";
 import { workerUrl } from "./instance.ts";
+import { extractWorkerMarker, WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import type { InstanceNames } from "./naming.ts";
 import { CancelledError, type WizardUi } from "./ui.ts";
 
@@ -101,10 +102,27 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
         `Worker ${ingestWorker} does not exist. Check the account and instance name with hapsu status --name ${o.names.instance}.`,
       );
     }
-    const [existingSecrets, workersDev] = await Promise.all([
+    const [existingSecrets, workersDev, bindingsResult] = await Promise.all([
       api.workerSecretNames(ingestWorker),
       api.workerSubdomainEnabled(ingestWorker).catch(() => null),
+      api
+        .workerSettingsBindings(ingestWorker)
+        .then((bindings) => ({ ok: true as const, bindings }))
+        .catch(() => ({ ok: false as const, bindings: null })),
     ]);
+    const markerProblem = workerMarkerProblem(
+      ingestWorker,
+      {
+        marker: extractWorkerMarker(bindingsResult.bindings),
+        markerReadable: bindingsResult.ok,
+      },
+      o.names.instance,
+    );
+    if (markerProblem) {
+      throw new Error(
+        `Refusing to configure webhook on ${ingestWorker}: ${markerProblem}. Resources without a matching ${WORKER_MARKER_VAR} marker are never modified.`,
+      );
+    }
     const replacedExisting = existingSecrets.includes(secretName);
     const baseUrl = workersDev === false ? null : workerUrl(subdomain, ingestWorker);
     const webhookUrl = baseUrl ? `${baseUrl}/webhooks/${o.source}` : null;

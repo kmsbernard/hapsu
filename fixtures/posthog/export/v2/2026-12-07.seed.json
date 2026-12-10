@@ -1,0 +1,11 @@
+{
+  "origin": "recorded",
+  "note": "Real PostHog File Download Batch Export lines from posthog/seeded 2026-12-07 (v2, captured 2026-12-10 UTC after the 72 h closed window). Server-added $ip from the seeding machine was replaced with a synthetic RFC 5737 value, and vendor-assigned person_id values with deterministic synthetic UUIDs that keep which events share a person. No $geoip_* keys: the v2 slice sends $geoip_disable.",
+  "redactedFields": ["$ip", "person_id"],
+  "service": "posthog",
+  "generatorVersion": "v2",
+  "seed": "hapsu-seed-v2",
+  "day": "2026-12-07",
+  "now": "2026-12-07T03:37:34.732Z",
+  "projectId": "proj_posthog"
+}

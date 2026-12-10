@@ -5,21 +5,148 @@ import {
   buildSyntheticPostHogExportLines,
   createPurePostHogImportSpec,
 } from "../../harness/services/posthog/import-spec.ts";
+import type { ImportStageId } from "../src/import-runner.ts";
 import {
+  CHECK_D_COST_BASIS,
+  CHECK_D_COST_BASIS_INVALID_RUNTIME,
+  CHECK_D_COST_BASIS_NO_INSTANCE,
+  CHECK_D_COST_BASIS_TEARDOWN_INCOMPLETE,
+  classifyCheckDVerdict,
+  estimateCheckDCost,
+  estimateCheckDCostUsd,
   formatImportSummaryMarkdown,
+  IMPORT_REQUIRED_STAGES,
   type ImportE2eConfig,
   type ImportE2eDeps,
   type ImportE2eReport,
   runImportE2e,
 } from "../src/import-runner.ts";
+import {
+  CLI_TAIL_MAX_CHARS,
+  Redactor,
+  scrubCliTail,
+  stripTerminalControls,
+} from "../src/redact.ts";
 import type { InstanceStateFile } from "../src/types.ts";
 
 const FAKE_TOKEN = "cf_secret_import_token_12345";
 const FAKE_ACCOUNT = "acc_import_1234567890abcdef";
 const FAKE_VENDOR_KEY = "phx_fake_read_only_import_key_999";
 const FAKE_VENDOR_PROJECT = "999888777";
-const FAKE_INSTANCE = "hapsu-import-abc123";
+const FAKE_INSTANCE = "hapsu-importabc123";
 const SEED_DAY = "2026-12-05";
+const ESC = String.fromCharCode(27);
+const BEL = String.fromCharCode(7);
+/** Registered in the runner's redactor as the CF token (FAKE_TOKEN) or in unit tests directly. */
+const REGISTERED_TOKEN = FAKE_TOKEN;
+
+interface LeakCase {
+  readonly name: string;
+  readonly input: string;
+  /** Synthetic secret material that must not appear in any output. */
+  readonly fragments: readonly string[];
+  readonly expected?: string;
+}
+
+/** The nine credential forms the PR #177 review reproduced, plus wrapped-token variants. */
+function credentialLeakCases(): readonly LeakCase[] {
+  const t = REGISTERED_TOKEN;
+  const head = t.slice(0, 14);
+  const rest = t.slice(14);
+  return [
+    {
+      name: "url userinfo",
+      input: "fetch https://synthetic-user:synthpass-a1@example.invalid/path",
+      fragments: ["synthetic-user", "synthpass-a1"],
+      expected: "fetch https://[REDACTED]@example.invalid/path",
+    },
+    {
+      name: "json basic header",
+      input: '{"Authorization":"Basic dTpw"}',
+      fragments: ["dTpw"],
+      expected: '{"Authorization":"<redacted>"}',
+    },
+    {
+      name: "json bearer header",
+      input: '{"Authorization":"Bearer short-secret-b2"}',
+      fragments: ["short-secret-b2"],
+      expected: '{"Authorization":"<redacted>"}',
+    },
+    {
+      name: "bare KEY/PASS/PWD/AUTH",
+      input: "KEY=keysecret-c3 PASS=passsecret-c4 PWD=pwdsecret-c5 AUTH=authsecret-c6",
+      fragments: ["keysecret-c3", "passsecret-c4", "pwdsecret-c5", "authsecret-c6"],
+      expected: "KEY=<redacted> PASS=<redacted> PWD=<redacted> AUTH=<redacted>",
+    },
+    {
+      name: "percent-encoded query key",
+      input: "GET https://example.invalid/?%74oken=querysecret-d4&page=2",
+      fragments: ["querysecret-d4"],
+      expected: "GET https://example.invalid/?%74oken=[REDACTED]&page=2",
+    },
+    {
+      name: "json escaped value",
+      input: JSON.stringify({ token: 'first-e5"second-e5\\third-e5' }),
+      fragments: ["first-e5", "second-e5", "third-e5"],
+      expected: '{"token":"<redacted>"}',
+    },
+    {
+      name: "registered literal split over two lines",
+      input: `${head}\n${rest}`,
+      fragments: [head, rest],
+    },
+    {
+      name: "registered literal wrapped after Bearer",
+      input: `Authorization: Bearer ${head}\n${rest}`,
+      fragments: [head, rest],
+    },
+    {
+      name: "unregistered token wrapped after Bearer",
+      input: "Bearer wrapsecret-f6\ncontinuation-f7",
+      fragments: ["wrapsecret-f6", "continuation-f7"],
+    },
+    {
+      name: "astral emoji before a registered literal split over lines at EOF",
+      input: `🔑🔑 note ${head}\n${rest}`,
+      fragments: [head, rest],
+    },
+    {
+      name: "astral emoji before a registered literal split by whitespace at EOF",
+      input: `🔑 ${head} ${rest}`,
+      fragments: [head, rest],
+    },
+    {
+      name: "bearer value wrapped over three lines",
+      input: "Authorization: Bearer wrap3-part1\nwrap3-part2\nwrap3-part3",
+      fragments: ["wrap3-part1", "wrap3-part2", "wrap3-part3"],
+    },
+    {
+      name: "basic value wrapped over three lines",
+      input: "Basic basic3-p1\nbasic3-p2\nbasic3-p3",
+      fragments: ["basic3-p1", "basic3-p2", "basic3-p3"],
+    },
+    {
+      name: "bare KEY= value wrapped",
+      input: "KEY=keywrap-g1\nkeywrap-g2\nkeywrap-g3",
+      fragments: ["keywrap-g1", "keywrap-g2", "keywrap-g3"],
+    },
+    {
+      name: "bare PASS= value wrapped",
+      input: "PASS=passwrap-h1\npasswrap-h2",
+      fragments: ["passwrap-h1", "passwrap-h2"],
+    },
+    {
+      name: "registered literal split by CSI private mode",
+      input: `${head}${ESC}[?25l${rest}`,
+      fragments: [head, rest],
+    },
+    {
+      name: "registered literal split by OSC (BEL and ST)",
+      input: `${head}${ESC}]0;title${BEL}${rest} ${head}${ESC}]0;t${ESC}\\${rest}`,
+      fragments: [head, rest],
+    },
+  ];
+}
 
 async function buildSeededTableRows(projectId: string) {
   const pure = createPurePostHogImportSpec();
@@ -84,6 +211,8 @@ interface HarnessRigOptions {
   readonly mutateEvents?: (rows: (Record<string, unknown> & { __ingest_ts: string })[]) => void;
   readonly mutateEdges?: (rows: (Record<string, unknown> & { __ingest_ts: string })[]) => void;
   readonly importRunFail?: boolean;
+  readonly initFail?: boolean;
+  readonly initStderr?: string;
   readonly verifyFail?: boolean;
   readonly rerunAddsEvents?: number;
   readonly rerunAddsEdges?: number;
@@ -101,6 +230,7 @@ async function createRig(opts: HarnessRigOptions = {}) {
   const cliCalls: { args: readonly string[]; env: Readonly<Record<string, string | undefined>> }[] =
     [];
   const persistedStates: (InstanceStateFile | null)[] = [];
+  const logs: string[] = [];
   let writtenReport: ImportE2eReport | null = null;
   let clock = Date.parse("2026-12-08T12:00:00.000Z");
 
@@ -126,6 +256,13 @@ async function createRig(opts: HarnessRigOptions = {}) {
       const cmd = args[0];
       if (cmd === "init") {
         runOpts.onStderrChunk?.(`hapsu init ${FAKE_INSTANCE}\n`);
+        if (opts.initFail) {
+          return {
+            code: 1,
+            stdout: JSON.stringify({ ok: false }),
+            stderr: opts.initStderr ?? "init failed",
+          };
+        }
         return {
           code: 0,
           stdout: JSON.stringify({
@@ -217,7 +354,7 @@ async function createRig(opts: HarnessRigOptions = {}) {
       return new Date(clock);
     },
     sleep: async () => {},
-    log: () => {},
+    log: (line) => logs.push(line),
     stateStore: {
       write: (_p, s) => persistedStates.push(s),
       remove: () => persistedStates.push(null),
@@ -239,7 +376,14 @@ async function createRig(opts: HarnessRigOptions = {}) {
     listStagingObjects: async () => opts.stagingLeftovers ?? [],
   };
 
-  return { config, deps, cliCalls, persistedStates, getWrittenReport: () => writtenReport };
+  return {
+    config,
+    deps,
+    cliCalls,
+    persistedStates,
+    logs,
+    getWrittenReport: () => writtenReport,
+  };
 }
 
 describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
@@ -287,6 +431,236 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(report.detail).not.toContain("horizon unverified");
   });
 
+  it("keeps FAIL, not SUSPECTED, when only a stage that never reads the vendor fails (cf_init, #114)", async () => {
+    const rig = await createRig({ initFail: true });
+    const spec = makeFakeSpec({
+      preflightCheckB: async () => ({
+        ok: true,
+        verdict: "PASS",
+        detail:
+          "seed-age: service=example day=2026-12-05 age_days=4 days_remaining=none horizon_days=3 verdict=PASS",
+      }),
+    });
+    const report = await runImportE2e(spec, rig.config, rig.deps);
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["cf_init"]);
+    expect(report.detail).not.toContain("SUSPECTED");
+    expect(report.teardown_ok).toBe(true);
+    // An instance name was captured, so resources may exist: the bound is not zero.
+    expect(report.instance).toBe(FAKE_INSTANCE);
+    expect(report.estimated_cost_usd).toBe(
+      estimateCheckDCostUsd(report.total_duration_ms / 1000, true),
+    );
+    expect(report.estimated_cost_usd).toBeGreaterThan(0);
+  });
+
+  it("keeps a bounded, redacted cf_init stderr tail in the log and report on failure (#114)", async () => {
+    const leaks: readonly LeakCase[] = [
+      { name: "registered token", input: "", fragments: [FAKE_TOKEN] },
+    ];
+    const noisy = Array.from({ length: 80 }, (_, i) => `progress line ${i}`).join("\n");
+    const rig = await createRig({
+      initFail: true,
+      initStderr: [
+        `hapsu init ${FAKE_INSTANCE}`,
+        noisy,
+        `${ESC}[31mError:${ESC}[0m deploy failed for accounts/${"f".repeat(32)}/workers`,
+        `Authorization: Bearer ${FAKE_TOKEN}`,
+        "container image push failed: 503 Service Unavailable",
+      ].join("\n"),
+    });
+    const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
+    const init = report.stages.find((s) => s.id === "cf_init");
+    const tail = String(init?.metrics?.stderr_tail ?? "");
+    expect(report.verdict).toBe("FAIL");
+    expect(tail).toContain("container image push failed: 503 Service Unavailable");
+    expect(tail).toContain("Error: deploy failed for accounts/<account-id>/workers");
+    expect(tail).not.toContain("progress line 0\n");
+    expect(tail.split("\n").length).toBeLessThanOrEqual(30);
+    expect(tail.length).toBeLessThanOrEqual(CLI_TAIL_MAX_CHARS);
+    const logText = rig.logs.join("\n");
+    expect(logText).toContain("cf_init stderr tail");
+    const serialized = JSON.stringify(report);
+    for (const surface of [logText, serialized, tail]) {
+      expect(surface).not.toContain(ESC);
+      for (const fragment of leaks.flatMap((c) => c.fragments)) {
+        expect(surface).not.toContain(fragment);
+      }
+    }
+  });
+
+  it("redacts every credential form at the end of a failed cf_init stderr, in log and report", async () => {
+    for (const c of credentialLeakCases()) {
+      const rig = await createRig({
+        initFail: true,
+        // The case is last, so a secret that ends the stream (EOF) is covered too.
+        initStderr: [`hapsu init ${FAKE_INSTANCE}`, "Error: deploy failed", c.input].join("\n"),
+      });
+      const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
+      const init = report.stages.find((s) => s.id === "cf_init");
+      const tail = String(init?.metrics?.stderr_tail ?? "");
+      expect(tail, c.name).toContain("Error: deploy failed");
+      const logText = rig.logs.join("\n");
+      expect(logText, c.name).toContain("cf_init stderr tail");
+      for (const surface of [logText, JSON.stringify(report), tail]) {
+        expect(surface, c.name).not.toContain(ESC);
+        for (const fragment of c.fragments) {
+          expect(surface, c.name).not.toContain(fragment);
+        }
+      }
+    }
+  });
+
+  it("removes every reproduced credential form from a CLI tail (F1 regression rows)", () => {
+    const redactor = new Redactor({ "cf-api-token": REGISTERED_TOKEN });
+    for (const c of credentialLeakCases()) {
+      const out = scrubCliTail(c.input, redactor);
+      for (const fragment of c.fragments) {
+        expect(out, c.name).not.toContain(fragment);
+      }
+      if (c.expected !== undefined) expect(out, c.name).toBe(c.expected);
+    }
+  });
+
+  it("scrubs assignment, header and token forms exactly and redacts before truncating", () => {
+    const redactor = new Redactor({ "cf-api-token": "literal_secret_value_42" });
+    const out = scrubCliTail(
+      [
+        "uses literal_secret_value_42 here",
+        "X-Auth-Key: 1234567890abcdef",
+        'HAPSU_DATA_TOKEN="short1" R2_SECRET_ACCESS_KEY: abc12345',
+        "header Bearer abcdefghijklmnopqrstuvwxyz",
+        "phx_readonlykey123 and phs_another_key_99",
+        `id ${"a1".repeat(20)} end`,
+        "plain diagnostic stays",
+      ].join("\n"),
+      redactor,
+    );
+    expect(out).toBe(
+      [
+        "uses <cf-api-token> here",
+        "X-Auth-Key: <redacted>",
+        "HAPSU_DATA_TOKEN=<redacted> R2_SECRET_ACCESS_KEY: <redacted>",
+        "header Bearer <redacted>",
+        "<posthog-key> and <posthog-key>",
+        "id <redacted-secret> end",
+        "plain diagnostic stays",
+      ].join("\n"),
+    );
+    // A secret straddling the cut is redacted first, so no fragment survives truncation.
+    const long = `${"x ".repeat(50)}${"Z".repeat(40)} tail`;
+    const cut = scrubCliTail(long, new Redactor(), 30, 40);
+    expect(cut.length).toBeLessThanOrEqual(40);
+    expect(cut).not.toMatch(/Z{2,}/);
+    expect(scrubCliTail("", new Redactor())).toBe("");
+  });
+
+  it("strips every terminal control form before matching", () => {
+    const rows: readonly [string, string][] = [
+      [`a${ESC}[31mb${ESC}[0m`, "ab"],
+      [`a${ESC}[?25lb${ESC}[?25h`, "ab"],
+      [`a${ESC}]0;title${BEL}b`, "ab"],
+      [`a${ESC}]8;;https://x.invalid${ESC}\\b`, "ab"],
+      [`a${ESC}cb`, "ab"],
+      [`a${ESC}7b${ESC}8`, "ab"],
+      [`a${String.fromCharCode(0x9b)}2Kb`, "ab"],
+      [`a\r\nb\rc`, "a\nb\nc"],
+      [`a${BEL}${String.fromCharCode(0)}b`, "ab"],
+    ];
+    for (const [input, expected] of rows) {
+      expect(stripTerminalControls(input)).toBe(expected);
+    }
+  });
+
+  it("models the Check D usage cost row by row, null when unknown (#75)", () => {
+    const rows: readonly [number, boolean, boolean, number | null, string][] = [
+      [0, false, true, 0, CHECK_D_COST_BASIS_NO_INSTANCE],
+      [362.2, false, true, 0, CHECK_D_COST_BASIS_NO_INSTANCE],
+      [0, true, true, 0.07, CHECK_D_COST_BASIS],
+      // Run 48131106549: 362.2 s -> 2 x (1 vCPU + 6 GiB + 12 GB) x 362.2 s + $0.07.
+      [362.2, true, true, 0.096, CHECK_D_COST_BASIS],
+      [60, true, true, 0.0744, CHECK_D_COST_BASIS],
+      [2100, true, true, 0.2206, CHECK_D_COST_BASIS],
+      // Leftovers keep billing after the job: unknown, never a finite number.
+      [362.2, true, false, null, CHECK_D_COST_BASIS_TEARDOWN_INCOMPLETE],
+      [0, true, false, null, CHECK_D_COST_BASIS_TEARDOWN_INCOMPLETE],
+      [Number.NaN, true, true, null, CHECK_D_COST_BASIS_INVALID_RUNTIME],
+      [Number.POSITIVE_INFINITY, true, true, null, CHECK_D_COST_BASIS_INVALID_RUNTIME],
+      [Number.NEGATIVE_INFINITY, true, true, null, CHECK_D_COST_BASIS_INVALID_RUNTIME],
+      [-5, true, true, null, CHECK_D_COST_BASIS_INVALID_RUNTIME],
+      [Number.NaN, false, true, null, CHECK_D_COST_BASIS_INVALID_RUNTIME],
+    ];
+    for (const [seconds, created, teardownOk, usd, basis] of rows) {
+      expect(estimateCheckDCost(seconds, created, teardownOk)).toEqual({ usd, basis });
+      expect(estimateCheckDCostUsd(seconds, created, teardownOk)).toBe(usd);
+    }
+    expect(CHECK_D_COST_BASIS).toContain("approximate modeled linear usage cost");
+    expect(CHECK_D_COST_BASIS).toContain("not an invoice bound");
+    expect(CHECK_D_COST_BASIS).toContain("whole-unit billing rounding");
+    expect(CHECK_D_COST_BASIS).toContain("shared monthly account allowances");
+    expect(CHECK_D_COST_BASIS).toContain("omits DO active duration");
+  });
+
+  it("reports an unknown (null) cost when teardown leaves resources behind", async () => {
+    const rig = await createRig({ teardownLeftovers: ["worker:hapsu-importabc123-ingest"] });
+    const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
+    expect(report.teardown_ok).toBe(false);
+    expect(report.estimated_cost_usd).toBeNull();
+    expect(report.estimated_cost_basis).toBe(CHECK_D_COST_BASIS_TEARDOWN_INCOMPLETE);
+    expect(formatImportSummaryMarkdown(report)).toContain("_unknown_");
+  });
+
+  it("records a zero cost estimate when no instance was created (BLOCKED before Cloudflare)", async () => {
+    const rig = await createRig({ approved: false });
+    const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
+    expect(report.estimated_cost_usd).toBe(0);
+    expect(report.estimated_cost_basis).toBe(CHECK_D_COST_BASIS_NO_INSTANCE);
+  });
+
+  it("classifies every stage row by row under a fresh seed-age line (#114)", () => {
+    const fresh =
+      "seed-age: service=example day=2026-12-05 age_days=3 days_remaining=none horizon_days=3 verdict=PASS";
+    const expected: Record<ImportStageId, string> = {
+      cf_init: "FAIL",
+      wait_tables: "FAIL",
+      import_run: "BLOCKED_STALE_SEED_SUSPECTED",
+      verify_rows: "BLOCKED_STALE_SEED_SUSPECTED",
+      import_verify: "BLOCKED_STALE_SEED_SUSPECTED",
+      import_rerun: "BLOCKED_STALE_SEED_SUSPECTED",
+      cf_teardown: "FAIL",
+    };
+    expect(Object.keys(expected)).toEqual([...IMPORT_REQUIRED_STAGES]);
+    for (const id of IMPORT_REQUIRED_STAGES) {
+      expect(
+        classifyCheckDVerdict({
+          ok: false,
+          failedStages: [id],
+          seedAgeOk: true,
+          seedAgeDetail: fresh,
+        }),
+        id,
+      ).toBe(expected[id]);
+    }
+    const mixed: readonly [readonly ImportStageId[], boolean, string, string][] = [
+      [["import_run", "cf_teardown"], true, fresh, "BLOCKED_STALE_SEED_SUSPECTED"],
+      [["cf_init", "cf_teardown"], true, fresh, "FAIL"],
+      [["verify_rows"], false, fresh, "FAIL"],
+      [["verify_rows"], true, "ready", "FAIL"],
+      [[], true, fresh, "PASS"],
+    ];
+    for (const [failedStages, seedAgeOk, seedAgeDetail, verdict] of mixed) {
+      expect(
+        classifyCheckDVerdict({
+          ok: failedStages.length === 0,
+          failedStages,
+          seedAgeOk,
+          seedAgeDetail,
+        }),
+        failedStages.join("+"),
+      ).toBe(verdict);
+    }
+  });
+
   it("passes full Check D happy path with 0 leftovers, clean state removal, and redacted secrets", async () => {
     const rig = await createRig();
     const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
@@ -297,6 +671,11 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(report.leftovers).toEqual([]);
     expect(report.instance).toBe(FAKE_INSTANCE);
     expect(report.approval_ceiling_usd).toBe(1.5);
+    expect(report.estimated_cost_usd).toBe(
+      estimateCheckDCostUsd(report.total_duration_ms / 1000, true),
+    );
+    expect(report.estimated_cost_usd).toBeLessThanOrEqual(report.approval_ceiling_usd ?? 0);
+    expect(report.estimated_cost_basis).toBe(CHECK_D_COST_BASIS);
     expect(report.stages.map((s) => `${s.id}:${s.status}`)).toEqual([
       "cf_init:pass",
       "wait_tables:pass",
@@ -315,6 +694,9 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(serialized).not.toContain(FAKE_VENDOR_KEY);
     expect(serialized).not.toContain(FAKE_VENDOR_PROJECT);
     expect(formatImportSummaryMarkdown(report)).toContain("**PASS**");
+    expect(formatImportSummaryMarkdown(report)).toContain(
+      "Modeled Usage Cost (approximate, not an invoice bound):** $0.",
+    );
   });
 
   it("catches a deliberately broken import: missing row (§12)", async () => {
@@ -423,10 +805,10 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(envReport.verdict).toBe("BLOCKED_ENV");
     expect(envRig.cliCalls).toEqual([]);
 
-    const leftoverRig = await createRig({ teardownLeftovers: ["bucket hapsu-import-abc123"] });
+    const leftoverRig = await createRig({ teardownLeftovers: ["bucket hapsu-importabc123"] });
     const leftoverReport = await runImportE2e(makeFakeSpec(), leftoverRig.config, leftoverRig.deps);
     expect(leftoverReport.verdict).toBe("FAIL");
     expect(leftoverReport.teardown_ok).toBe(false);
-    expect(leftoverReport.leftovers).toEqual(["bucket hapsu-import-abc123"]);
+    expect(leftoverReport.leftovers).toEqual(["bucket hapsu-importabc123"]);
   });
 });

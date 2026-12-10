@@ -1,2 +1,8 @@
 blank_issues_enabled: false
-contact_links: []
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/kmsbernard/hapsu/security/advisories/new
+    about: Report vulnerabilities privately. Never post tokens, write keys, or other secrets in a public issue.
+  - name: Getting started guide
+    url: https://github.com/kmsbernard/hapsu/blob/main/docs/guides/getting-started.md
+    about: Setup, SDK connection, and operations guides for self-hosted Hapsu.

@@ -12,13 +12,15 @@
  *    ingest Worker's per-key quota counters and the jobs Worker's container objects;
  * 4. the Workflow, and the instance's images in Cloudflare's container registry;
  * 5. pipelines, then sinks, then streams;
- * 6. the bucket: drop the Iceberg tables, disable the catalog, delete every object and abort
+ * 6. the bucket: drop the Iceberg tables, disable the catalog, delete every object (deleting
+ *    `_hapsu/instance.json` last so an interrupted teardown stays resumable) and abort
  *    incomplete multipart uploads, then delete the bucket (retried while R2 says not empty).
  *
- * Then a fresh listing proves nothing with the instance name is left, Durable Object
+ * Then a fresh listing proves nothing belonging to the instance is left, Durable Object
  * namespaces included (the API has no call to delete one on its own: a namespace left after
- * its Worker is reported as a leftover). Only names that match the
- * instance scheme (naming.ts) are ever touched; everything is looked up by exact name.
+ * its Worker is reported as a leftover). Only names that match the instance scheme (naming.ts)
+ * and carry valid ownership markers (marker.ts) are ever touched; everything is looked up by
+ * exact name or `<instance>-<app>` generated name.
  */
 
 import { EXIT_FAILED, EXIT_OK, type Io, redacting, UsageError } from "../io.ts";
@@ -29,11 +31,18 @@ import {
   createStoredAuthManager,
   shouldSkipConfigWrite,
 } from "./auth-resolver.ts";
-import { dropTables, emptyBucket } from "./bucket.ts";
+import { dropTables, emptyBucket, writeBucketMarker } from "./bucket.ts";
 import { removeInstanceFromConfig } from "./config-store.ts";
 import { deps, type Tokens } from "./context.ts";
 import { discover, existing, type Snapshot } from "./instance.ts";
-import { assertTeardownAllowed, belongsTo, type InstanceNames, TABLES } from "./naming.ts";
+import { BUCKET_MARKER_KEY, WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
+import {
+  APPS,
+  assertTeardownAllowed,
+  belongsToWorkerResource,
+  type InstanceNames,
+  TABLES,
+} from "./naming.ts";
 import type { DeploySource } from "./source.ts";
 import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
 
@@ -93,7 +102,9 @@ async function listImages(
     )
       throw new Error("malformed image listing");
     return parsed.filter(
-      (i) => typeof i.name === "string" && belongsTo(i.name.split("/").pop() ?? "", names.instance),
+      (i) =>
+        typeof i.name === "string" &&
+        belongsToWorkerResource(i.name.split("/").pop() ?? "", names.instance),
     );
   } catch {
     return "could not parse the image listing";
@@ -105,6 +116,77 @@ function seconds(ms: number): string {
 }
 
 /**
+ * Verifies ownership markers before teardown touches any resource (§3.3).
+ * Returns refusal reasons, or an empty array when ownership is proven.
+ */
+function teardownMarkerProblems(
+  before: Snapshot,
+  names: InstanceNames,
+  doomed: readonly string[],
+  imageLines: readonly string[],
+): string[] {
+  const problems: string[] = [];
+
+  for (const app of APPS) {
+    const state = before.workers[app];
+    if (!state) continue;
+    const problem = workerMarkerProblem(names.worker[app], state, names.instance);
+    if (problem) problems.push(problem);
+  }
+
+  let hasValidBucketMarker = false;
+  let hasEmptyBucket = false;
+  if (before.bucket) {
+    const m = before.bucketMarker;
+    if (!m) {
+      problems.push(`bucket ${names.bucket} marker (${BUCKET_MARKER_KEY}) was not inspected`);
+    } else if (m.kind === "unreadable") {
+      problems.push(
+        `bucket ${names.bucket} marker (${BUCKET_MARKER_KEY}) could not be read: ${m.error}`,
+      );
+    } else if (m.kind === "invalid") {
+      problems.push(`bucket ${names.bucket}: ${m.reason}`);
+    } else if (m.kind === "valid") {
+      if (m.marker.instance !== names.instance) {
+        problems.push(
+          `bucket ${names.bucket} carries ${BUCKET_MARKER_KEY} for "${m.marker.instance}" (expected "${names.instance}")`,
+        );
+      } else {
+        hasValidBucketMarker = true;
+      }
+    } else if (m.kind === "absent") {
+      if (m.empty) {
+        hasEmptyBucket = true;
+      } else {
+        problems.push(`bucket ${names.bucket} is not empty and has no ${BUCKET_MARKER_KEY} marker`);
+      }
+    }
+  }
+
+  const hasValidWorkerMarker = APPS.some(
+    (app) =>
+      before.workers[app]?.markerReadable === true &&
+      before.workers[app]?.marker === names.instance,
+  );
+  const existingLines = existing(before, names);
+  const emptyBucketOnly = hasEmptyBucket && existingLines.length === 1 && imageLines.length === 0;
+
+  if (
+    problems.length === 0 &&
+    doomed.length > 0 &&
+    !hasValidBucketMarker &&
+    !hasValidWorkerMarker &&
+    !emptyBucketOnly
+  ) {
+    problems.push(
+      `found resources for ${names.instance} (${doomed.join(", ")}) with no ${BUCKET_MARKER_KEY} or ${WORKER_MARKER_VAR} marker`,
+    );
+  }
+
+  return problems;
+}
+
+/**
  * Runs the teardown. `confirmed` skips the prompt (the caller already confirmed, for example
  * a failed init whose operator typed the name).
  */
@@ -112,7 +194,7 @@ export async function runTeardown(
   o: TeardownOptions,
   rawIo: Io,
   confirmed: boolean,
-  options: { yes?: boolean; dryRun?: boolean } = {},
+  options: { yes?: boolean; dryRun?: boolean; allowNonDisposable?: boolean } = {},
 ): Promise<number> {
   // Before any account call, including a dry run. Init's failure path comes through here too.
   assertTeardownAllowed(o.names.instance);
@@ -133,7 +215,15 @@ export async function runTeardown(
   const elapsed = () => rawIo.now().getTime() - t0;
   const say = (line: string) => io.stderr(`[${seconds(elapsed()).padStart(7)}] ${line}\n`);
 
-  const before = await discover(api, n).catch((err: unknown) => {
+  const bucketS3 = {
+    accountId: o.accountId,
+    storageToken: o.tokens.data,
+    fetch: rawIo.fetch,
+    retry,
+    ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+  };
+
+  const before = await discover(api, n, { bucketS3 }).catch((err: unknown) => {
     const verificationErrors = [
       `resource discovery: ${err instanceof Error ? err.message : String(err)}`,
     ];
@@ -177,41 +267,115 @@ export async function runTeardown(
     return verificationErrors.length === 0 ? EXIT_OK : EXIT_FAILED;
   }
 
+  // Verify ownership markers before prompting or deleting anything (also on --dry-run) (§3.3).
+  // There is no flag to override this: unmarked resources must be deleted manually in the dashboard.
+  const markerProblems = teardownMarkerProblems(before, n, doomed, imageLines);
+  if (markerProblems.length > 0) {
+    const error =
+      `refusing to tear down ${n.instance}: ${markerProblems.join("; ")}. ` +
+      "A resource without a matching Hapsu marker is never deleted; remove it manually in the Cloudflare dashboard if it is yours.";
+    io.stderr(`error: ${error}\n`);
+    io.stderr(`Found:\n${doomed.map((l) => `  ${l}`).join("\n")}\n`);
+    if (o.json) {
+      io.stdout(
+        `${JSON.stringify({ ok: false, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), error, found: doomed, deleted: [], leftovers: doomed, verificationErrors: [] }, null, 2)}\n`,
+      );
+    }
+    return EXIT_FAILED;
+  }
+
+  const isDisposable =
+    before.bucketMarker?.kind === "valid" &&
+    before.bucketMarker.marker.instance === n.instance &&
+    before.bucketMarker.marker.disposable === true;
+
   io.stderr(
-    `This permanently deletes ${n.instance}, including every event in its tables:\n` +
+    `This permanently deletes ${n.instance}${isDisposable ? " (disposable)" : ""}, including every event in its tables:\n` +
       `${doomed.map((l) => `  ${l}`).join("\n")}\n`,
   );
   if (options.dryRun) {
     io.stdout("Dry run: nothing was deleted.\n");
     return EXIT_OK;
   }
-  if (!confirmed && !options.yes) {
-    if (!rawIo.interactive) {
+  if (confirmed) {
+    if (!isDisposable && !options.allowNonDisposable) {
       throw new UsageError(
-        "refusing an irreversible teardown without confirmation: pass --yes (no terminal to ask on)",
+        `refusing teardown of non-disposable instance "${n.instance}" without --allow-non-disposable`,
       );
     }
-    const answer = await rawIo.prompt(`Type the instance name (${n.instance}) to delete it: `);
-    if (answer.trim() !== n.instance) {
-      io.stderr("Not confirmed: nothing was deleted.\n");
-      return EXIT_FAILED;
+  } else {
+    if (!isDisposable) {
+      if (!rawIo.interactive) {
+        if (!options.allowNonDisposable) {
+          throw new UsageError(
+            `refusing non-interactive teardown of non-disposable instance "${n.instance}": pass --allow-non-disposable --yes (or run interactively in a terminal)`,
+          );
+        }
+        if (!options.yes) {
+          throw new UsageError(
+            "refusing an irreversible teardown without confirmation: pass --yes (no terminal to ask on)",
+          );
+        }
+      } else if (options.yes) {
+        if (!options.allowNonDisposable) {
+          throw new UsageError(
+            `refusing --yes teardown of non-disposable instance "${n.instance}" without --allow-non-disposable; omit --yes to type the instance name interactively`,
+          );
+        }
+      } else {
+        const answer = await rawIo.prompt(`Type the instance name (${n.instance}) to delete it: `);
+        if (answer.trim() !== n.instance) {
+          io.stderr("Not confirmed: nothing was deleted.\n");
+          return EXIT_FAILED;
+        }
+      }
+    } else if (!options.yes) {
+      if (!rawIo.interactive) {
+        throw new UsageError(
+          "refusing an irreversible teardown without confirmation: pass --yes (no terminal to ask on)",
+        );
+      }
+      const answer = await rawIo.prompt(`Delete disposable instance ${n.instance}? [y/N]: `);
+      const normalized = answer.trim().toLowerCase();
+      if (normalized !== "y" && normalized !== "yes" && answer.trim() !== n.instance) {
+        io.stderr("Not confirmed: nothing was deleted.\n");
+        return EXIT_FAILED;
+      }
     }
   }
 
   const warnings: string[] = [];
   const timings: { step: string; seconds: number }[] = [];
+  let stepFailed = false;
   const step = async (label: string, fn: () => Promise<void>) => {
     const start = elapsed();
     try {
       await fn();
       say(`${label}: done (${seconds(elapsed() - start)})`);
     } catch (err) {
+      stepFailed = true;
       const msg = err instanceof Error ? err.message : String(err);
       warnings.push(`${label}: ${msg}`);
       say(`${label}: FAILED ${msg}`);
     }
     timings.push({ step: label, seconds: (elapsed() - start) / 1000 });
   };
+
+  // Preserve an ownership anchor (the bucket carrying `_hapsu/instance.json` when present,
+  // otherwise one marked Worker carrying `HAPSU_INSTANCE`) until every other resource deletion
+  // succeeds and registry images are verified, so partial failures stay resumable (§3.3).
+  const hasValidBucketMarker =
+    before.bucket &&
+    before.bucketMarker?.kind === "valid" &&
+    before.bucketMarker.marker.instance === n.instance;
+  const anchorWorker = hasValidBucketMarker
+    ? undefined
+    : APPS.find(
+        (app) =>
+          before.workers[app]?.markerReadable === true &&
+          before.workers[app]?.marker === n.instance,
+      );
+  const unverifiedImages = typeof images === "string";
 
   await step("delete container applications", async () => {
     for (const app of before.containerApps) await api.delete(`/containers/applications/${app.id}`);
@@ -234,7 +398,7 @@ export async function runTeardown(
     });
   }
   for (const app of ["ingest", "mcp", "jobs"] as const) {
-    if (before.workers[app]) {
+    if (before.workers[app] && app !== anchorWorker) {
       await step(`delete Worker ${n.worker[app]}`, () =>
         api.delete(`/workers/scripts/${n.worker[app]}?force=true`),
       );
@@ -261,7 +425,7 @@ export async function runTeardown(
         }
       }
     });
-  } else if (typeof images === "string") {
+  } else if (unverifiedImages) {
     warnings.push(`registry images not checked: ${images}`);
   }
   for (const [kind, of] of [
@@ -276,10 +440,32 @@ export async function runTeardown(
       });
     }
   }
-  if (before.bucket)
-    await step(`delete bucket ${n.bucket} and its data`, () =>
-      deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry),
-    );
+  if (anchorWorker) {
+    if (stepFailed || unverifiedImages) {
+      warnings.push(
+        `preserved Worker ${n.worker[anchorWorker]} (${WORKER_MARKER_VAR}) because earlier cleanup steps failed or were unverified; re-run hapsu teardown --name ${n.instance}`,
+      );
+      say(`preserve Worker ${n.worker[anchorWorker]} (${WORKER_MARKER_VAR}) for retry`);
+    } else {
+      await step(`delete Worker ${n.worker[anchorWorker]}`, () =>
+        api.delete(`/workers/scripts/${n.worker[anchorWorker]}?force=true`),
+      );
+    }
+  }
+  if (before.bucket) {
+    if (stepFailed || unverifiedImages) {
+      warnings.push(
+        `preserved bucket ${n.bucket}${hasValidBucketMarker ? ` and ${BUCKET_MARKER_KEY}` : ""} because earlier cleanup steps failed or were unverified; re-run hapsu teardown --name ${n.instance}`,
+      );
+      say(
+        `preserve bucket ${n.bucket}${hasValidBucketMarker ? ` (${BUCKET_MARKER_KEY})` : ""} for retry`,
+      );
+    } else {
+      await step(`delete bucket ${n.bucket} and its data`, () =>
+        deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry),
+      );
+    }
+  }
 
   const verificationErrors: string[] = [];
   const after = await discover(api, n).catch((err: unknown) => {
@@ -323,7 +509,7 @@ export async function runTeardown(
         : "";
     io.stdout(
       `Teardown of ${n.instance} complete (${seconds(total * 1000)}). A fresh listing finds no bucket, stream, sink, ` +
-        `pipeline, Worker,${accessChecked ? " Access application," : ""} Custom Domain, Workflow, container application, Durable Object namespace${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n` +
+        `pipeline, Worker,${accessChecked ? " Access application," : ""} Custom Domain, Workflow, container application, Durable Object namespace${Array.isArray(imagesAfter) ? " or registry image" : ""} belonging to ${n.instance}.\n` +
         certNote,
     );
   } else {
@@ -361,18 +547,55 @@ async function deleteBucket(
       warnings.push(`catalog disable: ${err instanceof Error ? err.message : String(err)}`);
     });
   }
+  const validMarker =
+    before.bucketMarker?.kind === "valid" && before.bucketMarker.marker.instance === n.instance
+      ? before.bucketMarker.marker
+      : undefined;
+  const restoreMarker = async () => {
+    if (!validMarker) return;
+    try {
+      await writeBucketMarker({
+        accountId: o.accountId,
+        bucket: n.bucket,
+        storageToken: o.tokens.data,
+        fetch: io.fetch,
+        retry,
+        ...(s3Endpoint ? { endpoint: s3Endpoint } : {}),
+        marker: validMarker,
+      });
+    } catch (restoreErr) {
+      warnings.push(
+        `restore bucket marker ${BUCKET_MARKER_KEY}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`,
+      );
+    }
+  };
   for (let attempt = 1; ; attempt++) {
     const emptied = await emptyBucket({
       accountId: o.accountId,
       bucket: n.bucket,
-      storageToken: o.tokens.deploy,
+      storageToken: o.tokens.data,
       fetch: io.fetch,
       retry,
+      deleteLastKey: BUCKET_MARKER_KEY,
       ...(s3Endpoint ? { endpoint: s3Endpoint } : {}),
     });
-    const { status, body } = await api.raw("DELETE", `/r2/buckets/${n.bucket}`);
+    let status: number;
+    let body: { errors?: { message?: string }[] } | null | undefined;
+    try {
+      const res = await api.raw("DELETE", `/r2/buckets/${n.bucket}`);
+      status = res.status;
+      body = res.body;
+    } catch (err) {
+      if (attempt >= 4) {
+        await restoreMarker();
+        throw err;
+      }
+      await io.sleep(5000);
+      continue;
+    }
     if (status < 300 || status === 404) return;
     if (attempt >= 4) {
+      await restoreMarker();
       const errs = (body?.errors ?? []).map((e) => e.message).join("; ");
       throw new Error(`bucket delete HTTP ${status} ${errs} (${emptied.warnings.join("; ")})`);
     }

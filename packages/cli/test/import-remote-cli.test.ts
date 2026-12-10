@@ -31,7 +31,7 @@ import { main } from "../src/main.ts";
 import { CF_ACCOUNT, DEPLOY_TOKEN, FakeCloudflare } from "./fake-cloudflare.ts";
 
 const NOW = new Date("2026-06-15T12:00:00Z"); // earliest: 2025-06-15, latestClosed: 2026-06-12
-const INSTANCE = "hapsu-prod-abc123";
+const INSTANCE = "hapsu-prod";
 const ACCOUNT_ID = CF_ACCOUNT;
 const CF_TOKEN = DEPLOY_TOKEN;
 const PH_KEY = "phx_remote_import_key_secret_0002";
@@ -52,13 +52,13 @@ function setupRemoteInstance(
     secrets: { INGEST_WRITE_KEYS: '{"wk":"default"}' },
     config: {
       name: `${inst}-ingest`,
-      vars: opts.ingestVars ?? {},
+      vars: { HAPSU_INSTANCE: inst, ...(opts.ingestVars ?? {}) },
     },
     workersDev: !opts.customIngestDomain,
   });
   cf.workers.set(`${inst}-mcp`, {
     secrets: { MCP_AUTH_TOKENS: "tok" },
-    config: { name: `${inst}-mcp`, vars: {} },
+    config: { name: `${inst}-mcp`, vars: { HAPSU_INSTANCE: inst } },
     workersDev: true,
   });
   cf.workers.set(`${inst}-jobs`, {
@@ -68,7 +68,7 @@ function setupRemoteInstance(
     },
     config: {
       name: `${inst}-jobs`,
-      vars: {},
+      vars: { HAPSU_INSTANCE: inst },
       ...(subrequests > 0 ? { limits: { subrequests } } : {}),
     },
     workersDev: false,
@@ -625,8 +625,8 @@ describe("hapsu import posthog remote-only CLI", () => {
     expect(r0.stderr()).toContain("no Hapsu instances found");
 
     const multiCf = new FakeCloudflare();
-    setupRemoteInstance(multiCf, { instance: "hapsu-a-111111", hasPostHogKey: true });
-    setupRemoteInstance(multiCf, { instance: "hapsu-b-222222", hasPostHogKey: true });
+    setupRemoteInstance(multiCf, { instance: "hapsu-a", hasPostHogKey: true });
+    setupRemoteInstance(multiCf, { instance: "hapsu-b", hasPostHogKey: true });
     const rMulti = makeIo(combinedFetch(multiCf));
     const cMulti = await importCommand(
       ["posthog", "--posthog-project", "1", "--yes", "--json"],
@@ -634,7 +634,7 @@ describe("hapsu import posthog remote-only CLI", () => {
     );
     expect(cMulti).toBe(EXIT_USAGE);
     const parsed = JSON.parse(rMulti.stdout());
-    expect(parsed.instances).toEqual(["hapsu-a-111111", "hapsu-b-222222"]);
+    expect(parsed.instances).toEqual(["hapsu-a", "hapsu-b"]);
     expect(parsed.remediation.code).toBe("ambiguous_instance");
   });
 

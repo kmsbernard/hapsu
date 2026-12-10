@@ -1,38 +1,46 @@
 /**
  * Instance names and every resource name derived from one.
  *
- * Until the operational streams are frozen (work plan gate G2), every deployment is disposable,
- * so only one naming scheme is allowed, the same one poc/lib/provision/provision.py uses:
+ * Every instance uses a single naming scheme (docs/designs/instance-naming.md, issue #57):
  *
- *   hapsu-<label>-<6 random characters>      e.g. hapsu-d1-k3x9qa
+ *   hapsu-<label>      e.g. hapsu-prod, hapsu-e2ek3x9qa
  *
- * `<label>` is 1-12 lowercase letters or digits; the suffix is 6. Teardown refuses any name of
- * another shape, so it can never reach production names (`events_stream`, `hapsu-ingest`) or
- * the hand-deployed `hapsu-*-staging` Workers, and it refuses the protected account resources names
- * (`assertTeardownAllowed`). Init and upgrade use the same decision (`assertInstanceOperationAllowed`)
- * for a flag, a generated name, a config preselect, and an interactive answer. The pattern and
- * that list live in instance-guard.ts.
- * TODO(N1): issue N1 (#57) replaces the pattern; move the guard with it.
- * Every resource of an instance starts with the instance name (with `_` for `-` where
- * Pipelines forbids hyphens), so `provision.py list` also reports what an instance left behind.
+ * `<label>` is 1-18 lowercase letters or digits (no hyphen, no underscore) and cannot be one of
+ * the reserved Worker config names (`ingest`, `mcp`, `jobs`). Disposable instances put a random
+ * string in their label (`hapsu init --disposable [--label <tag>]`).
+ *
+ * Teardown refuses any name outside the scheme and any protected account resources name
+ * (`assertTeardownAllowed`). Init and upgrade use the same decision
+ * (`assertInstanceOperationAllowed`) for a flag, a generated name, a config preselect, and an
+ * interactive answer. Ownership is checked by exact derived name or `<instance>-<app>` generated
+ * name (never prefix matching), backed by explicit bucket and Worker ownership markers.
  */
 
 import { randomInt } from "node:crypto";
 import { UsageError } from "../io.ts";
-import { INSTANCE_RE, teardownNameDecision } from "./instance-guard.ts";
+import {
+  DISPOSABLE_TAG_RE,
+  INSTANCE_RE,
+  LABEL_RE,
+  RESERVED_LABELS,
+  teardownNameDecision,
+} from "./instance-guard.ts";
 
 export {
+  DISPOSABLE_TAG_RE,
   E2E_FALLBACK_RE,
   fallbackTeardownTarget,
   IMPORT_FALLBACK_RE,
   INSTANCE_RE,
+  LABEL_RE,
   PROTECTED_INSTANCE_NAMES,
+  RESERVED_LABELS,
   teardownNameDecision,
 } from "./instance-guard.ts";
-export const LABEL_RE = /^[a-z0-9]{1,12}$/;
+
 export const NAMING_RULE =
-  "hapsu-<label>-<6 chars>: <label> is 1-12 lowercase letters or digits, then 6 lowercase " +
-  "letters or digits (for example hapsu-d1-k3x9qa)";
+  "hapsu-<label>: <label> is 1-18 lowercase letters or digits (no hyphen or underscore, " +
+  "not ingest, mcp, or jobs; for example hapsu-prod)";
 
 /** Iceberg namespace of both tables; the MCP and jobs Workers default to it too. */
 export const NAMESPACE = "hapsu";
@@ -66,10 +74,7 @@ export interface InstanceNames {
 export function checkInstanceName(name: string): string {
   const n = name.trim();
   if (!INSTANCE_RE.test(n)) {
-    throw new UsageError(
-      `refusing instance name "${name}": expected ${NAMING_RULE}. Production names are not ` +
-        "allowed before the stream schema freeze.",
-    );
+    throw new UsageError(`refusing instance name "${name}": expected ${NAMING_RULE}.`);
   }
   return n;
 }
@@ -90,7 +95,7 @@ export function assertTeardownAllowed(name: string): string {
 
 /**
  * The name `hapsu init` or `hapsu upgrade` may target. Same decision as teardown:
- * a section 7 name is refused even when it also fails the instance pattern.
+ * a protected account resources name is refused even when it also fails the instance pattern.
  */
 export function assertInstanceOperationAllowed(
   name: string,
@@ -107,24 +112,46 @@ export function assertInstanceOperationAllowed(
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-/** Throws a UsageError unless `label` matches the instance label rule. */
+/** Throws a UsageError unless `label` matches the instance label rule and is not reserved. */
 export function checkLabel(label: string): string {
   if (!LABEL_RE.test(label)) {
     throw new UsageError(
-      `--label "${label}": use 1-12 lowercase letters or digits, for example d1`,
+      `--label "${label}": use 1-18 lowercase letters or digits (no hyphen or underscore), for example prod`,
+    );
+  }
+  if ((RESERVED_LABELS as readonly string[]).includes(label)) {
+    throw new UsageError(
+      `--label "${label}": "${label}" is reserved (cannot be ${RESERVED_LABELS.join(", ")})`,
     );
   }
   return label;
 }
 
-export function newInstanceName(
-  label: string,
-  random: (max: number) => number = randomInt,
-): string {
-  checkLabel(label);
-  let suffix = "";
-  for (let i = 0; i < 6; i++) suffix += ALPHABET[random(ALPHABET.length)];
-  return `hapsu-${label}-${suffix}`;
+/** Throws a UsageError unless `tag` is valid for `hapsu init --disposable --label <tag>`. */
+export function checkDisposableTag(tag: string): string {
+  if (!DISPOSABLE_TAG_RE.test(tag)) {
+    throw new UsageError(
+      `--label "${tag}" with --disposable: use 1-12 lowercase letters or digits (6 random characters are appended, max 18 total), for example e2e`,
+    );
+  }
+  return tag;
+}
+
+/**
+ * Generates a disposable instance name:
+ * - with a tag (`--disposable --label <tag>`): `hapsu-<tag><6 random chars>` (tag 1-12 chars)
+ * - without a tag (`--disposable`): `hapsu-<8 random chars>`
+ */
+export function newInstanceName(tag?: string, random: (max: number) => number = randomInt): string {
+  if (tag !== undefined) {
+    checkDisposableTag(tag);
+    let suffix = "";
+    for (let i = 0; i < 6; i++) suffix += ALPHABET[random(ALPHABET.length)];
+    return `hapsu-${tag}${suffix}`;
+  }
+  let label = "";
+  for (let i = 0; i < 8; i++) label += ALPHABET[random(ALPHABET.length)];
+  return `hapsu-${label}`;
 }
 
 /** FNV-1a, for a stable per-instance number; not a security function. */
@@ -164,12 +191,46 @@ export function instanceNames(name: string): InstanceNames {
   };
 }
 
-/** True when `resourceName` belongs to instance `name` (used to filter account listings). */
+/**
+ * True when a Worker-generated resource name (orphan Durable Object namespace, container
+ * application, or registry image leaf) belongs to `instance`:
+ * `<instance>-<app>` followed by nothing, `-`, or `_`, where `<app>` is ingest, mcp, or jobs
+ * (docs/designs/instance-naming.md §3.2).
+ */
+export function belongsToWorkerResource(resourceName: string, instance: string): boolean {
+  if (!INSTANCE_RE.test(instance)) return false;
+  for (const app of APPS) {
+    const worker = `${instance}-${app}`;
+    if (
+      resourceName === worker ||
+      resourceName.startsWith(`${worker}-`) ||
+      resourceName.startsWith(`${worker}_`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when `resourceName` belongs to instance `name` under exact-name ownership (§3.2):
+ * either one of the exact names `instanceNames(name)` derives (bucket, streams, sinks, pipelines,
+ * Workers, Workflows), or a Worker-generated resource `<instance>-<app>` (optionally followed by
+ * `-` or `_` and more).
+ */
 export function belongsTo(resourceName: string, name: string): boolean {
-  const ident = name.replaceAll("-", "_");
-  return (
-    resourceName === name ||
-    resourceName.startsWith(`${name}-`) ||
-    resourceName.startsWith(`${ident}_`)
-  );
+  if (!INSTANCE_RE.test(name)) return false;
+  const names = instanceNames(name);
+  if (resourceName === names.bucket) return true;
+  for (const t of TABLES) {
+    if (
+      resourceName === names.stream[t] ||
+      resourceName === names.sink[t] ||
+      resourceName === names.pipeline[t]
+    ) {
+      return true;
+    }
+  }
+  if (names.workflows.includes(resourceName)) return true;
+  return belongsToWorkerResource(resourceName, name);
 }

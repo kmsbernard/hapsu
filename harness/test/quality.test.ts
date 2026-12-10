@@ -8,14 +8,19 @@ import recordedWebGroup from "../../fixtures/mixpanel/web/2.87.0/recorded/mixpan
 import { classifyQuestionOutcome, computeQualityExitCode } from "../cli/quality.ts";
 import { base64ToBytes, bytesToUtf8 } from "../core/index.ts";
 import {
+  type Action,
+  attributedPersonIds,
+  attributedScenario,
   buildScenario,
   CI_PERSONS,
   deliver,
   firstEdges,
   firstSendAtByMid,
+  limitationCounts,
   predictedMixpanelActionTime,
   QUALITY_RENDERERS,
   QUESTIONS,
+  type QualityRenderer,
   type RenderedRequest,
   runRowChecks,
   type StoredEdge,
@@ -539,5 +544,383 @@ describe("Mixpanel quality renderer wire fidelity & time oracle regression", () 
         },
       ]),
     ).toBe(1);
+  });
+});
+
+// Issue #67: a phone handed over without an SDK reset, and backend events that carry both an
+// anonymous ID and an account ID (the only source of `observed` edges).
+describe("quality identity situations: no-reset handover and backend-observed links", () => {
+  const byProtocol = (p: string) =>
+    QUALITY_RENDERERS.find((r) => r.protocol === p) as QualityRenderer;
+  const segment = byProtocol("segment");
+  const posthog = byProtocol("posthog");
+  const posthogV1 = byProtocol("posthog-v1");
+  const mixpanel = byProtocol("mixpanel");
+  const personOf = new Map(scenario.persons.map((p) => [p.id, p]));
+  const personOfUser = new Map(scenario.persons.filter((p) => p.userId).map((p) => [p.userId, p]));
+  const switches = scenario.actions.filter((a) => a.replacedUserId !== null);
+  const backendBoth = scenario.actions.filter(
+    (a) => a.device.type === "server" && a.anonymousId !== null && a.userId !== null,
+  );
+  /** Browsers whose only link to their account is a backend event carrying both IDs. */
+  const serverOnlyAnons = (() => {
+    const clientLinked = new Set(
+      scenario.actions
+        .filter((a) => a.kind === "identify" && a.device.type !== "server" && a.anonymousId)
+        .map((a) => a.anonymousId),
+    );
+    return new Set(
+      backendBoth.map((a) => a.anonymousId as string).filter((id) => !clientLinked.has(id)),
+    );
+  })();
+
+  it("hands phones over without a reset: the next person's calls go out as the owner's until their login", () => {
+    expect(switches.length).toBeGreaterThan(0);
+    for (const login of switches) {
+      const next = personOf.get(login.personId);
+      const owner = personOfUser.get(login.replacedUserId as string);
+      expect(login.kind).toBe("identify");
+      expect(["ios", "android"]).toContain(login.device.type);
+      expect(login.userId).toBe(next?.userId);
+      expect(owner && owner !== next).toBe(true);
+      const onPhone = scenario.actions.filter((a) => a.device.key === login.device.key);
+      const before = onPhone.filter((a) => a.at < login.at);
+      const after = onPhone.filter((a) => a.at > login.at);
+      expect(before.length).toBeGreaterThan(0);
+      expect(after.length).toBeGreaterThan(0);
+      // The SDK kept the owner's account and anonymous ID: the owner's phone identified it first.
+      for (const a of before) {
+        expect(a.personId).toBe(next?.id);
+        expect(a.userId).toBe(owner?.userId);
+        expect(a.anonymousId).toBe(login.anonymousId);
+      }
+      for (const a of after) expect(a.userId).toBe(next?.userId);
+      const ownerLink = scenario.actions.find(
+        (a) =>
+          a.kind === "identify" &&
+          a.personId === owner?.id &&
+          a.anonymousId === login.anonymousId &&
+          a.replacedUserId === null,
+      );
+      expect(ownerLink).toBeDefined();
+      // At least two days earlier, so no late offline delivery reorders the links.
+      expect(login.at - (ownerLink?.at ?? 0)).toBeGreaterThan(2 * 86_400_000);
+    }
+  });
+
+  it("has backend events carrying both IDs, some of them the browser's only link to its account", () => {
+    expect(backendBoth.length).toBeGreaterThan(0);
+    expect(backendBoth.every((a) => a.kind === "track")).toBe(true);
+    expect(serverOnlyAnons.size).toBeGreaterThan(0);
+    for (const anon of serverOnlyAnons) {
+      const browser = scenario.actions.filter(
+        (a) => a.anonymousId === anon && a.device.type === "web",
+      );
+      expect(browser.length).toBeGreaterThan(0);
+      // The web app never learned the account: the browser stays anonymous.
+      expect(browser.every((a) => a.userId === null)).toBe(true);
+    }
+  });
+
+  it("renders the backend's anonymous ID only where the server SDK has a field for it", () => {
+    const event = backendBoth.find((a) => a.name === "Account Created") as Action;
+    const batch = { sendAt: event.at + 400, device: event.device, actions: [event], retry: false };
+    const records = (renderer: QualityRenderer) => {
+      const rendered = renderer.render(batch);
+      return (Array.isArray(rendered) ? rendered : [rendered]).flatMap((r) => {
+        const parsed = JSON.parse(decodeRenderedText(r)) as Record<string, unknown>;
+        return (
+          (parsed.batch as Record<string, unknown>[] | undefined) ??
+          (Array.isArray(parsed) ? parsed : [parsed])
+        );
+      }) as Record<string, unknown>[];
+    };
+    // analytics-python: `track(user_id=..., anonymous_id=...)`.
+    const seg = records(segment)[0];
+    expect(seg?.userId).toBe(event.userId);
+    expect(seg?.anonymousId).toBe(event.anonymousId);
+    // mixpanel python: server-side identity management with `$device_id` and `$user_id`.
+    const mp = records(mixpanel)[0]?.properties as Record<string, unknown>;
+    expect(mp.mp_lib).toBe("python");
+    expect(mp.$device_id).toBe(event.anonymousId);
+    expect(mp.$user_id).toBe(event.userId);
+    // posthog-python 7.x / posthog 8.x capture has no anonymous-ID field.
+    for (const renderer of [posthog, posthogV1]) {
+      const text = JSON.stringify(records(renderer));
+      expect(text).not.toContain(event.anonymousId as string);
+      expect(text).toContain(event.userId as string);
+    }
+    expect(segment.traits.serverAnonymousId).toBe(true);
+    expect(mixpanel.traits.serverAnonymousId).toBe(true);
+    expect(posthog.traits.serverAnonymousId ?? false).toBe(false);
+    expect(posthogV1.traits.serverAnonymousId ?? false).toBe(false);
+  });
+
+  it("renders a no-reset login as each SDK sends it", () => {
+    const login = switches[0] as Action;
+    const batch = { sendAt: login.at + 1000, device: login.device, actions: [login], retry: false };
+    const text = (renderer: QualityRenderer) => {
+      const rendered = renderer.render(batch);
+      return (Array.isArray(rendered) ? rendered : [rendered]).map(decodeRenderedText).join("\n");
+    };
+    // Mixpanel identify(B) sends the previous distinct ID (account A), which links nothing.
+    const mp = decodeRenderedRecords(
+      (mixpanel.render(batch) as RenderedRequest[])[0] as RenderedRequest,
+    )[0]?.properties as Record<string, unknown>;
+    expect(mp.$anon_distinct_id).toBe(login.replacedUserId);
+    expect(mp.$identified_id).toBe(login.userId);
+    // Segment and PostHog RN identify(B) keep the device's anonymous UUID (recorded).
+    expect(text(segment)).toContain(`"anonymousId":"${login.anonymousId}"`);
+    expect(text(posthog)).toContain(`"$anon_distinct_id":"${login.anonymousId}"`);
+    expect(text(posthogV1)).toContain(`"$anon_distinct_id":"${login.anonymousId}"`);
+  });
+
+  it("predicts where each row lands: the owner for pre-login calls, a separate person for an unlinked browser on PostHog only", () => {
+    for (const renderer of [segment, posthog, posthogV1, mixpanel]) {
+      const attributed = attributedPersonIds(scenario, renderer.traits);
+      for (const login of switches) {
+        const owner = personOfUser.get(login.replacedUserId as string);
+        for (const a of scenario.actions.filter(
+          (x) => x.device.key === login.device.key && x.at < login.at,
+        )) {
+          expect(attributed.get(a.mid)).toBe(owner?.id);
+        }
+        expect(attributed.get(login.mid)).toBe(login.personId);
+      }
+      for (const a of scenario.actions) {
+        if (!a.anonymousId || !serverOnlyAnons.has(a.anonymousId) || a.device.type === "server") {
+          continue;
+        }
+        expect(attributed.get(a.mid)).toBe(
+          renderer.traits.serverAnonymousId ? a.personId : `${a.personId}~${a.anonymousId}`,
+        );
+      }
+      const counts = limitationCounts(scenario, renderer.traits);
+      expect(counts.noResetCarryover).toBeGreaterThan(0);
+      expect(counts.unlinked > 0).toBe(!renderer.traits.serverAnonymousId);
+      // Everyone else's rows stay on themselves.
+      const moved = scenario.actions.filter((a) => attributed.get(a.mid) !== a.personId).length;
+      expect(moved).toBe(counts.noResetCarryover + counts.unlinked);
+      const rewritten = attributedScenario(scenario, renderer.traits);
+      expect(rewritten.truth).toBe(scenario);
+      expect(rewritten.actions.map((a) => a.mid)).toEqual(scenario.actions.map((a) => a.mid));
+    }
+  });
+
+  /**
+   * Rows as a correct adapter stores them, by the documented rules: `distinct_id` is the account
+   * ID when the SDK held one, else the device's anonymous ID; an identify links its anonymous
+   * ID; a backend event with both IDs links them as `observed` where the protocol has a field
+   * for it. (The Worker replay in apps/ingest/test/quality-scenario.test.ts checks the real one.)
+   */
+  function modelRows(renderer: QualityRenderer): { events: StoredEvent[]; edges: StoredEdge[] } {
+    const events: StoredEvent[] = [];
+    const edges: StoredEdge[] = [];
+    const seen = new Set<string>();
+    const anon = (id: string) =>
+      renderer.traits.separateProfileAndGroupEndpoints ? `$device:${id}` : id;
+    for (const a of scenario.actions) {
+      const at = new Date(a.at).toISOString();
+      events.push({
+        project_id: renderer.projectId,
+        event_id: a.mid,
+        received_at: at,
+        occurred_at: at,
+        time_basis: "client",
+        event_kind: a.kind,
+        event_name: a.kind === "track" ? (a.name as string) : a.kind,
+        distinct_id: a.userId ?? anon(a.anonymousId as string),
+        platform: a.device.type,
+        country_code: a.device.country,
+        app_version:
+          a.device.type === "ios" || a.device.type === "android" ? a.device.appVersion : null,
+      });
+      if (!a.anonymousId || !a.userId) continue;
+      const client = a.device.type !== "server";
+      if (client && a.kind === "identify") {
+        // Mixpanel links nothing for an account-to-account identify.
+        if (renderer.traits.separateProfileAndGroupEndpoints && a.replacedUserId) continue;
+        edges.push({
+          project_id: renderer.projectId,
+          from_id: anon(a.anonymousId),
+          to_id: a.userId,
+          received_at: at,
+          edge_type: "identify",
+        });
+      } else if (!client && renderer.traits.serverAnonymousId) {
+        const key = `${a.anonymousId}|${a.userId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        edges.push({
+          project_id: renderer.projectId,
+          from_id: anon(a.anonymousId),
+          to_id: a.userId,
+          received_at: at,
+          edge_type: "observed",
+        });
+      }
+    }
+    return { events, edges };
+  }
+  const rowChecks = (
+    renderer: QualityRenderer,
+    rows: { events: StoredEvent[]; edges: StoredEdge[] },
+  ) =>
+    runRowChecks({
+      scenario,
+      renderer: { ...renderer, midOf: (row) => row.event_id },
+      batches: deliver(scenario, renderer.delivery),
+      ...rows,
+      statuses: { "200": 1 },
+      refused: {},
+    });
+  const outcome = (checks: ReturnType<typeof runRowChecks>, id: string) =>
+    checks.find((c) => c.id === id)?.outcome;
+
+  it.each([
+    ["segment", true],
+    ["posthog", false],
+    ["posthog-v1", false],
+    ["mixpanel", true],
+  ] as const)(
+    "%s: correct rows pass r12/r13, and r05-r08 differ from the truth only as predicted",
+    (protocol, observed) => {
+      const renderer = byProtocol(protocol);
+      const rows = modelRows(renderer);
+      const checks = rowChecks(renderer, rows);
+      expect(outcome(checks, "r12")).toBe("PASS");
+      expect(outcome(checks, "r13")).toBe("PASS");
+      const r12 = checks.find((c) => c.id === "r12");
+      expect(((r12?.want ?? {}) as { edges?: number }).edges ?? 0).toSatisfy((n: number) =>
+        observed ? n > 0 : n === 0,
+      );
+      // The no-reset handover mixes the owner's account with the next person on every protocol.
+      expect(outcome(checks, "r07")).toBe("KNOWN_GAP");
+      expect(outcome(checks, "r08")).toBe("KNOWN_GAP");
+      for (const id of ["r05", "r06", "r07", "r08"]) {
+        expect(["PASS", "KNOWN_GAP"]).toContain(outcome(checks, id));
+      }
+      // r04 and r11 also need Mixpanel's /engage and /groups rows, which this model leaves out.
+      const identityChecks = ["r03", "r05", "r06", "r07", "r08", "r09", "r10", "r12", "r13"];
+      expect(
+        checks
+          .filter((c) => identityChecks.includes(c.id) && c.outcome === "FAIL")
+          .map((c) => c.id),
+      ).toEqual([]);
+    },
+  );
+
+  it("fails r12 when an observed edge is lost, repeated, or invented", () => {
+    const rows = modelRows(segment);
+    const observedAt = rows.edges.findIndex((e) => e.edge_type === "observed");
+    const lost = { ...rows, edges: rows.edges.filter((_, i) => i !== observedAt) };
+    expect(outcome(rowChecks(segment, lost), "r12")).toBe("FAIL");
+    const repeated = { ...rows, edges: [...rows.edges, rows.edges[observedAt] as StoredEdge] };
+    expect(outcome(rowChecks(segment, repeated), "r12")).toBe("FAIL");
+    const posthogRows = modelRows(posthog);
+    const invented = {
+      ...posthogRows,
+      edges: [
+        ...posthogRows.edges,
+        { ...(rows.edges[observedAt] as StoredEdge), project_id: posthog.projectId },
+      ],
+    };
+    expect(outcome(rowChecks(posthog, invented), "r12")).toBe("FAIL");
+  });
+
+  it("fails r13 (and does not excuse r08) when a row lands anywhere the prediction does not say", () => {
+    for (const renderer of [segment, mixpanel]) {
+      const rows = modelRows(renderer);
+      // A row of a backend-linked browser moved onto another account.
+      const victim = scenario.actions.find(
+        (a) => a.device.type === "web" && a.anonymousId && serverOnlyAnons.has(a.anonymousId),
+      ) as Action;
+      const other = scenario.persons.find((p) => p.userId && p.id !== victim.personId);
+      const events = rows.events.map((e) =>
+        e.event_id === victim.mid ? { ...e, distinct_id: other?.userId as string } : e,
+      );
+      const checks = rowChecks(renderer, { ...rows, events });
+      expect(outcome(checks, "r13")).toBe("FAIL");
+      expect(outcome(checks, "r08")).toBe("FAIL");
+    }
+    // On PostHog the unlinked browser is predicted separate: merging it anyway is off-prediction.
+    const rows = modelRows(posthog);
+    const anon = [...serverOnlyAnons][0] as string;
+    const owner = personOf.get(
+      scenario.actions.find((a) => a.anonymousId === anon)?.personId as string,
+    );
+    const merged = {
+      ...rows,
+      edges: [
+        ...rows.edges,
+        {
+          project_id: posthog.projectId,
+          from_id: anon,
+          to_id: owner?.userId as string,
+          received_at: "2026-11-09T00:00:00.000Z",
+          edge_type: "identify",
+        },
+      ],
+    };
+    expect(outcome(rowChecks(posthog, merged), "r13")).toBe("FAIL");
+  });
+
+  it("classifies a question answer as the truth (PASS), the exact identity prediction (KNOWN_GAP), or anything else (FAIL)", () => {
+    let affected = 0;
+    for (const renderer of [segment, posthog, posthogV1, mixpanel]) {
+      const ctx = {
+        protocol: renderer.protocol,
+        projectId: renderer.projectId,
+        scenario,
+        traits: renderer.traits,
+        batches: deliver(scenario, renderer.delivery),
+      };
+      const limited = { ...ctx, scenario: attributedScenario(scenario, renderer.traits) };
+      for (const question of QUESTIONS) {
+        const truth = question.expected(ctx);
+        expect(classifyQuestionOutcome(question, ctx, { rows: truth }).outcome).toBe("PASS");
+        const predicted = question.expected(limited);
+        if (sameRows(predicted, truth)) continue;
+        if (
+          question.knownGap?.expectedUnderLimitation &&
+          question.knownGap.protocols?.includes(renderer.protocol)
+        )
+          continue;
+        affected++;
+        const known = classifyQuestionOutcome(question, ctx, { rows: predicted });
+        expect(known.outcome, `${renderer.protocol} ${question.id}`).toBe("KNOWN_GAP");
+        expect(known.note).toContain("reset()");
+        const wrong = predicted.map((row) => row.map((v) => (typeof v === "number" ? v + 1 : v)));
+        expect(classifyQuestionOutcome(question, ctx, { rows: wrong }).outcome).toBe("FAIL");
+      }
+    }
+    expect(affected).toBeGreaterThan(0);
+  });
+
+  it("q13 on Mixpanel: one extra fallback session per account-switching identify, and nothing else", () => {
+    const q13 = QUESTIONS.find((q) => q.id === "q13");
+    const ctx = {
+      protocol: "mixpanel",
+      projectId: mixpanel.projectId,
+      scenario,
+      traits: mixpanel.traits,
+      batches: deliver(scenario, mixpanel.delivery),
+    };
+    if (!q13) throw new Error("q13 missing");
+    const truth = q13.expected(ctx)[0]?.[0] as number;
+    const bounded = q13.knownGap?.expectedUnderLimitation?.(ctx);
+    expect(bounded).toEqual([[truth + switches.length]]);
+    expect(classifyQuestionOutcome(q13, ctx, { rows: bounded ?? [] }).outcome).toBe("KNOWN_GAP");
+    expect(
+      classifyQuestionOutcome(q13, ctx, { rows: [[truth + switches.length + 1]] }).outcome,
+    ).toBe("FAIL");
+    // Segment uses the same fallback but sends the anonymous ID on every row.
+    const segCtx = {
+      ...ctx,
+      protocol: "segment",
+      projectId: segment.projectId,
+      traits: segment.traits,
+    };
+    expect(classifyQuestionOutcome(q13, segCtx, { rows: bounded ?? [] }).outcome).toBe("FAIL");
   });
 });

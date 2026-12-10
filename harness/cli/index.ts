@@ -7,6 +7,7 @@ import { runDrift } from "./drift.ts";
 import { runInventory } from "./inventory.ts";
 import { runPreflight } from "./preflight.ts";
 import { runQuality } from "./quality.ts";
+import { runQualityBasin } from "./quality-basin.ts";
 import { runRecordCommand } from "./record.ts";
 import { runRowsUpdate } from "./rows-update.ts";
 import { runVerify } from "./verify.ts";
@@ -82,6 +83,10 @@ function printUsage(): void {
       "  quality [--protocol P] [--persons N] [--seed N] [--out DIR] [--json]",
       "      Analysis quality: replay a simulated app, answer product questions with the documented SQL,",
       "      compare with the simulation (harness/quality/README.md). Exit: 0=PASS, 1=FAIL, 2=SQL not run",
+      "  quality-basin replay --ingest-url URL --out DIR --confirm-live [--protocol P] [--persons N]",
+      "  quality-basin query --out DIR [--protocol P] [--guide PATH]",
+      "      Live: the quality questions and the SQL guide's queries on Basin SQL vs DuckDB over the same",
+      "      rows (issue #67). Exit: 0=engines agree, 1=discrepancy or failed step, 2=not run",
       "  ci-summary [--base <ref>]",
       "      Print PR waiver deltas & golden-row change summary (default base: origin/main)",
       "",
@@ -104,6 +109,7 @@ async function main(): Promise<number> {
   if (cmd === "drift") return await runDrift(subAndRest);
   if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);
   if (cmd === "quality") return runQuality(subAndRest);
+  if (cmd === "quality-basin") return await runQualityBasin(subAndRest);
   if (cmd === "ci-summary") return runCiSummary(subAndRest);
 
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {

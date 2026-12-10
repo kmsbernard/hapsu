@@ -356,7 +356,10 @@ describe("ImportWorkflow param validation, parsers & command builders", () => {
   });
 });
 
-describe("ImportWorkflow remote execution", () => {
+// Every test here drives real Workflow instances through workerd. Sleeps and retry delays are
+// disabled, so each takes well under a second alone, but with the whole workspace suite in parallel
+// CI has exceeded Vitest's 5s default twice (runs 48157511664 and 48395378143).
+describe("ImportWorkflow remote execution", { timeout: 30_000 }, () => {
   it("runs multi-batch import: leading empty batch, poll backoff, per-day lock heartbeat, exact watermark range, and single skippedChunks count", async () => {
     const fake = new FakeContainer([
       // Step 0: 2 batches (b001 empty, b002 staged with 2 days)
@@ -588,10 +591,7 @@ describe("ImportWorkflow remote execution", () => {
 
   // The four runs below used to share one test. Together they drive the production
   // caps (45 export polls and 18 lease waits) as durable steps. Sleeps and retry
-  // delays are already disabled, so the time is the steps themselves. Isolated,
-  // the combined test is about 400ms. On CI run 48157511664, with the rest of the
-  // suite in parallel, the default 5s timeout fired at 5033ms while lease wait 13
-  // of 18 was still running. Each run now has its own 5s budget.
+  // delays are already disabled, so the time is the steps themselves.
   it("restarts an export and a stage, waits out one lease_busy, and loads", async () => {
     const fakeRec = new FakeContainer([
       singleBatchPrep(),
@@ -681,7 +681,7 @@ describe("ImportWorkflow remote execution", () => {
       fakePollTimeout.jobs.filter((j) => cmdLabel(j.cmd) === "node:export-status"),
     ).toHaveLength(MAX_POLLS_PER_BATCH);
     expect(logged()).toContain("[export_timeout]");
-  }, 30_000);
+  });
 
   it("fails with export_restart_required once the restart cap is exhausted", async () => {
     const fakeRestartEx = new FakeContainer([], (args) => {
@@ -752,7 +752,7 @@ describe("ImportWorkflow remote execution", () => {
       MAX_LEASE_BUSY_RETRIES,
     );
     expect(logged()).toContain("[lease_busy]");
-  }, 30_000);
+  });
 
   it("fails fast on gdpr_batch_open without burning lease_busy retries and runs Step 0 rollback", async () => {
     const fakeOpenBatch = new FakeContainer([], (args) => {

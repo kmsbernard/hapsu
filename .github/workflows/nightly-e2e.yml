@@ -106,7 +106,7 @@ jobs:
           fi
           INSTANCE=$(node e2e/src/print-fallback-instance.ts e2e "$STATE_FILE" || true)
           if [ -z "$INSTANCE" ]; then
-            echo "::warning::State file existed without a valid hapsu-e2e-* instance name."
+            echo "::warning::State file existed without a valid hapsu-e2e<6> instance name."
             rm -f "$STATE_FILE"
             exit 0
           fi

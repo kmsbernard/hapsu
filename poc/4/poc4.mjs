@@ -17,8 +17,8 @@ import { createReport, measure, requireCheck, writeReport } from "./report.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
-const instancePattern = /^hapsu-p5-[a-z0-9]{6}$/;
-const initLine = /hapsu init (hapsu-p5-[a-z0-9]{6}) from /;
+const instancePattern = /^hapsu-p5[a-z0-9]{6}$/;
+const initLine = /hapsu init (hapsu-p5[a-z0-9]{6}) from /;
 const help =
   "node --experimental-transform-types poc/4/poc4.mjs [--output-dir DIR] [--mcp-custom-domain-url https://HOST/mcp] [--keep-instance] [--single-token]";
 
@@ -141,6 +141,7 @@ export async function run(
       const result = await cli(
         [
           "init",
+          "--disposable",
           "--label",
           "p5",
           "--project",

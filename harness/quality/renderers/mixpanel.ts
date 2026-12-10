@@ -65,6 +65,9 @@ function buildTrackRecord(action: Action): Json {
       $lib_version: "5.6.0",
       distinct_id: action.userId,
       $user_id: action.userId,
+      // Mixpanel's server-side identity management: an event that carries both `$device_id` and
+      // `$user_id` links them. Hapsu stores it as an `observed` edge (spec §6.3 ⑤).
+      ...(action.anonymousId ? { $device_id: action.anonymousId } : {}),
     };
     rec = { event: action.name, properties: props };
   } else if (device.type === "web") {
@@ -179,7 +182,12 @@ function buildTrackRecord(action: Action): Json {
       props.distinct_id = action.userId;
       props.$identified_id = action.userId;
       props.$user_id = action.userId;
-      if (action.anonymousId) {
+      if (action.replacedUserId) {
+        // Without `reset()` the SDK's previous distinct ID is the other account, and identify
+        // sends that (mixpanel-swift / mixpanel-android `identify`; not recorded). Hapsu links
+        // nothing for an account-to-account identify from a client (spec §6.3 ⑤).
+        props.$anon_distinct_id = action.replacedUserId;
+      } else if (action.anonymousId) {
         props.$anon_distinct_id = mixpanelDeviceId(action.anonymousId);
       }
       break;
@@ -334,6 +342,7 @@ export const mixpanelQualityRenderer: QualityRenderer = {
   traits: {
     sessionId: false,
     separateProfileAndGroupEndpoints: true,
+    serverAnonymousId: true,
   },
   delivery: (device) =>
     device === "web"

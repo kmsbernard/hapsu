@@ -724,7 +724,7 @@ async function runRehearsal(flags) {
   const fixedNowIso = startedAt.toISOString();
 
   // R4: Generate the disposable instance name upfront so SIGINT or partial init always knows what to tear down.
-  const plannedInstanceName = `hapsu-p6-${randomBytes(3).toString("hex")}`;
+  const plannedInstanceName = `hapsu-p6${randomBytes(3).toString("hex")}`;
   let instanceName = null;
   const knownInstanceNames = new Set([plannedInstanceName]);
   const maskInstanceName = (text) => {
@@ -847,6 +847,7 @@ async function runRehearsal(flags) {
     instanceName = plannedInstanceName;
     const initArgs = [
       "init",
+      "--disposable",
       "--name",
       plannedInstanceName,
       "--project",

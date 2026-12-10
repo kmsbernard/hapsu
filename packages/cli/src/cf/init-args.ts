@@ -6,7 +6,13 @@
  */
 
 import { type Io, UsageError } from "../io.ts";
-import { type InstanceNames, LABEL_RE, newInstanceName } from "./naming.ts";
+import {
+  DISPOSABLE_TAG_RE,
+  type InstanceNames,
+  LABEL_RE,
+  newInstanceName,
+  RESERVED_LABELS,
+} from "./naming.ts";
 import { type DeploySource, type QuotaBudgets, quotaBudgets, workerConfig } from "./source.ts";
 
 export const PROJECT_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -65,10 +71,19 @@ export function formatFlagSize(bytes: number): string {
 }
 
 /** Returns an error message when invalid, or `undefined` when valid. */
-export function validateLabel(raw: string): string | undefined {
+export function validateLabel(raw: string, disposable = false): string | undefined {
   const trimmed = raw.trim();
+  if (disposable) {
+    if (!DISPOSABLE_TAG_RE.test(trimmed)) {
+      return "Use 1-12 lowercase letters or digits (6 random characters are appended, e.g. e2e)";
+    }
+    return undefined;
+  }
   if (!LABEL_RE.test(trimmed)) {
-    return "Use 1-12 lowercase letters or digits (e.g. cf, demo, prod)";
+    return "Use 1-18 lowercase letters or digits, no hyphen or underscore (e.g. prod, staging, demo)";
+  }
+  if ((RESERVED_LABELS as readonly string[]).includes(trimmed)) {
+    return `"${trimmed}" is reserved (cannot be ${RESERVED_LABELS.join(", ")})`;
   }
   return undefined;
 }
@@ -97,10 +112,10 @@ export function shellQuote(arg: string): string {
 }
 
 export function generateInstanceName(
-  label: string,
+  tag: string | undefined,
   randomBytes: (n: number) => Uint8Array,
 ): string {
-  return newInstanceName(label, (max) => (randomBytes(1)[0] as number) % max);
+  return newInstanceName(tag, (max) => (randomBytes(1)[0] as number) % max);
 }
 
 export function isCiEnv(env: Io["env"]): boolean {
@@ -177,6 +192,7 @@ export function quotaSummary(
 export interface CliCommandOptions {
   readonly instanceName?: string;
   readonly label?: string;
+  readonly disposable?: boolean;
   readonly project: string;
   readonly quota?: QuotaBudgets;
   readonly defaultQuota: { readonly dailyBytes: number; readonly hourlyBytes: number };
@@ -203,9 +219,10 @@ export function buildInitCommand(o: CliCommandOptions): string {
   const parts = ["hapsu", "init"];
   if (o.instanceName) {
     parts.push("--name", o.instanceName);
-  } else if (o.label && o.label !== "cf") {
+  } else if (o.label) {
     parts.push("--label", o.label);
   }
+  if (o.disposable) parts.push("--disposable");
   if (o.project !== "default") parts.push("--project", o.project);
   if (o.quota?.dailyBytes !== undefined && o.quota.dailyBytes !== o.defaultQuota.dailyBytes) {
     parts.push("--quota-daily", formatFlagSize(o.quota.dailyBytes));

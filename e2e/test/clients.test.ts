@@ -8,7 +8,7 @@ import {
 } from "../src/clients.ts";
 import { Redactor } from "../src/redact.ts";
 
-const INSTANCE = "hapsu-e2e-abc123";
+const INSTANCE = "hapsu-e2eabc123";
 const ACCOUNT = "account-secret-123";
 const TOKEN = "token-secret-456";
 const redactor = new Redactor({ account: ACCOUNT, token: TOKEN });
@@ -107,7 +107,7 @@ describe("independent prefix inventory", () => {
         pages.push(page);
         return Response.json({
           result: [
-            { name: page === "1" ? "hapsu_other_pipeline" : "hapsu_e2e_abc123_extra_pipeline" },
+            { name: page === "1" ? "hapsu_other_pipeline" : "hapsu_e2eabc123_events_pipeline" },
           ],
           result_info: { total_pages: 2 },
         });
@@ -116,7 +116,7 @@ describe("independent prefix inventory", () => {
     };
     expect(
       await listInstanceResources(fetchImpl, ACCOUNT, TOKEN, INSTANCE, async () => {}, redactor),
-    ).toEqual(["pipeline    hapsu_e2e_abc123_extra_pipeline"]);
+    ).toEqual(["pipeline    hapsu_e2eabc123_events_pipeline"]);
     expect(pages).toEqual(["1", "2"]);
   });
 

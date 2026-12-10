@@ -49,11 +49,11 @@ export async function runSelftest() {
   await test("parseCfInitOutput parses real cf init --json shape and derives bucket === instance", () => {
     const sample = JSON.stringify({
       ok: true,
-      instance: "hapsu-p6-abc123",
+      instance: "hapsu-p6abc123",
       project: "p6-rehearsal",
       urls: {
-        ingest: "https://hapsu-p6-abc123-ingest.example.workers.dev",
-        mcp: "https://hapsu-p6-abc123-mcp.example.workers.dev",
+        ingest: "https://hapsu-p6abc123-ingest.example.workers.dev",
+        mcp: "https://hapsu-p6abc123-mcp.example.workers.dev",
       },
       credentials: {
         write_key: "wk_secret_1234",
@@ -62,14 +62,14 @@ export async function runSelftest() {
       total_seconds: 95.2,
     });
     const parsed = parseCfInitOutput(sample);
-    assert.equal(parsed.instance, "hapsu-p6-abc123");
-    assert.equal(parsed.bucket, "hapsu-p6-abc123");
-    assert.equal(parsed.ingestUrl, "https://hapsu-p6-abc123-ingest.example.workers.dev");
-    assert.equal(parsed.mcpUrl, "https://hapsu-p6-abc123-mcp.example.workers.dev");
+    assert.equal(parsed.instance, "hapsu-p6abc123");
+    assert.equal(parsed.bucket, "hapsu-p6abc123");
+    assert.equal(parsed.ingestUrl, "https://hapsu-p6abc123-ingest.example.workers.dev");
+    assert.equal(parsed.mcpUrl, "https://hapsu-p6abc123-mcp.example.workers.dev");
     assert.equal(parsed.writeKey, "wk_secret_1234");
     assert.equal(parsed.mcpToken, "mcp_secret_5678");
 
-    assert.throws(() => parseCfInitOutput(JSON.stringify({ instance: "hapsu-p6-abc123" })));
+    assert.throws(() => parseCfInitOutput(JSON.stringify({ instance: "hapsu-p6abc123" })));
   });
 
   // 2. Rehearsal window clamping & date slicing (H4, F6, F7)

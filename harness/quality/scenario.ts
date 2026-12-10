@@ -3,8 +3,10 @@
  * apps and a backend, over 21 days. Deterministic for a seed and a person count.
  *
  * It contains what makes product analytics hard: people who browse anonymously and sign up
- * later, a second device, a phone passed to another person, phones that were offline or whose
- * clock is wrong, purchases reported by the backend, a plan that changes, company membership.
+ * later, a second device, a phone passed to another person (after a logout that reset the SDK,
+ * and after one that did not), phones that were offline or whose clock is wrong, purchases
+ * reported by the backend, backend events that also carry the device's anonymous ID (some
+ * signups are linked by the backend alone), a plan that changes, company membership.
  * The simulator knows who did what and when; that is the truth the stored rows are held to.
  */
 import type {
@@ -136,13 +138,21 @@ interface SimPerson extends Person {
 export interface ScenarioOptions {
   readonly persons?: number;
   readonly seed?: number;
+  /**
+   * First day of the 21 days, epoch milliseconds at 00:00 UTC (default `SCENARIO_START_MS`).
+   * A live replay (`basin.ts`) moves the scenario next to the present.
+   */
+  readonly startMs?: number;
 }
 
 export function buildScenario(options: ScenarioOptions = {}): Scenario {
   const personCount = options.persons ?? 400;
   const seed = options.seed ?? 20261209;
   const rng = new Rng(seed);
-  const start = SCENARIO_START_MS;
+  // Decisions added for issue #67 draw from their own stream, so the rest of the population is
+  // the same as before they existed.
+  const identityRng = new Rng(seed ^ 0x67);
+  const start = options.startMs ?? SCENARIO_START_MS;
   const end = start + SCENARIO_DAYS * DAY;
   const actions: Action[] = [];
   const persons: SimPerson[] = [];
@@ -172,6 +182,7 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
       traits?: Record<string, unknown>;
       groupId?: string;
       page?: PageState;
+      replacedUserId?: string | null;
     } = {},
   ): void => {
     if (kind === "page" && detail.page) device.page = detail.page;
@@ -189,6 +200,7 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
       device: snapshot(device),
       userId: device.userId,
       anonymousId: device.anonymousId,
+      replacedUserId: detail.replacedUserId ?? null,
       sessionId: device.type === "server" ? null : device.sessionId,
       offline: device.offline,
       state: {
@@ -234,8 +246,12 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
     return device;
   };
 
-  /** The backend: knows the account ID and, once it exists, the account's company. */
-  const backend = (person: SimPerson): Device => ({
+  /**
+   * The backend: knows the account ID and, once it exists, the account's company. Handling a
+   * request from a device, it may also know that device's anonymous ID (the app forwards it, as
+   * Segment's and Mixpanel's server-side identity docs ask): such an event carries both IDs.
+   */
+  const backend = (person: SimPerson, from: Device | null = null): Device => ({
     key: "backend",
     type: "server",
     hardwareId: "",
@@ -243,7 +259,7 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
     clockSkewMs: 0,
     country: null,
     ip: "203.0.113.9",
-    anonymousId: null,
+    anonymousId: from?.anonymousId ?? null,
     userId: person.userId,
     sessionId: null,
     offline: false,
@@ -337,18 +353,34 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
 
   const email = (person: SimPerson) => `user${person.n}@example.com`;
 
+  /**
+   * Accounts whose backend forwards the device's anonymous ID on the events it reports for a
+   * device's request (signup, checkout): those events carry both IDs.
+   */
+  const backendSeesDevice = new Set<string>();
+
   const signup = (person: SimPerson, device: Device, at: number): void => {
     person.userId = `u_${String(person.n).padStart(4, "0")}`;
+    // 35% of accounts are created by a backend that forwards the device's anonymous ID. For half
+    // of those signed up in a browser, the web app never calls identify: the backend's event is
+    // the only link between the browser and the account, and the browser stays anonymous.
+    const knowsDevice = identityRng.next() < 0.35;
+    const serverSideSignup = knowsDevice && device.type === "web" && identityRng.next() < 0.5;
+    if (knowsDevice) backendSeesDevice.add(person.id);
     act(at, person, device, "track", {
       name: "Signed Up",
       props: { method: rng.pick(["email", "google"]) },
     });
-    device.userId = person.userId;
     person.plan = "free";
-    act(at + 300, person, device, "identify", {
-      traits: { email: email(person), plan: "free", role: rng.pick(["maker", "manager"]) },
-    });
-    act(at + SEC, person, backend(person), "track", {
+    const traits = { email: email(person), plan: "free", role: rng.pick(["maker", "manager"]) };
+    if (serverSideSignup) {
+      // The backend sets the profile itself; the SDK in the browser never learns the account.
+      act(at + 300, person, backend(person), "identify", { traits });
+    } else {
+      device.userId = person.userId;
+      act(at + 300, person, device, "identify", { traits });
+    }
+    act(at + SEC, person, backend(person, knowsDevice ? device : null), "track", {
       name: "Account Created",
       props: { source: device.type },
     });
@@ -361,10 +393,17 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
     }
   };
 
-  /** Logging in on a device: the SDK learns the account and, for a member, the company. */
+  /**
+   * Logging in on a device: the SDK learns the account and, for a member, the company. When the
+   * SDK still holds another account (a logout without `reset()`), the identify says which.
+   */
   const login = (person: SimPerson, device: Device, at: number): void => {
+    const previous = device.userId;
     device.userId = person.userId;
-    act(at, person, device, "identify", { traits: { email: email(person) } });
+    act(at, person, device, "identify", {
+      traits: { email: email(person) },
+      replacedUserId: previous !== null && previous !== person.userId ? previous : null,
+    });
     if (person.company) act(at + SEC, person, device, "group", { groupId: person.company });
   };
 
@@ -433,6 +472,7 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
       if (at >= end) break;
       if (upgradeDay === d) {
         const checkoutDevice = person.devices.web ?? device;
+        const knowsDevice = (from: Device) => (backendSeesDevice.has(person.id) ? from : null);
         startSession(checkoutDevice);
         act(at, person, checkoutDevice, "track", {
           name: "Checkout Started",
@@ -440,7 +480,7 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
         });
         // Whole and fractional amounts: the guide reads both with `json_get_float`.
         const price = rng.pick([12, 12, 119.5]);
-        act(at + 40 * SEC, person, backend(person), "track", {
+        act(at + 40 * SEC, person, backend(person, knowsDevice(checkoutDevice)), "track", {
           name: "Subscription Started",
           props: {
             plan: "pro",
@@ -503,7 +543,7 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
   }
 
   // Phones passed on: the owner logged out (the SDK was reset, so a new anonymous ID) and
-  // another account logs in. Not resetting on logout is the app's bug, not simulated here.
+  // another account logs in. The case without a reset follows below.
   const accounts = persons.filter((p) => p.userId !== null);
   const handovers = Math.min(8, Math.floor(accounts.length / 4));
   for (let i = 0; i < handovers; i++) {
@@ -527,6 +567,39 @@ export function buildScenario(options: ScenarioOptions = {}): Scenario {
     act(at + 3 * SEC, next, handed, "screen", { name: "Welcome" });
     login(next, handed, at + 30 * SEC);
     usage(next, handed, at + 35 * SEC, rng.int(2, 5));
+  }
+
+  // Phones passed on WITHOUT an SDK reset: the owner logged out in the app, but the app did not
+  // call `reset()`, so the SDK keeps the owner's anonymous ID and account ID (and company) until
+  // the next person logs in. What that person does before logging in is sent as the owner's
+  // (recorded: Segment RN 2.24.2 and PostHog RN 4.87.3 identity journeys). Their login
+  // identifies the same anonymous ID again. The handover comes at least two days after the
+  // owner's last call on the phone, so the owner's own (possibly offline) calls have all arrived.
+  const lastAt = new Map<string, number>();
+  for (const a of actions) lastAt.set(a.device.key, Math.max(lastAt.get(a.device.key) ?? 0, a.at));
+  const keptPhones = Math.min(6, Math.floor(accounts.length / 8));
+  for (let i = 0, tries = 0; i < keptPhones && tries < 50; tries++) {
+    const owner = identityRng.pick(accounts);
+    const next = identityRng.pick(accounts);
+    const type: DeviceType = tries % 2 === 0 ? "ios" : "android";
+    const phone = owner.devices[type];
+    const last = phone ? lastAt.get(phone.key) : undefined;
+    if (!phone || last === undefined || owner === next || next.userId === null) continue;
+    const at = last + identityRng.int(2, 4) * DAY + identityRng.int(0, 40_000) * SEC;
+    if (at + DAY >= end) continue;
+    const held: Device = {
+      ...phone,
+      key: `${phone.key}-noreset${i}`,
+      userId: owner.userId,
+      traits: { ...phone.traits },
+    };
+    startSession(held);
+    openApp(next, held, at, true);
+    act(at + 3 * SEC, next, held, "screen", { name: "Home" });
+    const t = usage(next, held, at + 3 * SEC, rng.int(1, 3));
+    login(next, held, t + 30 * SEC);
+    usage(next, held, t + 35 * SEC, rng.int(2, 5));
+    i++;
   }
 
   const kept = actions.filter((a) => a.at < end).sort((a, b) => a.at - b.at);

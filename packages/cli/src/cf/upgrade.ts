@@ -10,6 +10,7 @@ import {
   type Snapshot,
   workerIngressUrl,
 } from "./instance.ts";
+import { WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
 import { type DeploySource, workerConfig } from "./source.ts";
 import { requireMatchingStreamSchemas } from "./stream-schema.ts";
@@ -44,6 +45,18 @@ function requireExisting(snapshot: Snapshot, names: InstanceNames, apps: readonl
     throw new Error(
       `Missing ${missing.join(", ")}. Check the account and instance name, then inspect the instance with hapsu status --name ${names.instance}.`,
     );
+  const markerErrors: string[] = [];
+  for (const app of apps) {
+    const state = snapshot.workers[app];
+    if (!state) continue;
+    const problem = workerMarkerProblem(names.worker[app], state, names.instance);
+    if (problem) markerErrors.push(problem);
+  }
+  if (markerErrors.length) {
+    throw new Error(
+      `Refusing to upgrade ${names.instance}: ${markerErrors.join("; ")}. Resources without a matching ${WORKER_MARKER_VAR} marker are never modified.`,
+    );
+  }
 }
 
 export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> {
@@ -88,9 +101,9 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     const plan = await Promise.all(
       apps.map(async (app) => {
         const config = workerConfig(app, o.source, o.names, { streamIds });
-        // --keep-vars retains unspecified remote vars. Sending template defaults here would
-        // still overwrite an operator's budgets, namespace, or Access configuration.
-        delete config.vars;
+        // --keep-vars retains unspecified remote vars. Only send the Worker ownership marker here
+        // so an upgrade never overwrites an operator's budgets, namespace, or Access configuration.
+        config.vars = { [WORKER_MARKER_VAR]: o.names.instance };
         const workersDev =
           app === "jobs" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
         config.workers_dev = workersDev;

@@ -6,6 +6,7 @@ import {
   parseAccessAllowRules,
   validateAccessAllowInput,
 } from "../src/cf/access.ts";
+import { CloudflareApi } from "../src/cf/api.ts";
 import { isAccessChallengeResponse } from "../src/cf/deploy.ts";
 import { instanceNames } from "../src/cf/naming.ts";
 import { deployTokenTemplateUrl } from "../src/cf/tokens-guide.ts";
@@ -22,7 +23,7 @@ import {
 import { type FakeIoOptions, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-const NAME = "hapsu-d10-abc123";
+const NAME = "hapsu-d10abc123";
 const N = instanceNames(NAME);
 
 function env(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
@@ -650,7 +651,14 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     ).toBe(0);
     expect(fake.accessApps).toHaveLength(2);
 
-    const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+    const td = await cf(fake, [
+      "teardown",
+      "--name",
+      NAME,
+      "--yes",
+      "--allow-non-disposable",
+      "--json",
+    ]);
     expect(td.code).toBe(0);
     const tdData = JSON.parse(td.stdout) as { ok: boolean; deleted: string[]; leftovers: string[] };
     expect(tdData.ok).toBe(true);
@@ -679,7 +687,13 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
       ).code,
     ).toBe(0);
     fake2.deny.add("/access/apps");
-    const tdDenied = await cf(fake2, ["teardown", "--name", NAME, "--yes"]);
+    const tdDenied = await cf(fake2, [
+      "teardown",
+      "--name",
+      NAME,
+      "--yes",
+      "--allow-non-disposable",
+    ]);
     expect(tdDenied.code).toBe(0);
     expect(tdDenied.stderr).toContain(
       "had ACCESS_AUD set, but Cloudflare Access applications could not be listed",
@@ -718,18 +732,23 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     }
 
     // Teardown also succeeds and warns honestly when /access/apps returns 500.
-    const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"], {
-      fetch: async (input, init) => {
-        const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (u.includes("/access/apps")) {
-          return Response.json(
-            { success: false, result: null, errors: [{ code: 10000, message: "internal" }] },
-            { status: 500 },
-          );
-        }
-        return fake.fetch(input, init);
+    const td = await cf(
+      fake,
+      ["teardown", "--name", NAME, "--yes", "--allow-non-disposable", "--json"],
+      {
+        fetch: async (input, init) => {
+          const u =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (u.includes("/access/apps")) {
+            return Response.json(
+              { success: false, result: null, errors: [{ code: 10000, message: "internal" }] },
+              { status: 500 },
+            );
+          }
+          return fake.fetch(input, init);
+        },
       },
-    });
+    );
     expect(td.code).toBe(0);
     const tdJson = JSON.parse(td.stdout) as {
       ok: boolean;
@@ -923,7 +942,7 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     expect(res.stderr).toContain("Retry with: hapsu init");
     expect(res.stderr).toContain("--access");
     expect(res.stderr).not.toContain(
-      "Retry with: hapsu init --name hapsu-d10-abc123 --mcp-domain mcp.example.com --access-allow",
+      "Retry with: hapsu init --name hapsu-d10abc123 --mcp-domain mcp.example.com --access-allow",
     );
 
     // Re-running with `--access` succeeds!
@@ -937,5 +956,33 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
       "--yes",
     ]);
     expect(retry.code).toBe(0);
+  });
+});
+
+describe("Access API error payloads", () => {
+  // Exact body of POST /access/apps with a token that can list Access apps but not create them
+  // (live 2026-12-09, issue #80 LC4): the text is in `error`, there is no `message`.
+  it("keeps the `error` text when Cloudflare sends no `message`", async () => {
+    const api = new CloudflareApi(DEPLOY_TOKEN, CF_ACCOUNT, async () =>
+      Response.json(
+        { success: false, errors: [{ code: 1010, error: "auth.forbidden" }] },
+        { status: 403 },
+      ),
+    );
+    await expect(
+      api.createAccessApp({
+        name: N.worker.mcp,
+        domain: "mcp.example.com",
+        policies: buildAccessPolicies([]),
+      }),
+    ).rejects.toMatchObject({
+      status: 403,
+      codes: [1010],
+      message: expect.stringMatching(
+        /HTTP 403: 1010 auth\.forbidden.*Access: Apps and Policies > Edit/,
+      ),
+    });
+    // The generic formatter reads the same field.
+    await expect(api.listAccessApps()).rejects.toThrow(/HTTP 403 \(1010 auth\.forbidden\)/);
   });
 });
