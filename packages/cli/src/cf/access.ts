@@ -629,7 +629,7 @@ export async function promptAccess(options: {
 /**
  * Verifies that an unauthenticated request to `https://<domain>/mcp` receives a Cloudflare
  * Access edge challenge (HTTP 302 redirecting to Cloudflare Access login matching `expectedAud`
- * when `kid` is present, or HTTP 403).
+ * when `kid` is present, HTTP 403, or the Managed OAuth HTTP 401).
  */
 async function verifyAccessProtected(
   io: Io,
@@ -643,12 +643,12 @@ async function verifyAccessProtected(
       redirect: "manual",
     });
     await res.body?.cancel();
-    if (isAccessChallengeResponse(res, expectedAud)) {
+    if (isAccessChallengeResponse(res, expectedAud, domain)) {
       return { ok: true, value: res.status };
     }
     return {
       ok: false,
-      why: `expected Cloudflare Access challenge (302/403) on https://${domain}/mcp, got HTTP ${res.status}`,
+      why: `expected Cloudflare Access challenge (302/403, or 401 with Managed OAuth) on https://${domain}/mcp, got HTTP ${res.status}`,
     };
   });
 }

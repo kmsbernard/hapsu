@@ -7,7 +7,7 @@ import {
   validateAccessAllowInput,
 } from "../src/cf/access.ts";
 import { CloudflareApi } from "../src/cf/api.ts";
-import { isAccessChallengeResponse } from "../src/cf/deploy.ts";
+import { isAccessChallengeResponse, verifyHealth } from "../src/cf/deploy.ts";
 import { instanceNames } from "../src/cf/naming.ts";
 import { deployTokenTemplateUrl } from "../src/cf/tokens-guide.ts";
 import { CANCEL_ANSWER } from "../src/cf/ui.ts";
@@ -20,7 +20,7 @@ import {
   S3,
   SQL_TOKEN,
 } from "./fake-cloudflare.ts";
-import { type FakeIoOptions, run } from "./helpers.ts";
+import { type FakeIoOptions, fakeIo, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 const NAME = "hapsu-d10abc123";
@@ -1301,5 +1301,202 @@ describe("empty Access list from a token without Access permission (issue #188)"
     expect(JSON.parse(fixed.stdout).found).toEqual([
       expect.stringContaining("mcp.example.com (hapsu-d10abc123-mcp)"),
     ]);
+  });
+});
+
+describe("Cloudflare Access Managed OAuth 401 (issue #192)", () => {
+  const HOST = "mcp.example.com";
+  const PREFIX = "/.well-known/cloudflare-access-protected-resource";
+  const META = `https://${HOST}${PREFIX}/healthz`;
+  /** The `WWW-Authenticate` form observed live on 2026-12-10. */
+  const MANAGED = `Bearer realm="OAuth", error="invalid_token", error_description="Missing, or invalid", resource_metadata="${META}"`;
+  const WORKER = 'Bearer realm="hapsu-mcp"';
+  const unauthorized = (header?: string) =>
+    new Response(null, {
+      status: 401,
+      headers: header === undefined ? {} : { "www-authenticate": header },
+    });
+  const meta = (url: string) => `Bearer realm="OAuth", resource_metadata="${url}"`;
+
+  it.each([
+    ["the observed header", MANAGED],
+    ["the /mcp path", meta(`https://${HOST}${PREFIX}/mcp`)],
+    ["the metadata path without a suffix", meta(`https://${HOST}${PREFIX}`)],
+    ["an uppercase host", meta(`https://MCP.Example.COM${PREFIX}/mcp`)],
+    ["the default port", meta(`https://${HOST}:443${PREFIX}/mcp`)],
+    ["scheme and parameter names in another case", `bEARER Resource_Metadata="${META}"`],
+    ["spaces around =", `Bearer resource_metadata = "${META}"`],
+    ["quoted-pair escapes", meta(META.replaceAll("/", "\\/"))],
+    ["a second challenge after Basic", `Basic realm="a, b", ${MANAGED}`],
+    ["a challenge before a token68 one", `${MANAGED}, Negotiate YWJj==`],
+  ])("accepts %s", (_name, header) => {
+    expect(isAccessChallengeResponse(unauthorized(header), undefined, HOST)).toBe(true);
+    expect(isAccessChallengeResponse(unauthorized(header), "any-aud", HOST.toUpperCase())).toBe(
+      true,
+    );
+    expect(isAccessChallengeResponse(unauthorized(header))).toBe(true);
+  });
+
+  it.each([
+    ["the MCP Worker's own 401", WORKER],
+    [
+      "the MCP Worker's 401 for a wrong token",
+      `${WORKER}, error="invalid_token", error_description="The access token is not valid"`,
+    ],
+    ["the MCP Worker's realm next to an Access URL", `${WORKER}, resource_metadata="${META}"`],
+    ["the MCP Worker's challenge next to an Access one", `${WORKER}, ${MANAGED}`],
+    ["no WWW-Authenticate", undefined],
+    ["an empty WWW-Authenticate", ""],
+    ["the Access realm without resource_metadata", 'Bearer realm="OAuth", error="invalid_token"'],
+    ["an empty resource_metadata", meta("")],
+    ["another well-known path", meta(`https://${HOST}/.well-known/oauth-protected-resource/mcp`)],
+    ["a path that only shares the prefix text", meta(`https://${HOST}${PREFIX}-x/mcp`)],
+    ["the Access path below another path", meta(`https://${HOST}/x${PREFIX}/mcp`)],
+    ["the Access path in the query", meta(`https://${HOST}/?x=${PREFIX}/mcp`)],
+    ["dot segments leaving the Access path", meta(`https://${HOST}${PREFIX}/../x`)],
+    ["http", meta(`http://${HOST}${PREFIX}/mcp`)],
+    ["an invalid URL", meta("https://")],
+    ["a relative URL", meta(`${PREFIX}/mcp`)],
+    ["userinfo in the URL", meta(`https://user:pw@${HOST}${PREFIX}/mcp`)],
+    ["another scheme", `Basic realm="OAuth", resource_metadata="${META}"`],
+    [
+      "the parameter on a Basic challenge after Bearer",
+      `Bearer, Basic resource_metadata="${META}"`,
+    ],
+    ["the parameter inside another quoted value", `Bearer realm="resource_metadata=${META}"`],
+    ["a similarly named parameter", `Bearer x_resource_metadata="${META}"`],
+    ["no scheme", `resource_metadata="${META}"`],
+    ["an unclosed quote", `Bearer resource_metadata="${META}`],
+    ["a missing opening quote", `Bearer resource_metadata=${META}"`],
+    ["single quotes", `Bearer resource_metadata='${META}'`],
+    ["an unquoted URL", `Bearer resource_metadata=${META}`],
+    ["text after the closing quote", `Bearer resource_metadata="${META}"x`],
+    ["a missing comma", `Bearer realm="OAuth" resource_metadata="${META}"`],
+    ["a repeated parameter", `${MANAGED}, resource_metadata="${META}"`],
+  ])("rejects %s", (_name, header) => {
+    expect(isAccessChallengeResponse(unauthorized(header), undefined, HOST)).toBe(false);
+    expect(isAccessChallengeResponse(unauthorized(header))).toBe(false);
+  });
+
+  it.each([
+    `https://evil.example${PREFIX}/mcp`,
+    `https://${HOST}.evil.example${PREFIX}/mcp`,
+    `https://x.${HOST}${PREFIX}/mcp`,
+    `https://${HOST}:8443${PREFIX}/mcp`,
+  ])("rejects metadata on another host than the probed one: %s", (url) => {
+    expect(isAccessChallengeResponse(unauthorized(meta(url)), undefined, HOST)).toBe(false);
+  });
+
+  it("verifyHealth accepts the Access 401 only for an Access-protected app on the probed host", async () => {
+    const check = (header: string, base: string, accessProtected: boolean) =>
+      verifyHealth(fakeIo({ fetch: async () => unauthorized(header) }).io, "mcp", base, 0, {
+        accessProtected,
+      });
+    await expect(check(MANAGED, `https://${HOST}`, true)).resolves.toBeUndefined();
+    for (const [header, base, accessProtected] of [
+      [MANAGED, `https://${HOST}`, false],
+      [MANAGED, "https://other.example.com", true],
+      [WORKER, `https://${HOST}`, true],
+    ] as const) {
+      await expect(check(header, base, accessProtected)).rejects.toThrow("mcp /healthz: HTTP 401");
+    }
+  });
+
+  const ACCESS_INIT = ["init", "--name", NAME, "--mcp-domain", HOST, "--access-allow", "@acme.com"];
+
+  async function managedOAuthInstance(): Promise<FakeCloudflare> {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+    expect((await cf(fake, [...ACCESS_INIT, "--yes"])).code).toBe(0);
+    const app = fake.accessApps[0];
+    if (!app) throw new Error("init created no Access app");
+    app.oauth_configuration = { enabled: true };
+    const edge = await fake.fetch(`https://${HOST}/healthz`, { redirect: "manual" });
+    expect(edge.status).toBe(401);
+    return fake;
+  }
+
+  /** The fake account, with the MCP host answering every request with the Worker's own 401. */
+  const workerAnswers =
+    (fake: FakeCloudflare): typeof fetch =>
+    async (input, init) =>
+      new URL(input instanceof Request ? input.url : String(input)).hostname === HOST
+        ? unauthorized(WORKER)
+        : fake.fetch(input, init);
+
+  async function mcpHealth(fake: FakeCloudflare, options: FakeIoOptions = {}): Promise<string> {
+    const res = await cf(fake, ["status", "--name", NAME, "--json"], options);
+    return (JSON.parse(res.stdout) as { workers: { mcp: { healthz: string } } }).workers.mcp
+      .healthz;
+  }
+
+  it("hapsu status reports Access-protected, but not for the MCP Worker's own 401", async () => {
+    const fake = await managedOAuthInstance();
+    const text = await cf(fake, ["status", "--name", NAME]);
+    expect(text.code).toBe(0);
+    expect(text.stdout).toContain("/healthz HTTP 401 (Access-protected)");
+    expect(await mcpHealth(fake)).toBe("HTTP 401 (Access-protected)");
+
+    expect(await mcpHealth(fake, { fetch: workerAnswers(fake) })).toBe("HTTP 401");
+  });
+
+  it("hapsu upgrade succeeds, but fails on the MCP Worker's own 401", async () => {
+    const fake = await managedOAuthInstance();
+    const ok = await cf(fake, ["upgrade", "--name", NAME]);
+    expect(ok.code).toBe(0);
+    expect(ok.stdout).toContain("mcp (Access-protected: edge challenge only)");
+
+    const bad = await cf(fake, ["upgrade", "--name", NAME], { fetch: workerAnswers(fake) });
+    expect(bad.code).toBe(1);
+    expect(bad.stderr).toContain("mcp /healthz: HTTP 401");
+  });
+
+  // A complete instance without flags is left alone; these are the repeated runs that verify.
+  it.each([
+    [
+      "that redeploys the MCP Worker",
+      (fake: FakeCloudflare) => {
+        delete fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS;
+      },
+    ],
+    [
+      "that keeps the Workers",
+      (fake: FakeCloudflare) => {
+        const catalog = fake.catalogs.get(N.bucket);
+        if (catalog) catalog.snapshot = "disabled";
+      },
+    ],
+  ])(
+    "repeated hapsu init %s succeeds, but fails on the MCP Worker's own 401",
+    async (_n, damage) => {
+      const argv = ["init", "--name", NAME, "--yes"];
+      const fake = await managedOAuthInstance();
+      damage(fake);
+      const ok = await cf(fake, argv);
+      expect(ok.code).toBe(0);
+      expect(ok.stdout + ok.stderr).toContain("mcp /healthz (Access-protected)");
+
+      damage(fake);
+      const bad = await cf(fake, argv, { fetch: workerAnswers(fake) });
+      expect(bad.code).toBe(1);
+      expect(bad.stderr).toContain("mcp /healthz: HTTP 401");
+    },
+  );
+
+  it("the Access step of a repeated init reports the 401 challenge, and refuses the Worker's", async () => {
+    const fake = await managedOAuthInstance();
+    const argv = ["init", "--name", NAME, "--access", "--yes", "--json"];
+    const ok = await cf(fake, argv);
+    expect(ok.code).toBe(0);
+    const { steps } = JSON.parse(ok.stdout) as { steps: { id: string; detail?: string }[] };
+    expect(steps.find((s) => s.id === "access_verify")).toMatchObject({
+      status: "verified",
+      detail: "HTTP 401 Access challenge",
+    });
+
+    const bad = await cf(fake, argv, { fetch: workerAnswers(fake) });
+    expect(bad.code).toBe(1);
+    expect(bad.stdout + bad.stderr).toContain("expected Cloudflare Access challenge");
   });
 });

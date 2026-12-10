@@ -104,14 +104,94 @@ export async function poll<T>(
   throw new Error(why);
 }
 
+interface AuthChallenge {
+  /** Lowercase auth scheme. */
+  readonly scheme: string;
+  /** Parameter values by lowercase name, with quoting removed. */
+  readonly params: ReadonlyMap<string, string>;
+}
+
+const QUOTED = String.raw`"(?:[^"\\]|\\.)*"`;
+const TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+/** A comma-separated list in which every quote is closed. */
+const HEADER_LIST = new RegExp(`^(?:[^"]|${QUOTED})*$`);
+const LIST_ELEMENT = new RegExp(`(?:[^",]|${QUOTED})+`, "g");
+/** `name=value`, with the auth scheme in front when it starts a new challenge. */
+const AUTH_PARAM = new RegExp(`^(?:(${TOKEN}) +)?(${TOKEN})[ \\t]*=[ \\t]*(${TOKEN}|${QUOTED})$`);
+/** A challenge without parameters: the scheme alone or with a token68 value. */
+const BARE_CHALLENGE = new RegExp(`^(${TOKEN})(?: +[A-Za-z0-9._~+/-]+=*)?$`);
+
+/**
+ * Parses a `WWW-Authenticate` value (RFC 9110 section 11.6.1), which may list several
+ * challenges. Returns null when any part is malformed or a challenge repeats a parameter.
+ */
+function parseAuthChallenges(header: string): AuthChallenge[] | null {
+  if (!HEADER_LIST.test(header)) return null;
+  const challenges: { scheme: string; params: Map<string, string> }[] = [];
+  for (const raw of header.match(LIST_ELEMENT) ?? []) {
+    const element = raw.trim();
+    if (!element) continue;
+    const param = AUTH_PARAM.exec(element);
+    const scheme = param ? param[1] : BARE_CHALLENGE.exec(element)?.[1];
+    if (scheme) challenges.push({ scheme: scheme.toLowerCase(), params: new Map() });
+    if (!param) {
+      if (!scheme) return null;
+      continue;
+    }
+    const params = challenges.at(-1)?.params;
+    const name = (param[2] as string).toLowerCase();
+    const value = param[3] as string;
+    if (!params || params.has(name)) return null;
+    params.set(name, value.startsWith('"') ? value.slice(1, -1).replace(/\\(.)/g, "$1") : value);
+  }
+  return challenges;
+}
+
+/** Where Access serves its OAuth metadata, as seen live (2026-12-10, issue #72). */
+const ACCESS_RESOURCE_METADATA_PATH = "/.well-known/cloudflare-access-protected-resource";
+/** The MCP Worker's own realm (apps/mcp/src/auth/index.ts): the request got past the edge. */
+const MCP_WORKER_REALM = "hapsu-mcp";
+
+function isAccessResourceMetadata(value: string, expectedHost: string | undefined): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    (expectedHost === undefined || url.host === expectedHost.toLowerCase()) &&
+    (url.pathname === ACCESS_RESOURCE_METADATA_PATH ||
+      url.pathname.startsWith(`${ACCESS_RESOURCE_METADATA_PATH}/`))
+  );
+}
+
+/** True for the 401 Access sends to clients without credentials when Managed OAuth is on. */
+function isManagedOAuthChallenge(header: string | null, expectedHost: string | undefined): boolean {
+  const bearer = parseAuthChallenges(header ?? "")?.filter((c) => c.scheme === "bearer") ?? [];
+  if (bearer.some((c) => c.params.get("realm") === MCP_WORKER_REALM)) return false;
+  return bearer.some((c) =>
+    isAccessResourceMetadata(c.params.get("resource_metadata") ?? "", expectedHost),
+  );
+}
+
 /**
  * True when a response (fetched with `redirect: "manual"`) is a Cloudflare Access edge
- * challenge: HTTP 403 (service-auth denial), or HTTP 302 redirecting to a Cloudflare Access
- * login URL (`.cloudflareaccess.com` host or `/cdn-cgi/access/` path). When `expectedAud` is
- * given and the redirect URL carries a `kid` query param, it must match `expectedAud`.
+ * challenge: HTTP 403 (service-auth denial), HTTP 302 redirecting to a Cloudflare Access
+ * login URL (`.cloudflareaccess.com` host or `/cdn-cgi/access/` path), or, with Managed OAuth
+ * on, HTTP 401 whose Bearer challenge names Access's own `resource_metadata` URL. When
+ * `expectedAud` is given and the redirect URL carries a `kid` query param, it must match
+ * `expectedAud`. When `expectedHost` (the probed host) is given, the `resource_metadata` URL
+ * must be on it. Any other 401, such as the MCP Worker's own, is not an Access challenge.
  */
-export function isAccessChallengeResponse(res: Response, expectedAud?: string): boolean {
+export function isAccessChallengeResponse(
+  res: Response,
+  expectedAud?: string,
+  expectedHost?: string,
+): boolean {
   if (res.status === 403) return true;
+  if (res.status === 401) {
+    return isManagedOAuthChallenge(res.headers.get("www-authenticate"), expectedHost);
+  }
   if (res.status === 302) {
     const loc = res.headers.get("location") ?? "";
     if (!loc) return false;
@@ -146,7 +226,7 @@ export async function verifyHealth(
     });
     await res.body?.cancel();
     if (res.status === 200) return { ok: true, value: null };
-    if (options.accessProtected && isAccessChallengeResponse(res)) {
+    if (options.accessProtected && isAccessChallengeResponse(res, undefined, new URL(base).host)) {
       return { ok: true, value: null };
     }
     return { ok: false, why: `${app} /healthz: HTTP ${res.status}` };
