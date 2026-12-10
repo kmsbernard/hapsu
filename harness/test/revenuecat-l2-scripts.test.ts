@@ -32,7 +32,12 @@ import {
   writePrivateCredentials,
   writeScratchProject,
 } from "../../poc/5/rn-recorder/agent/revenuecat/lib.ts";
-import { callBuy, runPurchase } from "../../poc/5/rn-recorder/agent/revenuecat/purchase.ts";
+import {
+  callBuy,
+  loadChromium,
+  playwrightSearchDirs,
+  runPurchase,
+} from "../../poc/5/rn-recorder/agent/revenuecat/purchase.ts";
 import { runWebhook, type WebhookIo } from "../../poc/5/rn-recorder/agent/revenuecat/webhook.ts";
 import credentials from "../credentials.json" with { type: "json" };
 import { signRevenueCatPayload } from "../protocols/revenuecat/render.ts";
@@ -1501,5 +1506,78 @@ describe("H12 RevenueCat L2 Test Store purchase script (offline & mock browser)"
       expect(missingBrowser.exitCode).toBe(2);
       expect(missingBrowser.stdout).toContain("BLOCKED_APPROVAL");
     });
+  });
+});
+
+describe("H12 RevenueCat L2 purchase script resolves Playwright from the state directory", () => {
+  function writeStubPlaywright(root: string, marker: string): void {
+    const pkg = path.join(root, "node_modules", "playwright");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(
+      path.join(pkg, "package.json"),
+      JSON.stringify({ name: "playwright", version: "0.0.0-stub", main: "index.js" }),
+    );
+    writeFileSync(
+      path.join(pkg, "index.js"),
+      `module.exports = { chromium: { marker: ${JSON.stringify(marker)}, launch: async () => { throw new Error("stub launch"); } } };\n`,
+    );
+  }
+
+  it("orders the SDK dir first, then $STATE_DIR/revenuecat-purchase, without duplicates", () => {
+    expect(playwrightSearchDirs("/s/revenuecat-purchase", "/s")).toEqual([
+      path.resolve("/s/revenuecat-purchase"),
+    ]);
+    expect(
+      playwrightSearchDirs("/s/revenuecat-purchase/node_modules/@revenuecat/purchases-js", "/s"),
+    ).toEqual([
+      path.resolve("/s/revenuecat-purchase/node_modules/@revenuecat/purchases-js"),
+      path.resolve("/s/revenuecat-purchase"),
+    ]);
+  });
+
+  it("loads playwright installed under $STATE_DIR/revenuecat-purchase, from the default SDK dir and from the install root", async () => {
+    const stateDir = mkdtempSync(path.join(tmpdir(), "hapsu-rc-pw-"));
+    try {
+      const installRoot = path.join(stateDir, "revenuecat-purchase");
+      writeStubPlaywright(installRoot, "state-dir");
+      const sdkDir = path.join(installRoot, "node_modules", "@revenuecat", "purchases-js");
+      mkdirSync(sdkDir, { recursive: true });
+      const bare = async () => {
+        throw new Error("bare import must not be used");
+      };
+      const fromSdk = (await loadChromium(
+        playwrightSearchDirs(sdkDir, stateDir),
+        bare,
+      )) as unknown as {
+        marker: string;
+      };
+      expect(fromSdk.marker).toBe("state-dir");
+      const custom = mkdtempSync(path.join(tmpdir(), "hapsu-rc-sdk-"));
+      try {
+        const fromRoot = (await loadChromium(
+          playwrightSearchDirs(custom, stateDir),
+          bare,
+        )) as unknown as { marker: string };
+        expect(fromRoot.marker).toBe("state-dir");
+      } finally {
+        rmSync(custom, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to a bare import when no search directory has playwright", async () => {
+    const stateDir = mkdtempSync(path.join(tmpdir(), "hapsu-rc-pw-none-"));
+    try {
+      const marker = { launch: async () => undefined as never };
+      const got = await loadChromium(
+        playwrightSearchDirs(path.join(stateDir, "sdk"), stateDir),
+        async () => ({ chromium: marker as never }),
+      );
+      expect(got).toBe(marker);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 });

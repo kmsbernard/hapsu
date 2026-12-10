@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { NORMALIZATION_VERSION } from "@hapsu/core";
 import { eventsRowSchema } from "@hapsu/schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import recordedPurchase from "../../../../../fixtures/revenuecat/webhook/1.0/recorded/initial-purchase-01.json";
 import {
   mapRevenueCatEventName,
   normalizeRevenueCat,
@@ -943,6 +944,38 @@ describe("POST /webhooks/revenuecat end-to-end through hapsu-ingest Worker", () 
       });
       expect(logs.text()).not.toContain(RC_TOKEN);
       expect(logs.text()).not.toContain(RC_SECRET);
+    } finally {
+      env.INGEST_WEBHOOK_REVENUECAT = original;
+    }
+  });
+
+  it("6.2.webhooks#authentication 6.2.webhooks#contract-tests-proposed stores the recorded live delivery by token, and refuses it with 401 once a signing_secret is set", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const original = env.INGEST_WEBHOOK_REVENUECAT;
+    const deliver = () =>
+      post("/webhooks/revenuecat", recordedPurchase.request.body_text, {
+        headers: { ...recordedPurchase.request.headers },
+        cf: SEOUL_CF,
+      });
+    const token = recordedPurchase.request.headers.authorization.replace("Bearer ", "");
+    try {
+      env.INGEST_WEBHOOK_REVENUECAT = JSON.stringify([
+        { project: "mobile-prod", token, signing_secret: RC_SECRET },
+      ]);
+      expect((await deliver()).status).toBe(401);
+      expect(streams.eventRows).toHaveLength(0);
+
+      env.INGEST_WEBHOOK_REVENUECAT = JSON.stringify([{ project: "mobile-prod", token }]);
+      expect((await deliver()).status).toBe(200);
+      expect(streams.eventRows).toHaveLength(1);
+      expect(streams.eventRows[0]).toMatchObject({
+        event_id: "E128872B-5498-4F49-9C38-EB2C0A09B850",
+        event_name: "rc_initial_purchase_event",
+        distinct_id: "hapsu_l2_3a221b4a",
+        source_protocol: "revenuecat",
+        platform: "server",
+      });
     } finally {
       env.INGEST_WEBHOOK_REVENUECAT = original;
     }

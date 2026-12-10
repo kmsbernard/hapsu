@@ -15,8 +15,8 @@ import {
 } from "@hapsu/harness/core";
 import credentials from "@hapsu/harness/credentials.json" with { type: "json" };
 import { afterEach, describe, expect, it, vi } from "vitest";
-import rcPurchaseCalls from "../../../fixtures/revenuecat/webhook/1.0/constructed/initial-purchase.calls.json";
-import rcPurchaseFixture from "../../../fixtures/revenuecat/webhook/1.0/constructed/initial-purchase-01.json";
+import rcRenewalCalls from "../../../fixtures/revenuecat/webhook/1.0/constructed/renewal.calls.json";
+import rcRenewalFixture from "../../../fixtures/revenuecat/webhook/1.0/constructed/renewal-01.json";
 import segPythonFixture from "../../../fixtures/segment/python/2.4.0/recorded/all-call-types-01.json";
 import segWebCampaignFixture from "../../../fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json";
 import segWebIdentifyFixture from "../../../fixtures/segment/web/1.84.4/recorded/segment-desktop-16.json";
@@ -55,8 +55,8 @@ describe("harness Layer 1 self-test (§12)", () => {
   it("Layer 2 self-test (vendor webhook): catches altered event_name on RevenueCat delivery", async () => {
     const rcCtx = loadTestFixture(
       "revenuecat",
-      "fixtures/revenuecat/webhook/1.0/constructed/initial-purchase-01.json",
-      rcPurchaseFixture,
+      "fixtures/revenuecat/webhook/1.0/constructed/renewal-01.json",
+      rcRenewalFixture,
     );
     const rcPass = await replayOnce(rcCtx.fixture, {
       cf: SEOUL_CF,
@@ -64,20 +64,20 @@ describe("harness Layer 1 self-test (§12)", () => {
       expectRequestLog: true,
     });
     const rcBase = checkLayer2CallFacts({
-      scenarioId: "fixtures/revenuecat/webhook/1.0/constructed/initial-purchase",
+      scenarioId: "fixtures/revenuecat/webhook/1.0/constructed/renewal",
       protocol: rcCtx.manifest.protocol,
       sender: rcCtx.sender,
-      calls: rcPurchaseCalls.calls,
+      calls: rcRenewalCalls.calls,
       events: rcPass.events,
       identityEdges: rcPass.identityEdges,
     });
     expect(rcBase.failures).toEqual([]);
 
     const rcBadName = checkLayer2CallFacts({
-      scenarioId: "fixtures/revenuecat/webhook/1.0/constructed/initial-purchase",
+      scenarioId: "fixtures/revenuecat/webhook/1.0/constructed/renewal",
       protocol: rcCtx.manifest.protocol,
       sender: rcCtx.sender,
-      calls: rcPurchaseCalls.calls,
+      calls: rcRenewalCalls.calls,
       events: rcPass.events.map((r) => ({ ...r, event_name: "wrong_vendor_event" })),
       identityEdges: rcPass.identityEdges,
     });

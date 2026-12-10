@@ -85,3 +85,54 @@ Then do only that action. A bootstrap approval is not a RevenueCat approval. A R
 The agent never runs `pnpm harness rows update` and never passes `--reason`. If verify fails because rows differ, status `FAIL`, and the report says a maintainer owns the reason text. The implementer agent runs the update after a maintainer writes it.
 
 The agent never writes a waiver. Q3 (session replay) is already waived: do not record it, and do not ask again. Q2 fields and Q4 (Segment 2.20.5 if it will not build) stop `BLOCKED_NEEDS_HUMAN` with the scenario named, and a maintainer writes the reason. Do not delete fixtures and do not drop a pin.
+
+## Recorded approvals
+
+### RevenueCat L2 live capture (#129), 2026-12-10
+
+The owner confirmed the RevenueCat account is on the Pro plan (webhooks included), created the throwaway project, and stored its project id, the V2 secret key (`project_configuration:integrations:read_write` only), and the Test Store public key in `credentials.env`. The owner pre-authorized the installs of `cloudflared` 2026.12.0, `@revenuecat/purchases-js` 1.81.0, and `playwright` 1.65.1 under the state directory. The PM approved the actions below within the $100/month cap. The harness `approvals.json` `revenuecat_l2` record lists the same five actions. Expected cost is 0: Pro plan, throwaway project, Test Store traffic only.
+
+```text
+APPROVAL
+approver: PM
+action: create_project
+expected_cost_usd_per_month: 0
+running_total_usd_per_month: 0
+date: 2026-12-10
+```
+
+```text
+APPROVAL
+approver: PM
+action: keys
+expected_cost_usd_per_month: 0
+running_total_usd_per_month: 0
+date: 2026-12-10
+```
+
+```text
+APPROVAL
+approver: PM
+action: tunnel
+expected_cost_usd_per_month: 0
+running_total_usd_per_month: 0
+date: 2026-12-10
+```
+
+```text
+APPROVAL
+approver: PM
+action: webhook
+expected_cost_usd_per_month: 0
+running_total_usd_per_month: 0
+date: 2026-12-10
+```
+
+```text
+APPROVAL
+approver: PM
+action: test_store_purchase
+expected_cost_usd_per_month: 0
+running_total_usd_per_month: 0
+date: 2026-12-10
+```
