@@ -1,5 +1,5 @@
 {
-  "name": "hapsu",
+  "name": "@hapsu/cli",
   "version": "0.1.0-rc.0",
   "description": "Command-line tool for self-hosted Hapsu on Cloudflare",
   "keywords": [
@@ -33,6 +33,9 @@
     "README.md",
     "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.12.0"
   },

@@ -29,7 +29,7 @@ export POSTHOG_API_KEY="phx_..."
 export CLOUDFLARE_ACCOUNT_ID="<account-id>"
 export CLOUDFLARE_API_TOKEN="<cf-token>"
 pnpm --filter @hapsu/jobs build:stage
-pnpm --filter hapsu build
+pnpm --filter @hapsu/cli build
 node --experimental-transform-types poc/6/poc6.mjs run \
   --approve-cost \
   --posthog-project "<project-id>" \

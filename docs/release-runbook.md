@@ -1,10 +1,10 @@
 # M3 v0 Release Runbook (Draft)
 
-> **Maintainer runbook:** For publishing the `hapsu` npm package and `hapsu-jobs` container image. Self-hosters do not need this file — see [Getting Started](./guides/getting-started.md).
+> **Maintainer runbook:** For publishing the `@hapsu/cli` npm package and `hapsu-jobs` container image. Self-hosters do not need this file — see [Getting Started](./guides/getting-started.md).
 > **Status:** Pre-release. G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09, recorded in [`docs/gates.json`](gates.json)). Actual publishing happens only after **M3 human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
 > **Workflow:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) · **Work tracking:** [issue tracking](issue-tracking.md)
 
-This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-jobs` container image** and **npm `hapsu` CLI package**) and run the final fresh-account verification.
+This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-jobs` container image** and **npm `@hapsu/cli` package**, which installs the `hapsu` command) and run the final fresh-account verification.
 
 ---
 
@@ -48,7 +48,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
            │ (tag push && 1 human approval on GitHub Environment `release`)
            ▼
 [publish] ─── push linux/amd64 to Docker Hub → docker logout & anonymous public pull check
-              → publish the exact verified .tgz via npm OIDC Trusted Publishing (--provenance)
+              → publish the exact verified .tgz via npm OIDC Trusted Publishing (--access public --provenance)
    │
    ▼
 [github-release] ─── create GitHub Release (--generate-notes + install/upgrade commands + digest)
@@ -63,7 +63,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 | **Docker Buildx `provenance: false`, `sbom: false`** | Keeps a single `linux/amd64` manifest and avoids OCI Image Index wrapper compatibility issues at runtime. |
 | **Anonymous public check (`imagetools inspect` after `docker logout`)** | Checking while logged in would silently pass even if the Docker Hub repo were accidentally private, breaking user `hapsu init`. Verify anonymous public pullability before publishing to npm. |
 | **Single `publish` job + 1 approval + SHA-pinned actions** | Combining Docker push and npm publish into one `environment: release` job requires only one human approval and makes switching to digest pinning (`@sha256:`) in v1 a step-order change. All GitHub Actions are pinned by commit SHA to protect `id-token: write`. |
-| **`pnpm pack` → `npm publish <tgz> --provenance`** | Publishes the exact byte-for-byte `.tgz` that was tested, and omits `registry-url` on `actions/setup-node` so an empty `_authToken=` in `.npmrc` does not block OIDC Trusted Publishing. No `NPM_TOKEN` fallback path—OIDC only. The `[package]` clean-install check should verify both a normal install (`@napi-rs/keyring` loads cleanly) and `--omit=optional` (`hapsu --version` and env-token commands still work). |
+| **`pnpm pack` → `npm publish <tgz> --access public --provenance`** | Publishes the exact byte-for-byte `.tgz` that was tested, and omits `registry-url` on `actions/setup-node` so an empty `_authToken=` in `.npmrc` does not block OIDC Trusted Publishing. No `NPM_TOKEN` fallback path—OIDC only. The `[package]` clean-install check should verify both a normal install (`@napi-rs/keyring` loads cleanly) and `--omit=optional` (`hapsu --version` and env-token commands still work). |
 | **Single publish trigger** | Only tag pushes (`v*.*.*`) publish; `workflow_dispatch` is always a `dry-run`. |
 
 ---
@@ -88,22 +88,24 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 3. Under **Deployment branches and tags**, choose `Selected branches and tags` and allow only the tag pattern `v*.*.*`.
 4. Under **Settings > Rules > Rulesets**, restrict creation and deletion of `v*.*.*` tags to admins / release managers.
 
-### 2.4 Bootstrap npm `hapsu` and Configure Trusted Publisher (OIDC)
+### 2.4 Bootstrap npm `@hapsu/cli` and Configure Trusted Publisher (OIDC)
 > npm Trusted Publishers (OIDC) can only be configured **after the package has been published to npmjs.com at least once**.
+
+The package is scoped because the npm registry rejected the unscoped name `hapsu` (`403 Forbidden - Package name too similar to existing packages hapi,has`). It belongs to the free public npm organization `hapsu`; the account that publishes must be a member with publish rights. Scoped packages default to restricted access, so `publishConfig.access` is `public` in `packages/cli/package.json` and every publish command also passes `--access public`.
 
 1. **One-time local bootstrap publish** (e.g., `0.1.0-rc.0`, `--tag next`):
    ```bash
    # After removing private and setting version in packages/cli/package.json
-   pnpm --filter hapsu pack --pack-destination /tmp/hapsu-bootstrap
+   pnpm --filter @hapsu/cli pack --pack-destination /tmp/hapsu-bootstrap
    npm login
-   npm publish /tmp/hapsu-bootstrap/hapsu-0.1.0-rc.0.tgz --access public --tag next
+   npm publish /tmp/hapsu-bootstrap/hapsu-cli-0.1.0-rc.0.tgz --access public --tag next
    ```
    *(Publish a minimal stub or the first RC once locally. Never store a long-lived `NPM_TOKEN` in CI.)*
-   - This local publish does not push a container image: only a `v*.*.*` tag does. `docker.io/kmsbernard/hapsu-jobs:0.1.0-rc.0` therefore does not exist, and `hapsu@0.1.0-rc.0` exists only to create the npm package. Do not run `init` or `upgrade --source package` with it unless `HAPSU_JOBS_IMAGE` points to a published image.
-   - Afterward, run `npm dist-tag ls hapsu` and check whether the registry also pointed `latest` at this first version. If it did, `npx hapsu` without a version resolves to the bootstrap until the stable release.
-2. **Configure Trusted Publisher** (npmjs.com > `hapsu` > Settings > Trusted Publishers > GitHub Actions):
+   - This local publish does not push a container image: only a `v*.*.*` tag does. `docker.io/kmsbernard/hapsu-jobs:0.1.0-rc.0` therefore does not exist, and `@hapsu/cli@0.1.0-rc.0` exists only to create the npm package. Do not run `init` or `upgrade --source package` with it unless `HAPSU_JOBS_IMAGE` points to a published image.
+   - Afterward, run `npm dist-tag ls @hapsu/cli` and check whether the registry also pointed `latest` at this first version. If it did, `npx @hapsu/cli` without a version resolves to the bootstrap until the stable release.
+2. **Configure Trusted Publisher** (<https://www.npmjs.com/package/@hapsu/cli/access> > Trusted Publisher > GitHub Actions):
    - **Organization / User:** GitHub owner (e.g., `kmsbernard` or `hapsu-dev` if transferred)
-   - **Repository:** `hapsu`
+   - **Repository:** `hapsu` *(the GitHub repository name, not the npm package name)*
    - **Workflow filename:** `release.yml`
    - **Environment name:** `release`
 3. Every subsequent RC and stable release publishes strictly via GitHub Actions OIDC + Sigstore provenance with no long-lived tokens.
@@ -159,7 +161,7 @@ Check:
    - RCs publish only to npm dist-tag `next` and Docker Hub `:<version>`, leaving `latest` untouched.
 3. **Fresh Cloudflare account final check (M3 exit criteria, [M3 #107](https://github.com/kmsbernard/hapsu/issues/107))**:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
-   - `npx hapsu@0.1.0-rc.1 init` (confirm public Docker Hub image pull without local Docker)
+   - `npx @hapsu/cli@0.1.0-rc.1 init` (confirm public Docker Hub image pull without local Docker)
    - Ingest from each v0 source, and verify it is visible:
      <!-- hapsu:m3-sources:start -->
      - Segment, React Native, iOS: `@segment/analytics-react-native` (pinned to 2.24.x)
@@ -179,8 +181,8 @@ Check:
      - RevenueCat webhook: a signed delivery on `POST /webhooks/revenuecat` is stored
      <!-- hapsu:m3-sources:end -->
    - Query all 10 Remote MCP tools
-   - `npx hapsu@0.1.0-rc.1 upgrade --name <instance> --source package`
-   - `npx hapsu@0.1.0-rc.1 teardown --name <instance>` (confirm 0 leftovers)
+   - `npx @hapsu/cli@0.1.0-rc.1 upgrade --name <instance> --source package`
+   - `npx @hapsu/cli@0.1.0-rc.1 teardown --name <instance>` (confirm 0 leftovers)
 4. **Publish stable `v0.1.0` tag**:
    - Bump `packages/cli/package.json` to `0.1.0` and merge to `main` → push tag `v0.1.0` → approve `release` Environment once → verify Docker Hub (`0.1.0`), npm (`latest`), and GitHub Release.
 
@@ -191,7 +193,7 @@ Check:
 - **Docker push or anonymous public verification fails**: npm publish does not run. Fix the root cause (e.g., switch repo to public and rerun, or cut the next patch/RC tag if code changed).
 - **Docker push succeeds but `npm publish` fails**: Keep the immutable Docker tag intact, fix the root cause, and either cut the next patch/RC version (recommended) or fix OIDC settings and check tag-overwrite policies before any manual rerun.
 - **Critical defect discovered after publishing**:
-  - Rather than unpublishing on npm, run `npm deprecate hapsu@<ver> "<reason and replacement version>"`.
+  - Rather than unpublishing on npm, run `npm deprecate @hapsu/cli@<ver> "<reason and replacement version>"`.
   - Fix and publish a patch version (`v0.1.1`). Never overwrite an existing Docker tag.
   - Operators needing an immediate workaround can pin a known-good container image via `HAPSU_JOBS_IMAGE=docker.io/kmsbernard/hapsu-jobs:<good-ver>`.
 

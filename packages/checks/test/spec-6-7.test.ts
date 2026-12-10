@@ -228,7 +228,7 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     };
     expect(rootPkg.license).toBe("MIT");
     expect(cliPkg.license).toBe("MIT");
-    expect(cliPkg.name).toBe("hapsu");
+    expect(cliPkg.name).toBe("@hapsu/cli");
     expect(existsSync(path.join(repoRoot, "LICENSE"))).toBe(true);
     expect(read("LICENSE")).toContain("MIT License");
 

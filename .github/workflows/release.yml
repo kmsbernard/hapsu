@@ -216,8 +216,9 @@ jobs:
           INSTALL_DIR="$RUNNER_TEMP/hapsu-install"
           mkdir -p "$PACK_DIR" "$INSPECT_DIR" "$INSTALL_DIR"
 
-          pnpm --filter hapsu pack --pack-destination "$PACK_DIR"
-          TARBALL=$(find "$PACK_DIR" -maxdepth 1 -name 'hapsu-*.tgz' -print | head -n 1)
+          pnpm --filter @hapsu/cli pack --pack-destination "$PACK_DIR"
+          # pnpm names the tarball of the scoped package `@hapsu/cli` `hapsu-cli-<version>.tgz`.
+          TARBALL="$PACK_DIR/hapsu-cli-${EXPECTED_VERSION}.tgz"
           test -f "$TARBALL"
           tar -xzf "$TARBALL" -C "$INSPECT_DIR"
 
@@ -228,6 +229,7 @@ jobs:
           const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
           const manifest = JSON.parse(readFileSync(join(dir, "dist", "package-manifest.json"), "utf8"));
           const expected = process.env.EXPECTED_VERSION;
+          if (pkg.name !== "@hapsu/cli") throw new Error(`name ${pkg.name} !== @hapsu/cli`);
           if (pkg.version !== expected) throw new Error(`version ${pkg.version} !== ${expected}`);
           if (typeof manifest.jobsImage !== "string" || !manifest.jobsImage.endsWith(`:${expected}`)) {
             throw new Error(`jobsImage "${manifest.jobsImage}" does not end with :${expected}`);
@@ -361,15 +363,15 @@ jobs:
 
           \`\`\`bash
           # New deployment
-          npx hapsu@${VERSION} init
+          npx @hapsu/cli@${VERSION} init
 
           # Upgrade existing Workers (preserves secrets, variables, and workers.dev settings)
-          npx hapsu@${VERSION} upgrade --name <instance> --source package
+          npx @hapsu/cli@${VERSION} upgrade --name <instance> --source package
           \`\`\`
 
           ## Artifacts
 
-          - **npm package:** \`hapsu@${VERSION}\` (dist-tag: \`${NPM_DIST_TAG}\`)
+          - **npm package:** [\`@hapsu/cli@${VERSION}\`](https://www.npmjs.com/package/@hapsu/cli/v/${VERSION}) (dist-tag: \`${NPM_DIST_TAG}\`)
           - **Jobs container image (\`linux/amd64\`):** \`${JOBS_IMAGE}\`
           - **Image digest:** \`${IMAGE_REPO}@${DIGEST}\`
           EOF

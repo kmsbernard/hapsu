@@ -56,8 +56,8 @@ def node() -> str:
 
 def ensure_cli() -> None:
     if not CLI_DIST.exists():
-        log("building the hapsu CLI (pnpm --filter hapsu build)")
-        subprocess.run(["pnpm", "--filter", "hapsu", "build"], cwd=REPO, check=True, capture_output=True)
+        log("building the hapsu CLI (pnpm --filter @hapsu/cli build)")
+        subprocess.run(["pnpm", "--filter", "@hapsu/cli", "build"], cwd=REPO, check=True, capture_output=True)
 
 
 def hapsu(args: list[str], *, bucket: str | None = None, timeout: float = 1800, extra_env: dict | None = None,

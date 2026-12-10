@@ -20,7 +20,7 @@ You may edit under `poc/` only if the harness itself is broken and cannot execut
 ## 2. Machine Setup
 
 1. **Tools**: Node 24 (`.nvmrc`, minimum 22.12), pnpm 10, `uv`, Docker (daemon running), `git`, `curl`. Either macOS or Linux works.
-2. **Repo**: `git clone`, then `pnpm install` and `pnpm --filter hapsu build`.
+2. **Repo**: `git clone`, then `pnpm install` and `pnpm --filter @hapsu/cli build`.
 3. **Credentials**: Create `.env` at the repo root with owner-only permissions (`chmod 600 .env`). This file is gitignored.
 
    ```bash

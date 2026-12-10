@@ -208,7 +208,7 @@ hapsu upgrade --name <instance> --only ingest
 <details>
 <summary>Expand GitHub Actions workflow template (daily status checks &amp; manual upgrades)</summary>
 
-Once the npm `hapsu` package is published (`--source package`), you can automate upgrades and daily health checks in CI without Docker or a Hapsu repo checkout:
+Once the npm `@hapsu/cli` package is published (`--source package`), you can automate upgrades and daily health checks in CI without Docker or a Hapsu repo checkout:
 
 ```yaml
 # .github/workflows/hapsu-ops.yml
@@ -222,7 +222,7 @@ on:
         options: [status, upgrade-dry-run, upgrade]
         default: status
       hapsu_version:
-        description: "npm version of hapsu to deploy (e.g. 0.1.0)"
+        description: "npm version of @hapsu/cli to deploy (e.g. 0.1.0)"
         default: "0.1.0"
   schedule:
     - cron: "15 1 * * *" # daily status check (UTC)
@@ -243,15 +243,15 @@ jobs:
 
       - name: Check instance status & Pipelines drops
         if: github.event_name == 'schedule' || inputs.action == 'status'
-        run: npx -y "hapsu@${{ inputs.hapsu_version }}" status --name "$HAPSU_INSTANCE" --hours 24
+        run: npx -y "@hapsu/cli@${{ inputs.hapsu_version }}" status --name "$HAPSU_INSTANCE" --hours 24
 
       - name: Upgrade dry-run
         if: inputs.action == 'upgrade-dry-run'
-        run: npx -y "hapsu@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package --dry-run
+        run: npx -y "@hapsu/cli@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package --dry-run
 
       - name: Upgrade Workers
         if: inputs.action == 'upgrade'
-        run: npx -y "hapsu@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package
+        run: npx -y "@hapsu/cli@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package
 ```
 
 > [!NOTE]

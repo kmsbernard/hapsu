@@ -653,7 +653,7 @@ function buildEquivalentCommand(opts: {
     readonly stripQueryString: boolean;
   };
 }): string {
-  const parts = ["npx hapsu import posthog", `--name ${shellQuote(opts.instance)}`];
+  const parts = ["npx @hapsu/cli import posthog", `--name ${shellQuote(opts.instance)}`];
   if (opts.mode === "verify") parts.push("--verify");
   parts.push(`--posthog-project ${shellQuote(opts.posthogProjectId)}`);
   if (opts.posthogHost !== DEFAULT_POSTHOG_HOST) {
@@ -976,7 +976,7 @@ async function runImportPostHog(
         else emitProgress(`using instance ${instanceName}`);
       } else if (discoveredInstances.length === 0) {
         throw new UsageError(
-          "no Hapsu instances found in this Cloudflare account — run `npx hapsu init` first",
+          "no Hapsu instances found in this Cloudflare account — run `npx @hapsu/cli init` first",
         );
       } else if (ui) {
         instanceName = await ui.select({
@@ -1045,8 +1045,8 @@ async function runImportPostHog(
         readonly projectId?: string;
       },
     ): Promise<number> => {
-      const attachCmd = `npx hapsu import posthog --name ${instanceName} --attach ${wfInstanceId}`;
-      const statusCmd = `npx hapsu status --name ${instanceName}`;
+      const attachCmd = `npx @hapsu/cli import posthog --name ${instanceName} --attach ${wfInstanceId}`;
+      const statusCmd = `npx @hapsu/cli status --name ${instanceName}`;
       const shouldDetachNow = flags.detach === true || (!ui && flags.wait !== true);
 
       if (!opts.reattached) {
@@ -2580,21 +2580,21 @@ function buildCutoverNextSteps(opts: {
   steps.push(
     opts.ingestUrl
       ? `${n++}. Point your SDK host / api_host to: ${opts.ingestUrl}`
-      : `${n++}. Point your SDK host / api_host to your ${opts.instanceName}-ingest URL (run \`npx hapsu status --name ${opts.instanceName}\` to view it)`,
+      : `${n++}. Point your SDK host / api_host to your ${opts.instanceName}-ingest URL (run \`npx @hapsu/cli status --name ${opts.instanceName}\` to view it)`,
   );
   if (opts.hasRevenueCat) {
     steps.push(
-      `${n++}. RevenueCat events detected — connect live RevenueCat webhooks:\n   npx hapsu webhook add revenuecat --name ${opts.instanceName} --project ${shellQuote(opts.projectId)}`,
+      `${n++}. RevenueCat events detected — connect live RevenueCat webhooks:\n   npx @hapsu/cli webhook add revenuecat --name ${opts.instanceName} --project ${shellQuote(opts.projectId)}`,
     );
   }
   steps.push(
-    `${n++}. Run weekly incremental imports while old app versions still send to PostHog:\n   npx hapsu import posthog --name ${opts.instanceName} --yes`,
+    `${n++}. Run weekly incremental imports while old app versions still send to PostHog:\n   npx @hapsu/cli import posthog --name ${opts.instanceName} --yes`,
   );
   steps.push(
-    `${n++}. Verify imported event counts against PostHog:\n   npx hapsu import posthog --name ${opts.instanceName} --verify`,
+    `${n++}. Verify imported event counts against PostHog:\n   npx @hapsu/cli import posthog --name ${opts.instanceName} --verify`,
   );
   steps.push(
-    `${n++}. After retiring PostHog, remove the temporary secret AND revoke the key in PostHog:\n   npx hapsu import posthog --name ${opts.instanceName} --cleanup-secret\n   Revoke in PostHog: ${opts.posthogHost}/settings/user-api-keys`,
+    `${n++}. After retiring PostHog, remove the temporary secret AND revoke the key in PostHog:\n   npx @hapsu/cli import posthog --name ${opts.instanceName} --cleanup-secret\n   Revoke in PostHog: ${opts.posthogHost}/settings/user-api-keys`,
   );
   return steps;
 }

@@ -19,7 +19,7 @@ PoC 3 splits the **same-day main run (for G1)** from two **non-blocking follow-u
 ```bash
 set -a; . ./.env; set +a                      # CF_API_TOKEN, CF_ACCOUNT_ID (R2 Admin + deploy rights)
 nvm use                                       # Node 24 (.nvmrc; minimum 22.12; Docker running)
-pnpm install && pnpm --filter hapsu build
+pnpm install && pnpm --filter @hapsu/cli build
 
 # --- Day S (same-day main run -> G1 verdict) ---
 poc/3/poc3 setup --profile scaled             # day S: hapsu init, day-S cohort (T + Follow-up B user F), fault injection, ~15 GB history load, baseline

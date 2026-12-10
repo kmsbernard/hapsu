@@ -168,8 +168,8 @@ export async function followImportWorkflow(
 
     if (now() >= deadline) {
       const attachCmd = options.instanceName
-        ? `npx hapsu import posthog --name ${options.instanceName} --attach ${options.instanceId}`
-        : `npx hapsu import posthog --attach ${options.instanceId}`;
+        ? `npx @hapsu/cli import posthog --name ${options.instanceName} --attach ${options.instanceId}`
+        : `npx @hapsu/cli import posthog --attach ${options.instanceId}`;
       throw new ImportWorkflowError(
         `ImportWorkflow ${options.workflowName}/${options.instanceId} did not finish within ${Math.round(timeoutMs / 1000)}s (last status: ${status}); re-attach with: ${attachCmd}`,
         status,

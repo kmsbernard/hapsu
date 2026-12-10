@@ -5,7 +5,7 @@
  * so the workflow does not call teardown.
  */
 import { readFileSync } from "node:fs";
-import { fallbackTeardownTarget } from "hapsu/src/cf/instance-guard.ts";
+import { fallbackTeardownTarget } from "@hapsu/cli/src/cf/instance-guard.ts";
 
 const kind = process.argv[2];
 const file = process.argv[3];

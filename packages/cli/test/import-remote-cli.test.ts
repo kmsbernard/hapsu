@@ -753,7 +753,7 @@ describe("hapsu import posthog remote-only CLI", () => {
     expect(code).toBe(EXIT_FAILED);
     const out = JSON.parse(stdout());
     expect(out.remediation.code).toBe("jobs_worker_outdated");
-    expect(out.remediation.fix).toContain(`npx hapsu upgrade --name ${INSTANCE} --only jobs`);
+    expect(out.remediation.fix).toContain(`npx @hapsu/cli upgrade --name ${INSTANCE} --only jobs`);
     // Secret must NOT have been written!
     expect(cf.workers.get(`${INSTANCE}-jobs`)?.secrets.POSTHOG_API_KEY).toBeUndefined();
     expect(cf.workflowInstances.get(`${INSTANCE}-jobs-import`) ?? []).toHaveLength(0);
@@ -873,7 +873,7 @@ describe("hapsu import posthog remote-only CLI", () => {
     expect(cAttach, rAttach.stderr()).toBe(EXIT_OK);
     expect(rAttach.stdout()).toContain("https://events.example.com");
     expect(rAttach.stdout()).toContain(
-      `npx hapsu webhook add revenuecat --name ${INSTANCE} --project shop-app`,
+      `npx @hapsu/cli webhook add revenuecat --name ${INSTANCE} --project shop-app`,
     );
     expect(rAttach.stdout()).toContain("--cleanup-secret");
     expect(rAttach.stdout()).toContain("https://eu.posthog.com/settings/user-api-keys");

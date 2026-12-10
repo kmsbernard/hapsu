@@ -184,7 +184,7 @@ async function main(): Promise<number> {
 
   if (!existsSync(CLI_PATH)) {
     process.stderr.write(
-      `error: ${CLI_PATH} not found. Run \`pnpm --filter hapsu build\` first.\n`,
+      `error: ${CLI_PATH} not found. Run \`pnpm --filter @hapsu/cli build\` first.\n`,
     );
     return 2;
   }

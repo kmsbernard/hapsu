@@ -19,6 +19,7 @@
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { instanceNames } from "@hapsu/cli/src/cf/naming.ts";
 import type { CheckableImportSpec, SeededCliTarget } from "@hapsu/harness/import";
 import {
   BLOCKED_STALE_SEED_SUSPECTED,
@@ -28,7 +29,6 @@ import {
 } from "@hapsu/harness/import";
 import { inspectStateDir } from "@hapsu/harness/state-dir";
 import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
-import { instanceNames } from "hapsu/src/cf/naming.ts";
 import {
   CF_API,
   type CliRunner,
