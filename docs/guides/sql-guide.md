@@ -15,12 +15,12 @@ Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin
 
 ### How an agent investigates a question
 
-Six core MCP tools cover a 4-step exploration loop that keeps query costs low and avoids schema guessing. Four more tools (`render_chart`, `get_user_timeline`, `metric_timeseries`, `funnel`) draw those results in MCP Apps hosts. All ten are read-only.
+Six core MCP tools cover a 4-step exploration loop that keeps query costs low and avoids schema guessing. Four additional **MCP Apps** tools render interactive visualizations directly inside your AI client — so even without a standalone web dashboard, you can inspect charts, funnels, time series, and user timelines on demand (text-only clients still receive structured data). All ten tools are read-only.
 
 1. **`get_schema`** (free, static) — loads table columns, enum meanings, `context` paths, and Basin SQL rules.
 2. **`get_status`** (5 min cache) — checks data freshness (`latest_ingest_ts`) and retained window.
 3. **`list_events` + `list_property_keys`** (10–15 min cache) — discovers exact `event_name` spellings, property key paths, observed types, and the exact typed JSON getter (`json_get_str` / `int` / `float` / `bool`) to copy.
-4. **`resolve_identity` or `run_sql`** — fetches a single user's linked IDs (with a ready-to-run `timeline_sql`) or executes a guarded analytical `SELECT`.
+4. **`resolve_identity`, `run_sql`, or MCP Apps views** — inspect a user's timeline (`get_user_timeline`), plot trends (`metric_timeseries`), analyze conversions (`funnel`), render custom SQL charts (`render_chart`: line, bar, stacked bar, area, heatmap, table, KPI), or run guarded analytical `SELECT` queries (`run_sql`).
 
 ### Example prompts that work well
 

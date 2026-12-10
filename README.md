@@ -7,7 +7,7 @@
 
 **Serverless, self-hosted product analytics built for AI agents.**
 
-Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** SDKs — plus **RevenueCat** webhooks — on Cloudflare Workers, stores them in one canonical **Apache Iceberg** schema on Cloudflare R2 (Basin), and exposes them to AI agents over **Remote MCP** (Streamable HTTP) backed by Basin SQL.
+Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** SDKs — plus **RevenueCat** webhooks — on Cloudflare Workers, stores them in one canonical **Apache Iceberg** schema on Cloudflare R2 (Basin), and exposes them to AI agents over **Remote MCP** (Streamable HTTP) with built-in **MCP Apps** visualizations.
 
 *Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
@@ -26,7 +26,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 
 ## Why Hapsu
 
-- **Built for agents, not dashboards.** Query product data directly from Claude Code, Cursor, or any MCP client instead of maintaining a human BI frontend.
+- **No dashboard to maintain — interactive charts via MCP Apps.** Skip hosting a separate BI frontend. Ask Claude, Cursor, or any MCP client in natural language and inspect interactive charts, conversion funnels, time series, and user timelines rendered inline via **MCP Apps** *(text-only clients still receive structured results)*.
 - **Zero stateful infrastructure.** No Kafka, ClickHouse, Postgres, or database backups to run — everything deploys serverless into your own Cloudflare account in minutes.
 - **Drop-in SDK compatibility.** Point existing Segment, PostHog, or Mixpanel SDKs (React Native, Web, Python, Node) — and RevenueCat webhooks — at your ingest URL without rewriting instrumentation.
 - **No data lock-in.** Events live as standard **Apache Iceberg v2 (Parquet)** tables in R2 with **$0 egress**, ready for DuckDB, ClickHouse, Trino, or Spark at any time.
@@ -117,6 +117,8 @@ Wait ~2 minutes for Basin Pipelines to flush, then ask Claude Code or Cursor:
 
 > *"Check Hapsu status and list the events we've received today."*
 
+In MCP Apps–compatible hosts, you can also visualize data directly inside the conversation — no separate dashboard required (e.g., *"Plot daily active users over the last 30 days"* or *"Show a 30-day signup-to-purchase funnel"* via `metric_timeseries`, `funnel`, `get_user_timeline`, and `render_chart`).
+
 See [Getting Started](./docs/guides/getting-started.md) for Cursor / `mcp-remote` configs, Custom Domains, and terminal `hapsu tool` usage.
 
 ---
@@ -143,7 +145,7 @@ See [Getting Started](./docs/guides/getting-started.md) for Cursor / `mcp-remote
 | **PostHog migration** | Remote-only historical backfill (`hapsu import posthog`) running inside Cloudflare Workflows & Containers with incremental watermarks and count verification. |
 | **Spend bounds** | Per-write-key Durable Object byte quota (`WriteKeyQuota`, default 100 GB/day) on ingest and per-query `EXPLAIN` scan ceiling (default 200 GB) on MCP. |
 
-**Out of scope in v0:** standalone web dashboards, feature flags, session replay, surveys, CDP routing, historical imports from sources other than PostHog, group analytics, and multi-tenant security isolation between projects.
+**Out of scope in v0:** standalone web dashboards *(visualizations render inline via MCP Apps instead)*, feature flags, session replay, surveys, CDP routing, historical imports from sources other than PostHog, group analytics, and multi-tenant security isolation between projects.
 
 ---
 

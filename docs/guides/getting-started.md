@@ -254,6 +254,9 @@ Once ~2 minutes have elapsed since `hapsu init` (or your `curl` call), ask your 
 
 Your agent will call `get_status` and `list_events` and report `hapsu_init_check` (plus any `curl` test event you sent).
 
+> [!TIP]
+> **Visualizing data without a web dashboard (MCP Apps):** In MCP Apps–compatible clients, ask for a time series, funnel, user timeline, or custom chart (e.g. *"Plot daily active users for the last 30 days"*). Hapsu renders interactive charts inline using `metric_timeseries`, `funnel`, `get_user_timeline`, and `render_chart` — while text-only clients still receive the full structured data.
+
 <details>
 <summary>Or query directly from your terminal (<code>hapsu tool</code>)</summary>
 
