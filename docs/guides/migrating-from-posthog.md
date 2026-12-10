@@ -9,6 +9,8 @@ Imported rows run through the live PostHog adapter's normalization code, carry t
 
 **Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · **7. Migrating from PostHog**
 
+**On this page:** [1. What Is Migrated](#1-what-is-and-is-not-migrated) · [2. Cutover Sequence](#2-recommended-cutover-sequence) · [3. Why Not Dual-Send](#3-why-you-must-not-send-to-both-posthog-and-hapsu-at-the-same-time) · [4. Credentials & Safety](#4-credentials-permissions--safety-rules) · [5. Live vs Imported Rows](#5-how-imported-rows-compare-to-live-rows) · [6. GDPR During Migration](#6-gdpr-deletions-during-migration-delete-in-posthog-first) · [7. Verification & Recovery](#7-verification-recovery--troubleshooting)
+
 ---
 
 ## 1. What Is and Is Not Migrated
@@ -55,7 +57,10 @@ In an interactive terminal, run with **zero flags** — the wizard auto-discover
 hapsu import posthog
 ```
 
-For scripts or CI (non-interactive runs detach with exit `0` after starting the Workflow; pass `--wait` to block until completion):
+<details>
+<summary>Non-interactive / CI invocation</summary>
+
+Non-interactive runs detach with exit `0` after starting the Workflow (pass `--wait` to block until completion):
 
 ```bash
 export CLOUDFLARE_API_TOKEN="<cf-token-with-workers-scripts-edit>"
@@ -68,6 +73,8 @@ hapsu import posthog \
   --project "<hapsu-project-id>" \
   --yes
 ```
+
+</details>
 
 - **Safe to detach or close your laptop:** Once `ImportWorkflow` starts, Cloudflare runs every export, normalization, R2 staging, Iceberg load, and per-batch watermark advancement remotely. Press `d` or `Ctrl+C` anytime to detach cleanly (exit `0`). Check batch progress anytime with `hapsu status --name <instance>` or re-attach live with `hapsu import posthog --name <instance> --attach`.
 - **Single-key setup:** `POSTHOG_API_KEY` is validated against PostHog and stored once as an optional Worker secret on `<instance>-jobs` (only after you confirm the plan, and only when no `hapsu-jobs` Workflow is running). Subsequent weekly incremental imports and `--verify` require **only `CLOUDFLARE_API_TOKEN`**.
@@ -117,7 +124,8 @@ Old mobile app versions may never drop completely to zero traffic; pick a cutoff
 
 ## 3. Why You Must NOT Send to Both PostHog and Hapsu at the Same Time
 
-Do **not** initialize two PostHog SDK instances in the same app (one pointing at PostHog, one pointing at Hapsu) during cutover:
+> [!WARNING]
+> Do **not** initialize two PostHog SDK instances in the same app (one pointing at PostHog, one pointing at Hapsu) during cutover.
 
 - Each SDK instance generates its own **distinct `uuid`** (`event_id`) for the same user action.
 - Hapsu deduplicates at query time using `COUNT(DISTINCT event_id)` / `(project_id, event_id)` (see [Agent & Analyst SQL Guide](./sql-guide.md)). Two copies with different `event_id`s **cannot be collapsed** and will double-count every action, funnel step, and revenue event during the dual-send window.
@@ -169,7 +177,10 @@ where `eligible_through(now) = (now - 48 hours).date() - 1 day` (`today(UTC) - 3
 
 ## 5. How Imported Rows Compare to Live Rows
 
-Imported rows are written directly as ZSTD Parquet with the tables' Iceberg field IDs and column statistics (bypassing `hapsu-ingest` and Pipelines so write-key quotas do not apply and no Pipelines sink bytes are billed):
+Imported rows are written directly as ZSTD Parquet with the tables' Iceberg field IDs and column statistics (bypassing `hapsu-ingest` and Pipelines so write-key quotas do not apply and no Pipelines sink bytes are billed).
+
+<details>
+<summary>Timestamp rules, stripped server keys &amp; known irreducible differences (live vs imported)</summary>
 
 - **Timestamps:** `received_at` is PostHog's `created_at` when valid in `[2000, 2200)`, else PostHog's `timestamp` (rows where neither is valid are dropped and counted under `Rejected` as `posthog.import_timestamp_missing` / `posthog.import_timestamp_invalid`; wall-clock `now` is never substituted). `original_at = timestamp`, `sent_at = NULL`, and `occurred_at` is bounded to `[received_at - 30 days, received_at + 5 minutes]` (`client`, `reset_past`, or `reset_future`). `__ingest_ts = received_at` on both `events` and `identity_edges`, preserving standard `occurred_at` ↔ `__ingest_ts` query pruning bounds and TTL age.
 - **Server-added keys stripped:** `$ip` is read into `context.ip` only on client SDK events when IP collection is enabled and is then always dropped. PostHog server-enrichment keys (`$sent_at`, `$geoip_*` except `$geoip_disable`, `$initial_geoip_*`, `$plugins_*`, `$plugin_time_*`, `$transformations_*`, `$group_0..4`, `$os` when duplicating `$os_name` on non-server events, and server-lifted `$set`/`$set_once` keys) are removed so imported `properties` and `traits` match live rows.
@@ -182,6 +193,8 @@ Three shapes cannot be reconstructed unambiguously from a stored PostHog row:
 1. **`$autocapture` elements:** PostHog deletes `properties.$elements` during ingestion and stores `elements_chain`; v0 import ignores `elements_chain` rather than reconstructing `$elements`.
 2. **Server-SDK `$ip`:** A stored `properties.$ip` on a server or unknown-`$lib` event cannot distinguish a forwarded user IP from the server's datacenter IP, so server rows never populate `context.ip` even with `--collect-ip`.
 3. **`posthog-js` landing-page `$set_once.$initial_*`:** When a browser SDK sends `$set_once.$initial_*` with a value identical to the event's own property (for example `$initial_current_url === $current_url`), it cannot be distinguished from PostHog's server-side `personInitialAndUTMProperties` lift and is stripped.
+
+</details>
 
 ---
 

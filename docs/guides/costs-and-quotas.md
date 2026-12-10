@@ -7,6 +7,8 @@ Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle
 
 **Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · **5. Costs & Spend Bounds** · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
+**On this page:** [1. Monthly Cost Estimate](#1-monthly-cost-estimate-pay-as-you-go-as-of-december-2026) · [2. Ingest Spend Bound](#2-ingest-spend-bound-per-write-key-byte-quota-writekeyquota-do) · [3. Query Spend Bound](#3-query-spend-bound--metadata-cache) · [4. Scaling Beyond v0](#4-when-to-scale-beyond-v0-zero-ingest-changes)
+
 ---
 
 ## 1. Monthly Cost Estimate (Pay-as-You-Go, as of December 2026)
@@ -31,9 +33,13 @@ Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle
 >
 > **Announced R2 Standard storage rate change (2027):** On December 8, 2026, Cloudflare announced that R2 Standard storage increases from **`$0.015 / GB-month`** to **`$0.0185 / GB-month`**, effective **January 1, 2027** for new pay-as-you-go subscriptions and **March 15, 2027** for existing subscriptions. The R2 storage row above reflects the `$0.015 / GB-month` rate in effect as of December 2026.
 
-> **365-day GDPR benchmark (`standard-1`, 1/2 vCPU · 4 GiB RAM):** On a mixed-density 365-day dataset (363 closed partitions, 1,443 `events` files + 3 `identity_edges` files, 11 full-density days + 352 light days), deleting a 365-day active user rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause; `events` commit `516.7 s`). Extrapolating linearly to worst-case full 100M events/month density across all 365 days yields **`~187.9 GB` rewritten** and **`~6.96 h` total** (`~27.8 GiB-hr` memory and `~209 vCPU-min`, roughly near the monthly included Containers allowance for one worst-case weekly run).
->
-> **1-week live billing reconciliation (168 h):** Sent **`1,400,020`** events (`1,400,021` Basin SQL distinct rows, `0` Pipelines drops, `1,421,409,009 B` Pipelines `bytesIn` vs `1,484,442,362 B` estimated output — `0.958` ratio), `118,251` Workers requests, and `8,298` DO requests; R2 peaked at `165.84 MB` (`8.57×` vs `bytesIn`), Sunday TTL completed in `16 s`, and incremental invoice spend reconciled at `$0.00` (inside free tiers).
+<details>
+<summary>Benchmark evidence: 365-day GDPR rewrite &amp; 1-week live billing reconciliation</summary>
+
+- **365-day GDPR benchmark (`standard-1`, 1/2 vCPU · 4 GiB RAM):** On a mixed-density 365-day dataset (363 closed partitions, 1,443 `events` files + 3 `identity_edges` files, 11 full-density days + 352 light days), deleting a 365-day active user rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause; `events` commit `516.7 s`). Extrapolating linearly to worst-case full 100M events/month density across all 365 days yields **`~187.9 GB` rewritten** and **`~6.96 h` total** (`~27.8 GiB-hr` memory and `~209 vCPU-min`, roughly near the monthly included Containers allowance for one worst-case weekly run).
+- **1-week live billing reconciliation (168 h):** Sent **`1,400,020`** events (`1,400,021` Basin SQL distinct rows, `0` Pipelines drops, `1,421,409,009 B` Pipelines `bytesIn` vs `1,484,442,362 B` estimated output — `0.958` ratio), `118,251` Workers requests, and `8,298` DO requests; R2 peaked at `165.84 MB` (`8.57×` vs `bytesIn`), Sunday TTL completed in `16 s`, and incremental invoice spend reconciled at `$0.00` (inside free tiers).
+
+</details>
 
 ---
 
@@ -76,6 +82,9 @@ Maximum burst across a UTC hour boundary (fixed windows):
 | Hourly budget (UTC hour) | **`12 GB`** (`12,000,000,000` B) | `QUOTA_HOURLY_BYTES` | Takes `>= 8.3 hours` of sustained abuse to hit daily cap; `<= 24 GB` across an hour boundary |
 | Largest isolate reservation (chunk) | **`8 MB`** (`8,000,000` B) | `QUOTA_CHUNK_BYTES` | Worker isolates reserve from the budget and deduct locally, starting at 64 KB and growing to the chunk as they spend. Lowered budgets use a smaller chunk (see below). |
 
+<details>
+<summary>How much an isolate reserves (adaptive chunk math &amp; sizing table)</summary>
+
 #### How Much an Isolate Reserves
 
 Each Worker isolate reserves part of a key's budget from the quota Durable Object and spends it locally. What it reserves and does not spend before the UTC hour ends is lost to the key, so a key whose traffic is spread over many isolates could be refused before it has sent its budget. Two rules keep that loss small:
@@ -102,6 +111,8 @@ How many isolates can each reserve once for a key before its budget is used up b
 - `QUOTA_CHUNK_BYTES` only sets the largest chunk; raising it above the budgets' chunk has no effect. A deployment that had set it higher, or lowered its budgets while keeping 8 MB, gets the smaller chunk after `hapsu upgrade`.
 - A per-key budget set in Data Studio (below) does not change the chunk. If you lower one key far below the deployment's budgets, also lower `QUOTA_CHUNK_BYTES`: busy isolates still grow to the deployment's chunk.
 - Under an earlier fixed 8 MB reservation, live testing showed a `2 GB/day` budget was exhausted in 4.57 hours by 46.8 MB of traffic spread across ~55 isolates/hour (440 MB/hour reserved). With the two adaptive rules above, that pattern reserves at most ~2× what it sends (verified against the real quota DO in automated tests; not yet re-measured across many Cloudflare locations live).
+
+</details>
 
 #### Over-Budget & DO Outage Behavior
 
@@ -143,7 +154,11 @@ DELETE FROM budget;
 UPDATE usage SET bytes = 0 WHERE period = 'day:2026-11-29';
 ```
 
+> [!TIP]
 > **Billing alerts:** Because Cloudflare has no account-wide hard spending cap, configure **Cloudflare Dashboard > Notifications** for monthly usage alerts in addition to `WriteKeyQuota` and `MAX_SCAN_BYTES`.
+
+<details>
+<summary>Live leaked-key attack verification results</summary>
 
 ### Live Leaked-Key Attack Verification
 
@@ -155,9 +170,11 @@ Live flood testing against a deployed test instance configured with a `2,000,000
 - **Key isolation:** A second healthy write key remained completely unaffected (**`20/20` HTTP `200`**).
 - **Production default extrapolation (`100 GB/day`, `12 GB/hr`):** Worst-case spend is **`$6.00/day`** (requiring `>= 8.33 h` of sustained abuse; at most `24 GB` across a UTC hour boundary).
 
+</details>
+
 ---
 
-## 3. Query Spend Bound (`MAX_SCAN_BYTES` & Metadata Cache)
+## 3. Query Spend Bound & Metadata Cache
 
 Basin SQL bills `$0.0025` per GB actually read from R2 Parquet files (10 MB minimum per query).
 

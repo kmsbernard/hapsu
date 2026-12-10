@@ -4,6 +4,8 @@ This guide covers Hapsu's default IP/geolocation behavior, PII hygiene rules, Wo
 
 **Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · **6. Privacy, Security & GDPR** · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
+**On this page:** [1. IP & Geolocation](#1-ip-address--geolocation-policy) · [2. PII Hygiene](#2-pii--payload-hygiene-policy) · [3. Security Isolation](#3-security-architecture--isolation-boundaries) · [4. 365-Day Retention (TTL)](#4-data-retention-365-day-ttl) · [5. GDPR Deletion Runbook](#5-gdpr-user-deletion-runbook)
+
 ---
 
 ## 1. IP Address & Geolocation Policy
@@ -19,16 +21,22 @@ This guide covers Hapsu's default IP/geolocation behavior, PII hygiene rules, Wo
 
   The settings apply to events ingested after the change; they do not rewrite stored rows. They never change an `event_id`.
 
-  **What the settings cover:** They target the specific fields the supported SDKs write, and inspect nothing else:
-
-  - **IP:** Segment `context.ip`; PostHog `$ip` in `properties`, `$set`, `$set_once`, and `traits`; Mixpanel `ip` and `$ip`; RevenueCat `$ip`.
-  - **User-Agent:** Segment `context.userAgent` and `userAgentData`; PostHog `$raw_user_agent` and `$initial_raw_user_agent` in the same four places.
-  - **Page and referrer URLs:** `context.page`; a Segment page call's own `url`, `path`, `referrer`, and `search`; PostHog's current, session-entry, and first-touch URL and path keys in the same four places; the page URL repeated inside `$web_vitals` metrics; the page URLs that key `$$heatmap` data; Mixpanel `$current_url` and `$referrer`.
-
-  **Not covered:** URLs of things other than the page (link targets and element chains from autocapture, resource URLs in web-vitals attribution), and what an app puts in its own event properties, traits, or custom context keys. The settings go by field and place, not by who wrote the value: an app that writes one of the SDK's keys in one of the places listed above (say `$current_url` inside `$set`) gets the same treatment as the SDK, and the same key anywhere else is left alone. A value that merely looks like an IP address or a URL (a group named after an IP, a link in a custom property) is the app's data and is stored as sent. If such data must not be stored, do not send it.
 - **Client-only Cloudflare geolocation (`request.cf`):** Hapsu extracts only `country` (stored in `country_code`, uppercase ISO 3166-1 alpha-2) and `region`/`city` (stored in `context.hapsu.geo.*`). Coordinates (`latitude`/`longitude`) are never read.
   - Special Cloudflare country codes `T1` (Tor) and `XX` (unknown) are normalized to `NULL`.
   - Geo enrichment is applied **only to client SDK traffic** (determined from Segment `context.library`, PostHog `$lib`, or Mixpanel `mp_lib`, unless `$geoip_disable: true` or Mixpanel `ip=0`). Python, Node, and other server SDK requests always leave `country_code` as `NULL` so server events are not misattributed to a cloud datacenter's country.
+
+<details>
+<summary>Exact SDK fields inspected (and not covered) by <code>PRIVACY_*</code></summary>
+
+The settings target only the specific fields supported SDKs write:
+
+- **IP:** Segment `context.ip`; PostHog `$ip` in `properties`, `$set`, `$set_once`, and `traits`; Mixpanel `ip` and `$ip`; RevenueCat `$ip`.
+- **User-Agent:** Segment `context.userAgent` and `userAgentData`; PostHog `$raw_user_agent` and `$initial_raw_user_agent` in the same four places.
+- **Page and referrer URLs:** `context.page`; a Segment page call's own `url`, `path`, `referrer`, and `search`; PostHog's current, session-entry, and first-touch URL and path keys in the same four places; the page URL repeated inside `$web_vitals` metrics; the page URLs that key `$$heatmap` data; Mixpanel `$current_url` and `$referrer`.
+
+**Not covered:** URLs of things other than the page (link targets and element chains from autocapture, resource URLs in web-vitals attribution), and what an app puts in its own event properties, traits, or custom context keys. If sensitive data must not be stored, do not send it.
+
+</details>
 
 ---
 
@@ -44,8 +52,19 @@ Hapsu minimizes incidental PII collection and exposure across ingestion, logging
 | **RevenueCat webhook hygiene** | Dashboard `TEST` events are discarded (`200`, never stored). Push-token subscriber attributes (`$apnsTokens`, `$fcmTokens`) are stripped and never stored. `$ip` is removed from `traits` and stored in `context.ip` only when `PRIVACY_COLLECT_IP=true`. Other subscriber attributes (`$email`, `$phoneNumber`, `$idfa`, custom keys) are stored in `traits` as sent by RevenueCat — if you do not want them in Hapsu, stop setting them in RevenueCat. |
 | **Credential stripping** | Body `writeKey` / `api_key` / Mixpanel `token` / `$token` fields are stripped before normalization, and neither write keys nor `Authorization` webhook headers are logged. Logs record only a non-secret 32-hex SHA-256 prefix (`key_id`). |
 | **Quarantine logs contain no user data** | `ingest.quarantine_sample` logs record only `(stage, stream, reason)`, schema column/issue codes, counts, `project_id`, and `key_id` — never event payloads, event names, user IDs, write keys, or IPs. |
-| **MCP `list_property_keys` PII redaction** | When sampling rows to infer JSON schemas for agents, `list_property_keys` reports types, getters, and fill rates while over-redacting example values: (1) sensitive key names (`email`, `phone`, `address`, `ip`, `password`, `token`, `id`, `user`, `device`, `name`, etc. — excluding non-personal context paths like `device.model`, `os.name`, `app.name`, `library.name`) emit no examples (`examples_redacted: "key"`); (2) all string examples in `traits` become `"<redacted:traits>"`; (3) values matching email, JWT, UUID, IPv4/IPv6, phone/card/account numbers (9+ digits), or 24+ char opaque tokens become `"<redacted:<kind>>"`; URLs strip query strings and fragments. |
+| **MCP `list_property_keys` PII redaction** | Over-redacts sensitive key names, all `traits` strings, PII-shaped values (email, JWT, UUID, IP, 9+ digit numbers, 24+ char tokens), and URL query strings. |
 
+<details>
+<summary>Detailed <code>list_property_keys</code> redaction rules</summary>
+
+When sampling rows to infer JSON schemas for agents, `list_property_keys` reports types, getters, and fill rates while over-redacting example values:
+1. Sensitive key names (`email`, `phone`, `address`, `ip`, `password`, `token`, `id`, `user`, `device`, `name`, etc. — excluding non-personal context paths like `device.model`, `os.name`, `app.name`, `library.name`) emit no examples (`examples_redacted: "key"`).
+2. All string examples in `traits` become `"<redacted:traits>"`.
+3. Values matching email, JWT, UUID, IPv4/IPv6, phone/card/account numbers (9+ digits), or 24+ char opaque tokens become `"<redacted:<kind>>"`; URLs strip query strings and fragments.
+
+</details>
+
+> [!IMPORTANT]
 > **Application responsibility:** Do not place secrets, passwords, or regulated identifiers you cannot retain into `properties`, `traits`, or `distinct_id`.
 
 ---
@@ -110,6 +129,7 @@ hapsu queue-delete-user "user-42" --project app-prod --yes
 hapsu queue-delete-user -- "-legacy-id-9" --project app-prod --yes
 ```
 
+> [!IMPORTANT]
 > **Exact ID matching:** Pass `<user-id>` **exactly** as stored in `events.user_id` / `distinct_id` and `identity_edges.to_id` (case, leading zeros, and punctuation matter; max 200 chars, no surrounding whitespace).
 
 ### Inspecting and Cancelling Queued Requests
@@ -124,6 +144,9 @@ hapsu queue-delete-user --cancel req_01J...
 ```
 
 Requests are stored in `r2://<bucket>/hapsu-jobs/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
+
+<details>
+<summary>Step 3 internals: 5-stage GDPR batch workflow, row-matching predicate &amp; shared-device tombstones</summary>
 
 ### Step 3: How the Weekly GDPR Batch Runs
 
@@ -163,6 +186,8 @@ For each queued `(project_id = P, user_id = U)`:
     ```
     Targeting the anonymous ID deletes every `events` row where `distinct_id = <anonymous-id>` (or `user_id = <anonymous-id>`) and every `identity_edges` row where `from_id = <anonymous-id>` or `to_id = <anonymous-id>` (including forward and reverse-alias tombstones), without touching other users' rows whose `distinct_id` is their account ID. To avoid shared anonymous IDs in the first place, always call your analytics SDK's `reset()` on logout and account deletion.
 
+</details>
+
 ### Physical Erasure Timeline & Carry-Over
 
 | Stage | Timing | Details |
@@ -172,11 +197,16 @@ For each queued `(project_id = P, user_id = U)`:
 | **Recent (< 48 h) rows (`carry_over`)** | Next weekly run (~7 days later) | Matching rows in open partitions are automatically recorded as `deferred` / `carry_over` and rewritten once those partitions close, well inside the 30-day GDPR window. A user is carried over at most once; rows arriving later are logged as `reingested_after_deletion`. |
 | **Queue / state identifier scrubbing** | At `finalize` (`<= 2` weekly runs if carried over) | `state.json` is overwritten to scrub user and anonymous IDs while retaining `request_id`, counts, and tombstones. `index.json` and `report.json` never store user IDs. |
 
+<details>
+<summary>Observed 365-day scale &amp; erasure verification benchmarks</summary>
+
 ### Observed 365-Day Scale & Erasure Verification
 
 - **365-day GDPR rewrite (`standard-1`, 4 GiB container):** Deleting 1 user active across 363 closed partitions (`1,443` `events` files + `3` `identity_edges` files, including `1,745` PostHog `user_id IS NULL` rows) rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause). The `events` atomic overwrite committed in **`516.7 s`** (`526.0 s` step wall) across `151` concurrent live Pipelines commits with `0` orphans and `0` lost kept rows. Linear extrapolation to worst-case full 100M events/month density across all 365 days is **`~187.9 GB` rewritten** and **`~6.96 h` total**.
 - **Memory profile:** Dense-day rewrites peaked at **`4,083.9 / 4,096 MiB` (`99.7%`)** during the initial scaled benchmark. A subsequent streaming Parquet rewrite reduced peak RSS `4.9×` in a local 800K-row benchmark (`1,867.6 → 381.1 MiB`, `9.3%` of `standard-1`) and passed end-to-end on a live sparse 75-day rehearsal (`199.1 MiB` peak RSS, `0` target rows, exact kept rows), though dense 365-day scale has not yet been re-measured live.
 - **Physical erasure & Pipelines-origin verification:** Post-expiration checks confirmed all **`1,601` removed files disappeared from R2** after `1d` snapshot expiration (`38.4 h` post-commit) with `0` target rows remaining and `0` row-count drift across `360` verified days, and confirmed rewriting a Pipelines-origin compacted partition (`2,230 → 2,210` rows exact). *(Both checks ran prior to the streaming Parquet rewrite.)*
+
+</details>
 
 ### Manual Trigger (Advanced)
 
@@ -192,7 +222,8 @@ npx wrangler workflows trigger <instance>-jobs-ttl '{}'
 npx wrangler workflows trigger <instance>-jobs-gdpr '{}'
 ```
 
-> **Note:** A manually triggered `TtlWorkflow` does **not** chain into `GdprWorkflow` (only the weekly scheduled run chains TTL → GDPR). Trigger `<instance>-jobs-gdpr` separately when running GDPR ad hoc.
+> [!NOTE]
+> A manually triggered `TtlWorkflow` does **not** chain into `GdprWorkflow` (only the weekly scheduled run chains TTL → GDPR). Trigger `<instance>-jobs-gdpr` separately when running GDPR ad hoc.
 
 ---
 

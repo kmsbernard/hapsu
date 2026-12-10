@@ -13,6 +13,12 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 
 [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
+<!-- TODO(demo): Replace this placeholder with a screenshot or GIF of Claude Code / Cursor querying Hapsu and rendering MCP Apps charts (funnel / metric_timeseries / get_user_timeline).
+<p align="center">
+  <img src="./assets/demo/hapsu-mcp-demo.png" alt="Querying Hapsu from Claude Code with interactive MCP Apps charts" width="800">
+</p>
+-->
+
 > [!NOTE]
 > **Pre-release (v0 feature-complete; preparing npm & Docker Hub release).** The collector (Segment, PostHog legacy and Capture v1, Mixpanel `/track` / `/engage` / `/groups`, and RevenueCat webhooks), Remote MCP server, weekly TTL/GDPR cleanup job, PostHog history importer, and guided `hapsu` CLI are complete and passing automated tests. Until the first v0 npm package and container image are published, build and run the CLI from a repository checkout as shown below. See [GitHub Issues](https://github.com/kmsbernard/hapsu/issues) for release status.
 
@@ -24,6 +30,94 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 - **Zero stateful infrastructure.** No Kafka, ClickHouse, Postgres, or database backups to run — everything deploys serverless into your own Cloudflare account in minutes.
 - **Drop-in SDK compatibility.** Point existing Segment, PostHog, or Mixpanel SDKs (React Native, Web, Python, Node) — and RevenueCat webhooks — at your ingest URL without rewriting instrumentation.
 - **No data lock-in.** Events live as standard **Apache Iceberg v2 (Parquet)** tables in R2 with **$0 egress**, ready for DuckDB, ClickHouse, Trino, or Spark at any time.
+
+---
+
+## 5-Minute Quickstart
+
+**Prerequisites:** Cloudflare **Workers Paid** ($5/mo) with **R2** enabled and a `workers.dev` subdomain, **Node.js `>= 22.12`** (Node 24 recommended), **pnpm 10**, and **Docker** *(needed only until the v0 npm package and container image ship)*.
+
+### 1. Run the guided setup
+
+```bash
+git clone https://github.com/kmsbernard/hapsu.git
+cd hapsu
+pnpm install
+pnpm --filter hapsu build
+
+# Interactive setup: opens pre-filled Cloudflare token links, saves your deploy token
+# in your OS keychain, and provisions R2, Basin Catalog, Pipelines, and all 3 Workers (~5 min)
+node packages/cli/dist/hapsu.js init
+```
+
+`hapsu init` sends one verification event (`hapsu_init_check`) and prints your **Ingest URL**, **MCP URL**, one-time **Write key** + **MCP token**, and ready-to-paste SDK/client snippets. *(Once v0 publishes to npm, this collapses to `npx hapsu init` with no local clone or Docker.)*
+
+<details>
+<summary>Non-interactive / CI setup (using environment variables)</summary>
+
+```bash
+export CLOUDFLARE_API_TOKEN="<deploy-token>"
+export HAPSU_DATA_TOKEN="<r2-admin-token>"
+
+node packages/cli/dist/hapsu.js init --label demo --project app-prod --yes
+```
+
+See [Getting Started](./docs/guides/getting-started.md#2-create-cloudflare-api-tokens) for the exact Cloudflare token permissions table.
+
+</details>
+
+### 2. Point your SDK (or webhook) at Hapsu
+
+```js
+// PostHog Web (posthog-js) — or React Native: new PostHog("<WRITE_KEY>", { host: "https://<ingest-host>" })
+posthog.init("<WRITE_KEY>", { api_host: "https://<ingest-host>" });
+
+// Mixpanel Web (mixpanel-browser) — or RN: await mixpanel.init(false, {}, "https://<ingest-host>", false)
+mixpanel.init("<WRITE_KEY>", { api_host: "https://<ingest-host>" });
+```
+
+```ts
+// Segment React Native (@segment/analytics-react-native 2.24.x)
+createClient({
+  writeKey: "<WRITE_KEY>",
+  proxy: "https://<ingest-host>/v1",
+  cdnProxy: "https://<ingest-host>/v1",
+  useSegmentEndpoints: true,
+});
+```
+
+<details>
+<summary>Python SDKs &amp; RevenueCat webhook snippets</summary>
+
+```python
+# PostHog Python (posthog 7.x / 8.x)
+Posthog("<WRITE_KEY>", host="https://<ingest-host>")
+
+# Mixpanel Python (mixpanel): api_host is a bare hostname, no scheme
+Mixpanel("<WRITE_KEY>", consumer=BufferedConsumer(api_host="<ingest-host>"))
+```
+
+```bash
+# RevenueCat webhook (generates a dedicated webhook token and prints setup details)
+node packages/cli/dist/hapsu.js webhook add revenuecat --name hapsu-demo --project app-prod
+```
+
+</details>
+
+Full per-SDK setup, pinned versions, Node/Segment Web snippets, and retry caveats are in [Connecting SDKs & Webhooks](./docs/guides/sdks.md).
+
+### 3. Connect your AI agent and run your first query
+
+```bash
+claude mcp add --transport http hapsu "https://<mcp-host>/mcp" \
+  --header "Authorization: Bearer <mcp-token>"
+```
+
+Wait ~2 minutes for Basin Pipelines to flush, then ask Claude Code or Cursor:
+
+> *"Check Hapsu status and list the events we've received today."*
+
+See [Getting Started](./docs/guides/getting-started.md) for Cursor / `mcp-remote` configs, Custom Domains, and terminal `hapsu tool` usage.
 
 ---
 
@@ -81,97 +175,6 @@ Four Cloudflare managed services run continuously, plus one private `hapsu-jobs`
 - **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-jobs` deploy as separate Workers with separate credentials. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS` and optional webhook secrets).
 - **Two real tables, no hidden views.** Agents inspect and query `events` and `identity_edges` directly with explicit SQL guardrails.
 - **Open Iceberg format on R2.** Zero egress fees mean you can attach DuckDB or any Iceberg engine directly whenever you outgrow MCP queries.
-
----
-
-## 5-Minute Quickstart
-
-**Prerequisites:** A Cloudflare **Workers Paid** account ($5/mo) with **R2** enabled and a registered `workers.dev` subdomain, **Node.js `>= 22.12`** (Node 24 recommended), **pnpm 10**, and **Docker** running locally (needed only until the prebuilt v0 npm package and container image publish).
-
-### 1. Build the CLI and provision your stack
-
-```bash
-git clone https://github.com/kmsbernard/hapsu.git
-cd hapsu
-pnpm install
-pnpm --filter hapsu build
-
-# Interactive guided setup: walks through Cloudflare token creation,
-# offers to save your deploy token in your OS keychain, and provisions
-# R2, Basin Catalog, Pipelines, and all 3 Workers (~5 min)
-node packages/cli/dist/hapsu.js init
-```
-
-Or run non-interactively with environment variables:
-
-```bash
-export CLOUDFLARE_API_TOKEN="<deploy-token>"
-export HAPSU_DATA_TOKEN="<r2-admin-token>"
-
-node packages/cli/dist/hapsu.js init --label demo --project app-prod --yes
-```
-
-*(Once v0 publishes to npm and Docker Hub, replace the checkout/build steps with `npx hapsu init` — no local clone or Docker required.)*
-
-`hapsu init` provisions everything, sends one verification event (`hapsu_init_check`), and prints your **Ingest URL**, **MCP URL**, one-time **Write key** + **MCP token**, and ready-to-paste SDK/client snippets.
-
-### 2. Point your SDK (or webhook) at Hapsu
-
-```js
-// PostHog Web (posthog-js)
-posthog.init("<WRITE_KEY>", { api_host: "https://<ingest-host>" });
-
-// PostHog React Native (posthog-react-native 4.x / 5.x)
-new PostHog("<WRITE_KEY>", { host: "https://<ingest-host>" });
-```
-
-```python
-# PostHog Python (posthog 7.x / 8.x)
-Posthog("<WRITE_KEY>", host="https://<ingest-host>")
-```
-
-```ts
-// Segment React Native (@segment/analytics-react-native 2.24.x)
-createClient({
-  writeKey: "<WRITE_KEY>",
-  proxy: "https://<ingest-host>/v1",
-  cdnProxy: "https://<ingest-host>/v1",
-  useSegmentEndpoints: true,
-});
-```
-
-```js
-// Mixpanel Web (mixpanel-browser)
-mixpanel.init("<WRITE_KEY>", { api_host: "https://<ingest-host>" });
-
-// Mixpanel React Native (mixpanel-react-native): pass serverURL at init, no trailing slash
-await mixpanel.init(false, {}, "https://<ingest-host>", false);
-```
-
-```python
-# Mixpanel Python (mixpanel): api_host is a bare hostname, no scheme
-Mixpanel("<WRITE_KEY>", consumer=BufferedConsumer(api_host="<ingest-host>"))
-```
-
-```bash
-# RevenueCat webhook (generates a dedicated webhook token and prints setup details)
-node packages/cli/dist/hapsu.js webhook add revenuecat --name hapsu-demo --project app-prod
-```
-
-Full per-SDK setup, pinned versions, Node/Segment Web snippets, and retry caveats are in [Connecting SDKs](./docs/guides/sdks.md).
-
-### 3. Connect your AI agent and run your first query
-
-```bash
-claude mcp add --transport http hapsu "https://<mcp-host>/mcp" \
-  --header "Authorization: Bearer <mcp-token>"
-```
-
-Wait ~2 minutes for Basin Pipelines to flush, then ask Claude Code or Cursor:
-
-> *"Check Hapsu status and list the events we've received today."*
-
-See [Getting Started](./docs/guides/getting-started.md) for the exact Cloudflare token permissions table, Cursor / `mcp-remote` configs, and terminal `hapsu tool` usage.
 
 ---
 
