@@ -163,7 +163,7 @@ describe("packaged Workers", () => {
         expect(config.containers).toMatchObject(
           ["JobsContainer", "GdprContainer", "ImportContainer"].map((class_name) => ({
             class_name,
-            image: `docker.io/hapsu/hapsu-jobs:${pkg.version}`,
+            image: `docker.io/kmsbernard/hapsu-jobs:${pkg.version}`,
           })),
         );
         expect(JSON.stringify(config)).not.toContain("Dockerfile");

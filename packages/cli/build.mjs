@@ -48,7 +48,8 @@ if (process.argv.includes("--with-workers")) {
   const wranglerPkgPath = require.resolve("wrangler/package.json");
   const wranglerPkg = require(wranglerPkgPath);
   const wrangler = resolve(wranglerPkgPath, "..", wranglerPkg.bin.wrangler);
-  const jobsImage = process.env.HAPSU_JOBS_IMAGE || `docker.io/hapsu/hapsu-jobs:${pkg.version}`;
+  const jobsImage =
+    process.env.HAPSU_JOBS_IMAGE || `docker.io/kmsbernard/hapsu-jobs:${pkg.version}`;
   const stage = mkdtempSync(join(cliDir, ".package-build-"));
   try {
     for (const app of ["ingest", "mcp", "jobs"]) {
