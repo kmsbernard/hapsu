@@ -40,7 +40,7 @@ async function health(
       },
     );
     await res.body?.cancel();
-    if (accessProtected && isAccessChallengeResponse(res)) {
+    if (accessProtected && isAccessChallengeResponse(res, undefined, new URL(url).host)) {
       return `HTTP ${res.status} (Access-protected)`;
     }
     return `HTTP ${res.status}`;

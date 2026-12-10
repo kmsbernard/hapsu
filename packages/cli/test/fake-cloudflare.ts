@@ -106,6 +106,8 @@ export class FakeCloudflare {
     aud: string;
     type: string;
     policies: unknown[];
+    /** Managed OAuth, which the CLI does not turn on itself: tests set it on the created app. */
+    oauth_configuration?: { enabled: boolean };
   }[] = [];
   readonly buckets = new Map<string, Set<string>>();
   /** Optional object text bodies keyed by bucket -> key -> content (for `_hapsu/instance.json`). */
@@ -896,6 +898,16 @@ export class FakeCloudflare {
             },
           });
         }
+        // Managed OAuth replaces the login redirect, on /healthz too (seen live with an Allow
+        // policy, 2026-12-10, issue #72). Its effect on a Service Auth only app was not observed.
+        if (accessApp.oauth_configuration?.enabled) {
+          return new Response(null, {
+            status: 401,
+            headers: {
+              "www-authenticate": `Bearer realm="OAuth", error="invalid_token", error_description="Missing or invalid access token", resource_metadata="https://${url.host}/.well-known/cloudflare-access-protected-resource${url.pathname}"`,
+            },
+          });
+        }
         return new Response(null, {
           status: 302,
           headers: {
@@ -925,7 +937,10 @@ export class FakeCloudflare {
     if (name.endsWith("-mcp") && url.pathname === "/mcp") {
       const tokens = (w.secrets.MCP_AUTH_TOKENS ?? "").split(",");
       if (!auth.startsWith("Bearer ") || !tokens.includes(auth.slice(7)))
-        return new Response("unauthorized", { status: 401 });
+        return new Response("unauthorized", {
+          status: 401,
+          headers: { "www-authenticate": 'Bearer realm="hapsu-mcp"' },
+        });
       return new Response(
         `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "get_schema" }, { name: "run_sql" }] } })}\n\n`,
         {
