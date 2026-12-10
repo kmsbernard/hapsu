@@ -22,7 +22,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 -->
 
 > [!NOTE]
-> **v0 Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) and its matching public `docker.io/kmsbernard/hapsu-jobs` container image are live on npm and Docker Hub under the **`next`** dist-tag. Try Hapsu now with `npx @hapsu/cli@next init` — no repository clone or local Docker required. See [5-Minute Quickstart](#5-minute-quickstart) for details and [GitHub Issues](https://github.com/kmsbernard/hapsu/issues) for GA release tracking.
+> **v0 Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is available on npm under the **`next`** dist-tag, with its matching versioned public `docker.io/kmsbernard/hapsu-jobs` container image on Docker Hub. Try Hapsu now with `npx @hapsu/cli@next init` — no repository clone or local Docker required. See [5-Minute Quickstart](#5-minute-quickstart) for details and [GitHub Issues](https://github.com/kmsbernard/hapsu/issues) for GA release tracking.
 
 ---
 
