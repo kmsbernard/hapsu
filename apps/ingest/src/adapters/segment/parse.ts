@@ -7,10 +7,15 @@ function isRecord(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** `gzip` when `Content-Encoding` names gzip (segment-analytics-python with `gzip=True`). */
+/**
+ * `gzip` when `Content-Encoding` names gzip (segment-analytics-python with `gzip=True`) or its
+ * alias `x-gzip` (RFC 9110).
+ */
 export function segmentBodyEncoding(request: RequestInfo): BodyEncoding {
   const encoding = request.headers.get("content-encoding")?.trim().toLowerCase() ?? "";
-  return encoding.split(",").some((token) => token.trim() === "gzip") ? "gzip" : "identity";
+  return encoding.split(",").some((token) => /^(x-)?gzip$/.test(token.trim()))
+    ? "gzip"
+    : "identity";
 }
 
 /**

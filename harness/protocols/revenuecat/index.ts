@@ -14,7 +14,8 @@ import {
 import credentials from "../../credentials.json" with { type: "json" };
 import { renderRevenueCatWebhook } from "./render.ts";
 
-const WEBHOOK_PATH = "/webhooks/revenuecat";
+// Typed into RevenueCat's dashboard by hand, so the adapter also takes a trailing slash.
+const WEBHOOK_PATHS = ["/webhooks/revenuecat", "/webhooks/revenuecat/"];
 const SUCCESS_BODY = { ok: true };
 
 function headerCI(headers: Readonly<Record<string, string>>, name: string): string | undefined {
@@ -27,10 +28,10 @@ function headerCI(headers: Readonly<Record<string, string>>, name: string): stri
 
 function classify(request: RawRequest): RequestClassification {
   const method = request.method.toUpperCase();
-  if (method === "POST" && request.path === WEBHOOK_PATH) {
+  if (method === "POST" && WEBHOOK_PATHS.includes(request.path)) {
     return { kind: "ingest", sender: "webhook" };
   }
-  if (method === "OPTIONS" && request.path === WEBHOOK_PATH) {
+  if (method === "OPTIONS" && WEBHOOK_PATHS.includes(request.path)) {
     return { kind: "aux", sender: "webhook" };
   }
   return { kind: "unknown" };
@@ -82,8 +83,10 @@ function findKeys(_decoded: DecodedRequest, request: RawRequest): readonly strin
 }
 
 const stubResponses: readonly StubResponse[] = [
-  { method: "POST", path: WEBHOOK_PATH, status: 200, body: SUCCESS_BODY },
-  { method: "OPTIONS", path: WEBHOOK_PATH, status: 204, body: null },
+  ...WEBHOOK_PATHS.flatMap((path) => [
+    { method: "POST", path, status: 200, body: SUCCESS_BODY },
+    { method: "OPTIONS", path, status: 204, body: null },
+  ]),
 ];
 
 const fakeKeys: Record<string, string> = {};

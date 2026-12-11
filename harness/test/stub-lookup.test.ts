@@ -368,6 +368,25 @@ const EXPECTED_STUB_ROUTES = [
   ...BB21DA4_STUB_ROUTES,
   ...POSTHOG_CAPTURE_V1_STUB_ROUTES,
   ...MIXPANEL_IMPORT_REFUSAL_STUB_ROUTES,
+  // Routes added in #216: the capture alias and the webhook path with a trailing slash.
+  { protocol: "posthog", method: "POST", path: "/i/v0/e/", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "OPTIONS", path: "/i/v0/e/", status: 204, body: null },
+  { protocol: "posthog", method: "POST", path: "/i/v0/e", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "OPTIONS", path: "/i/v0/e", status: 204, body: null },
+  {
+    protocol: "revenuecat",
+    method: "POST",
+    path: "/webhooks/revenuecat/",
+    status: 200,
+    body: { ok: true },
+  },
+  {
+    protocol: "revenuecat",
+    method: "OPTIONS",
+    path: "/webhooks/revenuecat/",
+    status: 204,
+    body: null,
+  },
 ];
 
 function wireOf(stubResponses: readonly StubResponse[]): WireSpec {

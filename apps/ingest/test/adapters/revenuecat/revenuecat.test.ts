@@ -1040,6 +1040,32 @@ describe("POST /webhooks/revenuecat end-to-end through hapsu-ingest Worker", () 
     }
   });
 
+  it("6.2.webhooks#route a trailing slash is the same route: token and signature still required", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const original = env.INGEST_WEBHOOK_REVENUECAT;
+    env.INGEST_WEBHOOK_REVENUECAT = JSON.stringify([
+      { project: "mobile-prod", token: RC_TOKEN, signing_secret: RC_SECRET },
+    ]);
+    try {
+      const body = JSON.stringify(sampleInitialPurchase({ event_timestamp_ms: Date.now() - 2000 }));
+      const signature = await signRevenueCatPayload(body, RC_SECRET, Math.floor(Date.now() / 1000));
+      const deliver = (headers: Record<string, string>) =>
+        post("/webhooks/revenuecat/", body, { headers });
+      const authorization = `Bearer ${RC_TOKEN}`;
+
+      expect((await deliver({})).status).toBe(401);
+      expect((await deliver({ authorization })).status).toBe(401);
+      expect(streams.eventRows).toHaveLength(0);
+
+      const signed = { authorization, [REVENUECAT_SIGNATURE_HEADER]: signature };
+      expect((await deliver(signed)).status).toBe(200);
+      expect(streams.eventRows).toHaveLength(1);
+    } finally {
+      env.INGEST_WEBHOOK_REVENUECAT = original;
+    }
+  });
+
   it("6.2.webhooks#responses returns 200 and quarantines invalid event payloads, 400 for non-envelope JSON, 401 for bad signature, 415 for gzip", async () => {
     const streams = fakeStreams();
     captureLogs();

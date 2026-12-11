@@ -24,6 +24,8 @@ const LEGACY_INGEST_PATHS = new Set([
   "/capture",
   "/e/",
   "/e",
+  "/i/v0/e/",
+  "/i/v0/e",
 ]);
 
 const CAPTURE_V1_INGEST_PATHS = new Set([
@@ -507,6 +509,12 @@ export const posthogManifest: ProtocolHarness = {
       target: "POST /capture",
       reason:
         "Single-event HTTP capture route; pinned SDKs send /batch/ or /e/ (covered by parse.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /i/v0/e",
+      reason:
+        "Alias of /e/ for direct HTTP capture; the pinned posthog-js sends /e/ (covered by parse.test.ts and worker.test.ts)",
     },
     {
       kind: "route",
