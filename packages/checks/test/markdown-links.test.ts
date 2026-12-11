@@ -107,7 +107,7 @@ describe("internal markdown links", () => {
 
   it("resolve to a file, and anchors resolve with github-slugger", () => {
     const broken: string[] = [];
-    for (const rel of markdownFiles({ skipPoc: true })) {
+    for (const rel of markdownFiles()) {
       const abs = path.join(repoRoot, rel);
       const markdown = readFileSync(abs, "utf8");
       for (const dest of destinations(markdown)) {

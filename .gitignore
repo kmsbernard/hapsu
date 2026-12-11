@@ -8,13 +8,13 @@ dist/
 .dev.vars
 *.tsbuildinfo
 poc/.state/
+.state/
 __pycache__/
 .venv/
 *.parquet
 .claude/worktrees/
 .pytest_cache/
 .ruff_cache/
-poc/**/live-result.json
 apps/jobs/container/stage/
 .harness-report.json
 .vitest-reports/

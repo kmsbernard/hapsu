@@ -4,7 +4,7 @@
 // cleanup job's own loader (gdpr_queue.py) on the exact bytes. Prints no token or account ID.
 //
 //   set -a; . ./.env; set +a
-//   uv run --script poc/lib/provision/provision.py run --task c4 -- \
+//   uv run --script harness/tools/provision/provision.py run --task c4 -- \
 //     node --experimental-transform-types --no-warnings packages/cli/live/queue-live-check.ts
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";

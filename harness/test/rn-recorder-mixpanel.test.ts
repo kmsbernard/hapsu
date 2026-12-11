@@ -33,13 +33,13 @@ async function runCtl(
 import {
   callsForScenarioRun,
   type TimelineLike,
-} from "../../poc/5/rn-recorder/postprocess/calls.ts";
-import { scriptedResponse } from "../../poc/5/rn-recorder/recorder/lib.ts";
+} from "../../harness/recorders/rn/postprocess/calls.ts";
+import { scriptedResponse } from "../../harness/recorders/rn/recorder/lib.ts";
 import {
   defaultOptions,
   type RecordedRequest,
   startRecorder,
-} from "../../poc/5/rn-recorder/recorder/recorder.ts";
+} from "../../harness/recorders/rn/recorder/recorder.ts";
 import {
   isValidDelayMs,
   KIT_DIR,
@@ -47,8 +47,8 @@ import {
   MAX_DELAY_MS,
   SCENARIOS_PATH,
   type Scenario,
-} from "../../poc/5/rn-recorder/recorder/scenarios.ts";
-import { stubUpstream } from "../../poc/5/rn-recorder/recorder/upstream.ts";
+} from "../../harness/recorders/rn/recorder/scenarios.ts";
+import { stubUpstream } from "../../harness/recorders/rn/recorder/upstream.ts";
 
 const MP_TOKEN = "FAKE_MIXPANEL_TOKEN_rn0000000001";
 const INGEST_ROUTES = ["/track", "/track/", "/engage", "/engage/", "/groups", "/groups/"] as const;

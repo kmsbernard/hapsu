@@ -73,8 +73,8 @@ jobs:
       - name: Setup Playwright browsers (manual scratch re-recording only)
         if: github.event_name == 'workflow_dispatch' && !inputs.check_versions_only
         run: |
-          npm ci --prefix poc/5/web-recorder
-          npx --prefix poc/5/web-recorder playwright install --with-deps chromium webkit
+          npm ci --prefix harness/recorders/web
+          npx --prefix harness/recorders/web playwright install --with-deps chromium webkit
 
       - name: Run SDK drift check
         id: drift

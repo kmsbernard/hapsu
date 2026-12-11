@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseContractArgs, rewritePep723PackagePin } from "../../apps/ingest/contract/run.ts";
-import { parseWebRecorderArgs } from "../../poc/5/web-recorder/helpers.mjs";
+import { parseWebRecorderArgs } from "../../harness/recorders/web/helpers.mjs";
 import {
   buildSnapshotFromFixtureDir,
   driftExitCode,
@@ -525,7 +525,7 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     expect(compareRecordingsNormalized(rcSnap, rcSnap).verdict).toBe("COMPATIBLE");
 
     // Migrated Segment & PostHog web Format 2 directories ignore *.meta.json and compare COMPATIBLE
-    // with canonical journey scenario slugs (matching poc/5/web-recorder/record.mjs).
+    // with canonical journey scenario slugs (matching harness/recorders/web/record.mjs).
     const segWebDir = path.resolve(
       import.meta.dirname,
       "../../fixtures/segment/web/1.84.4/recorded",

@@ -1,6 +1,6 @@
 """Read completed local RN recorder sessions. Write only synthetic call facts or retry evidence.
 
-Call facts come from poc/5/rn-recorder/postprocess/calls.ts for every scenario. This file
+Call facts come from harness/recorders/rn/postprocess/calls.ts for every scenario. This file
 still summarizes a Mixpanel fault session.
 """
 
@@ -20,7 +20,7 @@ def read_lines(path):
 def scenario_calls_text(run):
     """Bytes of the generic calls file for one completed run. One protocol is `{"calls": ...}`."""
     repo = Path(__file__).resolve().parents[3]
-    script = repo / "poc/5/rn-recorder/postprocess/calls.ts"
+    script = repo / "harness/recorders/rn/postprocess/calls.ts"
     proc = subprocess.run(
         ["node", "--experimental-strip-types", str(script), str(run)],
         cwd=repo,

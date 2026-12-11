@@ -75,7 +75,7 @@ describe("G-13 autonomous-operation safety", () => {
 
   it("stream HTTP endpoint stays off", () => {
     const init = read("packages/cli/src/cf/init.ts");
-    const provision = read("poc/lib/provision/provision.py");
+    const provision = read("harness/tools/provision/provision.py");
     expect(streamHttpProblems(init, provision)).toEqual([]);
     const enabled = init.replace(/"--http-enabled",\s*"false"/, '"--http-enabled", "true"');
     expect(streamHttpProblems(enabled, provision).length).toBeGreaterThan(0);

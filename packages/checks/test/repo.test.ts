@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { markdownFiles } from "./repo.ts";
 
 describe("markdownFiles", () => {
-  const files = markdownFiles({ skipPoc: true });
+  const files = markdownFiles();
 
   it("covers .md and .mdx docs", () => {
     expect(files).toContain("README.md");

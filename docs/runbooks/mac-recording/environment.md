@@ -1,8 +1,8 @@
 # Environment
 
-Read-only check, then repair. The check is [env-check.sh](../../../poc/5/rn-recorder/agent/env-check.sh). It prints one JSON report and does not install, boot, or write the repo. The exit code is 1 when a required item is `missing` or `mismatch`. `--self-test` is for CI. A passing self-test does not mean this Mac is ready. Read `required_ok` in a normal run.
+Read-only check, then repair. The check is [env-check.sh](../../../harness/recorders/rn/agent/env-check.sh). It prints one JSON report and does not install, boot, or write the repo. The exit code is 1 when a required item is `missing` or `mismatch`. `--self-test` is for CI. A passing self-test does not mean this Mac is ready. Read `required_ok` in a normal run.
 
-Repair of Node and pnpm is [bootstrap.sh](../../../poc/5/rn-recorder/agent/bootstrap.sh). Dry-run is the default. `--apply` is a tool install. The first real run needs the approval block in [approvals.md](./approvals.md) with approver the PM (brief amendment 15). The script does not install nvm, fnm, Xcode, Android packages, Maestro, or cloudflared.
+Repair of Node and pnpm is [bootstrap.sh](../../../harness/recorders/rn/agent/bootstrap.sh). Dry-run is the default. `--apply` is a tool install. The first real run needs the approval block in [approvals.md](./approvals.md) with approver the PM (brief amendment 15). The script does not install nvm, fnm, Xcode, Android packages, Maestro, or cloudflared.
 
 Every harness command in a session sets `HAPSU_NO_STORED_AUTH=1`.
 
@@ -88,7 +88,7 @@ Do not run `sdkmanager`, `xcodebuild -downloadPlatform`, or a package manager as
 - `caffeinate -dimsu` for the whole session.
 - Android: `emulator -avd <name> -no-window -no-snapshot`, then `adb wait-for-device`. Pick a name from `emulator -list-avds`. Do not create an AVD without approval.
 - iOS: `xcrun simctl boot <udid>` for an available simulator. Do not download a runtime without approval.
-- App: Expo dev build, not Expo Go. From [poc/5/rn-recorder/app](../../../poc/5/rn-recorder/app), `npx expo prebuild`, then `npx expo run:ios --device <simulator>` or `npx expo run:android`.
+- App: Expo dev build, not Expo Go. From [harness/recorders/rn/app](../../../harness/recorders/rn/app), `npx expo prebuild`, then `npx expo run:ios --device <simulator>` or `npx expo run:android`.
 - Android traffic to the recorder uses `adb reverse tcp:8787 tcp:8787`.
 - A Debug simulator build is expected to need no Apple Developer account. That is an inference. If the build asks for a team or a signing identity, stop `BLOCKED_NEEDS_HUMAN`. Do not create an Apple ID or a Play Console account.
 - Allowlist for `claude -p`: `xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, and read-only shell. A wider allowlist is `BLOCKED_APPROVAL`, approver the PM (brief amendment 15).

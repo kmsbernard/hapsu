@@ -67,7 +67,7 @@ In any session touching ingest adapters or history imports, start with `pnpm har
 
 ## PoCs
 
-A PoC runs with one command, cleans up even on failure, and writes `poc/<n>/report.md` plus a machine-readable `report.json` with the measured value and verdict for each acceptance criterion.
+The v0 PoCs (1 to 6) are finished and their code was removed (#219). The machine-readable reports of PoC 1 to 5 are in [docs/evidence/](./docs/evidence/README.md), where the spec 6.7 and 6.8 tests read them. A new PoC runs with one command, cleans up even on failure, and records the measured value and verdict for each acceptance criterion in `docs/evidence/poc-<n>.json`.
 
 ## Working Notes
 

@@ -117,7 +117,7 @@ describe("doc column tables", () => {
     };
     const problems: string[] = [];
     let catalogsSeen = 0;
-    for (const rel of markdownFiles({ skipPoc: true })) {
+    for (const rel of markdownFiles()) {
       for (const catalog of catalogs(rel)) {
         catalogsSeen++;
         const schema = tables[catalog.table];

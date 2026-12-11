@@ -66,6 +66,4 @@ jobs:
       - name: Cleanup job tests (Python)
         run: pnpm --filter @hapsu/jobs test:container
       - name: Provision safety tests (Python)
-        run: uv run --project apps/jobs/container --frozen pytest -q -p no:cacheprovider poc/lib/provision/test_provision.py
-      - name: Data generator tests (Python)
-        run: uv run --script poc/lib/generate/test_generate.py
+        run: uv run --project apps/jobs/container --frozen pytest -q -p no:cacheprovider harness/tools/provision/test_provision.py

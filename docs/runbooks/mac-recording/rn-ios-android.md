@@ -2,7 +2,7 @@
 
 One session records one sender on one simulator or one emulator. A simulator or emulator recording counts as a device recording. Keep only the latest recording for that sender. Do not keep a second copy beside an older physical-device recording.
 
-The human tap list in [poc/5/rn-recorder/CHECKLIST.md](../../../poc/5/rn-recorder/CHECKLIST.md) is not this procedure. Journeys for Segment, PostHog, and Mixpanel are driven inside the app. Do not tap through them. Do not use Maestro for them.
+The human tap list in [harness/recorders/rn/CHECKLIST.md](../../../harness/recorders/rn/CHECKLIST.md) is not this procedure. Journeys for Segment, PostHog, and Mixpanel are driven inside the app. Do not tap through them. Do not use Maestro for them.
 
 ## Senders
 
@@ -17,7 +17,7 @@ The human tap list in [poc/5/rn-recorder/CHECKLIST.md](../../../poc/5/rn-recorde
 | mixpanel | `rn-android` | Android Emulator |
 | mixpanel | `rn-js` | Simulator or emulator, with `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` |
 
-`rn-legacy` is Segment React Native 2.20.5. The current sample app is pinned to 2.24.2. Do not change the pin in the sample app. iOS: build the app from [app/variants/segment-legacy](../../../poc/5/rn-recorder/app/variants/segment-legacy/README.md) in a copy outside the worktree and record `startup` and `baseline-segment` with `pnpm harness record segment rn-legacy`; captures land in `fixtures/segment/rn-legacy/2.20.5/recorded-ios/`. Android: 2.20.5's native module does not compile on React Native 0.88 (see that README). Stop `BLOCKED_NEEDS_HUMAN`. The report asks the PM for a waiver or for a sample app on an older React Native (Q4, brief amendment 15). Do not delete `batch-android`.
+`rn-legacy` is Segment React Native 2.20.5. The current sample app is pinned to 2.24.2. Do not change the pin in the sample app. iOS: build the app from [app/variants/segment-legacy](../../../harness/recorders/rn/app/variants/segment-legacy/README.md) in a copy outside the worktree and record `startup` and `baseline-segment` with `pnpm harness record segment rn-legacy`; captures land in `fixtures/segment/rn-legacy/2.20.5/recorded-ios/`. Android: 2.20.5's native module does not compile on React Native 0.88 (see that README). Stop `BLOCKED_NEEDS_HUMAN`. The report asks the PM for a waiver or for a sample app on an older React Native (Q4, brief amendment 15). Do not delete `batch-android`.
 
 ## What a device recording does not include
 
@@ -49,7 +49,7 @@ Set `HAPSU_NO_STORED_AUTH=1` for every harness command.
 
 ## Steps
 
-1. Run [env-check.sh](../../../poc/5/rn-recorder/agent/env-check.sh) with no flags. Follow [environment.md](./environment.md) for a required failure. Do not start a simulator while `required_ok` is false.
+1. Run [env-check.sh](../../../harness/recorders/rn/agent/env-check.sh) with no flags. Follow [environment.md](./environment.md) for a required failure. Do not start a simulator while `required_ok` is false.
 2. Start `caffeinate -dimsu`. Stop it when the session ends, including on a failure.
 3. Boot one simulator or one headless emulator. Android: `emulator -avd <name> -no-window -no-snapshot`, then `adb wait-for-device`, then `adb reverse tcp:8787 tcp:8787`. iOS: `xcrun simctl boot <udid>`.
 4. `pnpm harness preflight`.
@@ -60,12 +60,12 @@ HAPSU_NO_STORED_AUTH=1 pnpm harness record <protocol> <sender> \
   --mode payloads --upstream stub --unattended [--scenario <id>] --out <scratch>
 ```
 
-`--unattended` runs `env-check.sh` first, starts [poc/5/rn-recorder/recorder/recorder.ts](../../../poc/5/rn-recorder/recorder/recorder.ts) with `--unattended --fail-closed-keys` (auto-starting `--scenario <id>` or the protocol's default scenario for `--mode`, failing fast with exit `2` / `BLOCKED_ENV` before listening if no compatible scenario exists in `scenarios.json`, and shutting down with exit `0` only after saving when the in-app driver posts `driver-finished` / `h3-driver-finished`), and enforces a session timeout (`--timeout SEC`, default 600s). Fault mode uses `--mode faults` only when the prompt for this session says so.
+`--unattended` runs `env-check.sh` first, starts [harness/recorders/rn/recorder/recorder.ts](../../../harness/recorders/rn/recorder/recorder.ts) with `--unattended --fail-closed-keys` (auto-starting `--scenario <id>` or the protocol's default scenario for `--mode`, failing fast with exit `2` / `BLOCKED_ENV` before listening if no compatible scenario exists in `scenarios.json`, and shutting down with exit `0` only after saving when the in-app driver posts `driver-finished` / `h3-driver-finished`), and enforces a session timeout (`--timeout SEC`, default 600s). Fault mode uses `--mode faults` only when the prompt for this session says so.
    - If the CLI exits `2` with `BLOCKED_ENV` naming a missing or mismatched required tool whose fix requires installing or downloading software (or running `bootstrap.sh --apply`), stop and escalate as `BLOCKED_APPROVAL` per [approvals.md](./approvals.md) and [environment.md](./environment.md) — do not install anything without approval.
    - For any other CLI `BLOCKED_ENV` exit (non-macOS host, no GUI `console_user`, session timeout / hung simulator after two repairs), stop `BLOCKED_ENV` and quote the error line.
-   - Do not pass `--interactive`, and do not start [poc/5/rn-recorder/recorder/recorder.ts](../../../poc/5/rn-recorder/recorder/recorder.ts) by hand to bypass `--unattended`.
+   - Do not pass `--interactive`, and do not start [harness/recorders/rn/recorder/recorder.ts](../../../harness/recorders/rn/recorder/recorder.ts) by hand to bypass `--unattended`.
 
-6. While the unattended recorder is listening, build and launch the Expo dev build from [poc/5/rn-recorder/app](../../../poc/5/rn-recorder/app) with the in-app driver enabled (`EXPO_PUBLIC_HAPSU_DRIVE=1`, or `EXPO_PUBLIC_HAPSU_DRIVE_H3=1` for Mixpanel `baseline-mixpanel`; add `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` for Mixpanel `rn-js`): `npx expo prebuild`, then `EXPO_PUBLIC_HAPSU_DRIVE=1 npx expo run:ios --device <simulator>` or `EXPO_PUBLIC_HAPSU_DRIVE=1 npx expo run:android`. This is a dev build, not Expo Go. The bundle id is `dev.hapsu.rnrecorder` ([poc/5/rn-recorder/app/app.json](../../../poc/5/rn-recorder/app/app.json)). Once the in-app driver completes the active scenario and posts `driver-finished` (or `h3-driver-finished`), the recorder saves the session and exits `0`; if the app hangs past `--timeout`, the CLI terminates the recorder process group cleanly and exits `2` with `BLOCKED_ENV`.
+6. While the unattended recorder is listening, build and launch the Expo dev build from [harness/recorders/rn/app](../../../harness/recorders/rn/app) with the in-app driver enabled (`EXPO_PUBLIC_HAPSU_DRIVE=1`, or `EXPO_PUBLIC_HAPSU_DRIVE_H3=1` for Mixpanel `baseline-mixpanel`; add `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` for Mixpanel `rn-js`): `npx expo prebuild`, then `EXPO_PUBLIC_HAPSU_DRIVE=1 npx expo run:ios --device <simulator>` or `EXPO_PUBLIC_HAPSU_DRIVE=1 npx expo run:android`. This is a dev build, not Expo Go. The bundle id is `dev.hapsu.rnrecorder` ([harness/recorders/rn/app/app.json](../../../harness/recorders/rn/app/app.json)). Once the in-app driver completes the active scenario and posts `driver-finished` (or `h3-driver-finished`), the recorder saves the session and exits `0`; if the app hangs past `--timeout`, the CLI terminates the recorder process group cleanly and exits `2` with `BLOCKED_ENV`.
 
 7. `pnpm harness verify <protocol> ingest --level 2`, then `pnpm test`. A failure is status `FAIL`. Stop. Do not edit fixtures. Do not run `pnpm harness rows update`. Do not pass `--reason`.
 
@@ -109,7 +109,7 @@ Stage only:
 - files under `fixtures/<protocol>/<sender>/`
 - calls files and rows files that belong to that sender
 - lines removed from [harness/reencoded-wire.json](../../../harness/reencoded-wire.json) when those lines name a fixture this session replaced. Do not add lines. If you are not sure a line matches, leave the file unchanged and name the line in the report.
-- `poc/5/rn-recorder/results/runs/<run-id>/report.md`
+- `harness/recorders/rn/results/runs/<run-id>/report.md`
 
 Do not stage a lockfile, the sample app, or anything else. If the worktree has other changes, do not commit them and do not discard them. Status `BLOCKED_NEEDS_HUMAN`, list the paths, do not push.
 
