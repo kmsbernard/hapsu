@@ -1,3 +1,4 @@
+import { decodeBase64Utf8 } from "../base64.ts";
 import type { BodyEncoding, ParsedRequest, RequestInfo } from "../types.ts";
 
 /** Which Mixpanel ingest route received the request. */
@@ -48,19 +49,6 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
 export function bodyEncoding(request: RequestInfo): BodyEncoding {
   const ce = (request.headers.get("content-encoding") ?? "").trim().toLowerCase();
   return ce === "gzip" || ce === "x-gzip" ? "gzip" : "identity";
-}
-
-function decodeBase64Utf8(encoded: string): string | null {
-  try {
-    const binary = atob(encoded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return decoder.decode(bytes);
-  } catch {
-    return null;
-  }
 }
 
 function extractToken(routeKind: MixpanelRouteKind, record: unknown): string | null {

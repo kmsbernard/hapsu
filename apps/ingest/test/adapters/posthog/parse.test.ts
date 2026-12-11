@@ -30,6 +30,8 @@ describe("posthogAdapter routes", () => {
       "POST /capture",
       "POST /e/",
       "POST /e",
+      "POST /i/v0/e/",
+      "POST /i/v0/e",
       "POST /i/v1/analytics/events",
       "POST /i/v1/analytics/events/",
       "POST /i/v1/ai/events",
@@ -187,7 +189,7 @@ describe("parse /batch/", () => {
     [{ "content-encoding": "br" }, ""],
     [{ "content-encoding": "deflate" }, ""],
     [{}, "compression=lz64"],
-    [{}, "compression=base64"],
+    [{ "content-encoding": "br" }, "compression=base64"],
   ])("unsupported encoding headers %j query %j", (headers, query) => {
     const parsed = route.parse(
       requestInfo({ headers, query }),
@@ -203,6 +205,111 @@ describe("parse /batch/", () => {
       utf8Body({ api_key: KEY, batch: [] }),
     );
     expect(parsed.ok).toBe(true);
+  });
+});
+
+describe("form and base64 bodies", () => {
+  const body = { api_key: KEY, batch: [{ event: "e", note: "한>>>???" }] };
+  const base64 = (value: unknown) =>
+    btoa(Array.from(utf8Body(value), (b) => String.fromCharCode(b)).join(""));
+  const text = (value: string) => new TextEncoder().encode(value);
+  const form = (data: string) => text(new URLSearchParams({ v: "1", data, ip: "0" }).toString());
+
+  it.each<[string, string, Uint8Array]>([
+    ["form base64", "compression=base64", form(base64(body))],
+    ["form base64 without the query", "", form(base64(body))],
+    ["form JSON", "", form(JSON.stringify(body))],
+    ["form base64 with unescaped + and =", "compression=base64", text(`data=${base64(body)}`)],
+    ["raw base64", "compression=BASE64", text(`${base64(body)}\n`)],
+    ["plain JSON despite the query", "compression=base64", utf8Body(body)],
+  ])("%s, on every legacy route", (_name, query, bytes) => {
+    expect(base64(body)).toContain("+");
+    for (const path of ["/batch/", "/i/v0/ai/batch/", "/capture/", "/e/", "/i/v0/e/"]) {
+      const parsed = routeFor(path).parse(requestInfo({ path, query }), bytes);
+      expect(parsed, path).toEqual({
+        ok: true,
+        writeKey: KEY,
+        payload: { events: body.batch, sentAt: undefined },
+      });
+    }
+  });
+
+  it.each<[string, string, Uint8Array]>([
+    ["base64 without the query or a form", "", text(base64(body))],
+    ["not base64", "compression=base64", text("***")],
+    ["form data not base64", "", form("***")],
+    ["empty form data", "", form("")],
+    ["no data field", "", text("other=1&metadata=2")],
+    ["empty body", "compression=base64", text("")],
+    ["base64 of something else", "compression=base64", text(btoa("hello"))],
+    ["base64 of a JSON scalar", "compression=base64", text(btoa("1"))],
+  ])("%s → malformed_body", (_name, query, bytes) => {
+    const parsed = routeFor("/e/").parse(requestInfo({ path: "/e/", query }), bytes);
+    expect(parsed.ok || parsed.error.kind).toBe("malformed_body");
+  });
+});
+
+describe("write key fallbacks on capture routes", () => {
+  const event = (token: unknown = KEY) => ({ event: "e", properties: { token, a: 1 } });
+  const clean = { event: "e", properties: { a: 1 } };
+  const capture = ["/capture/", "/capture", "/e/", "/e", "/i/v0/e/", "/i/v0/e"];
+
+  it.each<[string, unknown, unknown[]]>([
+    ["top-level token, one event", { token: KEY, event: "e" }, [{ event: "e" }]],
+    ["top-level token, batch", { token: KEY, batch: [event()] }, [clean]],
+    ["properties.token, one event", event(), [clean]],
+    [
+      "first event's properties.token, batch",
+      { batch: [event(), { event: "f" }] },
+      [clean, { event: "f" }],
+    ],
+    ["first event's properties.token, array", [event(), event(), 7], [clean, clean, 7]],
+    ["blank top-level token falls through", { token: " ", batch: [event()] }, [clean]],
+  ])("%s", (_name, body, events) => {
+    for (const path of capture) {
+      const parsed = routeFor(path).parse(requestInfo({ path }), utf8Body(body));
+      expect(parsed, path).toEqual({
+        ok: true,
+        writeKey: KEY,
+        payload: { events, sentAt: undefined },
+      });
+    }
+  });
+
+  it("api_key wins over token", () => {
+    const body = { api_key: KEY, token: "other", batch: [event("third")] };
+    const parsed = routeFor("/e/").parse(requestInfo({ path: "/e/" }), utf8Body(body));
+    expect(parsed).toMatchObject({
+      ok: true,
+      writeKey: KEY,
+      payload: { events: [event("third")] },
+    });
+  });
+
+  it.each<[string, unknown]>([
+    ["no key", { event: "e", properties: {} }],
+    ["an unusable api_key is not replaced by a token", { api_key: "", token: KEY, event: "e" }],
+    ["non-string token", event(5)],
+    ["empty array", []],
+    ["array whose first item is not an event", [null, event()]],
+    ["array whose first event has no token", [{ event: "e" }, event()]],
+  ])("%s → missing_write_key", (_name, body) => {
+    const parsed = routeFor("/e/").parse(requestInfo({ path: "/e/" }), utf8Body(body));
+    expect(parsed.ok || parsed.error.kind).toBe("missing_write_key");
+    if (!parsed.ok) expect(parsed.error.detail).not.toContain(KEY);
+  });
+
+  it("batch routes still need api_key", () => {
+    for (const body of [{ token: KEY, batch: [] }, { batch: [event()] }]) {
+      const parsed = routeFor("/batch/").parse(requestInfo(), utf8Body(body));
+      expect(parsed.ok || parsed.error.kind).toBe("missing_write_key");
+    }
+  });
+
+  it("historical_migration is still flagged with a token", () => {
+    const body = { token: KEY, historical_migration: true, batch: [event()] };
+    const parsed = routeFor("/e/").parse(requestInfo({ path: "/e/" }), utf8Body(body));
+    expect(parsed.ok && parsed.payload.historicalMigration).toBe(true);
   });
 });
 
