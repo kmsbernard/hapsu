@@ -80,9 +80,8 @@ export interface HeatmapModel {
   readonly kind: "heatmap";
   readonly xLabels: readonly string[];
   readonly yLabels: readonly string[];
+  /** One per non-null row in query order; a later point replaces an earlier one at the same cell. */
   readonly points: readonly HeatmapPoint[];
-  readonly min: number;
-  readonly max: number;
 }
 
 export interface DomHeatmapModel {
@@ -204,58 +203,106 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
-function parseYmd(
-  s: string,
-): { readonly y: number; readonly m: number; readonly d: number } | null {
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+interface ParsedBucketLabel {
+  readonly y: number;
+  readonly m: number;
+  readonly d: number;
+  /** `HH:MM` as written in the label, or null for a pure date. */
+  readonly hhmm: string | null;
+  /** `UTC`, or the label's own non-zero offset (`+09:00`). */
+  readonly zone: string;
+  readonly midnight: boolean;
+}
+
+const ISO_DATE_OR_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?: ?(Z|UTC|[+-]\d{2}(?::?\d{2})?))?)?$/;
+
+/**
+ * Parses a whole ISO date (`2026-05-04`) or ISO timestamp (`2026-05-04 01:00:00`). Anything else,
+ * such as the category label `2026-12-10_control`, is not a date and returns null.
+ */
+function parseYmd(s: string): ParsedBucketLabel | null {
+  const m = ISO_DATE_OR_TIMESTAMP.exec(s);
   if (!m) return null;
-  const year = Number(m[1]);
   const month = Number(m[2]);
   const day = Number(m[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  return { y: year, m: month, d: day };
+  if (Number(m[4] ?? 0) > 23 || Number(m[5] ?? 0) > 59 || Number(m[6] ?? 0) > 59) return null;
+  const offset = m[8];
+  return {
+    y: Number(m[1]),
+    m: month,
+    d: day,
+    hhmm: m[4] === undefined ? null : `${m[4]}:${m[5]}`,
+    zone: offset !== undefined && /[1-9]/.test(offset) ? offset : "UTC",
+    midnight: !/[1-9]/.test(`${m[4] ?? ""}${m[5] ?? ""}${m[6] ?? ""}${m[7] ?? ""}`),
+  };
+}
+
+/**
+ * True when a label carries a non-midnight time. Two distinct times on one date always include
+ * one, so checking every label of a series this way also finds any sub-day series.
+ */
+export function hasTimeOfDay(label: string): boolean {
+  const parsed = parseYmd(label);
+  return parsed !== null && !parsed.midnight;
+}
+
+interface BucketFormatOptions {
+  readonly interval?: "hour" | "day" | "week" | undefined;
+  /** Without `interval`: show the time, also on midnight. Defaults to whether this label has one. */
+  readonly showTime?: boolean | undefined;
+  readonly showYear?: boolean | undefined;
+}
+
+function showsTime(parsed: ParsedBucketLabel, opts: BucketFormatOptions): boolean {
+  if (parsed.hhmm === null) return false;
+  if (opts.interval !== undefined) return opts.interval === "hour";
+  return opts.showTime ?? !parsed.midnight;
 }
 
 /** Formats a UTC bucket string directly without local timezone shifts (`2026-05-04` -> `May 4`). */
-export function formatBucketTick(
-  label: string,
-  opts: {
-    readonly interval?: "hour" | "day" | "week" | undefined;
-    readonly showYear?: boolean;
-  } = {},
-): string {
+export function formatBucketTick(label: string, opts: BucketFormatOptions = {}): string {
   const ymd = parseYmd(label);
   if (!ymd) return label;
-  const mon = SHORT_MONTHS[ymd.m - 1] ?? "";
-  if (opts.interval === "hour" && label.length >= 16) {
-    return `${mon} ${ymd.d} ${label.slice(11, 16)}`;
+  const date = `${SHORT_MONTHS[ymd.m - 1] ?? ""} ${ymd.d}`;
+  if (showsTime(ymd, opts)) {
+    // Known hourly buckets span at most 14 days; a caller's own timestamps can span years.
+    const year = opts.showYear && opts.interval === undefined ? `, ${ymd.y}` : "";
+    return `${date}${year} ${ymd.hhmm}`;
   }
-  return opts.showYear ? `${mon} ${ymd.d}, ${ymd.y}` : `${mon} ${ymd.d}`;
+  return opts.showYear ? `${date}, ${ymd.y}` : date;
 }
 
 /** Formats a UTC bucket string for chart tooltips (e.g. `Oct 19 – Oct 25 · partial`). */
 export function formatBucketTooltipTitle(
   label: string,
-  opts: {
-    readonly interval?: "hour" | "day" | "week" | undefined;
-    readonly partial?: boolean;
-  } = {},
+  opts: BucketFormatOptions & { readonly partial?: boolean } = {},
 ): string {
   const ymd = parseYmd(label);
   let base = label;
   if (ymd) {
-    const mon = SHORT_MONTHS[ymd.m - 1] ?? "";
-    if (opts.interval === "hour" && label.length >= 16) {
-      base = `${mon} ${ymd.d}, ${label.slice(11, 16)} UTC`;
+    const date = `${SHORT_MONTHS[ymd.m - 1] ?? ""} ${ymd.d}`;
+    if (showsTime(ymd, opts)) {
+      const year = opts.showYear && opts.interval === undefined ? `, ${ymd.y}` : "";
+      base = `${date}${year}, ${ymd.hhmm} ${ymd.zone}`;
     } else if (opts.interval === "week") {
       const end = new Date(Date.UTC(ymd.y, ymd.m - 1, ymd.d + 6));
       const endMon = SHORT_MONTHS[end.getUTCMonth()] ?? "";
-      base = `${mon} ${ymd.d} – ${endMon} ${end.getUTCDate()}`;
+      base = `${date} – ${endMon} ${end.getUTCDate()}`;
     } else {
-      base = `${mon} ${ymd.d}, ${ymd.y}`;
+      base = `${date}, ${ymd.y}`;
     }
   }
   return opts.partial ? `${base} · partial` : base;
+}
+
+/** Interval buttons for `metric_timeseries`: `hour` stays available on ranges of up to 7 days. */
+export function timeseriesIntervalOptions(
+  days: number,
+  interval: "hour" | "day" | "week",
+): readonly ("hour" | "day" | "week")[] {
+  return days <= 7 || interval === "hour" ? ["hour", "day", "week"] : ["day", "week"];
 }
 
 /** Formats a UTC day heading for the timeline (`2026-10-31` -> `OCT 31`). */
@@ -271,8 +318,7 @@ export function formatCursorShort(cursor: string): string {
   const ymd = parseYmd(tsPart);
   if (!ymd) return tsPart.slice(0, 19);
   const mon = SHORT_MONTHS[ymd.m - 1] ?? "";
-  const hhmm = tsPart.length >= 16 ? tsPart.slice(11, 16) : "";
-  return hhmm ? `${mon} ${ymd.d}, ${hhmm} UTC` : `${mon} ${ymd.d}`;
+  return ymd.hhmm ? `${mon} ${ymd.d}, ${ymd.hhmm} ${ymd.zone}` : `${mon} ${ymd.d}`;
 }
 
 export function truncateMiddle(text: string, maxLen = 18): string {
@@ -316,8 +362,6 @@ export function prepareChartData(
     const xLabels: string[] = [];
     const yLabels: string[] = [];
     const points: HeatmapPoint[] = [];
-    let min = Number.POSITIVE_INFINITY;
-    let max = Number.NEGATIVE_INFINITY;
 
     for (const row of rows) {
       const xv = cellToLabel(row[xIdx]);
@@ -331,20 +375,9 @@ export function prepareChartData(
         ySeen.add(yv);
         yLabels.push(yv);
       }
-      if (val !== null) {
-        points.push({ x: xv, y: yv, v: val });
-        if (val < min) min = val;
-        if (val > max) max = val;
-      }
+      if (val !== null) points.push({ x: xv, y: yv, v: val });
     }
-    return {
-      kind: "heatmap",
-      xLabels,
-      yLabels,
-      points,
-      min: Number.isFinite(min) ? min : 0,
-      max: Number.isFinite(max) ? max : 0,
-    };
+    return { kind: "heatmap", xLabels, yLabels, points };
   }
 
   if (xIdx === undefined || yCols.length === 0) {
@@ -410,11 +443,11 @@ export function prepareChartData(
 
 /**
  * Prepares a DOM-table heatmap model with automatic log-scale selection when dynamic range > 50×,
- * distinguishing missing combinations (`undefined`) from actual zero cells (`0`).
+ * distinguishing missing combinations (`undefined`) from actual zero cells (`0`). The scale comes
+ * from the cells that are shown, so a value replaced by a duplicate `(x, y)` row never affects it.
  */
 export function prepareDomHeatmap(model: HeatmapModel): DomHeatmapModel {
   const grid = new Map<string, Map<string, number>>();
-  let positiveMin = Number.POSITIVE_INFINITY;
   for (const p of model.points) {
     let row = grid.get(p.y);
     if (!row) {
@@ -422,13 +455,20 @@ export function prepareDomHeatmap(model: HeatmapModel): DomHeatmapModel {
       grid.set(p.y, row);
     }
     row.set(p.x, p.v);
-    if (p.v > 0 && p.v < positiveMin) positiveMin = p.v;
   }
 
-  const scale: "linear" | "log" =
-    model.max > 0 && Number.isFinite(positiveMin) && model.max / positiveMin > 50
-      ? "log"
-      : "linear";
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  let positiveMin = Number.POSITIVE_INFINITY;
+  for (const row of grid.values()) {
+    for (const v of row.values()) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+      if (v > 0 && v < positiveMin) positiveMin = v;
+    }
+  }
+
+  const scale: "linear" | "log" = max > 0 && max / positiveMin > 50 ? "log" : "linear";
 
   let hasMissing = false;
   for (const y of model.yLabels) {
@@ -446,8 +486,8 @@ export function prepareDomHeatmap(model: HeatmapModel): DomHeatmapModel {
     xLabels: model.xLabels,
     yLabels: model.yLabels,
     grid,
-    min: model.min,
-    max: model.max,
+    min: Number.isFinite(min) ? min : 0,
+    max: Number.isFinite(max) ? max : 0,
     scale,
     hasMissing,
   };
@@ -740,9 +780,12 @@ export function buildChartJsConfig(opts: {
     }
   }
 
-  const formattedLabels = model.labels.map((raw) =>
-    formatBucketTick(raw, { interval, showYear: crossesYear }),
-  );
+  const labelFormat: BucketFormatOptions = {
+    interval,
+    showTime: model.labels.some(hasTimeOfDay),
+    showYear: crossesYear,
+  };
+  const formattedLabels = model.labels.map((raw) => formatBucketTick(raw, labelFormat));
 
   const categoryScale = {
     stacked: model.stacked,
@@ -811,7 +854,7 @@ export function buildChartJsConfig(opts: {
               const raw = idx !== undefined ? model.labels[idx] : undefined;
               if (!raw) return "";
               return formatBucketTooltipTitle(raw, {
-                interval,
+                ...labelFormat,
                 partial: partialLastBucket && idx === lastIdx,
               });
             },
