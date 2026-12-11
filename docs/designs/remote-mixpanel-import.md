@@ -362,7 +362,7 @@ The output says: *"User profiles reflect Mixpanel's state when the import ran. E
 | `docs/spec/6.4-storage-jobs-query.md:20` | "PostHog history import" becomes both sources |
 
 **Checks**
-- `packages/checks/src/spec-trace.ts` `ROW_COVERAGE_IDS`: add `6.9.mixpanel` and `6.9.mixpanel-profiles`. Until PRs 2 and 3, use waivers that expire when the implementing file exists (`stored.ts` in PR 2 `#230`, `stored-profile.ts` in PR 3 `#231`). PR 3 therefore puts profiles in their own file, `stored-profile.ts`.
+- `packages/checks/src/spec-trace.ts` `ROW_COVERAGE_IDS`: add `6.9.mixpanel` and `6.9.mixpanel-profiles`. Until PRs 2, 3, and 4, use waivers that expire when the implementing file exists (`stored.ts` in PR 2 `#230` for event rows including `6.9.mixpanel#timezone-run-guard`, `stored-profile.ts` in PR 3 `#231` for profile rows, and `mixpanel-probe.ts` in PR 4 `#232` for `6.9.mixpanel#timezone-probe-guard`). PR 3 therefore puts profiles in their own file, `stored-profile.ts`.
 - `docs/gates.json` holds only `G2`; no change. No test in `packages/checks` asserts that Mixpanel has no importer.
 
 **Code and tests that say it today** (updated in PRs 2–5)
@@ -391,7 +391,7 @@ Four PRs no longer fit well. PR 2 was already the largest, and profiles add a se
 | **1. Decision and contract** (docs) | `#229` | Brief amendment 17, both `6.9.mixpanel*` tables marked `[Proposed]`, spec 6.2/6.3/6.4 edits, this design in `docs/designs/` (with §3.8 live measurement checklist), waiver wiring | PM approves; spec checks and live issue audit pass |
 | **2. Event engine** | `#230` | Source descriptor, scope and stager generalization, `stored.ts`, export client, container and Workflow branch, secret injection and redaction, REL-5 rules, `HAPSU_IMPORT_SOURCES` | **Existing PostHog tests pass**; only the REL-5 error-class cases may change. A test pins PostHog scope hashes and chunk IDs. Row-by-row `6.9.mixpanel` tests. Tests for truncated stream, mid-body reset, 429 wait, timezone, edge deduplication, no secret in params or output |
 | **3. Profile engine** | `#231` | `stored-profile.ts`, `/engage` paging, fetch steps, snapshot marker, profile baseline and verify, `user_traits` recipe | Row-by-row `6.9.mixpanel-profiles` tests. Tests for expired session, 429 mid-session, short page, restart limit, **live value beats older snapshot**, stable `event_id` across two values of `S`, profile-only resume |
-| **4. CLI** | `#232` | `runImport(source)`, probes, flags including `--no-profiles`, all modes, time estimate, status/upgrade/blocker text | CLI tests for both sources; skew blocker fires before any secret write |
+| **4. CLI** | `#232` | `runImport(source)`, probes, flags including `--no-profiles`, all modes, time estimate, status/upgrade/blocker text | CLI tests for both sources (including `6.9.mixpanel#timezone-probe-guard` row coverage); skew blocker fires before any secret write |
 | **5. Live proof and launch text** | `#233` | Complete §3.8 live scratch measurements, freeze `6.9.mixpanel*` `[Proposed]` → `[Confirmed]`, Mixpanel `ImportSpec`, seed (events and profiles), Check B/C/D, Check D workflow credentials, `get_status`, guides | Check D passes on a disposable instance; only then do user-facing docs say it is available |
 
 - PRs 3 and 4 both build on PR 2 and can be written in parallel. Merge 3 first, so the CLI never offers profiles the engine cannot import.

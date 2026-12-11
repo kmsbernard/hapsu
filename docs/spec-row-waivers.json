@@ -60,10 +60,19 @@
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
   },
   {
-    "id": "6.9.mixpanel#timezone-guard",
-    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "id": "6.9.mixpanel#timezone-run-guard",
+    "reason": "Mixpanel history import event normalizer and batch timezone run-guard tests land in PR 2 (#230)",
     "issue": 230,
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#timezone-probe-guard",
+    "reason": "Mixpanel CLI credential and timezone probe guard tests land in PR 4 (#232)",
+    "issue": 232,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "packages/cli/src/import/mixpanel-probe.ts"
+    }
   },
   {
     "id": "6.9.mixpanel#discards-quarantine-and-stream-integrity",
