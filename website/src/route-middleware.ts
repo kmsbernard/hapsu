@@ -4,7 +4,8 @@ import { defineRouteMiddleware } from "@astrojs/starlight/route-data";
 export const onRequest = defineRouteMiddleware((context) => {
   const route = context.locals.starlightRoute;
   const id = route.entry.id;
-  const href = `/${id === "index" || id === "" ? "index" : id}.md`;
+  // BASE_URL is the Astro `base` with a trailing slash ("/hapsu/").
+  const href = `${import.meta.env.BASE_URL}${id === "index" || id === "" ? "index" : id}.md`;
   route.head.push({
     tag: "link",
     attrs: { rel: "alternate", type: "text/markdown", href },

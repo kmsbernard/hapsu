@@ -11,6 +11,10 @@
  */
 
 export const REPO_URL = "https://github.com/kmsbernard/hapsu";
+/** The site is served by GitHub Pages as a project site: https://kmsbernard.github.io/hapsu/ */
+export const SITE_URL = "https://kmsbernard.github.io";
+/** Path prefix of every page (Astro `base`). Links written into pages must include it. */
+export const BASE = "/hapsu";
 export const SITE_TITLE = "Hapsu";
 export const SITE_DESCRIPTION =
   "Serverless, self-hosted product analytics on Cloudflare, built for AI agents. Segment, PostHog, Mixpanel and RevenueCat events land in Apache Iceberg on R2 and are queried over Remote MCP.";

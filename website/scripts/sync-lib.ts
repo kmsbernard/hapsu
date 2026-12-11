@@ -17,7 +17,7 @@
 
 import path from "node:path";
 import GithubSlugger from "github-slugger";
-import { REPO_URL, type SyncedPage } from "./pages.ts";
+import { BASE, REPO_URL, type SyncedPage } from "./pages.ts";
 
 const RAW_URL = "https://raw.githubusercontent.com/kmsbernard/hapsu/main";
 const FENCE = /^\s*(?:`{3,}|~{3,})/;
@@ -197,10 +197,11 @@ export function rewriteDestination(dest: string, ctx: LinkContext, image = false
   if (index && !image) {
     if (anchor === "") {
       const top = index.ranges.find((r) => r.page.from === undefined);
-      if (top) return top.page.slug === ctx.page ? "#_top" : `/${top.page.slug}/`;
+      if (top) return top.page.slug === ctx.page ? "#_top" : `${BASE}/${top.page.slug}/`;
     } else {
       const hit = index.anchors.get(anchor);
-      if (hit) return hit.page === ctx.page ? `#${hit.anchor}` : `/${hit.page}/#${hit.anchor}`;
+      if (hit)
+        return hit.page === ctx.page ? `#${hit.anchor}` : `${BASE}/${hit.page}/#${hit.anchor}`;
       if (!index.headings.some((h) => h.sourceSlug === anchor)) {
         throw new Error(`${ctx.source}: no heading for anchor in ${dest}`);
       }

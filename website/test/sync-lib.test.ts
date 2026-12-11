@@ -133,12 +133,12 @@ describe("rewriteDestination", () => {
     ["https://example.com/x", "start/install", "docs/guides/guide.md", "https://example.com/x"],
     ["/absolute/", "start/install", "docs/guides/guide.md", "/absolute/"],
     ["mailto:a@example.com", "start/install", "docs/guides/guide.md", "mailto:a@example.com"],
-    ["#details", "start/install", "docs/guides/guide.md", "/start/connect/#details"],
+    ["#details", "start/install", "docs/guides/guide.md", "/hapsu/start/connect/#details"],
     ["#details", "start/connect", "docs/guides/guide.md", "#details"],
-    ["guide.md", "other", "docs/guides/other.md", "/start/install/"],
+    ["guide.md", "other", "docs/guides/other.md", "/hapsu/start/install/"],
     ["guide.md", "start/install", "docs/guides/guide.md", "#_top"],
-    ["./guide.md#2-connect", "other", "docs/guides/other.md", "/start/connect/#2-connect"],
-    ["other.md#topic", "start/install", "docs/guides/guide.md", "/other/#topic"],
+    ["./guide.md#2-connect", "other", "docs/guides/other.md", "/hapsu/start/connect/#2-connect"],
+    ["other.md#topic", "start/install", "docs/guides/guide.md", "/hapsu/other/#topic"],
     [
       "../spec/",
       "start/install",
@@ -190,7 +190,7 @@ describe("rewriteLinks", () => {
       "```",
     ];
     expect(rewriteLinks(lines, ctx())).toEqual([
-      'See [other](/other/) and ![mark](https://raw.githubusercontent.com/kmsbernard/hapsu/main/assets/brand/mark.svg "t") or `[x](missing.md)`.',
+      'See [other](/hapsu/other/) and ![mark](https://raw.githubusercontent.com/kmsbernard/hapsu/main/assets/brand/mark.svg "t") or `[x](missing.md)`.',
       "```",
       "[y](missing.md)",
       "```",
@@ -270,11 +270,13 @@ describe("renderPage", () => {
 
 describe("the real guides", () => {
   it("split and link cleanly with the configured pages", () => {
+    // Site links carry the GitHub Pages base path; a bare "/x/" would 404 there.
     const pages = renderAll();
     expect(pages.size).toBe(SYNCED_PAGES.length);
     for (const content of pages.values()) {
       expect(content).not.toMatch(/\]\((?!https?:|\/|#|mailto:)[^)]+\)/);
       expect(content).not.toMatch(/^> \[!/m);
+      expect(content).not.toMatch(/\]\(\/(?!hapsu\/)/);
     }
   });
 
@@ -295,7 +297,7 @@ describe("the real guides", () => {
 describe("rewriteLinks with code in link text", () => {
   it("rewrites a link whose text is inline code", () => {
     expect(rewriteLinks(["See [`other.md`](other.md)."], ctx())).toEqual([
-      "See [`other.md`](/other/).",
+      "See [`other.md`](/hapsu/other/).",
     ]);
   });
 });

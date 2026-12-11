@@ -1,6 +1,6 @@
 # Hapsu docs site
 
-The public documentation site, built with [Starlight](https://starlight.astro.build/). It is not deployed yet.
+The public documentation site, built with [Starlight](https://starlight.astro.build/).
 
 Pages come from three places:
 
@@ -21,8 +21,8 @@ Run from the repository root with Node 24:
 | `pnpm --filter @hapsu/website generate` | Rewrites the reference pages from the code |
 | `pnpm --filter @hapsu/website test` | Checks the reference pages are current and runs the unit tests |
 
-Set `DOCS_SITE_URL` to the site's address when building for a real deployment. Without it the build uses a placeholder, `https://docs.hapsu.invalid`, which only appears in `llms.txt` and the sitemap.
+The site is published to GitHub Pages at https://kmsbernard.github.io/hapsu/ by [`docs.yml`](../.github/workflows/docs.yml) on every push to `main`. It lives under the `/hapsu` base path, so a link written by hand into a page starts with `/hapsu/`; the copied guides get the prefix from `scripts/sync-lib.ts`, and the build fails on a link without it.
 
 ## For agents
 
-The build also writes `/llms.txt`, `/llms-full.txt` and `/llms-small.txt` ([starlight-llms-txt](https://github.com/delucis/starlight-llms-txt)), and a Markdown copy of every page at its path plus `.md` (for example `/start/quick-start.md`), linked from each page's `<head>`.
+The build also writes `/hapsu/llms.txt`, `/hapsu/llms-full.txt` and `/hapsu/llms-small.txt` ([starlight-llms-txt](https://github.com/delucis/starlight-llms-txt)), and a Markdown copy of every page at its path plus `.md` (for example `/hapsu/start/quick-start.md`), linked from each page's `<head>`.
