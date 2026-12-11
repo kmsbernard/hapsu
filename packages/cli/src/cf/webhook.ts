@@ -96,7 +96,11 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
   const ingestWorker = o.names.worker.ingest;
 
   try {
-    const [workers, subdomain] = await Promise.all([api.listWorkers(), api.workersSubdomain()]);
+    const [workers, subdomain, domains] = await Promise.all([
+      api.listWorkers(),
+      api.workersSubdomain(),
+      api.listWorkerDomains().catch(() => []),
+    ]);
     if (!workers.includes(ingestWorker)) {
       throw new Error(
         `Worker ${ingestWorker} does not exist. Check the account and instance name with hapsu status --name ${o.names.instance}.`,
@@ -124,15 +128,21 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
       );
     }
     const replacedExisting = existingSecrets.includes(secretName);
-    const baseUrl = workersDev === false ? null : workerUrl(subdomain, ingestWorker);
+    // Prefer an attached Custom Domain: production instances turn workers.dev off.
+    const customDomain = domains.find((x) => x.service === ingestWorker);
+    const baseUrl = customDomain
+      ? `https://${customDomain.hostname}`
+      : workersDev === false
+        ? null
+        : workerUrl(subdomain, ingestWorker);
     const webhookUrl = baseUrl ? `${baseUrl}/webhooks/${o.source}` : null;
     const displayUrl = webhookUrl ?? `https://<your-ingest-host>/webhooks/${o.source}`;
     const hostNote =
-      workersDev === false
-        ? "workers.dev is disabled; replace <your-ingest-host> with your ingest custom domain."
-        : subdomain === null
-          ? "no workers.dev subdomain is registered; replace <your-ingest-host> with your ingest host."
-          : null;
+      baseUrl !== null
+        ? null
+        : workersDev === false
+          ? "workers.dev is disabled; replace <your-ingest-host> with your ingest custom domain."
+          : "no workers.dev subdomain is registered; replace <your-ingest-host> with your ingest host.";
 
     // Signing secret comes from environment or an interactive hidden prompt, never a CLI flag.
     const envSigningSecret = rawIo.env[WEBHOOK_SIGNING_SECRET_ENV]?.trim() ?? "";
@@ -203,7 +213,7 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
         }
       } else if (!o.yes) {
         throw new Error(
-          `${secretName} already exists on ${ingestWorker}. Replacing it invalidates the live token immediately, drops any other tokens/projects in the secret, and turns HMAC off unless ${WEBHOOK_SIGNING_SECRET_ENV} is set. Re-run with --yes to replace it, or use wrangler secret put ${secretName} --name ${ingestWorker} to edit the JSON array directly.`,
+          `${secretName} already exists on ${ingestWorker}. Replacing it invalidates the live token immediately, drops any other tokens/projects in the secret, and turns HMAC off unless ${WEBHOOK_SIGNING_SECRET_ENV} is set. Re-run with --yes to replace it, or use npx wrangler secret put ${secretName} --name ${ingestWorker} to edit the JSON array directly.`,
         );
       }
     }
@@ -283,7 +293,7 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
         "  Propagation    wait ~5-15 seconds before sending a test event; until the new credentials reach Cloudflare's edge, deliveries can get 401.",
       );
       lines.push(
-        `  Rotation       save the token (and signing secret) in a secret manager; to keep multiple tokens or projects, write the full JSON array with: wrangler secret put ${secretName} --name ${ingestWorker}`,
+        `  Rotation       save the token (and signing secret) in a secret manager; to keep multiple tokens or projects, write the full JSON array with: npx wrangler secret put ${secretName} --name ${ingestWorker}`,
       );
       rawIo.stdout(`${lines.join("\n")}\n`);
     }

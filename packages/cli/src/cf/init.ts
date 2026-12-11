@@ -10,9 +10,11 @@
  *   3. `renderInitResult` — renders JSON, plain, or guided final summary & snippets.
  *
  * Every step first checks the account (instance.ts) and is skipped when its resource already
- * exists, so re-running after a failure resumes where it stopped. The write key and the MCP
- * token are generated fresh on every run that deploys, and returned even if post-deploy
- * verification fails so they cannot be lost on a transient health error. Neither generated
+ * exists, so re-running after a failure resumes where it stopped. Worker deploys are decided per
+ * Worker: one that exists with its required secrets is kept as it is, and one that must be
+ * repaired is redeployed in place with its other secrets and its variables kept. So the write key
+ * and the MCP token are issued only to a Worker that has none, and whatever this run issued is
+ * returned on any later failure, because no later run can read it back. Neither generated
  * credentials (`writeKey`, `mcpToken`) nor data/SQL tokens are ever stored locally (only the
  * Deploy token may be stored in the OS keychain via prompted opt-in or `hapsu auth login`).
  * A run against a complete instance changes nothing.
@@ -80,7 +82,6 @@ import {
   quotaNamespace,
   REQUIRED_SECRETS,
   type Snapshot,
-  workerDomains,
   workerIngressUrl,
 } from "./instance.ts";
 import { BUCKET_MARKER_KEY, WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
@@ -88,7 +89,12 @@ import { APPS, type App, type InstanceNames, NAMESPACE, TABLES, type Table } fro
 import { isSshSession, launchDashboardUrl, remediateStepFailure } from "./remediate.ts";
 import { InitSession } from "./session.ts";
 import { snippets } from "./snippets.ts";
-import { type DeploySource, type QuotaBudgets, workerConfig } from "./source.ts";
+import {
+  type DeploySource,
+  type QuotaBudgets,
+  RELEASE_VERSION_VAR,
+  workerConfig,
+} from "./source.ts";
 import { runTeardown } from "./teardown.ts";
 import { CancelledError, type SpinnerHandle, type WizardUi } from "./ui.ts";
 import { runWranglerWithRetry, tail } from "./wrangler.ts";
@@ -162,32 +168,92 @@ export interface Credentials {
   readonly mcpToken: string;
 }
 
+/** The credentials a run issued; a Worker that already had its own keeps it and is absent here. */
+export interface IssuedCredentials {
+  readonly write_key?: string;
+  readonly mcp_token?: string;
+}
+
+type CredentialName = keyof IssuedCredentials;
+
+/** Where each credential lives, for upload, preservation and rotation hints. */
+const CREDENTIAL = {
+  write_key: { app: "ingest", secret: "INGEST_WRITE_KEYS", label: "Write key" },
+  mcp_token: { app: "mcp", secret: "MCP_AUTH_TOKENS", label: "MCP token" },
+} as const satisfies Record<CredentialName, { app: App; secret: string; label: string }>;
+const CREDENTIAL_NAMES = Object.keys(CREDENTIAL) as readonly CredentialName[];
+
 interface Ctx {
   readonly o: InitOptions;
   /** Single mutable session owning tokens, CloudflareApi, WranglerRunner, and both Redactors. */
   readonly session: InitSession;
   readonly rawIo: Io;
   readonly creds: Credentials;
-  /** True once this run deploys ingest or mcp with `creds`; false when existing Workers are kept. */
-  deployedCredentials: boolean;
+  /** The parts of `creds` this run uploaded and that are, or may be, live on a Worker. */
+  readonly uploaded: Set<CredentialName>;
   /** True ONLY after the `bucket` step (`r2 bucket create`) succeeds in this invocation. */
   createdBucketThisRun: boolean;
   snapshot: Snapshot;
 }
 
+function issuedCredentials(ctx: Ctx): IssuedCredentials | undefined {
+  if (ctx.uploaded.size === 0) return undefined;
+  return {
+    ...(ctx.uploaded.has("write_key") ? { write_key: ctx.creds.writeKey } : {}),
+    ...(ctx.uploaded.has("mcp_token") ? { mcp_token: ctx.creds.mcpToken } : {}),
+  };
+}
+
+function keptCredentials(issued: IssuedCredentials | undefined): CredentialName[] {
+  return CREDENTIAL_NAMES.filter((name) => issued?.[name] === undefined);
+}
+
+function credentialLines(issued: IssuedCredentials, names = CREDENTIAL_NAMES): string {
+  return names
+    .filter((name) => issued[name] !== undefined)
+    .map((name) => `  ${CREDENTIAL[name].label}   ${issued[name]}\n`)
+    .join("");
+}
+
+/** Tells the operator that existing credentials were kept, and how to replace a lost one. */
+function keptCredentialsNote(names: InstanceNames, kept: readonly CredentialName[]): string {
+  if (kept.length === 0) return "";
+  const what = kept
+    .map((name) => (name === "write_key" ? "write keys" : "MCP token"))
+    .join(" and ");
+  const commands = kept.map((name) => {
+    const { app, secret } = CREDENTIAL[name];
+    const hint = name === "write_key" ? '   # replaces every key: {"<key>":"<project>"}' : "";
+    return `  npx wrangler secret put ${secret} --name ${names.worker[app]}${hint}\n`;
+  });
+  return (
+    `The existing ${what} ${kept.includes("write_key") ? "were" : "was"} kept and cannot be shown again. If one is lost, replace it:\n` +
+    commands.join("")
+  );
+}
+
+function keptCredentialsJson(names: InstanceNames, issued: IssuedCredentials | undefined) {
+  const kept = keptCredentials(issued);
+  return kept.length > 0
+    ? { credentials_preserved: kept, credentials_note: keptCredentialsNote(names, kept).trimEnd() }
+    : {};
+}
+
 /**
- * True when all three Workers already exist with their required secrets, quota Durable Object
- * namespace, Workflows and container apps. Re-running `init` to repair a non-Worker step (such
- * as catalog snapshot expiration) must skip all deploys so it never rotates live write keys /
+ * True when a Worker exists with its required secrets and everything its own deploy creates.
+ * Re-running `init` skips such a Worker, so a repair elsewhere never rotates live write keys or
  * MCP tokens, overwrites operator vars, or re-enables workers.dev.
  */
-export function workersComplete(s: Snapshot, names: InstanceNames): boolean {
-  return (
-    APPS.every((app) => s.workers[app] !== undefined && missingSecrets(s, app).length === 0) &&
-    quotaNamespace(s, names) !== undefined &&
-    s.workflow &&
-    s.containerApps.length > 0
-  );
+export function workerComplete(s: Snapshot, names: InstanceNames, app: App): boolean {
+  if (s.workers[app] === undefined || missingSecrets(s, app).length > 0) return false;
+  if (app === "ingest") return quotaNamespace(s, names) !== undefined;
+  if (app === "jobs") return s.workflow && s.containerApps.length > 0;
+  return true;
+}
+
+/** True when a deploy of the ingest Worker would issue a new write key. */
+export function issuesWriteKey(s: Snapshot): boolean {
+  return missingSecrets(s, "ingest").includes(CREDENTIAL.write_key.secret);
 }
 
 type StepKind = "create" | "deploy" | "verify";
@@ -200,6 +266,8 @@ export interface Step {
   done(s: Snapshot): boolean;
   /** Wrangler arguments, with tokens shown as placeholders when `display` is set. */
   args?(ctx: Ctx, display: boolean): string[];
+  /** What a dry run says about a pending step, when more than its kind. */
+  planned?(s: Snapshot): string;
   run(ctx: Ctx): Promise<string | undefined>;
 }
 
@@ -339,38 +407,32 @@ function tableSteps(t: Table): Step[] {
   ];
 }
 
-function deployStep(app: App, preserveExistingWorkers: boolean): Step {
+function deployStep(app: App, names: InstanceNames): Step {
   return {
     id: `deploy_${app}`,
     label: `deploy Worker ${app}`,
     kind: "deploy",
-    // During an incomplete first-time init, ingest and mcp deploy with fresh credentials so the
-    // operator receives a working pair once the run finishes; jobs is skipped when already
-    // complete because its image build is slowest. Once all Workers are complete (repairing a
-    // catalog drift on a live instance), every Worker deploy is skipped to preserve live keys,
-    // vars and workers.dev settings.
-    done: (s) =>
-      (preserveExistingWorkers &&
-        s.workers[app] !== undefined &&
-        missingSecrets(s, app).length === 0) ||
-      (app === "jobs" &&
-        s.workers.jobs !== undefined &&
-        missingSecrets(s, "jobs").length === 0 &&
-        s.workflow &&
-        s.containerApps.length > 0),
-    args: () => [
+    done: (s) => workerComplete(s, names, app),
+    planned: (s) => {
+      if (s.workers[app] === undefined) return "deploy";
+      const missing = missingSecrets(s, app);
+      return `redeploy in place (${missing.length > 0 ? `sets missing ${missing.join(", ")}; ` : ""}other secrets and vars kept)`;
+    },
+    args: ({ snapshot }) => [
       "deploy",
       "-c",
       `<tmp>/${app}.wrangler.json`,
-      "--secrets-file",
-      `<tmp>/${app}.secrets.json`,
+      ...(missingSecrets(snapshot, app).length > 0
+        ? ["--secrets-file", `<tmp>/${app}.secrets.json`]
+        : []),
+      ...(snapshot.workers[app] !== undefined ? ["--keep-vars"] : []),
       ...(app === "jobs" ? ["--containers-rollout", "immediate"] : []),
     ],
     run: (ctx) => deploy(ctx, app),
   };
 }
 
-export function steps(preserveExistingWorkers = false, instance?: string): Step[] {
+export function steps(names: InstanceNames): Step[] {
   return [
     wranglerStep(
       "bucket",
@@ -383,8 +445,7 @@ export function steps(preserveExistingWorkers = false, instance?: string): Step[
       label: "write bucket marker",
       kind: "create",
       done: (s) =>
-        s.bucketMarker?.kind === "valid" &&
-        (instance === undefined || s.bucketMarker.marker.instance === instance),
+        s.bucketMarker?.kind === "valid" && s.bucketMarker.marker.instance === names.instance,
       async run(ctx) {
         const d = deps(ctx.rawIo);
         await writeBucketMarker({
@@ -451,9 +512,9 @@ export function steps(preserveExistingWorkers = false, instance?: string): Step[
       { retryOnNetworkError: true },
     ),
     ...TABLES.flatMap(tableSteps),
-    deployStep("ingest", preserveExistingWorkers),
-    deployStep("mcp", preserveExistingWorkers),
-    deployStep("jobs", preserveExistingWorkers),
+    deployStep("ingest", names),
+    deployStep("mcp", names),
+    deployStep("jobs", names),
     { id: "verify", label: "verify", kind: "verify", done: () => false, run: verify },
   ];
 }
@@ -491,19 +552,16 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
     streamIds,
     ...(o.quota ? { quota: o.quota } : {}),
   });
-  // On recovery deploys of a Worker that already has a Custom Domain, preserve its remote
-  // workers.dev setting so redeploying never silently re-enables workers.dev behind Access.
+  const worker = o.names.worker[app];
+  const redeploy = ctx.snapshot.workers[app] !== undefined;
+  // Redeploying an existing Worker keeps its remote workers.dev setting, so a repair never
+  // silently re-enables workers.dev on a Worker locked behind a Custom Domain or Access.
   let workersDev: boolean | null = app !== "jobs";
-  if (
-    app !== "jobs" &&
-    ctx.snapshot.workers[app] !== undefined &&
-    workerDomains(ctx.snapshot, o.names.worker[app]).length > 0
-  ) {
-    workersDev = await ctx.session.api.workerSubdomainEnabled(o.names.worker[app]);
+  if (app !== "jobs" && redeploy) {
+    workersDev = await ctx.session.api.workerSubdomainEnabled(worker);
     config.workers_dev = workersDev;
   }
-  // Preserve ACCESS_AUD across recovery redeploys of the MCP Worker (since --secrets-file does
-  // not pass --keep-vars and would otherwise wipe ACCESS_AUD while Access stays active at the edge).
+  // Access stays active at the edge while its Worker is gone or lost the var, so set ACCESS_AUD.
   if (app === "mcp") {
     const existingAud = ctx.snapshot.mcpAccessAud ?? ctx.snapshot.accessApps[0]?.aud;
     if (existingAud) {
@@ -511,14 +569,57 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
       config.vars = { ...currentVars, ACCESS_AUD: existingAud };
     }
   }
-  const secrets = secretsFor(ctx, app);
+  if (redeploy) {
+    // --keep-vars keeps only the vars the config does not name, so drop the defaults the Worker
+    // already has a value for. Fails closed: without the current vars nothing is redeployed.
+    const remote = new Set(
+      (await ctx.session.api.workerSettingsBindings(worker)).map((b) => b.name),
+    );
+    const explicit = new Set([
+      WORKER_MARKER_VAR,
+      RELEASE_VERSION_VAR,
+      ...(o.quota?.dailyBytes !== undefined ? ["QUOTA_DAILY_BYTES"] : []),
+      ...(o.quota?.hourlyBytes !== undefined ? ["QUOTA_HOURLY_BYTES"] : []),
+    ]);
+    config.vars = Object.fromEntries(
+      Object.entries((config.vars ?? {}) as Record<string, unknown>).filter(
+        ([name]) => explicit.has(name) || !remote.has(name),
+      ),
+    );
+  }
+  const required = secretsFor(ctx, app);
   // Sanity: what we upload is exactly what the Worker needs, and the public Worker gets no token.
-  const names = Object.keys(secrets).sort();
-  if (names.join() !== [...REQUIRED_SECRETS[app]].sort().join()) {
+  if (Object.keys(required).sort().join() !== [...REQUIRED_SECRETS[app]].sort().join()) {
     throw new StepError(`internal: secrets for ${app} do not match its required list`);
   }
-  await deployWorker(ctx.session.wrangler, o.source, app, config, ctx.session.progressIo, secrets);
-  if (app === "ingest" || app === "mcp") ctx.deployedCredentials = true;
+  // Wrangler keeps the secrets a deploy does not name, so upload only the missing ones.
+  const missing = missingSecrets(ctx.snapshot, app);
+  const secrets = Object.fromEntries(Object.entries(required).filter(([k]) => missing.includes(k)));
+  const issued = CREDENTIAL_NAMES.find((name) => CREDENTIAL[name].secret in secrets);
+  // Marked before the deploy so that an interrupt during it still shows the credential.
+  if (issued) ctx.uploaded.add(issued);
+  try {
+    await deployWorker(
+      ctx.session.wrangler,
+      o.source,
+      app,
+      config,
+      ctx.session.progressIo,
+      missing.length > 0 ? secrets : undefined,
+      { keepVars: redeploy },
+    );
+  } catch (err) {
+    // A failed or timed-out deploy may still have landed. The Worker lacked this secret before,
+    // so finding it now means the credential is live; if that cannot be read, assume it is.
+    if (issued) {
+      const landed = await ctx.session.api
+        .workerSecretNames(worker)
+        .then((found) => found.includes(CREDENTIAL[issued].secret))
+        .catch(() => true);
+      if (!landed) ctx.uploaded.delete(issued);
+    }
+    throw err;
+  }
   // jobs is private (workers_dev false): it has no URL to show.
   return app === "jobs"
     ? undefined
@@ -563,7 +664,9 @@ async function verify(ctx: Ctx): Promise<string> {
   ]);
   const ingest = workerIngressUrl(ctx.snapshot, o.names.worker.ingest, ingestDev);
   const mcp = workerIngressUrl(ctx.snapshot, o.names.worker.mcp, mcpDev);
-  if (ctx.deployedCredentials && (!ingest || !mcp))
+  const newWriteKey = ctx.uploaded.has("write_key");
+  const newMcpToken = ctx.uploaded.has("mcp_token");
+  if ((newWriteKey && !ingest) || (newMcpToken && !mcp))
     throw new StepError("the account has no reachable Worker URL (workers.dev or Custom Domain)");
   const timeout = ctx.session.registeredSubdomainInSession
     ? Math.max(o.verifyTimeoutSeconds, 300)
@@ -572,12 +675,20 @@ async function verify(ctx: Ctx): Promise<string> {
 
   const mcpAccessProtected =
     isMcpAccessProtected(ctx.snapshot) && Boolean(mcp && !mcp.endsWith(".workers.dev"));
-  if (ctx.deployedCredentials) {
-    await verifyHealth(io, "ingest", ingest as string, timeout);
-    results.push("ingest /healthz 200");
-    await verifyHealth(io, "mcp", mcp as string, timeout, { accessProtected: mcpAccessProtected });
-    results.push(mcpAccessProtected ? "mcp /healthz (Access-protected)" : "mcp /healthz 200");
+  for (const [app, base] of [
+    ["ingest", ingest],
+    ["mcp", mcp],
+  ] as const) {
+    if (base) {
+      const accessProtected = app === "mcp" && mcpAccessProtected;
+      await verifyHealth(io, app, base, timeout, { accessProtected });
+      results.push(accessProtected ? `${app} /healthz (Access-protected)` : `${app} /healthz 200`);
+    } else {
+      results.push(`${app} workers.dev off (/healthz skipped)`);
+    }
+  }
 
+  if (newWriteKey) {
     await poll(io, timeout, async () => {
       const res = await io.fetch(`${ingest}/v1/track`, {
         method: "POST",
@@ -631,7 +742,9 @@ async function verify(ctx: Ctx): Promise<string> {
           };
     });
     results.push("ingest answered 200 to one $identify event (initializes identity_edges)");
+  }
 
+  if (newMcpToken) {
     if (mcpAccessProtected) {
       results.push(
         "mcp behind Cloudflare Access (unauthenticated Bearer tools/list check skipped)",
@@ -681,23 +794,10 @@ async function verify(ctx: Ctx): Promise<string> {
         throw new StepError(`mcp answered HTTP ${anonStatus} without a token (expected 401)`);
       results.push("mcp refuses requests without a token (401)");
     }
-  } else {
-    for (const [app, base] of [
-      ["ingest", ingest],
-      ["mcp", mcp],
-    ] as const) {
-      if (base) {
-        const accessProtected = app === "mcp" && mcpAccessProtected;
-        await verifyHealth(io, app, base, timeout, { accessProtected });
-        results.push(
-          accessProtected ? `${app} /healthz (Access-protected)` : `${app} /healthz 200`,
-        );
-      } else {
-        results.push(`${app} workers.dev off (/healthz skipped)`);
-      }
-    }
-    results.push("existing Workers and credentials preserved");
   }
+  if (ctx.uploaded.size === 0) results.push("existing Workers and credentials preserved");
+  else if (!newWriteKey) results.push("existing write keys preserved");
+  else if (!newMcpToken) results.push("existing MCP token preserved");
 
   const s = await discover(ctx.session.api, o.names, {
     bucketS3: {
@@ -923,7 +1023,8 @@ export type InitPlan =
   | {
       readonly kind: "ready";
       readonly snapshot: Snapshot;
-      readonly preserveExistingWorkers: boolean;
+      /** The ingest Worker exists, so its QUOTA_* vars stay as they are. */
+      readonly quotaKept: boolean;
       readonly steps: Step[];
       readonly quota: ReturnType<typeof quotaSummary>;
       readonly alreadyComplete: boolean;
@@ -961,14 +1062,17 @@ export type InitResult =
       readonly records: StepRecord[];
       readonly lines: string[];
       readonly quota: ReturnType<typeof quotaSummary>;
+      readonly quotaKept: boolean;
+      /** Credentials a real run would issue; the others are kept. */
+      readonly issues: readonly CredentialName[];
     }
   | {
       readonly kind: "applied";
       readonly snapshot: Snapshot;
       readonly urls: { readonly ingest: string | null; readonly mcp: string | null };
-      readonly credentials?: { readonly write_key: string; readonly mcp_token: string };
-      readonly deployedCredentials: boolean;
+      readonly credentials?: IssuedCredentials;
       readonly quota: ReturnType<typeof quotaSummary>;
+      readonly quotaKept: boolean;
       readonly records: StepRecord[];
       readonly totalSeconds: number;
       readonly customDomains?: readonly DomainOutcome[];
@@ -979,7 +1083,7 @@ export type InitResult =
   | {
       readonly kind: "failed";
       readonly deployed: boolean;
-      readonly credentials?: { readonly write_key: string; readonly mcp_token: string };
+      readonly credentials?: IssuedCredentials;
       readonly failedStepId: string;
       readonly error?: string;
       readonly remediation?: RemediationJson;
@@ -1078,6 +1182,10 @@ export function resumeMarkerProblems(snapshot: Snapshot, names: InstanceNames): 
     );
   }
   return problems;
+}
+
+function hasQuotaFlags(o: InitOptions): boolean {
+  return o.quota?.dailyBytes !== undefined || o.quota?.hourlyBytes !== undefined;
 }
 
 async function planInit(
@@ -1204,7 +1312,6 @@ async function planInit(
     }
   }
 
-  const preserveExistingWorkers = workersComplete(snapshot, o.names);
   const freshInstance = foundResources.length === 0;
   const existingDisposable =
     !freshInstance &&
@@ -1214,8 +1321,10 @@ async function planInit(
   return {
     kind: "ready",
     snapshot,
-    preserveExistingWorkers,
-    steps: steps(preserveExistingWorkers, o.names.instance),
+    quotaKept:
+      snapshot.workers.ingest !== undefined &&
+      (workerComplete(snapshot, o.names, "ingest") || !hasQuotaFlags(o)),
+    steps: steps(o.names),
     quota: quotaSummary(o.source, o.names, o.quota),
     alreadyComplete: isComplete(snapshot, o.names.instance),
     freshInstance,
@@ -1235,7 +1344,7 @@ async function applyInit(
   setActiveSpin: (spin: SpinnerHandle | undefined) => void,
   hooks: {
     readonly setResumeCmd: (cmd: string) => void;
-    readonly emitCredentialsOnce: (banner: string) => boolean;
+    readonly emitCredentials: (banner: string) => void;
     readonly onInterrupt: () => void;
   },
 ): Promise<InitResult> {
@@ -1249,10 +1358,20 @@ async function applyInit(
     return { kind: "complete", instance: o.names.instance, snapshot: plan.snapshot };
   }
 
+  if (plan.quotaKept && hasQuotaFlags(o)) {
+    const note = `--quota-daily / --quota-hourly do not apply: ${o.names.worker.ingest} already exists and keeps its variables.`;
+    if (o.ui) o.ui.warn(note);
+    else ctx.session.progressIo.stderr(`note: ${note}\n`);
+  }
+
   const records: StepRecord[] = [];
   if (o.dryRun) {
     const lines = plan.steps.map((s) => {
-      const state = s.done(ctx.snapshot) ? "exists, skip" : s.kind === "verify" ? "run" : s.kind;
+      const state = s.done(ctx.snapshot)
+        ? "exists, skip"
+        : s.kind === "verify"
+          ? "run"
+          : (s.planned?.(ctx.snapshot) ?? s.kind);
       const cmd = s.args
         ? `\n           ${ctx.session.wrangler.display.split("/").pop()} ${s.args(ctx, true).map(shellQuote).join(" ")}`
         : "";
@@ -1309,7 +1428,16 @@ async function applyInit(
       });
       lines.push(`  ${audLabel.padEnd(38)} ${audDetail}`);
     }
-    return { kind: "dry_run", records, lines, quota: plan.quota };
+    return {
+      kind: "dry_run",
+      records,
+      lines,
+      quota: plan.quota,
+      quotaKept: plan.quotaKept,
+      issues: CREDENTIAL_NAMES.filter((name) =>
+        missingSecrets(ctx.snapshot, CREDENTIAL[name].app).includes(CREDENTIAL[name].secret),
+      ),
+    };
   }
 
   const teardownCmd = `hapsu teardown --name ${o.names.instance}`;
@@ -1402,13 +1530,13 @@ async function applyInit(
         });
         const remediation = toRemediationJson(blocker, o.names.instance);
 
-        // P0-4: Once Workers are deployed, emit credentials once BEFORE entering any interactive
-        // recovery menu or wait so a crash/SIGKILL/laptop sleep can never lose the keys.
-        if (step.kind === "verify" && ctx.deployedCredentials && !o.json) {
-          hooks.emitCredentialsOnce(
-            "Deployment completed; verification failed. Save these credentials (shown once):",
-          );
-        }
+        // P0-4: Once a Worker holds a new credential, emit it BEFORE entering any interactive
+        // recovery menu, wait or teardown so a crash/SIGKILL/laptop sleep can never lose it.
+        hooks.emitCredentials(
+          step.kind === "verify"
+            ? "Deployment completed; verification failed. Save these credentials (shown once):"
+            : "Setup stopped after a Worker was deployed. Save these credentials (shown once; a re-run keeps them and cannot show them again):",
+        );
 
         if (o.ui && !o.nonInteractive && !o.json) {
           reporter.stepFail(spin, step.label, took, message);
@@ -1456,7 +1584,6 @@ async function applyInit(
             teardownCmd,
             {
               remediation,
-              emitCredentialsOnce: hooks.emitCredentialsOnce,
               stepFailAlreadyReported: true,
               skipTeardownPrompt: action.kind === "stop",
               explicitStop: action.kind === "stop" && action.explicit,
@@ -1480,7 +1607,6 @@ async function applyInit(
           teardownCmd,
           {
             remediation,
-            emitCredentialsOnce: hooks.emitCredentialsOnce,
             freshInstance: plan.freshInstance,
             existingDisposable: plan.existingDisposable,
           },
@@ -1490,15 +1616,14 @@ async function applyInit(
   }
 
   const urls = await resolveEffectiveUrls(ctx.session.api, ctx.snapshot, o.names);
+  const credentials = issuedCredentials(ctx);
   return {
     kind: "applied",
     snapshot: ctx.snapshot,
     urls,
-    ...(ctx.deployedCredentials
-      ? { credentials: { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken } }
-      : {}),
-    deployedCredentials: ctx.deployedCredentials,
+    ...(credentials ? { credentials } : {}),
     quota: plan.quota,
+    quotaKept: plan.quotaKept,
     records,
     totalSeconds: elapsed() / 1000,
   };
@@ -1564,7 +1689,7 @@ function renderAppliedTextSummary(
   out: Io,
   reporter: InitReporter,
   options: {
-    readonly credentialsAlreadyPrinted?: boolean;
+    readonly printedCredentials?: ReadonlySet<CredentialName>;
     readonly replacedEnvTokens?: readonly string[];
     readonly singleToken?: boolean;
     readonly pastedTokens?: readonly string[];
@@ -1586,31 +1711,50 @@ function renderAppliedTextSummary(
         : "";
     const accessBlock = result.access ? formatAccessBlock(result.access) : "";
     const accessProtected = Boolean(result.access) || isMcpAccessProtected(result.snapshot);
-    const credBlock = options.credentialsAlreadyPrinted
-      ? "Credentials were already printed above (keep them in a secret manager).\n\n"
-      : "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
-        `  Write key   ${result.credentials.write_key}\n  MCP token   ${result.credentials.mcp_token}\n\n`;
+    const { credentials } = result;
+    const unprinted = CREDENTIAL_NAMES.filter(
+      (name) => credentials[name] !== undefined && !options.printedCredentials?.has(name),
+    );
+    const anyPrinted = CREDENTIAL_NAMES.some(
+      (name) => credentials[name] !== undefined && options.printedCredentials?.has(name),
+    );
+    const keptNote = keptCredentialsNote(o.names, keptCredentials(credentials));
+    const credBlock =
+      (unprinted.length > 0
+        ? "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
+          `${credentialLines(credentials, unprinted)}\n`
+        : "") +
+      (anyPrinted
+        ? `${unprinted.length > 0 ? "Other new credentials" : "Credentials"} were already printed above (keep them in a secret manager).\n\n`
+        : "") +
+      (keptNote ? `${keptNote}\n` : "");
+    const spendBlock = credentials.write_key
+      ? `Spend bound: ${result.quotaKept ? "kept from the existing ingest Worker" : quotaText}. Over it, ingest answers 429 quota_exceeded.\n` +
+        "  Per deployment: the QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars of the ingest Worker.\n" +
+        `  Per key: dashboard > Durable Objects > ${quotaNamespace(result.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
+        `  object ${quotaObjectName(credentials.write_key)} (tables usage, budget).\n`
+      : "";
+    const off = "(workers.dev off and no Custom Domain)";
     out.stdout(
       `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n\n` +
-        `  Ingest URL  ${result.urls.ingest}\n  MCP URL     ${result.urls.mcp}\n  Project     ${o.project}\n\n` +
+        `  Ingest URL  ${result.urls.ingest ?? off}\n  MCP URL     ${result.urls.mcp ?? off}\n` +
+        `${credentials.write_key ? `  Project     ${o.project}\n` : ""}\n` +
         domainBlock +
         accessBlock +
         credBlock +
-        `Spend bound: ${quotaText}. Over it, ingest answers 429 quota_exceeded.\n` +
-        "  Per deployment: the QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars of the ingest Worker.\n" +
-        `  Per key: dashboard > Durable Objects > ${quotaNamespace(result.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
-        `  object ${quotaObjectName(result.credentials.write_key)} (tables usage, budget).\n` +
+        spendBlock +
         staleEnvNote +
         reproBlock +
-        "\n" +
-        snippets({
-          ingest: result.urls.ingest as string,
-          mcp: result.urls.mcp as string,
-          writeKey: result.credentials.write_key,
-          mcpToken: result.credentials.mcp_token,
-          names: o.names,
-          accessProtected,
-        }),
+        (result.urls.ingest && result.urls.mcp
+          ? `\n${snippets({
+              ingest: result.urls.ingest,
+              mcp: result.urls.mcp,
+              writeKey: credentials.write_key ?? "<WRITE_KEY>",
+              mcpToken: credentials.mcp_token ?? "<MCP_TOKEN>",
+              names: o.names,
+              accessProtected,
+            })}`
+          : ""),
     );
   } else {
     const accessBlock = result.access ? `\n${formatAccessBlock(result.access)}` : "";
@@ -1621,7 +1765,8 @@ function renderAppliedTextSummary(
           : "") +
         accessBlock +
         staleEnvNote +
-        "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n",
+        "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n" +
+        keptCredentialsNote(o.names, CREDENTIAL_NAMES),
     );
   }
 }
@@ -1639,7 +1784,6 @@ async function handleFailure(
   teardownCmd: string,
   options: {
     readonly remediation?: RemediationJson;
-    readonly emitCredentialsOnce?: (banner: string) => boolean;
     readonly stepFailAlreadyReported?: boolean;
     readonly skipTeardownPrompt?: boolean;
     readonly explicitStop?: boolean;
@@ -1650,25 +1794,8 @@ async function handleFailure(
 ): Promise<Extract<InitResult, { kind: "failed" }>> {
   const { o, session } = ctx;
   const io = session.progressIo;
-  const out = session.outIo;
   const deployed = step.kind === "verify";
-  const credentials =
-    deployed && ctx.deployedCredentials
-      ? { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken }
-      : undefined;
-  // Emit before optional teardown: even a failure of teardown must not lose the keys.
-  if (credentials && !o.json) {
-    if (options.emitCredentialsOnce) {
-      options.emitCredentialsOnce(
-        "Deployment completed; verification failed. Save these credentials (shown once):",
-      );
-    } else {
-      out.stdout(
-        `Deployment completed; verification failed. Save these credentials (shown once):\n` +
-          `  Write key   ${credentials.write_key}\n  MCP token   ${credentials.mcp_token}\n`,
-      );
-    }
-  }
+  const credentials = issuedCredentials(ctx);
   if (!options.stepFailAlreadyReported) {
     reporter.stepFail(spin, step.label, stepTookMs, message);
   }
@@ -1788,7 +1915,7 @@ function renderInitResult(
   out: Io,
   reporter: InitReporter,
   options: {
-    readonly credentialsAlreadyPrinted?: boolean;
+    readonly printedCredentials?: ReadonlySet<CredentialName>;
     readonly replacedEnvTokens?: readonly string[];
     readonly prePrintedEnvTokens?: ReadonlySet<string>;
     readonly singleToken?: boolean;
@@ -1841,6 +1968,7 @@ function renderInitResult(
                   ? { custom_domains: result.customDomains }
                   : {}),
                 ...(result.access ? { access: result.access } : {}),
+                ...keptCredentialsJson(o.names, undefined),
                 failed_step: fail.stepId,
                 error: fail.error,
                 ...(result.records ? { steps: result.records } : {}),
@@ -1894,6 +2022,7 @@ function renderInitResult(
                   ? { custom_domains: result.customDomains }
                   : {}),
                 ...(result.access ? { access: result.access } : {}),
+                ...keptCredentialsJson(o.names, undefined),
                 ...(result.records ? { steps: result.records } : {}),
                 ...(result.totalSeconds !== undefined
                   ? { total_seconds: result.totalSeconds }
@@ -1920,13 +2049,16 @@ function renderInitResult(
           const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
           const staleBlock = staleLine ? `\n${staleLine}\n` : "";
           out.stdout(
-            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n`,
+            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}`,
           );
         }
         return EXIT_OK;
       }
       reporter.alreadyComplete(result.instance);
       if (!o.json) {
+        const keptNote = keptCredentialsNote(o.names, CREDENTIAL_NAMES);
+        if (o.ui) o.ui.info(keptNote.trimEnd());
+        else io.stderr(keptNote);
         const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
         if (staleLine) {
           if (o.ui) o.ui.warn(staleLine);
@@ -1935,7 +2067,7 @@ function renderInitResult(
       }
       if (o.json) {
         out.stdout(
-          `${JSON.stringify({ ok: true, instance: result.instance, status: "complete" }, null, 2)}\n`,
+          `${JSON.stringify({ ok: true, instance: result.instance, status: "complete", ...keptCredentialsJson(o.names, undefined) }, null, 2)}\n`,
         );
       }
       return EXIT_OK;
@@ -1943,9 +2075,10 @@ function renderInitResult(
 
     case "dry_run": {
       const { text: quotaText, ...quotaJson } = result.quota;
+      const keeps = CREDENTIAL_NAMES.filter((name) => !result.issues.includes(name));
       if (o.json) {
         out.stdout(
-          `${JSON.stringify({ ok: true, dry_run: true, instance: o.names.instance, steps: result.records, quota: quotaJson }, null, 2)}\n`,
+          `${JSON.stringify({ ok: true, dry_run: true, instance: o.names.instance, steps: result.records, credentials_issued: result.issues, credentials_preserved: keeps, quota: result.quotaKept ? { preserved: true } : quotaJson }, null, 2)}\n`,
         );
       } else {
         const reproBlock = o.reproduce
@@ -1956,7 +2089,14 @@ function renderInitResult(
             `Workers: ${APPS.map((a) => o.names.worker[a]).join(", ")}; Workflows ${o.names.workflows.join(", ")}.\n` +
             "Secrets: ingest gets INGEST_WRITE_KEYS only; mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
             "MCP_AUTH_TOKENS; jobs gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
-            `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${quotaText}.\n` +
+            (keeps.length > 0
+              ? "A Worker marked `exists, skip` is not changed; one redeployed in place gets only its missing secrets.\n"
+              : "") +
+            `Credentials: ${[
+              ...result.issues.map((name) => `${CREDENTIAL[name].label} new`),
+              ...keeps.map((name) => `${CREDENTIAL[name].label} kept`),
+            ].join(", ")}.\n` +
+            `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${result.quotaKept ? "kept as deployed" : quotaText}.\n` +
             reproBlock,
         );
         reporter.dryRunFinished();
@@ -2003,14 +2143,17 @@ function renderInitResult(
             : {}),
           ...(result.access ? { access: result.access } : {}),
           ...(result.credentials
+            ? { credentials: result.credentials }
+            : { credentials_unchanged: true }),
+          ...(result.credentials?.write_key
             ? {
-                credentials: result.credentials,
                 quota: {
-                  ...quotaJson,
+                  ...(result.quotaKept ? { preserved: true } : quotaJson),
                   object_name: quotaObjectName(result.credentials.write_key),
                 },
               }
-            : { credentials_unchanged: true }),
+            : {}),
+          ...keptCredentialsJson(o.names, result.credentials),
           ...(fail
             ? {
                 failed_step: fail.stepId,
@@ -2057,8 +2200,8 @@ function renderInitResult(
             `\n${snippets({
               ingest: result.urls.ingest,
               mcp: result.urls.mcp,
-              writeKey: result.credentials.write_key,
-              mcpToken: result.credentials.mcp_token,
+              writeKey: result.credentials.write_key ?? "<WRITE_KEY>",
+              mcpToken: result.credentials.mcp_token ?? "<MCP_TOKEN>",
               names: o.names,
               accessProtected: Boolean(result.access) || isMcpAccessProtected(result.snapshot),
             })}`,
@@ -2089,7 +2232,7 @@ function renderInitResult(
       // Summary was not pre-printed (e.g. non-interactive / explicit post-deploy flags).
       if (!fail?.tornDown) {
         renderAppliedTextSummary(result, o, out, reporter, {
-          ...(options.credentialsAlreadyPrinted ? { credentialsAlreadyPrinted: true } : {}),
+          ...(options.printedCredentials ? { printedCredentials: options.printedCredentials } : {}),
           ...(options.replacedEnvTokens ? { replacedEnvTokens: options.replacedEnvTokens } : {}),
           ...(options.singleToken !== undefined ? { singleToken: options.singleToken } : {}),
           ...(options.pastedTokens ? { pastedTokens: options.pastedTokens } : {}),
@@ -2164,7 +2307,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     session,
     rawIo,
     creds,
-    deployedCredentials: false,
+    uploaded: new Set(),
     createdBucketThisRun: false,
     snapshot: plan.snapshot,
   };
@@ -2177,43 +2320,41 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   };
   const teardownCmd = `hapsu teardown --name ${o.names.instance}`;
   let activeSpin: SpinnerHandle | undefined;
-  let credentialsEmitted = false;
+  const printedCredentials = new Set<CredentialName>();
   const setActiveSpin = (spin: SpinnerHandle | undefined) => {
     activeSpin = spin;
   };
-  const emitCredentialsOnce = (banner: string): boolean => {
-    if (!ctx.deployedCredentials || credentialsEmitted || o.json) return false;
-    credentialsEmitted = true;
-    session.outIo.stdout(
-      `${banner}\n` + `  Write key   ${ctx.creds.writeKey}\n  MCP token   ${ctx.creds.mcpToken}\n`,
-    );
-    return true;
+  const markPrinted = () => {
+    for (const name of ctx.uploaded) printedCredentials.add(name);
+  };
+  /** Prints the credentials this run issued and has not printed yet (text mode only). */
+  const emitCredentials = (banner: string): void => {
+    const issued = issuedCredentials(ctx);
+    const unprinted = [...ctx.uploaded].filter((name) => !printedCredentials.has(name));
+    if (!issued || unprinted.length === 0 || o.json) return;
+    session.outIo.stdout(`${banner}\n${credentialLines(issued, unprinted)}`);
+    markPrinted();
   };
   const onSignal = (code: number) => () => {
     activeSpin?.cancel("Interrupted");
     activeSpin = undefined;
-    if (ctx.deployedCredentials && !credentialsEmitted) {
-      credentialsEmitted = true;
-      if (o.json) {
-        session.outIo.stdout(
-          `${JSON.stringify(
-            {
-              ok: false,
-              interrupted: true,
-              deployment_complete: true,
-              instance: o.names.instance,
-              credentials: { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken },
-            },
-            null,
-            2,
-          )}\n`,
-        );
-      } else {
-        session.outIo.stdout(
-          `Interrupted after deploy. Save these credentials (shown once):\n` +
-            `  Write key   ${ctx.creds.writeKey}\n  MCP token   ${ctx.creds.mcpToken}\n`,
-        );
-      }
+    const issued = issuedCredentials(ctx);
+    if (issued && o.json) {
+      session.outIo.stdout(
+        `${JSON.stringify(
+          {
+            ok: false,
+            interrupted: true,
+            deployment_complete: APPS.every((app) => workerComplete(ctx.snapshot, o.names, app)),
+            instance: o.names.instance,
+            credentials: issued,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    } else {
+      emitCredentials("Interrupted after deploy. Save these credentials (shown once):");
     }
     reporter.interrupted(o.names.instance, resumeCmd, teardownCmd);
     process.exit(code);
@@ -2232,7 +2373,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   try {
     let result = await applyInit(plan, ctx, rawIo, reporter, elapsed, setActiveSpin, {
       setResumeCmd,
-      emitCredentialsOnce,
+      emitCredentials,
       onInterrupt: onSigint,
     });
 
@@ -2245,12 +2386,12 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     if (result.kind === "applied" && !o.json && o.ui && !hasExplicitPostDeploy) {
       for (const k of session.replacedEnvTokens) prePrintedEnvTokens.add(k);
       renderAppliedTextSummary(result, o, session.outIo, reporter, {
-        credentialsAlreadyPrinted: credentialsEmitted,
+        printedCredentials,
         replacedEnvTokens: session.replacedEnvTokens,
         singleToken: session.tokens.single,
         pastedTokens: session.pastedTokens,
       });
-      credentialsEmitted = true;
+      markPrinted();
       result = { ...result, summaryAlreadyPrinted: true };
     }
 
@@ -2284,12 +2425,26 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
       });
     }
     return renderInitResult(finalResult, o, session.progressIo, session.outIo, reporter, {
-      credentialsAlreadyPrinted: credentialsEmitted,
+      printedCredentials,
       replacedEnvTokens: session.replacedEnvTokens,
       prePrintedEnvTokens,
       singleToken: session.tokens.single,
       pastedTokens: session.pastedTokens,
     });
+  } catch (err) {
+    // An unexpected error after a deploy must not lose the credentials either.
+    const issued = issuedCredentials(ctx);
+    if (issued && o.json) {
+      const error = session.progressRedactor.scrub(
+        err instanceof Error ? err.message : String(err),
+      );
+      session.outIo.stdout(
+        `${JSON.stringify({ ok: false, instance: o.names.instance, error, credentials: issued }, null, 2)}\n`,
+      );
+    } else {
+      emitCredentials("Setup stopped unexpectedly. Save these credentials (shown once):");
+    }
+    throw err;
   } finally {
     if (installSignals) {
       for (const [sig, fn] of signalHandlers) process.removeListener(sig, fn);

@@ -85,6 +85,8 @@ class MemoryKeychain implements KeychainBackend {
   readonly entries = new Map<string, string>();
   probeResult: KeychainProbeResult = { ok: true };
   throwOnGet?: KeychainError;
+  throwOnDelete?: KeychainError;
+  throwOnList?: KeychainError;
 
   constructor(name = "Test Keychain") {
     this.name = name;
@@ -110,10 +112,12 @@ class MemoryKeychain implements KeychainBackend {
   }
 
   async delete(accountId: string): Promise<boolean> {
+    if (this.throwOnDelete) throw this.throwOnDelete;
     return this.entries.delete(accountId);
   }
 
   async listAccounts(): Promise<readonly string[]> {
+    if (this.throwOnList) throw this.throwOnList;
     return [...this.entries.keys()];
   }
 }
@@ -318,6 +322,148 @@ describe("credentials backend & insecure-storage guardrails", () => {
     expect(out.removedKeychain.sort()).toEqual([ACCOUNT, "orphan-account-id-1234567890"].sort());
     expect(kc.entries.size).toBe(0);
     expect(readdirSync(dir)).toContain("config.json");
+  });
+});
+
+describe("auth logout reports credentials it could not remove (SEC-2)", () => {
+  const OTHER = "fedcba9876543210fedcba9876543210";
+  const locked = new KeychainError("locked_or_denied", "User interaction is not allowed (-25308)");
+  const unavailable = new KeychainError("unavailable", "no D-Bus");
+
+  function setup() {
+    const dir = makeTempDir();
+    chmodSync(dir, 0o700);
+    const kc = new MemoryKeychain("macOS Keychain");
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    const logout = (...args: string[]) =>
+      run(["auth", "logout", ...args], { cf: { keychain: kc, configDir: dir } });
+    const accounts = () => Object.keys(mgr.loadConfig().config.accounts);
+    return { dir, kc, mgr, logout, accounts, file: join(dir, "credentials.json") };
+  }
+
+  it.each([[], ["--all", "--yes"]].map((args) => [args] as const))(
+    "locked or denied keychain, logout %j: exit 1, names the keychain, keeps the config entry",
+    async (args) => {
+      const { kc, mgr, logout, accounts } = setup();
+      await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
+      kc.throwOnDelete = locked;
+
+      const res = await logout(...args);
+      expect(res.code).toBe(1);
+      expect(res.stdout).not.toContain("Removed");
+      expect(res.stderr).toContain("Could not remove every stored deploy credential");
+      expect(res.stderr).toContain("macOS Keychain");
+      expect(res.stderr).not.toContain(TOKEN);
+      expect(res.stderr).not.toContain(ACCOUNT);
+      expect(kc.entries.get(ACCOUNT)).toBe(TOKEN);
+      expect(accounts()).toEqual([ACCOUNT]);
+
+      delete kc.throwOnDelete;
+      const again = await logout(...args);
+      expect(again.code).toBe(0);
+      expect(again.stdout).toContain("Removed stored deploy credentials (1 macOS Keychain entry)");
+      expect(accounts()).toEqual([]);
+    },
+  );
+
+  it("a keychain that cannot be listed is not reported as empty", async () => {
+    const { kc, logout } = setup();
+    kc.entries.set(ACCOUNT, TOKEN);
+    kc.throwOnList = locked;
+    for (const args of [[], ["--all", "--yes"]]) {
+      const res = await logout(...args);
+      expect(res.code).toBe(1);
+      expect(res.stdout).not.toContain("No stored deploy credentials found");
+      expect(res.stderr).toContain("macOS Keychain");
+    }
+  });
+
+  it("ignores an unavailable keychain only for an insecure-file account", async () => {
+    if (process.platform === "win32") return;
+    const { kc, mgr, logout, accounts, file } = setup();
+    await mgr.saveToKeychain(OTHER, TOKEN);
+    mgr.saveToInsecureFile(ACCOUNT, TOKEN);
+    kc.throwOnDelete = unavailable;
+
+    const plain = await logout("--account-id", ACCOUNT);
+    expect(plain.code, plain.stderr).toBe(0);
+    expect(plain.stdout).toContain("(plaintext credentials file)");
+    expect(existsSync(file)).toBe(false);
+    expect(accounts()).toEqual([OTHER]);
+
+    const stored = await logout("--account-id", OTHER);
+    expect(stored.code).toBe(1);
+    expect(stored.stderr).toContain("no D-Bus");
+    expect(accounts()).toEqual([OTHER]);
+  });
+
+  it("--all removes what it can and keeps only the accounts that failed", async () => {
+    if (process.platform === "win32") return;
+    const { kc, mgr, logout, accounts, file } = setup();
+    await mgr.saveToKeychain(OTHER, TOKEN);
+    mgr.saveToInsecureFile(ACCOUNT, TOKEN);
+    kc.throwOnDelete = unavailable;
+    const res = await logout("--all", "--yes");
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain("Removed stored deploy credentials (plaintext credentials file)");
+    expect(existsSync(file)).toBe(false);
+    expect(accounts()).toEqual([OTHER]);
+  });
+
+  it.each([[], ["--all", "--yes"]].map((args) => [args] as const))(
+    "a 0644 credentials.json is removed, logout %j",
+    async (args) => {
+      if (process.platform === "win32") return;
+      const { mgr, logout, accounts, file } = setup();
+      mgr.saveToInsecureFile(ACCOUNT, TOKEN);
+      chmodSync(file, 0o644);
+      const res = await logout(...args);
+      expect(res.code, res.stderr).toBe(0);
+      expect(res.stdout).toContain("(plaintext credentials file)");
+      expect(existsSync(file)).toBe(false);
+      expect(accounts()).toEqual([]);
+    },
+  );
+
+  it("a 0644 credentials.json keeps the other account's token, now at mode 0600", async () => {
+    if (process.platform === "win32") return;
+    const { mgr, logout, accounts, file } = setup();
+    mgr.saveToInsecureFile(ACCOUNT, TOKEN);
+    mgr.saveToInsecureFile(OTHER, "other-token-value");
+    chmodSync(file, 0o644);
+    const res = await logout("--account-id", ACCOUNT);
+    expect(res.code, res.stderr).toBe(0);
+    expect(readFileSync(file, "utf8")).not.toContain(TOKEN);
+    expect(readFileSync(file, "utf8")).toContain("other-token-value");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(accounts()).toEqual([OTHER]);
+  });
+
+  it("names a credentials.json it cannot remove and keeps the config entry", async () => {
+    if (process.platform === "win32") return;
+    const { dir, mgr, logout, accounts, file } = setup();
+    mgr.saveToInsecureFile(ACCOUNT, TOKEN);
+    const target = join(dir, "real.json");
+    writeFileSync(target, readFileSync(file), { mode: 0o600 });
+    rmSync(file);
+    symlinkSync(target, file);
+    for (const args of [[], ["--all", "--yes"]]) {
+      const res = await logout(...args);
+      expect(res.code).toBe(1);
+      expect(res.stdout).not.toContain("Removed");
+      expect(res.stderr).toContain(file);
+      expect(existsSync(target)).toBe(true);
+      expect(accounts()).toEqual([ACCOUNT]);
+    }
+  });
+
+  it("an account entry without a stored credential is not reported as a removed credential", async () => {
+    const { mgr, logout, accounts } = setup();
+    mgr.updateConfig((cfg, now) => upsertAccountInConfig(cfg, ACCOUNT, { now }));
+    const res = await logout();
+    expect(res.code).toBe(0);
+    expect(res.stdout).toBe("No stored deploy credentials found.\n");
+    expect(accounts()).toEqual([]);
   });
 });
 

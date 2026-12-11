@@ -47,7 +47,7 @@ Segment Python (segment-analytics-python):
 
 PostHog (posthog-react-native / posthog-js / posthog Python):
   new PostHog("${v.writeKey}", { host: "${v.ingest}" })
-  posthog.init("${v.writeKey}", { api_host: "${v.ingest}" })
+  posthog.init("${v.writeKey}", { api_host: "${v.ingest}", disable_external_dependency_loading: true })
   Posthog("${v.writeKey}", host="${v.ingest}")
 
 Mixpanel React Native (mixpanel-react-native; serverURL has no trailing slash):

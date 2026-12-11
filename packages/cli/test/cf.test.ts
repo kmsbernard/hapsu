@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 import { formatBytes, quotaObjectName } from "../src/cf/init.ts";
 import { parseJsonc } from "../src/cf/jsonc.ts";
@@ -775,10 +775,24 @@ describe("cf init resume", () => {
       expect(first.stderr).toContain("failed:");
       expect(first.stderr).toContain(`hapsu init --name ${NAME}`);
       expect(first.stderr).toContain(`hapsu teardown --name ${NAME}`);
-      // Wrangler's output is redacted, and no credential is shown for an unfinished instance.
+      // Wrangler's output is redacted. Only credentials a Worker already holds are shown.
       expect(first.stderr).not.toContain(DATA_TOKEN);
       expect(first.stderr).toContain("<data>");
-      expect(first.stdout).not.toContain("Write key");
+      const live = () => ({
+        writeKeys: fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS,
+        mcpToken: fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS,
+      });
+      const shown = (stdout: string) => ({
+        writeKey: /Write key {3}(\S+)/.exec(stdout)?.[1],
+        mcpToken: /MCP token {3}(\S+)/.exec(stdout)?.[1],
+      });
+      const before = live();
+      const keyOf = (json: string | undefined) => json && Object.keys(JSON.parse(json))[0];
+      const firstShown = shown(first.stdout);
+      expect(firstShown).toEqual({
+        writeKey: keyOf(before.writeKeys),
+        mcpToken: before.mcpToken,
+      });
 
       fake.failWrangler = undefined;
       const second = await cf(fake, ["init", "--name", NAME]);
@@ -788,11 +802,15 @@ describe("cf init resume", () => {
       // The failed call plus one successful call per create step: no create was repeated.
       expect(creates.length).toBe(10 + (step.startsWith("deploy") ? 0 : 1));
       expect(new Set(creates).size).toBe(10);
-      // The resumed run prints fresh credentials, and they are the ones deployed.
-      const key = Object.keys(
-        JSON.parse(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS as string),
-      )[0];
-      expect(second.stdout).toContain(`Write key   ${key}`);
+      // The resumed run keeps what the first one deployed and prints only what it adds.
+      const after = live();
+      if (before.writeKeys) expect(after.writeKeys).toBe(before.writeKeys);
+      if (before.mcpToken) expect(after.mcpToken).toBe(before.mcpToken);
+      const secondShown = shown(second.stdout);
+      expect(secondShown).toEqual({
+        writeKey: before.writeKeys ? undefined : keyOf(after.writeKeys),
+        mcpToken: before.mcpToken ? undefined : after.mcpToken,
+      });
     },
   );
 
@@ -804,10 +822,278 @@ describe("cf init resume", () => {
     const before = fake.calls.length;
     const res = await cf(fake, ["init", "--name", NAME]);
     expect(res.code).toBe(0);
-    expect(verbs(fake).slice(before)).toEqual([
-      `deploy ${N.worker.ingest}`,
-      `deploy ${N.worker.mcp}`,
-    ]);
+    expect(verbs(fake).slice(before)).toEqual([`deploy ${N.worker.mcp}`]);
+    expect(res.stdout).toContain(
+      `MCP token   ${fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS}`,
+    );
+    expect(res.stdout).not.toMatch(/Write key {3}/);
+    expect(res.stdout).toContain("The existing write keys were kept");
+    expect(res.stdout).toContain(
+      `npx wrangler secret put INGEST_WRITE_KEYS --name ${N.worker.ingest}`,
+    );
+  });
+
+  /** A live instance whose operator added write keys, an MCP token and variables by hand. */
+  async function operated() {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME])).code).toBe(0);
+    const ingest = fake.workers.get(N.worker.ingest);
+    const mcp = fake.workers.get(N.worker.mcp);
+    const jobs = fake.workers.get(N.worker.jobs);
+    if (!ingest || !mcp || !jobs) throw new Error("missing Worker");
+    ingest.secrets.INGEST_WRITE_KEYS = JSON.stringify({
+      hk_prod_mobile: "app",
+      hk_prod_web: "web",
+    });
+    ingest.secrets.INGEST_WEBHOOK_REVENUECAT = "[]";
+    ingest.config.vars = {
+      ...(ingest.config.vars as object),
+      PRIVACY_STRIP_URL_QUERY: "true",
+      QUOTA_DAILY_BYTES: "5000000",
+    };
+    mcp.secrets.MCP_AUTH_TOKENS = "operator-token-1,operator-token-2";
+    mcp.config.vars = { ...(mcp.config.vars as object), CUSTOM: "operator-set" };
+    mcp.workersDev = false;
+    const state = (name: string) => {
+      const w = fake.workers.get(name);
+      return structuredClone({ secrets: w?.secrets, vars: w?.config.vars, dev: w?.workersDev });
+    };
+    fake.calls.length = 0;
+    fake.ingestEvents.length = 0;
+    return { fake, state };
+  }
+
+  it.each(["container app", "workflow", "jobs Worker"])(
+    "REL-1: repairing a missing %s leaves live ingest and mcp keys and vars untouched",
+    async (piece) => {
+      const { fake, state } = await operated();
+      if (piece === "container app") fake.containerApps.length = 0;
+      if (piece === "workflow") fake.workflows.delete(N.ttlWorkflow);
+      if (piece === "jobs Worker") fake.workers.delete(N.worker.jobs);
+      const before = [state(N.worker.ingest), state(N.worker.mcp)];
+      const status = await cf(fake, ["status", "--name", NAME]);
+      expect(status.stdout + status.stderr).toContain(`init --name ${NAME}`);
+
+      const dry = await cf(fake, ["init", "--name", NAME, "--dry-run", "--json"]);
+      const plan = JSON.parse(dry.stdout);
+      const detail = Object.fromEntries(
+        plan.steps.map((s: { id: string; detail: string }) => [s.id, s.detail]),
+      );
+      expect(detail).toMatchObject({ deploy_ingest: "exists, skip", deploy_mcp: "exists, skip" });
+      expect(detail.deploy_jobs).toMatch(
+        piece === "jobs Worker" ? /^deploy$/ : /^redeploy in place/,
+      );
+      expect(plan).toMatchObject({
+        credentials_issued: [],
+        credentials_preserved: ["write_key", "mcp_token"],
+      });
+      expect(fake.calls).toEqual([]);
+
+      const res = await cf(fake, ["init", "--name", NAME]);
+      expect(res.code, res.stderr).toBe(0);
+      expect(verbs(fake)).toEqual([`deploy ${N.worker.jobs}`]);
+      expect([state(N.worker.ingest), state(N.worker.mcp)]).toEqual(before);
+      expect(fake.containerApps).toHaveLength(1);
+      expect(fake.ingestEvents).toEqual([]);
+      expect(res.stdout).not.toMatch(/(Write key|MCP token) {3}/);
+      expect(res.stdout).toContain("The existing write keys and MCP token were kept");
+      expect((await cf(fake, ["status", "--name", NAME])).code).toBe(0);
+    },
+  );
+
+  it("REL-1: a Worker missing one secret gets only that secret and keeps its vars and workers.dev", async () => {
+    const { fake, state } = await operated();
+    delete fake.workers.get(N.worker.mcp)?.secrets.BASIN_SQL_TOKEN;
+    const ingest = state(N.worker.ingest);
+    const mcp = state(N.worker.mcp);
+    const dry = await cf(fake, ["init", "--name", NAME, "--dry-run"]);
+    expect(dry.stdout).toContain("redeploy in place (sets missing BASIN_SQL_TOKEN");
+
+    const res = await cf(fake, ["init", "--name", NAME, "--json"]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(verbs(fake)).toEqual([`deploy ${N.worker.mcp}`]);
+    expect(fake.calls[0]?.secrets).toEqual({ BASIN_SQL_TOKEN: SQL_TOKEN });
+    expect(state(N.worker.ingest)).toEqual(ingest);
+    expect(state(N.worker.mcp)).toEqual({
+      ...mcp,
+      secrets: { ...mcp.secrets, BASIN_SQL_TOKEN: SQL_TOKEN },
+    });
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: true, credentials_unchanged: true });
+    expect(JSON.parse(res.stdout).credentials).toBeUndefined();
+  });
+
+  it("REL-1: restoring the quota namespace redeploys ingest in place with its keys and vars", async () => {
+    const { fake, state } = await operated();
+    fake.namespaces.splice(
+      fake.namespaces.findIndex((n) => n.class === "WriteKeyQuota"),
+      1,
+    );
+    const before = state(N.worker.ingest);
+    const res = await cf(fake, ["init", "--name", NAME]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(verbs(fake)).toEqual([`deploy ${N.worker.ingest}`]);
+    expect(fake.calls[0]?.args).toContain("--keep-vars");
+    expect(fake.calls[0]?.args).not.toContain("--secrets-file");
+    expect(state(N.worker.ingest)).toEqual(before);
+  });
+
+  it("says that --quota-* does not apply to a kept ingest Worker", async () => {
+    const { fake, state } = await operated();
+    fake.containerApps.length = 0;
+    const before = state(N.worker.ingest);
+    const res = await cf(fake, ["init", "--name", NAME, "--quota-daily", "1GB"]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.stderr).toContain("--quota-daily / --quota-hourly do not apply");
+    expect(state(N.worker.ingest)).toEqual(before);
+  });
+
+  it.each([false, true])(
+    "REL-2: a 503 in the read after the last deploy still returns the credentials (json: %s)",
+    async (json) => {
+      const fake = new FakeCloudflare();
+      const argv = ["init", "--name", NAME, ...(json ? ["--json"] : [])];
+      const res = await cf(fake, argv, {
+        fetch: async (input, init) => {
+          const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+          return path.endsWith("/containers/applications") && fake.workers.has(N.worker.jobs)
+            ? new Response("unavailable", { status: 503 })
+            : fake.fetch(input, init);
+        },
+      });
+      expect(res.code).toBe(1);
+      const key = Object.keys(
+        JSON.parse(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS as string),
+      )[0] as string;
+      const token = fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS as string;
+      expect(res.stderr).not.toContain(key);
+      expect(res.stderr).not.toContain(token);
+      if (json) {
+        expect(JSON.parse(res.stdout)).toMatchObject({
+          ok: false,
+          deployment_complete: false,
+          failed_step: "deploy_jobs",
+          credentials: { write_key: key, mcp_token: token },
+        });
+      } else {
+        expect(res.stdout).toContain(`Write key   ${key}`);
+        expect(res.stdout).toContain(`MCP token   ${token}`);
+      }
+
+      // The re-run keeps them, and says so instead of reporting a bare success.
+      const rerun = await cf(fake, argv);
+      expect(rerun.code).toBe(0);
+      expect(rerun.stdout + rerun.stderr).not.toContain(key);
+      const rotate = `npx wrangler secret put INGEST_WRITE_KEYS --name ${N.worker.ingest}`;
+      if (json) {
+        const out = JSON.parse(rerun.stdout);
+        expect(out).toMatchObject({
+          ok: true,
+          status: "complete",
+          credentials_preserved: ["write_key", "mcp_token"],
+        });
+        expect(out.credentials_note).toContain(rotate);
+      } else {
+        expect(rerun.stderr).toContain("The existing write keys and MCP token were kept");
+        expect(rerun.stderr).toContain(rotate);
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "REL-2: a deploy that fails shows its credential only if it landed (landed: %s)",
+    async (landed) => {
+      const fake = new FakeCloudflare();
+      const res = await cf(fake, ["init", "--name", NAME, "--json"], {
+        deps: {
+          wrangler: () => {
+            const inner = fake.wrangler();
+            return {
+              display: inner.display,
+              run: async (args, options) => {
+                if (args[0] !== "deploy") return inner.run(args, options);
+                if (landed) await inner.run(args, options);
+                return { code: 1, output: "timed out", timedOut: true };
+              },
+            };
+          },
+        },
+      });
+      expect(res.code).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.failed_step).toBe("deploy_ingest");
+      const keys = fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS;
+      if (landed) {
+        expect(out.credentials).toEqual({ write_key: Object.keys(JSON.parse(keys as string))[0] });
+      } else {
+        expect(out.credentials).toBeUndefined();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "REL-2: Ctrl+C while a Worker deploy is running shows the credential it may have set (json: %s)",
+    async (json) => {
+      const fake = new FakeCloudflare();
+      const exitCodes: unknown[] = [];
+      const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+        exitCodes.push(code);
+        throw new Error("exited");
+      });
+      try {
+        const out = await cf(fake, ["init", "--name", NAME, ...(json ? ["--json"] : [])], {
+          deps: {
+            wrangler: () => {
+              const inner = fake.wrangler();
+              return {
+                display: inner.display,
+                run: async (args, options) => {
+                  const res = await inner.run(args, options);
+                  if (args[0] === "deploy" && exitCodes.length === 0) {
+                    try {
+                      process.emit("SIGINT");
+                    } catch {
+                      // The real process is gone here; the fake one fails this step.
+                    }
+                    return { code: 130, output: "interrupted" };
+                  }
+                  return res;
+                },
+              };
+            },
+          },
+        });
+        expect(exitCodes).toEqual([130]);
+        const keys = fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS as string;
+        const key = Object.keys(JSON.parse(keys))[0] as string;
+        expect(out.stdout).toContain(
+          json ? `"interrupted": true` : "Interrupted after deploy. Save these credentials",
+        );
+        expect(out.stdout).toContain(json ? `"write_key": "${key}"` : `Write key   ${key}`);
+        expect(out.stdout).not.toMatch(/mcp_token": |MCP token {3}/);
+      } finally {
+        exit.mockRestore();
+      }
+    },
+  );
+
+  it("REL-2: after an inline retry the summary prints only the credential not shown yet", async () => {
+    const fake = new FakeCloudflare();
+    let failed = false;
+    fake.failWrangler = (args) => {
+      if (args[0] !== "deploy" || failed || !fake.workers.has(N.worker.ingest)) return undefined;
+      failed = true;
+      return "HTTP 503 service unavailable";
+    };
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["", "", "y", "1"],
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(failed).toBe(true);
+    expect(res.stdout.match(/Write key {3}hk_/g)).toHaveLength(1);
+    expect(res.stdout).toContain(
+      `MCP token   ${fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS}`,
+    );
   });
 
   it("interactive: a failed init offers teardown and runs it when the name is typed", async () => {
@@ -1219,8 +1505,7 @@ describe("cf status", () => {
     expect(mcpWorker.secrets.MCP_AUTH_TOKENS).toBe(originalMcpToken);
     expect((mcpWorker.config.vars as Record<string, string>).ACCESS_AUD).toBe("aud-tag");
     expect(mcpWorker.workersDev).toBe(false);
-    expect(repaired.stdout).not.toContain("Write key");
-    expect(repaired.stdout).not.toContain("MCP token");
+    expect(repaired.stdout).not.toMatch(/(Write key|MCP token) {3}/);
 
     // Prove the original write key still works live against ingest.
     const ingestRes = await fake.fetch(

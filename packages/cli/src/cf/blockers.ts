@@ -795,10 +795,10 @@ export function buildPreflightBlocker(
           "Storing or deleting POSTHOG_API_KEY and triggering ImportWorkflow require Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN.",
         mode: "token_fix",
         steps: [
-          `Grant Account > Workers Scripts > Edit on your Cloudflare API token (or store the key manually with \`wrangler secret put POSTHOG_API_KEY --name ${inst}-jobs\`).`,
+          `Grant Account > Workers Scripts > Edit on your Cloudflare API token (or store the key manually with \`npx wrangler secret put POSTHOG_API_KEY --name ${inst}-jobs\`).`,
         ],
         nonInteractiveFix: fix(
-          `Grant Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN, or run \`wrangler secret put POSTHOG_API_KEY --name ${inst}-jobs\`.`,
+          `Grant Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN, or run \`npx wrangler secret put POSTHOG_API_KEY --name ${inst}-jobs\`.`,
         ),
         ...links,
         pollable: false,
