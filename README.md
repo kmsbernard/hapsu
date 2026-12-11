@@ -13,7 +13,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 
 *Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
-[Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
+**[Documentation](https://kmsbernard.github.io/hapsu/)** ([`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt)) · [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
 <!-- TODO(demo): Replace this placeholder with a screenshot or GIF of Claude Desktop or claude.ai querying Hapsu and rendering MCP Apps charts (funnel / metric_timeseries / get_user_timeline).
 <p align="center">
@@ -217,6 +217,8 @@ Hapsu stays lean and serverless by making a few explicit trade-offs:
 ---
 
 ## Documentation
+
+Browse the live documentation site at **[kmsbernard.github.io/hapsu](https://kmsbernard.github.io/hapsu/)** — including searchable guides, generated [CLI](https://kmsbernard.github.io/hapsu/reference/cli/), [MCP tools](https://kmsbernard.github.io/hapsu/reference/mcp-tools/), and [table schema](https://kmsbernard.github.io/hapsu/reference/schema/) references, plus agent-readable [`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt).
 
 ### Self-Hosting Guides (Recommended Order)
 

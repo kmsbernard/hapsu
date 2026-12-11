@@ -96,6 +96,11 @@ describe("packages/cli/README.md", () => {
     expect(readme).toMatch(/Segment.*PostHog.*Mixpanel/);
   });
 
+  it("links the live documentation site", () => {
+    expect(readme).toContain("https://kmsbernard.github.io/hapsu/");
+    expect(readme).toContain("https://kmsbernard.github.io/hapsu/llms.txt");
+  });
+
   it("links every guide with a clickable URL to a file that exists", () => {
     const prefix = "https://github.com/kmsbernard/hapsu/blob/main/";
     const links = [
