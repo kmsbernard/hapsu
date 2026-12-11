@@ -5,7 +5,7 @@
 
 Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle cost, **but Cloudflare does not provide an account-wide hard spending cap**. This guide explains what drives your monthly bill, the exact spend-bound formulas built into Hapsu to prevent denial-of-wallet attacks, and when to scale beyond v0.
 
-**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · **5. Costs & Spend Bounds** · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
+**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · **5. Costs & Spend Bounds** · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md) · [8. Migrating from Mixpanel](./migrating-from-mixpanel.md)
 
 **On this page:** [1. Monthly Cost Estimate](#1-monthly-cost-estimate-pay-as-you-go-as-of-december-2026) · [2. Ingest Spend Bound](#2-ingest-spend-bound-per-write-key-byte-quota-writekeyquota-do) · [3. Query Spend Bound](#3-query-spend-bound--metadata-cache) · [4. Scaling Beyond v0](#4-when-to-scale-beyond-v0-zero-ingest-changes)
 

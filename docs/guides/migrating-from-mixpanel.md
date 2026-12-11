@@ -1,0 +1,150 @@
+# Migrating from Mixpanel
+
+> [!NOTE]
+> **Verification status:** `hapsu import mixpanel` is implemented and tested offline: unit tests, contract tests, container tests, and the verification harness's offline import checks, which replay synthetic `/export` and `/engage` responses. **Two things are still pending:** the live Mixpanel measurements (design §3.8) and a live end-to-end import check (Check D) on a temporary instance. Until both pass, the Mixpanel row rules in spec 6.9 (`6.9.mixpanel`, `6.9.mixpanel-profiles`) stay **[Proposed]**, and details on this page may still change, such as the server-added keys Hapsu drops, the `$last_seen` format, and profile paging limits. Progress is tracked in [#233](https://github.com/kmsbernard/hapsu/issues/233).
+
+If your app already sends events to Mixpanel, you can move to Hapsu without rewriting tracking calls:
+
+1. Run `hapsu import mixpanel`. It runs end-to-end on Cloudflare, inside `hapsu-jobs`.
+2. Point your Mixpanel SDK's API host at `hapsu-ingest`.
+3. Run incremental imports until old app versions stop sending to Mixpanel.
+
+Imported events go through the live Mixpanel adapter's normalization code. Their original receive times are kept in `received_at` and `__ingest_ts`, and every SQL pruning, TTL and GDPR rule applies to them unchanged. Hapsu also imports a snapshot of your user profiles by default.
+
+Hapsu has no standalone dashboard to replace Mixpanel's reports. Your agent queries the data over MCP. In clients that support MCP Apps, it can also show [interactive charts, funnels and user timelines](../../README.md#visualizations-without-a-dashboard) right in the conversation.
+
+**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md) · **8. Migrating from Mixpanel**
+
+**On this page:** [1. What Is Migrated](#1-what-is-and-is-not-migrated) · [2. Service Account](#2-create-a-mixpanel-service-account) · [3. Region & Timezone](#3-data-residency-and-project-timezone) · [4. Cutover Sequence](#4-recommended-cutover-sequence) · [5. User Profiles](#5-user-profiles) · [6. Live vs Imported Rows](#6-how-imported-rows-compare-to-live-rows) · [7. GDPR](#7-gdpr-deletions-during-migration-delete-in-mixpanel-first) · [8. Verification & Cleanup](#8-verification-recovery--cleanup)
+
+---
+
+## 1. What Is and Is Not Migrated
+
+| Category | Migrated? | Details |
+|---|---|---|
+| **Raw events** | **Yes** | Every event that Mixpanel's Raw Data Export returns for one project, within your Hapsu retention window (365 days by default, up to the latest closed UTC day). |
+| **Device-to-user links (`identity_edges`)** | **Yes, as `observed` edges** | Mixpanel's export does not include `$identify` events. The import adds one `observed` edge, `$device:<$device_id>` → `$user_id`, for each event that carries both IDs. It keeps the earliest such edge per pair per UTC day. |
+| **User profiles (`/engage`)** | **Yes, by default** | The current profile values, imported as `$identify` rows whose `traits` hold the profile properties. Skip them with `--no-profiles`. See [§5](#5-user-profiles). |
+| **Profile history (`$set_once`, `$add`, `$append`), group profiles, cohorts, lookup tables** | **No** | Mixpanel's API only returns final profile values. Group profiles and cohorts are out of scope for v0. |
+| **Reports, dashboards, boards, session replay** | **No** | Query `events` and `identity_edges` over MCP (`run_sql`, `metric_timeseries`, `funnel`, `get_user_timeline`, `render_chart`). |
+| **Live replays through `POST /import`** | **No** | `hapsu-ingest` refuses Mixpanel `/import` requests and points to `hapsu import mixpanel`. |
+| **Local files, warehouse exports, event filters** | **No** | v0 imports only through Mixpanel's API. |
+
+---
+
+## 2. Create a Mixpanel Service Account
+
+The import authenticates with a Mixpanel **service account**. Legacy project-secret authentication is not supported.
+
+1. In Mixpanel, open **Organization Settings > Service Accounts** and create a service account.
+2. Give it access to the project you are importing, with the **Consumer** role (read-only). If the project uses classified data, also allow it to read classified data.
+3. Find the numeric **project ID** in **Project Settings**.
+
+Give the credential to the CLI through the environment, or paste it at the hidden TTY prompt. Never pass it as a flag:
+
+```bash
+export CLOUDFLARE_API_TOKEN=...                 # Account > Workers Scripts > Edit
+export MIXPANEL_SERVICE_ACCOUNT_USERNAME=...
+export MIXPANEL_SERVICE_ACCOUNT_SECRET=...
+
+npx @hapsu/cli@next import mixpanel --name <instance> --project <hapsu-project> \
+  --mixpanel-project <mixpanel-project-id> --dry-run
+```
+
+After you confirm the plan, the CLI stores the pair once, as the Worker secret `MIXPANEL_SERVICE_ACCOUNT` on `<instance>-jobs`. Later runs reuse it, so incremental imports need only `CLOUDFLARE_API_TOKEN`. To replace a rotated credential, pass `--update-mixpanel-credentials` with the new pair in the environment.
+
+- The service account reaches only `ImportContainer`'s Node stager, and only for Mixpanel runs. It never appears in Workflow params, R2 profiles, reports or logs.
+- As with PostHog, updating or deleting the secret deploys a new Worker version. The CLI therefore refuses while any TTL, GDPR or import Workflow is running.
+
+---
+
+## 3. Data Residency and Project Timezone
+
+**Region.** Pass `--mixpanel-region us|eu|in` (default `us`) to match where your project's data is stored. The import talks only to that region's fixed Mixpanel hosts. There is no custom-host flag.
+
+**Timezone.** Mixpanel projects created before 2023 may store event times in the project's timezone instead of UTC. For those projects, pass the project timezone as an IANA name:
+
+```bash
+npx @hapsu/cli@next import mixpanel --name <instance> --project <hapsu-project> \
+  --mixpanel-project <id> --mixpanel-timezone America/Los_Angeles
+```
+
+The default is `UTC`. Two guards catch a wrong timezone before any rows are written:
+
+- The credential check reads up to 1,000 recent events and compares event time with Mixpanel's receive time. If the median gap is more than 30 minutes, it refuses and prints the offset it saw.
+- During the run, a batch fails with `timezone_mismatch` if more than 1% of its events appear to occur more than 5 minutes after Mixpanel received them.
+
+---
+
+## 4. Recommended Cutover Sequence
+
+Do not send to Mixpanel and Hapsu at the same time from one app (see the box below). Follow this sequence instead:
+
+1. **Import history:** run `hapsu import mixpanel` for the instance. The first run imports every closed day in the retention window plus a profile snapshot.
+2. **Switch the SDKs:** release your app and servers with the Mixpanel SDK's API host pointing at `hapsu-ingest` (see [Connecting SDKs](./sdks.md)).
+3. **Repeat the import** while old app versions still send to Mixpanel. Each run continues from the saved watermark. When nothing is new, profiles are not fetched again.
+4. **Pass `--to <cutover day>`** if your app started sending to Hapsu before the days you are importing. Imported profile values are ordered by `$last_seen`. A profile snapshot taken after cutover could override newer live values for users last seen before then. The CLI warns about this case when it can see older live rows (set `HAPSU_SQL_TOKEN` so it can check).
+5. **Final import and verification:** when old versions stop sending, run a last import, then `--verify`, then `--cleanup-secret`.
+
+> [!WARNING]
+> **Why not send to both at once?** Two SDK instances in one app create different event IDs for the same action, so Hapsu cannot collapse them. Mixpanel's React Native SDKs send no `$insert_id`, so live rows (deterministic `h1:` IDs) and imported rows (`$insert_id`) will not collapse either. Also, if Mixpanel later merges identities, re-importing an already-loaded day can store a second copy under the new canonical `distinct_id`. Event counts stay correct, but unique-user counts for that day may not.
+
+Days newer than the closed-partition line (`today(UTC) - 3 days`) are never imported in that run. They wait for the next one, as with [PostHog](./migrating-from-posthog.md#closed-partitions-only).
+
+---
+
+## 5. User Profiles
+
+By default, each run imports a snapshot of your Mixpanel user profiles, as they stand when the import runs:
+
+- Each profile becomes one `$identify` row. All profile properties keep their names in `traits` (`$email`, `$name`, `$created`, `$last_seen`, custom keys).
+- `received_at` and `__ingest_ts` are the run's last closed day `S` at `00:00` UTC. `occurred_at` is `$last_seen`, clamped to `[S - 30 days, S]`.
+- An unchanged profile keeps the same `event_id` across runs. A changed profile gets a new one.
+- `$ip`, `ip`, and push tokens (`$ios_devices`, `$android_devices`) are always removed.
+
+**Profiles usually contain personal data** such as names and email addresses. Pass `--no-profiles` to leave them out. If an earlier run of the project used `--no-profiles` and this one does not, the CLI asks you to confirm.
+
+**Incremental profile runs.** After the first snapshot, later runs fetch only profiles whose `$last_seen` is no more than 2 days older than the previous snapshot. A profile changed in Mixpanel without updating `$last_seen` (for example, by a server-side `$set`) is not picked up again. To take a full snapshot, run with `--no-watermark` or an explicit `--from`. Live Mixpanel measurements still have to confirm that `$last_seen` filtering is reliable. If it is not, the import falls back to a full fetch.
+
+**Reading traits.** Use the full retention window in trait queries, not just the last 30 days, so that profiles stamped at `S - 30 days` stay visible. `get_schema`'s `user_traits` recipe and the [SQL guide](./sql-guide.md#latest-user-traits-per-user) already do this.
+
+---
+
+## 6. How Imported Rows Compare to Live Rows
+
+| Column | Imported event | Imported profile |
+|---|---|---|
+| `source_protocol` | `mixpanel` | `mixpanel` |
+| `event_id` | `$insert_id`, else the live `h1:` hash | `h1:` hash of the profile and its raw `$last_seen` |
+| `received_at`, `__ingest_ts` | Mixpanel's receive time when it is within 5 days of the event time, else the event time | Snapshot day `S`, `00:00` UTC |
+| `traits` | `NULL` | Profile properties |
+| `context.ip` | `NULL` | Not set |
+| `country_code` | From Mixpanel's geo keys, client senders only | `NULL` (`$country_code` stays in `traits`) |
+
+Keys that Mixpanel adds on its servers (`$mp_api_endpoint`, `$mp_api_timestamp_ms`, `mp_processing_time_ms`, `mp_country_code`, `$region`, `$city`, and similar) are used and then dropped, so they never stay in `properties`. Spec 6.9 has the authoritative tables. They stay **[Proposed]** until the live checks in the note at the top pass.
+
+---
+
+## 7. GDPR Deletions During Migration: Delete in Mixpanel First
+
+Deleting a user in Hapsu does not delete them in Mixpanel. A later import would bring their events and profile back. While you are still importing:
+
+1. Delete the user in Mixpanel first (Mixpanel's GDPR deletion API or UI).
+2. Then run `hapsu queue-delete-user` in Hapsu (see [Privacy, Security & GDPR](./privacy-security-gdpr.md)).
+
+Imported rows match the same deletion predicate as live rows. The import never loads while a GDPR deletion batch is open.
+
+---
+
+## 8. Verification, Recovery & Cleanup
+
+```bash
+npx @hapsu/cli@next import mixpanel --name <instance> --verify
+npx @hapsu/cli@next import mixpanel --name <instance> --cleanup-secret
+```
+
+- `--verify` needs no Mixpanel credentials and works after `--cleanup-secret`. For events, it compares the counts recorded while importing with `COUNT(DISTINCT event_id)` in Hapsu, with zero tolerance for loss. This shows that everything Mixpanel exported reached Hapsu, not that Mixpanel exported everything. For profiles, it checks that every staged profile row from day `S` is present. Extra rows are reported, not failed.
+- `--attach`, `--detach`, `--cancel` and `--dry-run` work as in the [PostHog guide](./migrating-from-posthog.md#7-verification-recovery--troubleshooting).
+- **Rate limits:** Mixpanel allows 60 export requests per hour. On HTTP `429`, the Workflow waits 15 minutes and retries, up to 8 times. `401`/`403` stop the run as `mixpanel_auth`. Check `--mixpanel-region`, `--mixpanel-project` and the service account's role, then re-run with `--update-mixpanel-credentials`.
+- Run `--cleanup-secret` once cutover is finished. `hapsu status` reminds you while `MIXPANEL_SERVICE_ACCOUNT` is still stored.

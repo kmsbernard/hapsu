@@ -47,7 +47,7 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 |---|---|---|---|---|
 | `segment` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `segment/scratch` via standing H13 webhook receiver Worker (`harness/services/segment/receiver/README.md`) | `no tool` (planned) |
 | `posthog` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `posthog/scratch` | L1 ready (`v1/2026-12-05` and `v2/2026-12-07` both recorded) · L2 PASS on both seed days: `2026-12-05` (`v1`, 10/10 events, 2/2 edges) and `2026-12-07` (`v2`, 9/9 events, 2/2 edges, [#84](https://github.com/kmsbernard/hapsu/issues/84)) · L3 first live PASS on `2026-12-08` against seed day `2026-12-05`; each run needs the cost approval in `approvals.json` |
-| `mixpanel` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `mixpanel/scratch` (PASS on `2026-12-09`, [report](./services/mixpanel/i14-diff-report.md)) | `no tool` (planned) |
+| `mixpanel` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `mixpanel/scratch` (PASS on `2026-12-09`, [report](./services/mixpanel/i14-diff-report.md)) | L1 passes offline on **synthetic** fixtures (`fixtures/mixpanel/export/v1/2026-12-07.*`, `origin: "constructed"`, to be replaced by sanitized live captures) with a profile snapshot check · L2 and L3 **not run yet**: no seed day, and Check D needs the cost approval in `approvals.json` ([#233](https://github.com/kmsbernard/hapsu/issues/233)) |
 | `revenuecat` | Full Worker replay (3 recorded deliveries from 2026-12-10, replayed without a `signing_secret` because the vendor secret is not committed, and 10 constructed signed fixtures) | Local webhook recorder on a throwaway project. A Test Store purchase delivers `INITIAL_PURCHASE` with no person present ([report](https://github.com/kmsbernard/hapsu/blob/ebb2978a161ddcdffc8c6ef9bd03ddf075eb74d4/poc/5/rn-recorder/results/runs/20261210T022921Z-revenuecat-l2-129/report.md)); `TEST` and HMAC signing need a person in the dashboard ([signed run](https://github.com/kmsbernard/hapsu/blob/ebb2978a161ddcdffc8c6ef9bd03ddf075eb74d4/poc/5/rn-recorder/results/runs/20261210T031829Z-revenuecat-l2-129/report.md)). The PM approves the project and any tunnel under the $100/month rule. `BLOCKED_NEEDS_HUMAN` only for a step with no agent path | `n/a` (vendor is the sender) | `n/a` (non-goal) |
 
 ---
@@ -117,8 +117,8 @@ Files inside the state directory:
 - `projects.json` — maps each service's `scratch`, `seeded`, and read-only `sample` projects. Placeholder values are rejected.
 - `credentials.env` — vendor credentials (POSIX mode **must** be `0600` or narrower; wider permissions are refused). Matching environment variables override file values. Never store a write credential for a `sample` project.
 - `approvals.json` — human cost approval record (with USD ceiling) required before `verify <service> import --level 3` touches Cloudflare.
-- `ledger/` — hourly request-budget counters and seed idempotency records (`seed-posthog.json`).
-- In GitHub Actions, `import-verify.yml` reads `HARNESS_PROJECTS_JSON`, `HARNESS_APPROVALS_JSON`, and `HARNESS_SEED_LEDGER_JSON` from repository secrets, not variables.
+- `ledger/` — hourly request-budget counters and seed idempotency records (`seed-posthog.json`, `seed-mixpanel.json`).
+- In GitHub Actions, `import-verify.yml` reads `HARNESS_PROJECTS_JSON`, `HARNESS_APPROVALS_JSON`, and the selected service's seed ledger (`HARNESS_SEED_LEDGER_JSON` for PostHog, `HARNESS_SEED_LEDGER_MIXPANEL_JSON` for Mixpanel) from repository secrets, not variables. The nightly schedule runs PostHog only. Mixpanel Check D runs only on `workflow_dispatch` with `service=mixpanel`, using `HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER` / `_SERVICE_SECRET`.
 - `samples/` — transient staging directory for bounded `sample` exports; deleted immediately after building the allowlisted shape inventory.
 
 ### Vendor Safety Rules
@@ -230,6 +230,15 @@ pnpm harness seed-age observe --seed-age-json PATH --report PATH --log PATH
 ```
 
 Prints `seed-age: service=… day=… age_days=… days_remaining=… horizon_days=… verdict=…`. While the horizon assumption is unverified it also prints `horizon unverified: assumed_days=… measured=false source=…`. Exit `0` on `PASS` and `2` on `BLOCKED_STALE_SEED`. Preflight prints both lines and folds the seed-age line into import Level 2 for services that support import verification, and into Level 3 once Docker and the cost approval are present. Nightly Import Verification runs seed-age before Check D. After Check D it appends one observation, `seed-observation: day=… age_days=… verdict=PASS|FAIL observed_horizon_days=…`, to the job summary and uploads `seed-age-observations` (not committed). The effective horizon is the oldest `PASS` age in that log plus the measured age-3 read.
+
+### `pnpm harness measure mixpanel-import`
+
+```bash
+pnpm harness measure mixpanel-import [--confirm-live] [--only STEPS] [--out PATH] [--markdown] \
+  [--days N] [--profiles N] [--memory-profiles N] [--session-waits 60,300,900] [--empty-day YYYY-MM-DD]
+```
+
+The live Mixpanel measurements for the import design ([remote-mixpanel-import.md](../docs/designs/remote-mixpanel-import.md) §3.8). Without `--confirm-live` it prints the plan, sends nothing and exits `2`. With it, each step writes synthetic data to `mixpanel/scratch` only and reads it back. Steps: `send-events`, `export-scan`, `empty-gzip`, `profiles-seed`, `profiles-query`, `session-expiry`, `consumer-role`, `profiles-memory`. Run the `profiles-*` steps in one invocation, because they share a run ID. Credentials come from the state directory (`HAPSU_HARNESS_MIXPANEL_SCRATCH_{TOKEN,SERVICE_USER,SERVICE_SECRET}`, plus optional `_CONSUMER_USER` / `_CONSUMER_SECRET` for the Consumer-role step). The report holds only sanitized facts: counts, key names, shape classes, status codes and timings. It never holds IDs, emails, tokens or property values. It has not been run yet. Its results go to the maintainer before any spec row changes.
 
 ### `pnpm harness drift`
 

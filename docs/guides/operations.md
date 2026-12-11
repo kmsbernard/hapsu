@@ -2,7 +2,7 @@
 
 Use this guide to take a working Hapsu instance from [Getting Started](./getting-started.md) to a hardened production deployment and operate it day to day: Custom Domains, Cloudflare Access, disabling `workers.dev`, upgrades & CI/CD, zero-downtime credential rotation, monitoring, troubleshooting, and teardown.
 
-**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · **4. Production Operations** · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
+**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · **4. Production Operations** · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md) · [8. Migrating from Mixpanel](./migrating-from-mixpanel.md)
 
 **On this page:** [1. Hardening Checklist](#1-production-hardening-checklist) · [2. Upgrades & CI/CD](#2-upgrading-workers--cicd) · [3. Credential Rotation](#3-credential-rotation-runbook) · [4. Observability](#4-observability--cleanup-monitoring) · [5. Troubleshooting FAQ](#5-troubleshooting-faq) · [6. Teardown](#6-tearing-down-an-instance)
 

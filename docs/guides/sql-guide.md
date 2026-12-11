@@ -5,7 +5,7 @@
 
 Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin SQL** — no virtual views, no `UNION ALL` seams, and no hidden SQL rewriting beyond enforcing safety guardrails.
 
-**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · **3. Agent & Analyst SQL Guide** · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
+**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · **3. Agent & Analyst SQL Guide** · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md) · [8. Migrating from Mixpanel](./migrating-from-mixpanel.md)
 
 **On this page:** [1. AI Agent Workflow](#1-analyzing-with-an-ai-agent) · [2. MCP Tools](#2-mcp-tools-reference) · [3. Canonical Tables](#3-canonical-tables) · [4. Mandatory Rules](#4-mandatory-query-rules) · [5. SQL Cookbook](#5-production-analysis-recipes-cookbook) · [6. Cost Optimization](#6-basin-sql-cost-optimization) · [7. Server Guardrails](#7-server-guardrails--limits) · [8. DuckDB Queries](#8-querying-directly-with-external-engines-duckdb)
 
@@ -1120,10 +1120,11 @@ Instead, merge persons with `first_edge` and filter on the **specific key being 
 
 - **Keep `e.event_kind <> 'group'` (not `event_kind = 'identify'`)** and **`e.distinct_id_kind <> 'group'`:** `event_kind = 'group'` rows hold *group* traits rather than user traits, while `posthog-python` `set()` stores a **`track` row named `$set`** (with `distinct_id_kind = 'unknown'`, `platform = 'server'`), PostHog `capture(..., $set={...})` writes `traits` on `track` rows, and RevenueCat attaches `subscriber_attributes` to `track` rows.
 - **`$set_once` semantics:** `traits` holds only overwrite-semantics updates (Segment `identify` `traits`, PostHog `$set`, Mixpanel `/engage` `$set`, RevenueCat `subscriber_attributes`). PostHog and Mixpanel `$set_once` operations stay in **`properties.$set_once`** because they are first-write-wins: read a `$set_once` key from the **earliest** row where `json_get_str(e.properties, '$set_once', '<key>') IS NOT NULL` (`ORDER BY e.occurred_at ASC, e.received_at ASC`, `rn = 1`).
+- **Look back over the full retention window (365 days by default), not 30 days:** a trait is often sent only once, so a shorter window loses it for everyone who has been quiet since. This also keeps imported Mixpanel profile snapshots visible: `hapsu import mixpanel` writes each profile as a `$identify` row with `__ingest_ts` at the snapshot day and `occurred_at` up to 30 days earlier (see [Migrating from Mixpanel](./migrating-from-mixpanel.md#5-user-profiles)). Live rows newer than a profile's `$last_seen` still win under the `occurred_at DESC` ordering below. The `user_traits` recipe in `get_schema` uses the same window.
 - **`$unset` semantics:** PostHog and Mixpanel `$unset` operations stay in **`properties.$unset`** (a JSON array of cleared key names) and do not write a row into `traits`. A query that only filters `json_get_str(e.traits, '<key>') IS NOT NULL` does not see a later `$unset`; if your app clears traits with `$unset`, compare the key's latest `traits` timestamp against the latest row whose `properties.$unset` clears that key.
 
 ```sql
--- Latest `plan` trait per merged person (last 30 days)
+-- Latest `plan` trait per merged person (full 365-day retention window)
 WITH first_edge AS (
   SELECT project_id, from_id, to_id
   FROM (
@@ -1151,8 +1152,7 @@ SELECT e.project_id,
 FROM hapsu.events e
 LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
-WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
-  AND e.occurred_at >= now() - INTERVAL '30 days'
+WHERE e.__ingest_ts >= now() - INTERVAL '365 days'
   AND e.project_id = 'app-prod'
   AND e.distinct_id_kind <> 'group'
   AND e.event_kind <> 'group'

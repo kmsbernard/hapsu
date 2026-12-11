@@ -59,9 +59,9 @@ A service never lacks a cell. A cell that cannot run has a state that says why:
 | Ingest 1 | `planned` H1a (fixtures exist) | `planned` H1a (fixtures exist) | `planned` H3, then the adapter task | `planned` H12 |
 | Ingest 2 | `planned` H2a, H2b (recorders exist) | `planned` H2a, H2b (recorders exist) | `planned` H3 | `planned` H12; the Mac agent triggers test-environment deliveries on a throwaway project |
 | Ingest 3 | `planned` H13; `unverified`: how to read back what Segment kept | `planned` H6b | `planned` H5; `unverified`: export on the free plan | `n/a`: the vendor is the sender, so level 2 already is the real service |
-| Import 1 | `no tool`: `hapsu import segment` is planned | `planned` H6a; `unverified`: export on the free plan | `no tool`: `hapsu import mixpanel` is planned | `n/a`: a webhook source's own history is a non-goal (brief §5) |
-| Import 2 | `no tool` | `planned` H6a; `unverified` as above | `no tool` | `n/a` |
-| Import 3 | `no tool` | `planned` H9; `unverified` as above | `no tool` | `n/a` |
+| Import 1 | `no tool`: `hapsu import segment` is planned | `planned` H6a; `unverified`: export on the free plan | `planned` [#233](https://github.com/kmsbernard/hapsu/issues/233): `MixpanelImportSpec` replays synthetic `/export` and `/engage` fixtures until live captures replace them | `n/a`: a webhook source's own history is a non-goal (brief §5) |
+| Import 2 | `no tool` | `planned` H6a; `unverified` as above | `planned` #233; needs a seed day in `mixpanel/seeded` | `n/a` |
+| Import 3 | `no tool` | `planned` H9; `unverified` as above | `planned` #233; `workflow_dispatch` only, after cost approval | `n/a` |
 
 The differences in this table are differences of state, not of structure. Segment's import column is empty of results because Hapsu has no Segment import to test, not because the harness treats Segment differently. When that import is built, its task supplies an `ImportSpec` (§9.4) and starts seeding its project, and the three import cells run the checks that already exist for PostHog. No check is written per service. The spec itself may have to grow for a source unlike PostHog's; that is where a new import's differences go.
 
@@ -847,7 +847,7 @@ IDs are provisional (a new track `H`). Phase 1 is what the Mixpanel work needs. 
 
 No oracle code is written before H0 answers whether the exports the design depends on are available on free plans.
 
-**The imports that do not exist yet.** `hapsu import mixpanel` and `hapsu import segment` are planned product features with no design. There is no harness task for their cells, on purpose: the task that builds each import supplies its `ImportSpec` and starts seeding its project, and import levels 1 to 3 then run the checks H6a and H9 wrote. A new import may need a member `ImportSpec` does not have yet (§9.4); it should not need a service's name inside `harness/import/`.
+**The imports that do not exist yet.** `hapsu import segment` is a planned product feature with no design. (`hapsu import mixpanel` was built under brief amendment 17 and [remote-mixpanel-import.md](./remote-mixpanel-import.md). Its `ImportSpec` added one optional member, `profiles`, which checks the `/engage` profile snapshot rows in Check C and Check D without naming Mixpanel inside `harness/import/`. Its live levels 2 and 3 are pending in [#233](https://github.com/kmsbernard/hapsu/issues/233).) There is no harness task for their cells, on purpose: the task that builds each import supplies its `ImportSpec` and starts seeding its project, and import levels 1 to 3 then run the checks H6a and H9 wrote. A new import may need a member `ImportSpec` does not have yet (§9.4); it should not need a service's name inside `harness/import/`.
 
 **Phase 3 — after the Mixpanel adapter is merged**
 
@@ -911,7 +911,7 @@ No oracle code is written before H0 answers whether the exports the design depen
 ## 17. Out of Scope
 
 - **A plugin system.** Manifests, service modules and runtimes are ordinary modules in this repository, imported by name.
-- **Building the Mixpanel and Segment imports.** Both are planned product features (human statement, 2026-12-05). Each needs a brief amendment, since brief §5 lists backfills from anything but PostHog as a non-goal, and its own design. The harness's import cells are ready for them.
+- **Building the Segment import.** It is a planned product feature (human statement, 2026-12-05). It needs a brief amendment, since brief §5 lists backfills from anything but PostHog and Mixpanel as a non-goal, and its own design. The harness's import cells are ready for it. (The Mixpanel import was approved by brief amendment 17 on 2026-12-12; see [remote-mixpanel-import.md](./remote-mixpanel-import.md).)
 - **Dual-sending a real app's traffic to Mixpanel** to collect organic data. It is an app release and a decision about sending user data to another processor, and the existing sample project (§9.6) covers most of the need: it lacks only traffic from current SDK versions, which the recordings supply.
 - **Load, soak and cost measurements.** PoC 1, 2 and 5 cover them.
 

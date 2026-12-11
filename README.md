@@ -13,7 +13,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 
 *Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
-**[Documentation](https://kmsbernard.github.io/hapsu/)** ([`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt)) · [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
+**[Documentation](https://kmsbernard.github.io/hapsu/)** ([`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt)) · [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md) · [Migrating from Mixpanel](./docs/guides/migrating-from-mixpanel.md)
 
 <!-- TODO(demo): Replace this placeholder with a screenshot or GIF of Claude Desktop or claude.ai querying Hapsu and rendering MCP Apps charts (funnel / metric_timeseries / get_user_timeline).
 <p align="center">
@@ -167,9 +167,10 @@ See [Getting Started](./docs/guides/getting-started.md) for Cursor / `mcp-remote
 | **Remote MCP (10 tools)** | Six core read-only tools (`get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql`) plus four tools with [interactive MCP Apps views](#visualizations-without-a-dashboard) (`metric_timeseries`, `funnel`, `get_user_timeline`, `render_chart`). |
 | **Retention & GDPR** | Weekly automated 365-day metadata-only TTL drop and batched copy-on-write GDPR user deletion (with shared-device tombstone protection). |
 | **PostHog migration** | Remote-only historical backfill (`hapsu import posthog`) running inside Cloudflare Workflows & Containers with incremental watermarks and count verification. |
+| **Mixpanel migration** | `hapsu import mixpanel` imports raw events and a user profile snapshot (`--no-profiles` to skip) on the same remote pipeline, for US, EU and India residency. Tested offline; live verification against Mixpanel is pending ([#233](https://github.com/kmsbernard/hapsu/issues/233)). |
 | **Spend bounds** | Per-write-key Durable Object byte quota (`WriteKeyQuota`, default 100 GB/day) on ingest and per-query `EXPLAIN` scan ceiling (default 200 GB) on MCP. |
 
-**Out of scope in v0:** standalone web dashboards, feature flags, session replay, surveys, CDP routing, historical imports from sources other than PostHog, group analytics, and multi-tenant security isolation between projects.
+**Out of scope in v0:** standalone web dashboards, feature flags, session replay, surveys, CDP routing, historical imports from sources other than PostHog and Mixpanel, group analytics, and multi-tenant security isolation between projects.
 
 ---
 
@@ -195,7 +196,7 @@ Four Cloudflare managed services run continuously, plus one private `hapsu-jobs`
         ▲                                     ▲
         │ read-only                           │ weekly (Sun 18:37 UTC) + on-demand import
   hapsu-mcp (private Worker)            hapsu-jobs (no public URL)
-    Remote MCP + Basin SQL                365-day TTL drop · GDPR batch delete · PostHog import
+    Remote MCP + Basin SQL                365-day TTL drop · GDPR batch delete · PostHog/Mixpanel import
 ```
 
 - **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-jobs` deploy as separate Workers with separate credentials. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS` and optional webhook secrets).
@@ -231,6 +232,7 @@ Browse the live documentation site at **[kmsbernard.github.io/hapsu](https://kms
 | **5** | [Costs, Spend Bounds & Scaling](./docs/guides/costs-and-quotas.md) | Monthly cost model, `WriteKeyQuota` DO formulas & Data Studio SQL, `EXPLAIN` scan ceiling, and scaling beyond v0. |
 | **6** | [Privacy, Security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md) | Privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR runbook. |
 | **7** | [Migrating from PostHog](./docs/guides/migrating-from-posthog.md) | Remote historical backfill (`hapsu import posthog`), zero-loss SDK cutover, incremental imports, remote `--verify`, and credential cleanup. |
+| **8** | [Migrating from Mixpanel](./docs/guides/migrating-from-mixpanel.md) | `hapsu import mixpanel`: Service Account setup, EU/IN residency, pre-2023 project timezones, user profiles (`--no-profiles`), cutover with `--to`, and GDPR ordering. Live verification pending. |
 
 ### Contributing, Security & Architecture Specs
 

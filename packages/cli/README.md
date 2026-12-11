@@ -62,7 +62,7 @@ npx @hapsu/cli@next auth status
 npx @hapsu/cli@next auth logout
 ```
 
-### Webhooks & PostHog History Import
+### Webhooks & History Import (PostHog, Mixpanel)
 
 ```bash
 # Connect a RevenueCat webhook to <instance>-ingest
@@ -70,7 +70,13 @@ npx @hapsu/cli@next webhook add revenuecat
 
 # Import historical PostHog events remotely on Cloudflare (safe to detach; re-runs resume)
 npx @hapsu/cli@next import posthog --name <instance> --posthog-project <posthog-project-id>
+
+# Import Mixpanel events and user profiles (service account in MIXPANEL_SERVICE_ACCOUNT_USERNAME/_SECRET;
+# --mixpanel-region eu|in for EU or India residency, --no-profiles to skip profiles)
+npx @hapsu/cli@next import mixpanel --name <instance> --mixpanel-project <mixpanel-project-id>
 ```
+
+The Mixpanel importer is tested offline; live verification against Mixpanel is still pending. See the verification note in the [Mixpanel migration guide](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-mixpanel.md).
 
 ### Querying & GDPR Deletion
 
@@ -96,6 +102,7 @@ Read the full documentation at **[kmsbernard.github.io/hapsu](https://kmsbernard
 - [Costs, Spend Bounds & Scaling](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/costs-and-quotas.md))
 - [Privacy, Security, TTL & GDPR](https://kmsbernard.github.io/hapsu/operate/privacy-security-gdpr/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/privacy-security-gdpr.md))
 - [Migrating from PostHog](https://kmsbernard.github.io/hapsu/operate/migrating-from-posthog/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-posthog.md))
+- [Migrating from Mixpanel](https://kmsbernard.github.io/hapsu/operate/migrating-from-mixpanel/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-mixpanel.md))
 - Reference: [CLI](https://kmsbernard.github.io/hapsu/reference/cli/) · [MCP Tools](https://kmsbernard.github.io/hapsu/reference/mcp-tools/) · [Tables](https://kmsbernard.github.io/hapsu/reference/schema/)
 
 ## Security & License
