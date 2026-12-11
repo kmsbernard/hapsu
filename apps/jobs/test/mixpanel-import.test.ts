@@ -1,10 +1,12 @@
 // spec: 6.9.mixpanel
-import { introspectWorkflowInstance } from "cloudflare:test";
+import { introspectWorkflowInstance, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
-import { CLI_PATH } from "../src/container.ts";
+import { CLI_PATH, type JobsContainer } from "../src/container.ts";
+import type { Env } from "../src/env.ts";
 import {
   type ImportParams,
+  importSecretProblem,
   rateLimitSleepSeconds,
   stagePrepareRunCommand,
 } from "../src/import-commands.ts";
@@ -141,6 +143,63 @@ describe("the Mixpanel credential", () => {
     expect(redact(`${BASE64} ${MIXPANEL_SECRET} ${MIXPANEL_PAIR}`, pairs)).toBe(
       Array(3).fill("<mixpanel-service-account>").join(" "),
     );
+  });
+
+  it.each(["user:e", "user:1", "finished", "user:finished"])(
+    "malformed or not (%s), never changes the output of another job",
+    async (value) => {
+      const stdout = line({ ok: true, job: "ttl", status: "finished", n: 1 });
+      const jobs = [
+        [env.JOBS_CONTAINER, { argv: ["ttl"] }],
+        [env.GDPR_CONTAINER, { argv: ["gdpr", "plan"] }],
+        [env.IMPORT_CONTAINER, { argv: ["import", "plan"] }],
+        [env.IMPORT_CONTAINER, { argv: ["stage"], runner: "node-stage" }],
+      ] as const;
+      for (const [i, [namespace, request]] of jobs.entries()) {
+        const name = `mp-bad-${value}-${i}`;
+        await attachFake(name, new FakeContainer([{ exitCode: 0, stdout }]), namespace);
+        const run = await runInDurableObject(
+          namespace.getByName(name),
+          (instance: JobsContainer) => {
+            const target = instance as unknown as { env: Env };
+            target.env = { ...target.env, MIXPANEL_SERVICE_ACCOUNT: value };
+            return instance.runJob({
+              ...request,
+              argv: [...request.argv],
+              timeoutMs: 60_000,
+              freshContainer: false,
+            });
+          },
+        );
+        expect(run.stdout).toBe(stdout);
+      }
+    },
+  );
+
+  it("stops a Mixpanel import before the container starts when missing or malformed", () => {
+    const params = validateImportParams(PARAMS, new Date("2026-06-20T12:00:00Z"));
+    const problem = (value: string | undefined, p = params) =>
+      importSecretProblem(p, { MIXPANEL_SERVICE_ACCOUNT: value, POSTHOG_API_KEY: undefined });
+    expect(problem(MIXPANEL_PAIR)).toBeNull();
+    expect(problem(undefined)).toBe(
+      "MIXPANEL_SERVICE_ACCOUNT secret is not configured on hapsu-jobs",
+    );
+    expect(problem("user:qz")).toMatch(/^MIXPANEL_SERVICE_ACCOUNT must be .* at least 8/);
+    expect(problem("user:qz")).not.toContain("qz");
+    expect(problem("user:qz", { ...params, action: "verify" })).toBeNull();
+    const posthog = validateImportParams(
+      {
+        runId: "r",
+        posthogHost: "https://us.posthog.com",
+        posthogProjectId: "1",
+        projectId: "default",
+      },
+      new Date("2026-06-20T12:00:00Z"),
+    );
+    expect(problem("user:qz", posthog)).toBe(
+      "POSTHOG_API_KEY secret is not configured on hapsu-jobs",
+    );
+    expect(importSecretProblem(posthog, { POSTHOG_API_KEY: POSTHOG_KEY })).toBeNull();
   });
 
   it("reaches only node-stage processes of a Mixpanel import", async () => {

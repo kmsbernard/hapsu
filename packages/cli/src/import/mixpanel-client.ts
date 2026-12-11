@@ -147,7 +147,20 @@ export class MixpanelClient {
   }
 
   private async *decodeBody(res: Response): AsyncGenerator<Uint8Array> {
-    const chunks = this.readBody(res)[Symbol.asyncIterator]();
+    const reader = res.body?.getReader();
+    try {
+      yield* this.decode(res, this.readBody(reader));
+    } finally {
+      // Releases the connection when reading stops early, also for a `fetch` that ignores the
+      // abort signal. Here and not in `readBody`, which may not have started or may be waiting.
+      reader?.cancel().catch(() => {});
+    }
+  }
+
+  private async *decode(
+    res: Response,
+    chunks: AsyncGenerator<Uint8Array>,
+  ): AsyncGenerator<Uint8Array> {
     // Two bytes decide whether this is gzip. The header alone cannot: an injected `fetch` may have
     // decompressed the body and left the header in place.
     let head = Buffer.alloc(0);
@@ -177,9 +190,10 @@ export class MixpanelClient {
     yield* whole();
   }
 
-  private async *readBody(res: Response): AsyncGenerator<Uint8Array> {
-    if (!res.body) return;
-    const reader = res.body.getReader();
+  private async *readBody(
+    reader: ReadableStreamDefaultReader<Uint8Array> | undefined,
+  ): AsyncGenerator<Uint8Array> {
+    if (!reader) return;
     while (true) {
       const { done, value } = await this.withIdleTimeout(reader.read());
       if (done) return;

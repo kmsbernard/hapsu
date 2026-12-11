@@ -7,6 +7,7 @@
  * verify flag parity against `apps/jobs/container/src/stage/cli.ts` directly under Node.
  */
 
+import { parseMixpanelServiceAccount } from "../../../packages/cli/src/import/mixpanel-secret.ts";
 import type { ImportSource, JobCommand, JobReport, JobStepResult, Json } from "./jobs.ts";
 
 /**
@@ -411,6 +412,32 @@ export function validateImportParams(params: unknown, eventTimestamp: Date): Val
     ...(p.retentionDays !== undefined ? { retentionDays: p.retentionDays as number } : {}),
     now,
   };
+}
+
+/**
+ * Why this run cannot start with the secrets the Worker has, or null. Never quotes a secret.
+ * Checking a Mixpanel import needs none.
+ */
+export function importSecretProblem(
+  params: ValidatedImportParams,
+  env: {
+    readonly POSTHOG_API_KEY?: string | undefined;
+    readonly MIXPANEL_SERVICE_ACCOUNT?: string | undefined;
+  },
+): string | null {
+  const missing = (name: string) => `${name} secret is not configured on hapsu-jobs`;
+  if (params.source !== "mixpanel") {
+    return env.POSTHOG_API_KEY?.trim() ? null : missing("POSTHOG_API_KEY");
+  }
+  if (params.action === "verify") return null;
+  const pair = env.MIXPANEL_SERVICE_ACCOUNT?.trim();
+  if (!pair) return missing("MIXPANEL_SERVICE_ACCOUNT");
+  try {
+    parseMixpanelServiceAccount(pair);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 function appendPrivacyFlags(args: string[], privacy: ImportPrivacyParams): void {

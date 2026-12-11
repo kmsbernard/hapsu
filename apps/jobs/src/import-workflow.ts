@@ -21,6 +21,7 @@ import {
   importLoadCommand,
   importPlanCommand,
   importReleaseCommand,
+  importSecretProblem,
   leaseWaitStepName,
   loadStepName,
   MAX_RATE_LIMIT_WAITS,
@@ -343,9 +344,9 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       throw new NonRetryableError(message);
     }
 
-    const missingSecret = this.missingSecret(params);
-    if (missingSecret) {
-      const message = `preflight: [config_error] ${missingSecret} secret is not configured on hapsu-jobs`;
+    const secretProblem = importSecretProblem(params, this.env);
+    if (secretProblem) {
+      const message = `preflight: [config_error] ${secretProblem}`;
       log("jobs.workflow.failed", {
         instanceId: event.instanceId,
         job: "import",
@@ -593,16 +594,6 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
     } finally {
       await stopContainerStep(step, runner);
     }
-  }
-
-  /** The secret this run needs but does not have. Checking a Mixpanel import needs none. */
-  private missingSecret(params: ValidatedImportParams): string | null {
-    if (params.source === "mixpanel") {
-      return params.action === "verify" || this.env.MIXPANEL_SERVICE_ACCOUNT?.trim()
-        ? null
-        : "MIXPANEL_SERVICE_ACCOUNT";
-    }
-    return this.env.POSTHOG_API_KEY?.trim() ? null : "POSTHOG_API_KEY";
   }
 
   /**

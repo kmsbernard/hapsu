@@ -3,6 +3,8 @@ import {
   DETERMINISTIC_ID_PREFIX,
   deriveIdentityEdge,
   formatTimestamp,
+  MAX_TIMESTAMP_US,
+  MIN_TIMESTAMP_US,
   parseTimestamp,
   RANDOM_ID_PREFIX,
 } from "@hapsu/core";
@@ -150,16 +152,20 @@ export interface StoredMixpanelTimes {
 const ISO_OFFSET = /(?:[Zz]|[+-]\d{2}(?::?\d{2})?)$/;
 
 function eventTimeMicros(raw: unknown, zone: MixpanelProjectTimezone): number | null {
+  let micros: number | null;
   if (typeof raw === "number") {
     const wall = mixpanelEpochMicros(raw);
-    return wall === null ? null : zone.toUtcMicros(wall);
+    micros = wall === null ? null : zone.toUtcMicros(wall);
+  } else {
+    const parsed = parseTimestamp(raw);
+    if (parsed.status !== "ok") return null;
+    // A string with an offset names an instant, so there is nothing to convert.
+    micros = ISO_OFFSET.test((raw as string).slice(10))
+      ? parsed.epochMicros
+      : zone.toUtcMicros(parsed.epochMicros);
   }
-  const parsed = parseTimestamp(raw);
-  if (parsed.status !== "ok") return null;
-  // A string with an offset names an instant, so there is nothing to convert.
-  return ISO_OFFSET.test((raw as string).slice(10))
-    ? parsed.epochMicros
-    : zone.toUtcMicros(parsed.epochMicros);
+  // The parsers checked the wall-clock time. Converting it can move it out of the range.
+  return micros !== null && micros >= MIN_TIMESTAMP_US && micros < MAX_TIMESTAMP_US ? micros : null;
 }
 
 function stampMicros(properties: Record<string, unknown>): number | null {
@@ -252,9 +258,13 @@ function prepareProperties(
       configurable: true,
     });
   }
-  if (eventMicros !== null && !zone.isUtc) {
+  if (zone.isUtc) return out;
+  if (eventMicros !== null) {
     out.time =
       eventMicros % US_PER_MS === 0 ? eventMicros / US_PER_MS : formatTimestamp(eventMicros);
+  } else if (out.time !== undefined && out.time !== null && out.time !== "") {
+    // The wall-clock value can look valid to the live adapter although its instant is not.
+    out.time = "invalid";
   }
   return out;
 }

@@ -108,7 +108,13 @@ export class JobsContainer extends DurableObject<Env> {
       throw new Error("node-stage runner is only permitted on ImportContainer");
     }
     const container = this.container();
-    const pairs = redactions(this.env);
+    const jobEnv = this.jobEnv(runnerKind, request.source ?? "posthog");
+    // A process that never got the Mixpanel credential cannot print it. Redacting it there anyway
+    // would let a malformed value rewrite the reports of TTL, GDPR and PostHog jobs.
+    const pairs = redactions({
+      ...this.env,
+      MIXPANEL_SERVICE_ACCOUNT: jobEnv.MIXPANEL_SERVICE_ACCOUNT,
+    });
     if (request.freshContainer && container.running) await container.destroy();
     const reusedContainer = container.running;
     if (!reusedContainer) await this.startIdle(container);
@@ -121,7 +127,7 @@ export class JobsContainer extends DurableObject<Env> {
         ? [NODE_PATH, STAGE_SCRIPT_PATH, ...request.argv]
         : [CLI_PATH, ...request.argv];
     const process = await container.exec(cmd, {
-      env: this.jobEnv(runnerKind, request.source ?? "posthog"),
+      env: jobEnv,
       stdout: "pipe",
       stderr: "pipe",
     });

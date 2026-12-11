@@ -98,8 +98,9 @@ export function parseWatermark(
     last_run_id: String(obj.last_run_id ?? ""),
     updated_at: String(obj.updated_at ?? ""),
   };
+  const source = obj.source ?? "posthog";
   let wm: ImportWatermark;
-  if (obj.source === "mixpanel") {
+  if (source === "mixpanel") {
     const region = MIXPANEL_REGIONS.find((r) => r === obj.mixpanel_region);
     if (!region) {
       throw new StoreError(
@@ -114,11 +115,13 @@ export function parseWatermark(
       mixpanel_region: region,
       ...base,
     };
+  } else if (source !== "posthog") {
+    throw new StoreError(`${where}: unknown import source ${JSON.stringify(source)}`);
   } else {
     wm = {
       format: WATERMARK_FORMAT,
       version: WATERMARK_VERSION,
-      source: "posthog",
+      source,
       posthog_project_id: String(obj.posthog_project_id ?? ""),
       posthog_host: String(obj.posthog_host ?? ""),
       ...base,

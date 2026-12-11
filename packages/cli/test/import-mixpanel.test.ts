@@ -33,7 +33,14 @@ import {
   writeMixpanelImportProfile,
 } from "../src/import/scope.ts";
 import { ImportStager } from "../src/import/stage.ts";
-import { advanceWatermark, readWatermark, watermarkKey } from "../src/import/watermark.ts";
+import {
+  advanceWatermark,
+  parseWatermark,
+  readWatermark,
+  WATERMARK_FORMAT,
+  WATERMARK_VERSION,
+  watermarkKey,
+} from "../src/import/watermark.ts";
 import { newImportRunId } from "../src/import/window.ts";
 
 const SECRET = "fake-secret-0a1b2c3d";
@@ -219,6 +226,37 @@ describe("MixpanelClient", () => {
     expect(await at()).toBeUndefined();
   });
 
+  it("cancels a body it stops reading, even if the fetch ignores the abort signal", async () => {
+    const gz = new Uint8Array(gzipSync(Buffer.from(Array.from({ length: 50_000 }, Math.random))));
+    const plain = new TextEncoder().encode("x".repeat(5_000));
+    for (const [status, chunk] of [
+      [500, plain],
+      [200, plain],
+      [200, gz],
+    ] as const) {
+      let cancelled = false;
+      const body = new ReadableStream({
+        start: (controller) => controller.enqueue(chunk),
+        cancel: () => {
+          cancelled = true;
+        },
+      });
+      const client = new MixpanelClient({
+        region: "us",
+        projectId: "1",
+        serviceAccount: PAIR,
+        fetch: async () => new Response(body, { status }),
+      });
+      const stopEarly = async () => {
+        for await (const _chunk of client.exportEvents("2026-06-04", "2026-06-11")) break;
+      };
+      if (status === 500) await expect(stopEarly()).rejects.toMatchObject({ kind: "transient" });
+      else await stopEarly();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(cancelled, `status ${status}, ${chunk.length} bytes`).toBe(true);
+    }
+  });
+
   it("never follows a redirect, which would carry the credential elsewhere", async () => {
     let requests = 0;
     const { client } = await clientFor((_req, res) => {
@@ -266,6 +304,14 @@ describe("MIXPANEL_SERVICE_ACCOUNT", () => {
     );
   });
 
+  it.each(["user:e", "user:1", "e", ":", "user:", "user:seven77"])(
+    "never offers a short form of %s for redaction",
+    (raw) => {
+      for (const form of mixpanelSecretForms(raw)) expect(form.length).toBeGreaterThanOrEqual(8);
+      expect(mixpanelSecretForms(raw)).not.toContain(raw.slice(raw.indexOf(":") + 1));
+    },
+  );
+
   it("rejects a malformed pair without quoting it", () => {
     expect(parseMixpanelServiceAccount(` ${PAIR} `)).toBe(PAIR);
     for (const bad of ["only-a-secret-value", ":no-username", "user:", "user:short"]) {
@@ -277,7 +323,9 @@ describe("MIXPANEL_SERVICE_ACCOUNT", () => {
         }
         return null;
       })();
-      expect(err?.message).toBe('MIXPANEL_SERVICE_ACCOUNT must be "<username>:<secret>"');
+      expect(err?.message).toBe(
+        'MIXPANEL_SERVICE_ACCOUNT must be "<username>:<secret>" with a secret of at least 8 characters',
+      );
     }
   });
 });
@@ -503,6 +551,27 @@ describe("Mixpanel import scope", () => {
       mixpanel_project_id: "12345",
       mixpanel_timezone: "Asia/Seoul",
     });
+  });
+
+  it("rejects a watermark of an unknown source, and reads one without a source as PostHog", () => {
+    const parse = (extra: Record<string, unknown>) =>
+      parseWatermark(
+        Buffer.from(
+          JSON.stringify({
+            format: WATERMARK_FORMAT,
+            version: WATERMARK_VERSION,
+            last_completed_day: "2026-06-11",
+            posthog_host: "https://us.posthog.com",
+            posthog_project_id: "1",
+            project_id: "my-app",
+            ...extra,
+          }),
+        ),
+        "mem:w",
+      );
+    expect(() => parse({ source: "segment" })).toThrow('mem:w: unknown import source "segment"');
+    expect(parse({}).source).toBe("posthog");
+    expect(parse({ source: "posthog" })).toEqual(parse({}));
   });
 
   it("advances its own watermark", async () => {

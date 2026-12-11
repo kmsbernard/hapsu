@@ -343,6 +343,51 @@ describe("retry determinism", () => {
   });
 });
 
+describe("a time that leaves the supported range when converted to UTC", () => {
+  const seoul = new MixpanelProjectTimezone("Asia/Seoul");
+  const newYork = new MixpanelProjectTimezone("America/New_York");
+  const none = { $mp_api_timestamp_ms: undefined, mp_processing_time_ms: undefined };
+
+  it.each([
+    // 2000-01-01 01:00 in Seoul is 1999-12-31 16:00 UTC.
+    ["before 2000, as a number", seoul, Date.UTC(2000, 0, 1, 1)],
+    ["before 2000, as a string", seoul, "2000-01-01T01:00:00"],
+    // 2199-12-31 23:00 in New York is 2200-01-01 04:00 UTC.
+    ["after 2199, as a number", newYork, Date.UTC(2199, 11, 31, 23)],
+    ["after 2199, as a string", newYork, "2199-12-31T23:00:00"],
+  ])("is unusable: %s", async (_label, timezone, time) => {
+    expect(await normalize(stored({ time, ...none }), { timezone })).toEqual({
+      kind: "rejected",
+      reason: MIXPANEL_IMPORT_TIME_UNUSABLE,
+    });
+
+    const event = stored({ time, $insert_id: undefined });
+    const { row: r } = await row(event, { timezone });
+    expect([r.original_at ?? null, r.occurred_at, r.received_at, r.time_basis]).toEqual([
+      null,
+      iso(S),
+      iso(S),
+      "invalid",
+    ]);
+    expect(r.event_id).toMatch(/^h1:/);
+
+    const guard = new MixpanelTimezoneGuard();
+    guard.observe(storedMixpanelTimes(event, timezone));
+    expect([guard.rowsWithBothStamps, guard.rowsAhead]).toEqual([0, 0]);
+  });
+
+  it("keeps the first and last instants inside the range", async () => {
+    const first = stored({ time: Date.UTC(2000, 0, 1, 9), ...none });
+    expect((await row(first, { timezone: seoul })).row.received_at).toBe(
+      "2000-01-01T00:00:00.000000Z",
+    );
+    const last = stored({ time: Date.UTC(2199, 11, 31, 18, 59, 59), ...none });
+    expect((await row(last, { timezone: newYork })).row.received_at).toBe(
+      "2199-12-31T23:59:59.000000Z",
+    );
+  });
+});
+
 describe("MixpanelProjectTimezone", () => {
   const utc = (zone: string, wall: string) =>
     new Date(

@@ -318,11 +318,12 @@ describe("failed Mixpanel batches", () => {
 
   it("needs a well-formed MIXPANEL_SERVICE_ACCOUNT", async () => {
     await run(stagePrepareRunCommand(params, OWNER));
-    for (const value of [undefined, "no-separator-here"]) {
+    for (const value of [undefined, "no-separator-here", "user:e"]) {
       const res = await run(STAGE, {}, { MIXPANEL_SERVICE_ACCOUNT: value });
       expect(res.code).toBe(2);
       expect(res.json.error_code).toBe("config_error");
-      expect(JSON.stringify(res.json)).not.toContain("no-separator-here");
+      expect(res.json.error).toContain("MIXPANEL_SERVICE_ACCOUNT");
+      if (value) expect(JSON.stringify(res.json)).not.toContain(value);
     }
   });
 });
