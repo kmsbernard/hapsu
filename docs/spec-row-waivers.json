@@ -1,1 +1,173 @@
-[]
+[
+  {
+    "id": "6.9.mixpanel#everything-not-listed-below",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#project-id",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#event-id",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#received-at",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#original-at-occurred-at-time-basis-sent-at",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#ingest-ts",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#distinct-id-kind",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#country-code-context-hapsu-geo",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#keys-mixpanel-added-on-its-servers",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#identity-edges",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#timezone-run-guard",
+    "reason": "Mixpanel history import event normalizer and batch timezone run-guard tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel#timezone-probe-guard",
+    "reason": "Mixpanel CLI credential and timezone probe guard tests land in PR 4 (#232)",
+    "issue": 232,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "packages/cli/src/import/mixpanel-probe.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel#discards-quarantine-and-stream-integrity",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#everything-not-listed-below",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#event-kind-event-name",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#distinct-id-distinct-id-kind",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#traits",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#removed-and-privacy-stripped-keys",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#received-at-ingest-ts",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#occurred-at-original-at-time-basis",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#event-id",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#deduplication-incremental-marker-and-rejects",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  },
+  {
+    "id": "6.9.mixpanel-profiles#verification",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
+  }
+]

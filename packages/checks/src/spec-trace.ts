@@ -29,7 +29,8 @@
  * - Only the decision tables in ROW_COVERAGE_IDS are checked. 6.2.mixpanel-responses is the
  *   6.2 Mixpanel response table. 6.3.revenuecat-names is the event-name table; event_kind /
  *   event_name rows of the mapping tables are rows of those tables. 6.2.webhooks is the
- *   RevenueCat rule table. 6.9.rows is the import rule table.
+ *   RevenueCat rule table. 6.9.rows, 6.9.mixpanel, and 6.9.mixpanel-profiles are the
+ *   history import rule tables.
  * - A test file that asserts rows exports COVERED_ROWS, an array of row-id string literals
  *   (`export const COVERED_ROWS = ["6.3.time#present"] as const`). The same shape in Python
  *   is COVERED_ROWS = ["6.3.time#present"]. An id counts only when that file exercises it:
@@ -85,6 +86,8 @@ export const ROW_COVERAGE_IDS = [
   "6.3.revenuecat",
   "6.3.revenuecat-names",
   "6.9.rows",
+  "6.9.mixpanel",
+  "6.9.mixpanel-profiles",
 ] as const;
 
 export type RowCoverageId = (typeof ROW_COVERAGE_IDS)[number];
