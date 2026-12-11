@@ -3,21 +3,21 @@
 import type { WorkerBinding } from "../cf/api.ts";
 import { CancelledError, type WizardUi, withSpinner } from "../cf/ui.ts";
 import { checkLiveRowsBefore } from "../import/live-rows.ts";
-import { validateMixpanelProjectId } from "../import/mixpanel-client.ts";
+import {
+  estimateProfileFetchSeconds,
+  validateMixpanelProjectId,
+} from "../import/mixpanel-client.ts";
 import {
   checkTimezone,
   type EventClocks,
   type MixpanelProbeResult,
+  type ProfileTotals,
   parseMixpanelRegion,
   parseMixpanelTimezone,
   probeMixpanel,
   TIMEZONE_PROBE_DAYS,
   type TimezoneCheck,
 } from "../import/mixpanel-probe.ts";
-import {
-  estimateProfileFetchSeconds,
-  type ProfileTotals,
-} from "../import/mixpanel-profile-count.ts";
 import {
   MIXPANEL_SECRET_ENV,
   MIXPANEL_USERNAME_ENV,
@@ -28,7 +28,11 @@ import {
   mixpanelServiceAccountFromEnv,
   mixpanelUsernameProblem,
 } from "../import/mixpanel-secret.ts";
-import { listImportProfiles, type MixpanelRegion } from "../import/scope.ts";
+import {
+  listImportProfiles,
+  MIXPANEL_PROFILES_CAPABILITY,
+  type MixpanelRegion,
+} from "../import/scope.ts";
 import { addUtcDays } from "../import/window.ts";
 import { extractSavedMixpanelSource } from "../import/workflow.ts";
 import { UsageError } from "../io.ts";
@@ -426,7 +430,11 @@ export const mixpanelImport: ImportSourceDescriptor<MixpanelOrigin> = {
     if (!sources.includes("mixpanel")) {
       return "its HAPSU_IMPORT_SOURCES does not include mixpanel";
     }
-    if (mode === "import" && !flags["no-profiles"] && !sources.includes("mixpanel-profiles")) {
+    if (
+      mode === "import" &&
+      !flags["no-profiles"] &&
+      !sources.includes(MIXPANEL_PROFILES_CAPABILITY)
+    ) {
       return "its HAPSU_IMPORT_SOURCES does not include mixpanel-profiles (--no-profiles imports events only)";
     }
     return null;
@@ -496,7 +504,7 @@ export const mixpanelImport: ImportSourceDescriptor<MixpanelOrigin> = {
     mixpanelProjectId: projectId,
     mixpanelTimezone: timezone,
     // A Worker without profile support imports events only, and rejects the param as unknown.
-    ...(!profiles && workerCapabilities(bindings).includes("mixpanel-profiles")
+    ...(!profiles && workerCapabilities(bindings).includes(MIXPANEL_PROFILES_CAPABILITY)
       ? { noProfiles: true as const }
       : {}),
   }),
@@ -506,6 +514,7 @@ export const mixpanelImport: ImportSourceDescriptor<MixpanelOrigin> = {
     mixpanel_timezone: timezone,
   }),
   reportOptions: ({ profiles }) => ({ profiles }),
+  importsProfiles: ({ profiles }) => profiles,
   storedReportField: "mixpanel_service_account_stored",
 
   emptyNote:
@@ -551,7 +560,6 @@ export const mixpanelImport: ImportSourceDescriptor<MixpanelOrigin> = {
       `exported=${exported}, Hapsu=${hapsu}, explained_loss=${loss}`,
     notes: [
       "This compares Hapsu with the counts recorded while importing. It does not prove that Mixpanel exported every event.",
-      "User profiles reflect Mixpanel's state when the import ran. Earlier values of a profile are not available and were not imported.",
     ],
   },
 };

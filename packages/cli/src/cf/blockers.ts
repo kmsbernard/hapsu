@@ -912,22 +912,31 @@ export function buildPreflightBlocker(
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),
       };
-    case "mixpanel_profiles_incomplete":
+    case "mixpanel_profiles_incomplete": {
+      // `hapsu-jobs` gives up on the profiles after too many rate-limit waits on one page, or
+      // after too many lost Mixpanel sessions. Only the first is helped by waiting.
+      const rateLimited = /\bgave up after \d+ waits\b/.test(options.detail ?? "");
+      const why = rateLimited
+        ? "Mixpanel's rate limit for user profiles did not lift while the import waited, so the profiles were not all fetched."
+        : "Mixpanel did not return a complete set of user profiles, or its rate limit did not lift while the import waited.";
+      const when = rateLimited ? "in an hour or later" : "again";
+      // The fix is what `--json` and plain text show, so it carries the reason when it is known.
+      const reason = rateLimited ? "Mixpanel's rate limit for user profiles did not lift. " : "";
       return {
         code,
         title: "Events were imported, but user profiles were not",
-        explanation:
-          "Mixpanel did not return a complete set of user profiles. The imported events and the watermark are saved, and no partial profile snapshot was loaded.",
+        explanation: `${why} The imported events and the watermark are saved, and no partial profile snapshot was loaded.`,
         mode: "cli_direct",
         steps: [
-          `Run \`${importCmd}\` again: it skips the events already imported and fetches the profiles. Add \`--no-profiles\` to leave them out.`,
+          `${reason}Run \`${importCmd}\` ${when}: it skips the events already imported and fetches the profiles. Add \`--no-profiles\` to leave them out.`,
         ],
         nonInteractiveFix: fix(
-          `Run \`${importCmd} --yes\` again: it skips the events already imported and fetches the profiles. Add --no-profiles to leave them out.`,
+          `${reason}Run \`${importCmd} --yes\` ${when}: it skips the events already imported and fetches the profiles. Add --no-profiles to leave them out.`,
         ),
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),
       };
+    }
     case "verify_baseline_missing":
       return {
         code,

@@ -172,6 +172,8 @@ export interface ImportSourceDescriptor<O> {
   workflowOrigin(origin: O, bindings: readonly WorkerBinding[]): ImportWorkflowOrigin;
   reportSource(origin: O): Readonly<Record<string, unknown>>;
   reportOptions(origin: O): Readonly<Record<string, unknown>>;
+  /** True when the run also imports user profiles, which takes Workflow steps of its own. */
+  importsProfiles(origin: O): boolean;
   readonly storedReportField: string;
 
   readonly emptyNote: string;

@@ -4,12 +4,17 @@ import {
   exportStartStepName,
   exportStatusStepName,
   exportWaitStepName,
+  fetchProfilesStepName,
   finalizeStepName,
   IMPORT_STEP_NAMES,
   leaseWaitStepName,
   loadStepName,
+  mixpanelStageStepName,
   planStepName,
+  profileMarkerStepName,
+  rateLimitWaitStepName,
   refreshLockStepName,
+  stageProfilesStepName,
   stageStepName,
   watermarkStepName,
 } from "../../../apps/jobs/src/import-commands.ts";
@@ -1459,5 +1464,55 @@ describe("hapsu import posthog remote-only CLI", () => {
     ).toBe(EXIT_OK);
     const progressMatches = rDedup.stderr().match(/Prepared 2 batches/g) ?? [];
     expect(progressMatches).toHaveLength(1);
+  });
+});
+
+describe("Mixpanel progress uses the step names hapsu-jobs emits", () => {
+  const prepare = (batchCount: number) => ({
+    name: `${IMPORT_STEP_NAMES.prepareRun}-1`,
+    success: true,
+    output: { report: { batch_count: batchCount } },
+  });
+  const progress = (batchCount: number, name: string) =>
+    formatWorkflowProgress({
+      id: "mixpanel-20260615-abc",
+      status: "running",
+      steps: [prepare(batchCount), { name, success: null }],
+    });
+
+  it("names event batches, rate-limit waits and the profile phase", () => {
+    const events = batchTag(1);
+    // The profile phase runs as one more batch after the last event batch.
+    const profiles = batchTag(3);
+    expect(progress(2, mixpanelStageStepName(events))).toBe(
+      "Batch 1/2 · downloading & normalizing",
+    );
+    expect(progress(2, mixpanelStageStepName(events, 2))).toBe(
+      "Batch 1/2 · downloading & normalizing",
+    );
+    expect(progress(2, rateLimitWaitStepName(events, 3))).toBe(
+      "Batch 1/2 · waiting for the Mixpanel rate limit (wait 3)",
+    );
+    expect(progress(2, fetchProfilesStepName(profiles, 0, 0))).toBe(
+      "Profiles · downloading (page 0)",
+    );
+    expect(progress(2, `${fetchProfilesStepName(profiles, 1, 7, 2)}-1`)).toBe(
+      "Profiles · downloading (page 7)",
+    );
+    expect(progress(2, rateLimitWaitStepName(profiles, 1))).toBe(
+      "Profiles · waiting for the Mixpanel rate limit (wait 1)",
+    );
+    expect(progress(2, stageProfilesStepName(profiles))).toBe("Profiles · normalizing");
+    expect(progress(2, planStepName(profiles))).toBe("Profiles · planning Iceberg load");
+    expect(progress(2, loadStepName(profiles, "2026-06-12"))).toBe("Profiles · loading 2026-06-12");
+    expect(progress(2, profileMarkerStepName(profiles))).toBe(
+      "Profiles · saving the snapshot marker",
+    );
+    expect(progress(0, IMPORT_STEP_NAMES.prepareRun)).toBe(
+      "Prepared · no new event days, user profiles only",
+    );
+    expect(progress(0, fetchProfilesStepName(batchTag(1), 2, 0))).toBe(
+      "Profiles · downloading (page 0)",
+    );
   });
 });

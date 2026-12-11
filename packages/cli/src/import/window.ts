@@ -284,6 +284,24 @@ export function estimateWorstCaseImportSteps(
  */
 export const PROFILE_STEP_ALLOWANCE = 3 * (40 + 2 * MAX_RATE_LIMIT_WAITS) + 5;
 
+/**
+ * The same estimate `hapsu-jobs` makes in `prepare-run` (`apps/jobs/container/src/stage/cli.ts`):
+ * a Mixpanel batch has no export polls, but each of its rate-limit waits adds a lock refresh and
+ * another `stage`; a run that imports profiles adds {@link PROFILE_STEP_ALLOWANCE}.
+ */
+export function estimateImportRunSteps(
+  source: "posthog" | "mixpanel",
+  batches: readonly TargetBatch[],
+  profiles: boolean,
+): number {
+  return (
+    estimateWorstCaseImportSteps(
+      batches,
+      source === "mixpanel" ? 2 * MAX_RATE_LIMIT_WAITS : MAX_POLLS_PER_BATCH,
+    ) + (source === "mixpanel" && profiles ? PROFILE_STEP_ALLOWANCE : 0)
+  );
+}
+
 /** Validates a Hapsu `project_id` or scope token against X2's `SCOPE_TOKEN_PATTERN`. */
 export function validateImportProjectId(raw: string, label = "--project"): string {
   const value = raw.trim();

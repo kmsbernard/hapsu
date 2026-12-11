@@ -4,16 +4,16 @@ import { validateImportParams } from "../../../apps/jobs/src/import-commands.ts"
 import type { WizardUi } from "../src/cf/ui.ts";
 import { type ImportCommandDeps, importCommand } from "../src/commands/import.ts";
 import { checkLiveRowsBefore } from "../src/import/live-rows.ts";
-import { MixpanelExportError } from "../src/import/mixpanel-client.ts";
 import { mixpanelEnvironmentSecrets } from "../src/import/mixpanel-secret.ts";
 import { type EngineConfig, EXIT_FAILED, EXIT_OK, type Io } from "../src/io.ts";
 import { main } from "../src/main.ts";
 import { CF_ACCOUNT, DEPLOY_TOKEN, FakeCloudflare } from "./fake-cloudflare.ts";
 
-const profileCount = vi.hoisted(() => ({
-  result: { total: 1_200, pageSize: 1_000 } as { total: number; pageSize: number } | Error,
+/** What the fake `/engage` answers: a profile count, or an HTTP status. */
+const profileCount = {
+  result: { total: 1_200, pageSize: 1_000 } as { total: number; pageSize: number } | number,
   calls: 0,
-}));
+};
 /** `main()` builds its own terminal UI, so a test that goes through it swaps the constructor. */
 const terminal = vi.hoisted(() => ({ ui: null as unknown }));
 vi.mock("../src/cf/ui.ts", async (original) => {
@@ -24,14 +24,6 @@ vi.mock("../src/cf/ui.ts", async (original) => {
       (terminal.ui as WizardUi | null) ?? real.createClackUi(...args),
   };
 });
-vi.mock("../src/import/mixpanel-profile-count.ts", async (original) => ({
-  ...(await original<typeof import("../src/import/mixpanel-profile-count.ts")>()),
-  countProfiles: async () => {
-    profileCount.calls++;
-    if (profileCount.result instanceof Error) throw profileCount.result;
-    return profileCount.result;
-  },
-}));
 
 const NOW = new Date("2026-06-15T12:00:00Z"); // latest closed day: 2026-06-12
 const INSTANCE = "hapsu-prod";
@@ -53,6 +45,21 @@ beforeEach(() => {
   profileCount.result = { total: 1_200, pageSize: 1_000 };
   profileCount.calls = 0;
 });
+
+/** The real `MixpanelClient.countProfiles()` request: one POST for page 0. */
+function engage(init: RequestInit | undefined): Response {
+  profileCount.calls++;
+  expect(init?.method).toBe("POST");
+  const answer = profileCount.result;
+  if (typeof answer === "number") return new Response("{}", { status: answer });
+  return Response.json({
+    page: 0,
+    page_size: answer.pageSize,
+    session_id: "session-1",
+    total: answer.total,
+    results: [],
+  });
+}
 
 /** Recent events whose `time` is `lagMinutes` before the receive time. */
 function recentEvents(lagMinutes = 0, count = 3): string {
@@ -132,6 +139,7 @@ function createHarness(setup: Setup = {}) {
       if (url.startsWith("https://api.cloudflare.com/")) return cf.fetch(input, init);
       if (new URL(url).host.endsWith("mixpanel.com")) {
         mixpanelUrls.push(url);
+        if (new URL(url).pathname === "/api/query/engage") return engage(init);
         return setup.mixpanel?.() ?? new Response(recentEvents());
       }
       return new Response(`unexpected fetch ${url}`, { status: 404 });
@@ -443,6 +451,17 @@ describe("hapsu import mixpanel", () => {
     );
   });
 
+  it("counts profile steps in the step budget the way hapsu-jobs does", async () => {
+    // 254 one-day batches: 4 + 254 * 23 = 5,846 steps for events, plus 173 for profiles = 6,019.
+    const h = createHarness({ env: CREDENTIALS });
+    const range = ["--from", "2025-10-02", "--to", "2026-06-12", "--batch-days", "1"];
+    await expect(h.run("--mixpanel-project", "123", ...range, "--dry-run")).rejects.toThrow(
+      "estimates 6019 Workflow steps (cap: 6000)",
+    );
+    const events = await h.run("--mixpanel-project", "123", ...range, "--no-profiles", "--dry-run");
+    expect(events.code, events.output).toBe(EXIT_OK);
+  });
+
   it("warns above 100,000 profiles and suggests --detach", async () => {
     profileCount.result = { total: 250_000, pageSize: 1_000 };
     const h = createHarness({ env: CREDENTIALS });
@@ -459,13 +478,15 @@ describe("hapsu import mixpanel", () => {
   });
 
   it("a profile count that fails leaves the estimate open, unless the role forbids profiles", async () => {
-    profileCount.result = new MixpanelExportError("Mixpanel engage: HTTP 429", "rate_limited");
+    profileCount.result = 429;
     const h = createHarness({ env: CREDENTIALS });
     const open = await h.run("--mixpanel-project", "123", "--dry-run");
     expect(open.code).toBe(EXIT_OK);
-    expect(open.stdout).toContain("unknown (profiles not counted: Mixpanel engage: HTTP 429)");
+    expect(open.stdout).toContain(
+      "unknown (profiles not counted: Mixpanel profiles page 0: HTTP 429",
+    );
 
-    profileCount.result = new MixpanelExportError("Mixpanel engage: HTTP 403", "auth");
+    profileCount.result = 403;
     const denied = await h.run("--mixpanel-project", "123", "--detach");
     expect(denied.code).toBe(EXIT_FAILED);
     expect(denied.stderr).toContain("pass --no-profiles to import events only");
@@ -758,7 +779,11 @@ describe("hapsu import mixpanel", () => {
     const { code, output } = await h.run("--detach");
     expect(code, output + s.text()).toBe(EXIT_OK);
     expect(s.left).toEqual([]);
-    expect(h.mixpanelUrls).toHaveLength(1);
+    // One `/export` for credential and timezone, one `/engage` for the profile count, no repeat.
+    expect(h.mixpanelUrls.map((url) => new URL(url).pathname)).toEqual([
+      "/api/2.0/export",
+      "/api/query/engage",
+    ]);
     expect(h.storedSecret()).toBe(PAIR);
     expect(h.runs()[0]?.params).toMatchObject({ mixpanelTimezone: "Asia/Seoul", projectId: "app" });
     expect(s.text()).toContain("9h 00m after");
@@ -801,9 +826,74 @@ describe("hapsu import mixpanel", () => {
     );
     expect(text.stdout).not.toContain("PostHog");
     expect(text.stdout).toContain("does not prove that Mixpanel exported every event");
-    expect(text.stdout).toContain("Earlier values of a profile are not available");
+    // No profile check ran (an older Worker, or no snapshot day in range): no profile lines.
+    expect(text.stdout).not.toContain("Profiles:");
+    expect(text.stdout).not.toContain("Earlier values of a profile");
     const json = JSON.parse((await h.run("--attach", run.id, "--json")).stdout);
     expect(json).toMatchObject({ status: "verified", notes: expect.any(Array) });
+  });
+
+  it("--verify shows the profile check, which alone runs to the latest closed day without --to", async () => {
+    const h = createHarness({ stored: false });
+    await h.run(...["--mixpanel-project", "123", "--verify", "--detach"]);
+    const run = h.runs()[0] as NonNullable<ReturnType<typeof h.runs>[0]>;
+    const note =
+      "User profiles reflect Mixpanel's state when the import ran. Earlier values of a profile are not available and were not imported.";
+    const verify = {
+      ok: true,
+      from_day: "2026-06-01",
+      to_day: "2026-06-10",
+      checked_pairs: 4,
+      total_exported_distinct: 90,
+      total_hapsu_events: 90,
+      profiles: {
+        ok: true,
+        days_checked: 2,
+        latest_day: "2026-06-12",
+        total_expected: 1_200,
+        total_hapsu: 1_201,
+        missing_sample: [],
+        surplus_count: 1,
+        note,
+      },
+    };
+    run.status = "complete";
+    run.output = { action: "verify", verify };
+    const pass = await h.run("--attach", run.id);
+    expect(pass.code, pass.output).toBe(EXIT_OK);
+    expect(pass.stdout).toContain("Verify (staged-export) [2026-06-01..2026-06-10]: PASS");
+    expect(pass.stdout).toContain(
+      "  Profiles: PASS (2 snapshot days through 2026-06-12, expected=1200, Hapsu=1201)",
+    );
+    expect(pass.stdout).toContain(
+      "  Profile snapshots after 2026-06-10 were checked through 2026-06-12, the latest closed day; the event range is unchanged.",
+    );
+    expect(pass.stdout).toContain("more profiles than expected (for example a second import");
+    expect(pass.stdout.split(note)).toHaveLength(2);
+    const json = JSON.parse((await h.run("--attach", run.id, "--json")).stdout);
+    expect(json.verify.profiles).toEqual(verify.profiles);
+
+    run.output = {
+      action: "verify",
+      ok: false,
+      verify: {
+        ...verify,
+        ok: false,
+        to_day: "2026-06-12",
+        profiles: {
+          ...verify.profiles,
+          ok: false,
+          total_hapsu: 1_150,
+          missing_sample: [{ day: "2026-06-12", expected: 600, hapsuCount: 550 }],
+          surplus_count: 0,
+        },
+      },
+    };
+    const fail = await h.run("--attach", run.id);
+    expect(fail.code).toBe(EXIT_FAILED);
+    expect(fail.stdout).toContain("  Profiles: FAIL (2 snapshot days through 2026-06-12");
+    expect(fail.stdout).not.toContain("the event range is unchanged");
+    expect(fail.stdout).toMatch(/SNAPSHOT DAY\s+EXPECTED\s+HAPSU\n.*2026-06-12\s+600\s+550/);
   });
 
   it("reports events, discards and profiles of a finished import, and the cutover steps", async () => {
@@ -866,6 +956,36 @@ describe("hapsu import mixpanel", () => {
       expect(report.remediation.fix).toContain("skips the events already imported");
       expect(report.remediation.fix).toContain("--no-profiles");
     }
+  });
+
+  it.each([
+    [
+      "rate-limit waits ran out",
+      "fetch-profiles b002 p3 w8: [profiles_incomplete] Mixpanel profiles page 3: HTTP 429 (gave up after 8 waits). No profile was loaded.",
+      "Mixpanel's rate limit for user profiles did not lift. Run `npx @hapsu/cli import mixpanel",
+      "--yes` in an hour or later: it skips the events already imported",
+    ],
+    [
+      "the session was lost too often",
+      "fetch-profiles b002 r2 p0: [profiles_incomplete] the session was lost (gave up after 2 restarts). No profile was loaded.",
+      "Run `npx @hapsu/cli import mixpanel",
+      "--yes` again: it skips the events already imported",
+    ],
+  ])("explains [profiles_incomplete] when %s", async (_, message, why, when) => {
+    const h = createHarness({ runs: [{ id: "mixpanel-a-w1", status: "errored" }] });
+    Object.assign(h.runs()[0] as object, { error: { name: "Error", message } });
+    const report = JSON.parse((await h.run("--attach", "--json")).stdout);
+    expect(report).toMatchObject({
+      error_code: "profiles_incomplete",
+      remediation: { code: "mixpanel_profiles_incomplete" },
+    });
+    expect(report.remediation.fix).toContain(why);
+    expect(report.remediation.fix).toContain(when);
+    expect(report.remediation.fix).toContain("--no-profiles");
+    // Waiting helps only with the rate limit.
+    expect(report.remediation.fix.includes("rate limit")).toBe(when.includes("hour"));
+    const text = await h.run("--attach");
+    expect(text.stderr).toContain(`fix: ${report.remediation.fix}`);
   });
 
   it("--cancel without an ID cancels its own run and leaves a PostHog run alone", async () => {

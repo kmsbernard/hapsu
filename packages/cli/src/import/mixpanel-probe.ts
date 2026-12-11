@@ -11,9 +11,11 @@ import {
 } from "@hapsu/ingest/src/adapters/mixpanel/stored.ts";
 import { UsageError } from "../io.ts";
 import { MixpanelClient, MixpanelExportError } from "./mixpanel-client.ts";
-import { countProfiles, type ProfileTotals } from "./mixpanel-profile-count.ts";
 import { MIXPANEL_REGIONS, type MixpanelRegion } from "./scope.ts";
 import { addUtcDays, formatUtcDay } from "./window.ts";
+
+/** What `MixpanelClient.countProfiles()` returns: the profile total and Mixpanel's page size. */
+export type ProfileTotals = Awaited<ReturnType<MixpanelClient["countProfiles"]>>;
 
 /** Events the timezone check reads. */
 export const TIMEZONE_PROBE_EVENTS = 1_000;
@@ -189,7 +191,7 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
     };
   }
   if (!options.profiles) return { ok: true, clocks, profiles: null };
-  const profiles = await ask(() => countProfiles(client));
+  const profiles = await ask(() => client.countProfiles());
   if (!(profiles instanceof MixpanelExportError)) return { ok: true, clocks, profiles };
   if (profiles.kind === "auth") {
     return {

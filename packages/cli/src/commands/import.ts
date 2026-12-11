@@ -64,7 +64,7 @@ import {
   DEFAULT_EXPORT_LOOKBACK_DAYS,
   DEFAULT_IMPORT_PREFIX,
   DEFAULT_RETENTION_DAYS,
-  estimateWorstCaseImportSteps,
+  estimateImportRunSteps,
   MAX_ESTIMATED_IMPORT_STEPS,
   MAX_FUTURE_NOW_SKEW_MS,
   newImportRunId,
@@ -1888,7 +1888,11 @@ async function runImport(
         explicitTo,
         effectiveBatchDays,
       );
-      const estSteps = estimateWorstCaseImportSteps(previewBatches);
+      const estSteps = estimateImportRunSteps(
+        source.id,
+        previewBatches,
+        source.importsProfiles(requestedOrigin),
+      );
       if (estSteps > MAX_ESTIMATED_IMPORT_STEPS) {
         throw new UsageError(
           `requested range ${explicitFrom}..${explicitTo} at --batch-days ${effectiveBatchDays} estimates ${estSteps} Workflow steps (cap: ${MAX_ESTIMATED_IMPORT_STEPS}); increase --batch-days or split the range with --from/--to`,
@@ -2452,6 +2456,55 @@ function formatVerifyText(
   } else if (mismatchCount > 0) {
     lines.push(`  Mismatches: ${mismatchCount} (see full report in R2)`);
   }
-  for (const note of source.verify.notes) lines.push(`  Note: ${note}`);
+  const profiles =
+    verify.profiles && typeof verify.profiles === "object"
+      ? (verify.profiles as Record<string, unknown>)
+      : null;
+  if (profiles) lines.push(...formatProfileVerifyLines(profiles, toDay));
+  const notes = [
+    ...source.verify.notes,
+    ...(typeof profiles?.note === "string" ? [profiles.note] : []),
+  ];
+  for (const note of new Set(notes)) lines.push(`  Note: ${note}`);
   return `${lines.join("\n")}\n`;
+}
+
+/** The `profiles` part of a Mixpanel verify output. */
+function formatProfileVerifyLines(
+  profiles: Record<string, unknown>,
+  toDay: string | undefined,
+): string[] {
+  const days = Number(profiles.days_checked ?? 0);
+  const latest = typeof profiles.latest_day === "string" ? profiles.latest_day : null;
+  const expected = Number(profiles.total_expected ?? 0);
+  const hapsu = Number(profiles.total_hapsu ?? 0);
+  const surplus = Number(profiles.surplus_count ?? 0);
+  const through = latest ? ` through ${latest}` : "";
+  const lines = [
+    `  Profiles: ${profiles.ok === true ? "PASS" : "FAIL"} (${days} snapshot day${days === 1 ? "" : "s"}${through}, expected=${expected}, Hapsu=${hapsu})`,
+  ];
+  if (latest && toDay && latest > toDay) {
+    lines.push(
+      `  Profile snapshots after ${toDay} were checked through ${latest}, the latest closed day; the event range is unchanged.`,
+    );
+  }
+  const missing = Array.isArray(profiles.missing_sample) ? profiles.missing_sample : [];
+  if (missing.length > 0) {
+    const rows = missing.map((item) => {
+      const m = (item ?? {}) as Record<string, unknown>;
+      return [
+        String(m.day ?? ""),
+        String(m.expected ?? ""),
+        String(m.hapsuCount ?? m.hapsu_count ?? ""),
+      ];
+    });
+    lines.push("  Snapshot days with missing profiles:");
+    lines.push(table([["SNAPSHOT DAY", "EXPECTED", "HAPSU"], ...rows]));
+  }
+  if (surplus > 0) {
+    lines.push(
+      `  Snapshot days with more profiles than expected (for example a second import onto the same day): ${surplus}`,
+    );
+  }
+  return lines;
 }

@@ -347,6 +347,7 @@ export const posthogImport: ImportSourceDescriptor<PostHogOrigin> = {
     exportLookbackDays,
   }),
   reportSource: ({ host, projectId }) => ({ posthog_host: host, posthog_project_id: projectId }),
+  importsProfiles: () => false,
   reportOptions: ({ exportLookbackDays }) => ({ export_lookback_days: exportLookbackDays }),
   storedReportField: "posthog_key_stored",
 
