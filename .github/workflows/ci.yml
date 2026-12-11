@@ -54,6 +54,8 @@ jobs:
           pnpm test 2>&1 | tee "$RUNNER_TEMP/pnpm-test.log"
       - name: Skip guard
         run: node --experimental-strip-types packages/checks/src/skip-guard.ts --reports .vitest-reports --log "$RUNNER_TEMP/pnpm-test.log"
+      - name: Docs site build (Starlight, internal link check)
+        run: pnpm --filter @hapsu/website build
       - name: Verification harness waiver & golden-row summary
         if: always() && github.event_name == 'pull_request'
         env:

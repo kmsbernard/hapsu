@@ -25,7 +25,7 @@ function scannedFiles(): string[] {
       rel === "pnpm-lock.yaml"
     )
       return false;
-    return /\.(md|ts|tsx|yml|yaml|py|mjs)$/.test(rel);
+    return /\.(md|mdx|ts|tsx|yml|yaml|py|mjs)$/.test(rel);
   });
 }
 
@@ -34,6 +34,12 @@ function termIn(line: string): string | undefined {
 }
 
 describe("banned and renamed terms", () => {
+  it("scans the docs site home page, not the synced copies of the guides", () => {
+    const files = scannedFiles();
+    expect(files).toContain("website/src/content/docs/index.mdx");
+    expect(files.filter((rel) => rel.startsWith("website/src/content/docs/synced/"))).toEqual([]);
+  });
+
   it("allows the old names only in historical records and listed waivers", () => {
     const hits: string[] = [];
     for (const rel of scannedFiles()) {
