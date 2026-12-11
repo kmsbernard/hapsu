@@ -16,7 +16,7 @@ const { title = data.title, tagline, actions = [] } = data.hero || {};
 
 // The frontmatter title stays plain text, because llms.txt and the Markdown copies read it.
 // The accent on the phrase below is added here.
-const ACCENT = "AI agent";
+const ACCENT = "AI agents";
 const accentAt = title.indexOf(ACCENT);
 const titleParts =
   accentAt < 0
@@ -219,8 +219,8 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
 
   h1 {
     margin: 0;
-    font-size: clamp(2.5rem, 1.6rem + 3.6vw, 4.25rem);
-    line-height: 1.04;
+    font-size: clamp(2.25rem, 1.5rem + 2.4vw, 3.5rem);
+    line-height: 1.06;
     font-weight: 750;
     letter-spacing: -0.04em;
     color: var(--sl-color-white);

@@ -19,7 +19,7 @@ export const SITE_TITLE = "Hapsu";
 /** The command the home page hero offers to copy. Drop `@next` once 0.1.0 is on npm `latest`. */
 export const INSTALL_COMMAND = "npx @hapsu/cli@next init";
 export const SITE_DESCRIPTION =
-  "Serverless, self-hosted product analytics on Cloudflare, built for AI agents. Segment, PostHog, Mixpanel and RevenueCat events land in Apache Iceberg on R2 and are queried over Remote MCP.";
+  "Serverless, self-hosted product analytics built for AI agents. Segment, PostHog, Mixpanel and RevenueCat events land in Apache Iceberg on Cloudflare R2 and are queried over Remote MCP.";
 
 /** Directory under src/content/docs/ that the sync script owns and empties on every run. */
 export const SYNCED_DIR = "synced";
