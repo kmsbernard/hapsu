@@ -103,7 +103,7 @@ describe("instance naming", () => {
     ["hapsu-abcdefghijklmnopqr", true], // 18 chars
     ["hapsu-abcdefghijklmnopqrs", false], // 19 chars
     ["hapsu-d1-k3x9qa", false], // old form (second hyphen)
-    ["hapsu-p2-wejnc9", false], // old form / protected
+    ["hapsu-p2-abc123", false], // old form
     ["hapsu-Prod", false], // uppercase
     ["hapsu-ingest", false], // reserved
     ["hapsu-mcp", false], // reserved
@@ -168,18 +168,6 @@ describe("instance naming", () => {
   ])("belongsTo(%s) = %s", (resource, expected) => {
     expect(belongsTo(resource, NAME)).toBe(expected);
   });
-
-  it.each(["hapsu-p6-q1upzm", "hapsu-p2-wejnc9", "hapsu-seg-rx-f62435"])(
-    "teardown refuses protected %s before any request",
-    async (name) => {
-      const fake = new FakeCloudflare();
-      const res = await cf(fake, ["teardown", "--name", name, "--yes"]);
-      expect(res.code).toBe(2);
-      expect(res.stderr).toContain("protected account resources");
-      expect(fake.api).toEqual([]);
-      expect(fake.calls).toEqual([]);
-    },
-  );
 
   it.each([
     [["status", "--name", "hapsu-ingest-staging"]],
@@ -1272,7 +1260,7 @@ describe("cf teardown", () => {
     expect(stream).toBeLessThan(disable);
     expect(disable).toBeLessThan(bucket);
     // Only resources of this instance were deleted.
-    for (const p of deletes) expect(p).not.toMatch(/staging|p2_wejnc9|hapsu-p2/);
+    for (const p of deletes) expect(p).not.toMatch(/staging|p2_abc123|hapsu-p2/);
     // The Durable Object namespaces went with their Workers; staging's are untouched.
     expect(res.stderr).toContain(`do-namespace ${N.worker.ingest}_WriteKeyQuota`);
     expect(fake.namespaces.map((n) => n.script)).toEqual([

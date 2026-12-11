@@ -150,8 +150,10 @@ Instance names:
   init --disposable [--label <tag>] creates a disposable instance with a random label and
   writes "disposable": true into its _hapsu/instance.json bucket marker.
   Every Worker also carries HAPSU_INSTANCE=<instance>. Commands refuse to modify or delete
-  any resource whose ownership marker is missing or belongs to another instance, and refuse
-  protected account resources names before any account call.
+  any resource whose ownership marker is missing or belongs to another instance.
+  init, upgrade and teardown also refuse an instance you protect: list full names in
+  HAPSU_PROTECTED_INSTANCES (comma-separated) or in protected-instances.json in the Hapsu
+  config directory, as {"protectedInstances": ["hapsu-prod"]}.
 
 Tokens (environment variables, OS keychain via `hapsu auth login`, or guided paste; never flags):
   CLOUDFLARE_API_TOKEN / CF_API_TOKEN
@@ -307,11 +309,12 @@ the bucket, and lists the account again to show nothing is left. (Cloudflare doe
 auto-delete Advanced Certificates on your zone.) This deletes all collected events and
 cannot be undone.
 
-Safety: names outside hapsu-<label>, protected account resources, and resources without valid
-Hapsu ownership markers are always refused. Non-interactive teardown (--yes / non-TTY, without
+Safety: names outside hapsu-<label>, protected instances (HAPSU_PROTECTED_INSTANCES or
+protected-instances.json in the Hapsu config directory), and resources without valid Hapsu
+ownership markers are always refused. Non-interactive teardown (--yes / non-TTY, without
 --dry-run) requires an explicit --name <instance>, CLOUDFLARE_API_TOKEN in the environment
-(stored credentials cannot be used), and --allow-non-disposable when the instance is not marked
-disposable.
+(stored credentials cannot be used), and --allow-non-disposable when the instance is not
+marked disposable.
 
 Options:
   --name <instance>        Instance to remove (hapsu-<label>; required with --yes).
@@ -331,8 +334,10 @@ Instance names:
   init --disposable [--label <tag>] creates a disposable instance with a random label and
   writes "disposable": true into its _hapsu/instance.json bucket marker.
   Every Worker also carries HAPSU_INSTANCE=<instance>. Commands refuse to modify or delete
-  any resource whose ownership marker is missing or belongs to another instance, and refuse
-  protected account resources names before any account call.
+  any resource whose ownership marker is missing or belongs to another instance.
+  init, upgrade and teardown also refuse an instance you protect: list full names in
+  HAPSU_PROTECTED_INSTANCES (comma-separated) or in protected-instances.json in the Hapsu
+  config directory, as {"protectedInstances": ["hapsu-prod"]}.
 
 Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 ```

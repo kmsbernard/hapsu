@@ -47,8 +47,10 @@ const INSTANCE_NAMING_HELP = `Instance names:
   init --disposable [--label <tag>] creates a disposable instance with a random label and
   writes "disposable": true into its _hapsu/instance.json bucket marker.
   Every Worker also carries HAPSU_INSTANCE=<instance>. Commands refuse to modify or delete
-  any resource whose ownership marker is missing or belongs to another instance, and refuse
-  protected account resources names before any account call.`;
+  any resource whose ownership marker is missing or belongs to another instance.
+  init, upgrade and teardown also refuse an instance you protect: list full names in
+  HAPSU_PROTECTED_INSTANCES (comma-separated) or in protected-instances.json in the Hapsu
+  config directory, as {"protectedInstances": ["hapsu-prod"]}.`;
 
 const TOKENS_HELP = `Tokens (environment variables, OS keychain via \`hapsu auth login\`, or guided paste; never flags):
   CLOUDFLARE_API_TOKEN / CF_API_TOKEN
@@ -231,11 +233,12 @@ the bucket, and lists the account again to show nothing is left. (Cloudflare doe
 auto-delete Advanced Certificates on your zone.) This deletes all collected events and
 cannot be undone.
 
-Safety: names outside hapsu-<label>, protected account resources, and resources without valid
-Hapsu ownership markers are always refused. Non-interactive teardown (--yes / non-TTY, without
+Safety: names outside hapsu-<label>, protected instances (HAPSU_PROTECTED_INSTANCES or
+protected-instances.json in the Hapsu config directory), and resources without valid Hapsu
+ownership markers are always refused. Non-interactive teardown (--yes / non-TTY, without
 --dry-run) requires an explicit --name <instance>, CLOUDFLARE_API_TOKEN in the environment
-(stored credentials cannot be used), and --allow-non-disposable when the instance is not marked
-disposable.
+(stored credentials cannot be used), and --allow-non-disposable when the instance is not
+marked disposable.
 
 Options:
   --name <instance>        Instance to remove (hapsu-<label>; required with --yes).
@@ -400,10 +403,10 @@ async function runDeployCommand(
   const disposable = flags.disposable === true;
   if (flags.name !== undefined) {
     if (flags.label !== undefined) throw new UsageError("use --name or --label, not both");
-    if (sub === "teardown") explicitName = assertTeardownAllowed(flags.name);
-    else if (sub === "init") explicitName = assertInstanceOperationAllowed(flags.name, "init");
+    if (sub === "teardown") explicitName = assertTeardownAllowed(flags.name, io);
+    else if (sub === "init") explicitName = assertInstanceOperationAllowed(flags.name, "init", io);
     else if (sub === "upgrade")
-      explicitName = assertInstanceOperationAllowed(flags.name, "upgrade");
+      explicitName = assertInstanceOperationAllowed(flags.name, "upgrade", io);
     else explicitName = checkInstanceName(flags.name);
   } else if (sub === "init") {
     if (flags.label !== undefined) {
@@ -507,7 +510,7 @@ async function runDeployCommand(
       const generated = disposable
         ? generateInstanceName(explicitLabel, deps(io).randomBytes)
         : `hapsu-${explicitLabel}`;
-      generatedInitName = assertInstanceOperationAllowed(generated, "init");
+      generatedInitName = assertInstanceOperationAllowed(generated, "init", io);
     } else if (nonInteractive) {
       throw new UsageError(
         `hapsu init requires --label <label>, --name <instance>, or --disposable in non-interactive mode (no default label; ${NAMING_RULE}).`,
@@ -612,7 +615,7 @@ async function runDeployCommand(
         ...(sub === "upgrade"
           ? {
               acceptName: (candidate: string) =>
-                assertInstanceOperationAllowed(candidate, "upgrade"),
+                assertInstanceOperationAllowed(candidate, "upgrade", io),
             }
           : {}),
         otherStoredAccountCount: auth.otherStoredAccountCount,

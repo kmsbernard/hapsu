@@ -30,7 +30,7 @@ import {
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import type { TokenScope } from "./blockers.ts";
 
@@ -277,8 +277,10 @@ export function readPrivateFileStrict(
         const wslHint = filePath.startsWith("/mnt/")
           ? " (on WSL /mnt/* Windows mounts, POSIX chmod is ignored — store credentials on the Linux filesystem or set HAPSU_CONFIG_DIR under $HOME)"
           : "";
+        const logoutHint =
+          basename(filePath) === "credentials.json" ? " or `hapsu auth logout`" : "";
         throw new Error(
-          `refusing to read ${filePath}: permissions are ${modeOctal} (must be 0600); run \`chmod 600 ${filePath}\` or \`hapsu auth logout\`${wslHint}`,
+          `refusing to read ${filePath}: permissions are ${modeOctal} (must be 0600); run \`chmod 600 ${filePath}\`${logoutHint}${wslHint}`,
         );
       }
     }

@@ -9,7 +9,7 @@ Hapsu is a serverless, self-hosted event collector on Cloudflare that AI agents 
 - **What Hapsu is and what was decided**: [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md)
 - **How each part must behave**: [docs/spec/](./docs/spec/), one file per brief section
 - **What is left to do**: [GitHub issues](https://github.com/kmsbernard/hapsu/issues), using [issue tracking](./docs/issue-tracking.md)
-- **Which account resources are off limits**: [account resources](./docs/account-resources.md)
+- **Which instances are off limits**: the operator's local list, `HAPSU_PROTECTED_INSTANCES` and `protected-instances.json` ([operations guide](./docs/guides/operations.md#6-tearing-down-an-instance))
 - **What was already done and measured**: [docs/completed-work.md](./docs/completed-work.md)
 
 If they conflict: brief and spec > recorded gate decisions and issues > this file. If you think the brief or spec is wrong, or the code already contradicts it, say so. Do not quietly follow either one.
@@ -40,7 +40,7 @@ If they conflict: brief and spec > recorded gate decisions and issues > this fil
 
 ## Cloudflare Account Safety
 
-- Create instances only with `hapsu init --disposable` (or `provision.py`), and delete only the instance your own run created, by the name in its state file. Never pass `--allow-non-disposable`. Everything else in the account belongs to someone else's run; `docs/account-resources.md` lists what is protected.
+- Create instances only with `hapsu init --disposable` (or `provision.py`), and delete only the instance your own run created, by the name in its state file. Never pass `--allow-non-disposable`. Everything else in the account belongs to someone else's run; `HAPSU_PROTECTED_INSTANCES` and `protected-instances.json` in the Hapsu config directory list what the CLI and `provision.py` refuse. Instance names never go into `packages/cli/src` (`packages/checks/test/safety.test.ts`).
 - An instance is created, upgraded and torn down as a whole through the `hapsu` CLI, never one Worker at a time.
 - Every run removes what it created, also when it fails.
 - Cost-bearing work needs approval first, with the estimated cost stated. The PM approves it while the hapsu total stays at or under $100/month (the RevenueCat throwaway project, tunnels, and vendor costs). Anything above that needs Minsik Kim first (brief amendment 15). Anything that cannot be undone needs approval first.

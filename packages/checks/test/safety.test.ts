@@ -4,28 +4,25 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  fallbackTeardownTarget,
-  PROTECTED_INSTANCE_NAMES,
-  teardownNameDecision,
-} from "../../cli/src/cf/instance-guard.ts";
-import { assertInstanceOperationAllowed } from "../../cli/src/cf/naming.ts";
+import { fallbackTeardownTarget, teardownNameDecision } from "../../cli/src/cf/instance-guard.ts";
+import { assertInstanceOperationAllowed, assertTeardownAllowed } from "../../cli/src/cf/naming.ts";
 import {
   allowlistProblems,
   cacheTtlProblems,
   fallbackScriptWired,
   fallbackWorkflowWired,
+  hardcodedInstanceNames,
   INSTANCE_GUARD_SITES,
   type InstanceGuardSources,
   instanceGuardProblems,
   isTokenShaped,
   maskSecret,
   privacyDefaultProblems,
-  protectedListProblems,
   r2TokenBindings,
   type SecretAllowEntry,
   scanSecrets,
   streamHttpProblems,
+  stripSourceComments,
   teardownGuardWired,
   trackedTextFiles,
 } from "../src/safety.ts";
@@ -43,7 +40,15 @@ function shapedToken(prefix: string): string {
   return prefix + body;
 }
 
-function fallbackPrinted(kind: "e2e" | "import", instance: string): string {
+/** Synthetic protected names: the current form, the older form, and both CI fallback forms. */
+const PROTECTED = ["hapsu-prod", "hapsu-d1-k3x9qa", "hapsu-e2eabc123", "hapsu-importabc123"];
+const UNPROTECTED = { HAPSU_CONFIG_DIR: "/nonexistent/hapsu-test-config" };
+
+function fallbackPrinted(
+  kind: "e2e" | "import",
+  instance: string,
+  protection: Record<string, string> = UNPROTECTED,
+): string {
   const dir = mkdtempSync(path.join(tmpdir(), "hapsu-fallback-"));
   const file = path.join(dir, "state.json");
   writeFileSync(file, JSON.stringify({ instance }));
@@ -51,6 +56,7 @@ function fallbackPrinted(kind: "e2e" | "import", instance: string): string {
     return execFileSync(process.execPath, ["e2e/src/print-fallback-instance.ts", kind, file], {
       cwd: repoRoot,
       encoding: "utf8",
+      env: { ...process.env, HAPSU_PROTECTED_INSTANCES: "", ...protection },
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -87,39 +93,60 @@ describe("G-13 autonomous-operation safety", () => {
   });
 
   it("teardown, the e2e fallback, init, and upgrade refuse protected and invalid names", () => {
-    const resources = read("docs/account-resources.md");
-    expect(protectedListProblems(resources, PROTECTED_INSTANCE_NAMES)).toEqual([]);
-    expect(
-      protectedListProblems(
-        `${resources}\n- **New \`hapsu-new-abcdef\`**: Do not delete.`,
-        PROTECTED_INSTANCE_NAMES,
-      ).length,
-    ).toBeGreaterThan(0);
     const guard = read("packages/cli/src/cf/instance-guard.ts");
     expect(guard).not.toContain("TODO(N1)");
     expect(guard).toContain("issue #57");
-    const added = [...PROTECTED_INSTANCE_NAMES, "hapsu-zz-abcdef"];
-    expect(protectedListProblems(added, PROTECTED_INSTANCE_NAMES).length).toBeGreaterThan(0);
 
-    for (const name of PROTECTED_INSTANCE_NAMES) {
-      expect(teardownNameDecision(name)).toMatchObject({ ok: false, reason: "protected" });
-      expect(fallbackTeardownTarget(name, "e2e")).toBeNull();
-      expect(fallbackTeardownTarget(name, "import")).toBeNull();
-      expect(fallbackPrinted("e2e", name)).toBe("");
-      expect(fallbackPrinted("import", name)).toBe("");
+    const context = { env: UNPROTECTED };
+    const configDir = mkdtempSync(path.join(tmpdir(), "hapsu-protected-"));
+    const file = path.join(configDir, "protected-instances.json");
+    writeFileSync(file, JSON.stringify({ protectedInstances: PROTECTED }), { mode: 0o600 });
+    try {
+      const sources: [Record<string, string>, string][] = [
+        [
+          { ...UNPROTECTED, HAPSU_PROTECTED_INSTANCES: PROTECTED.join(", ") },
+          "HAPSU_PROTECTED_INSTANCES",
+        ],
+        [{ HAPSU_CONFIG_DIR: configDir }, file],
+      ];
+      for (const [env, source] of sources) {
+        for (const name of PROTECTED) {
+          expect(teardownNameDecision(name, { env })).toMatchObject({
+            ok: false,
+            reason: "protected",
+          });
+          expect(() => assertTeardownAllowed(name, { env })).toThrow(`listed in ${source}`);
+          for (const operation of ["init", "upgrade"] as const) {
+            expect(() => assertInstanceOperationAllowed(name, operation, { env })).toThrow(
+              `listed in ${source}`,
+            );
+          }
+          for (const kind of ["e2e", "import"] as const) {
+            expect(fallbackTeardownTarget(name, kind, { env })).toBeNull();
+          }
+        }
+        expect(fallbackPrinted("e2e", "hapsu-e2eabc123", env)).toBe("");
+        expect(fallbackPrinted("import", "hapsu-importabc123", env)).toBe("");
+      }
+      // A list that cannot be read refuses names it would not have listed.
+      writeFileSync(file, "{");
+      const broken = { env: { HAPSU_CONFIG_DIR: configDir } };
+      expect(() => assertTeardownAllowed("hapsu-demo", broken)).toThrow("could not be checked");
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
     }
-    expect(teardownNameDecision("events_stream").ok).toBe(false);
-    expect(teardownNameDecision("hapsu-ingest").ok).toBe(false);
-    expect(teardownNameDecision("hapsu-mcp").ok).toBe(false);
-    expect(teardownNameDecision("hapsu-jobs").ok).toBe(false);
-    expect(teardownNameDecision("hapsu-d1-k3x9qa").ok).toBe(false);
-    expect(teardownNameDecision("hapsu-prod")).toEqual({ ok: true, name: "hapsu-prod" });
+    expect(teardownNameDecision("events_stream", context).ok).toBe(false);
+    expect(teardownNameDecision("hapsu-ingest", context).ok).toBe(false);
+    expect(teardownNameDecision("hapsu-mcp", context).ok).toBe(false);
+    expect(teardownNameDecision("hapsu-jobs", context).ok).toBe(false);
+    expect(teardownNameDecision("hapsu-d1-k3x9qa", context).ok).toBe(false);
+    expect(teardownNameDecision("hapsu-prod", context)).toEqual({ ok: true, name: "hapsu-prod" });
     expect(fallbackPrinted("e2e", "events_stream")).toBe("");
     expect(fallbackPrinted("e2e", "hapsu-e2e-abc123")).toBe("");
     expect(fallbackPrinted("e2e", "hapsu-e2eabc123")).toBe("hapsu-e2eabc123");
     expect(fallbackPrinted("import", "hapsu-importabc123")).toBe("hapsu-importabc123");
     expect(fallbackPrinted("e2e", "hapsu-d1k3x9qa")).toBe("");
-    expect(fallbackTeardownTarget("hapsu-d1k3x9qa", "e2e")).toBeNull();
+    expect(fallbackTeardownTarget("hapsu-d1k3x9qa", "e2e", context)).toBeNull();
 
     const teardown = read("packages/cli/src/cf/teardown.ts");
     const command = read("packages/cli/src/commands/cf.ts");
@@ -144,25 +171,17 @@ describe("G-13 autonomous-operation safety", () => {
       ),
     ).toBe(false);
 
-    for (const name of PROTECTED_INSTANCE_NAMES) {
-      expect(() => assertInstanceOperationAllowed(name, "init")).toThrow(
-        /protected account resources/,
-      );
-      expect(() => assertInstanceOperationAllowed(name, "upgrade")).toThrow(
-        /protected account resources/,
-      );
-    }
-    expect(() => assertInstanceOperationAllowed("events_stream", "init")).toThrow(
+    expect(() => assertInstanceOperationAllowed("events_stream", "init", context)).toThrow(
       /refusing instance name/,
     );
-    expect(() => assertInstanceOperationAllowed("hapsu-ingest", "upgrade")).toThrow(
+    expect(() => assertInstanceOperationAllowed("hapsu-ingest", "upgrade", context)).toThrow(
       /refusing instance name/,
     );
-    expect(() => assertInstanceOperationAllowed("hapsu-d1-k3x9qa", "init")).toThrow(
+    expect(() => assertInstanceOperationAllowed("hapsu-d1-k3x9qa", "init", context)).toThrow(
       /refusing instance name/,
     );
-    expect(assertInstanceOperationAllowed("hapsu-prod", "init")).toBe("hapsu-prod");
-    expect(assertInstanceOperationAllowed("hapsu-prod", "upgrade")).toBe("hapsu-prod");
+    expect(assertInstanceOperationAllowed("hapsu-prod", "init", context)).toBe("hapsu-prod");
+    expect(assertInstanceOperationAllowed("hapsu-prod", "upgrade", context)).toBe("hapsu-prod");
 
     const naming = read("packages/cli/src/cf/naming.ts");
     const wizard = read("packages/cli/src/cf/init-wizard.ts");
@@ -192,7 +211,10 @@ describe("G-13 autonomous-operation safety", () => {
         true,
       );
     }
-    const decisionRemoved = naming.replace("teardownNameDecision(name)", "unchecked(name)");
+    const decisionRemoved = naming.replace(
+      "teardownNameDecision(name, context)",
+      "unchecked(name)",
+    );
     expect(
       instanceGuardProblems({ ...guards, naming: decisionRemoved }).some((problem) =>
         problem.includes("teardownNameDecision"),
@@ -207,6 +229,26 @@ describe("G-13 autonomous-operation safety", () => {
         "e2e",
       ),
     ).toBe(false);
+  });
+
+  it("the published CLI source names no deployed instance", () => {
+    const sources = [...trackedTextFiles(repoRoot)].filter(([file]) =>
+      file.startsWith("packages/cli/src/"),
+    );
+    expect(sources.map(([file]) => file)).toContain("packages/cli/src/cf/instance-guard.ts");
+    const hits = sources.flatMap(([file, text]) =>
+      hardcodedInstanceNames(text).map((name) => `${file}: ${name}`),
+    );
+    expect(hits).toEqual([]);
+
+    for (const name of ["hapsu-d1-k3x9qa", "hapsu-aa-bb-c12345", "hapsu_d1_k3x9qa"]) {
+      expect(hardcodedInstanceNames(`const x = ["${name}"];`)).toEqual([name]);
+    }
+    expect(hardcodedInstanceNames("hapsu_d1_k3x9qa_events_stream")).toEqual(["hapsu_d1_k3x9qa"]);
+    expect(hardcodedInstanceNames("hapsu-prod hapsu-jobs-import hapsu-ingest-staging")).toEqual([]);
+    // The guard itself holds no name at all, in any form.
+    const guard = stripSourceComments(read("packages/cli/src/cf/instance-guard.ts"));
+    expect(guard.match(/["'`]hapsu-[a-z0-9-]+["'`]/g)).toBeNull();
   });
 
   it("tracked files have no token-shaped secret outside the allowlist", () => {
