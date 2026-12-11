@@ -13,6 +13,7 @@ import {
   exportStartStepName,
   exportStatusStepName,
   exportWaitStepName,
+  fetchProfilesStepName,
   finalizeStepName,
   IMPORT_STEP_NAMES,
   type ImportParams,
@@ -24,25 +25,35 @@ import {
   importSecretProblem,
   leaseWaitStepName,
   loadStepName,
+  MAX_PROFILE_RESTARTS,
   MAX_RATE_LIMIT_WAITS,
   mixpanelStageStepName,
   type ParsedStageReport,
   type PreparedBatch,
+  type PreparedProfiles,
+  type ProfileFetchProgress,
   parseExportIds,
   parseImportPlan,
   parsePreparedBatches,
+  parseProfileProgress,
+  parseProfileStageReport,
   parseStageReport,
   planStepName,
+  profileMarkerStepName,
   rateLimitSleepSeconds,
   rateLimitWaitStepName,
   refreshLockStepName,
   type StageDetails,
+  stageAdvanceProfileMarkerCommand,
   stageAdvanceWatermarkCommand,
   stageBatchCommand,
   stageCleanupRunCommand,
   stageExportStartCommand,
   stageExportStatusCommand,
+  stageFetchProfilesCommand,
   stagePrepareRunCommand,
+  stageProfilesCommand,
+  stageProfilesStepName,
   stageRefreshLockCommand,
   stageStepName,
   stageVerifyCommand,
@@ -72,6 +83,7 @@ export {
   importPlanCommand,
   importReleaseCommand,
   MAX_BATCH_PLAN_DAYS,
+  MAX_PROFILE_RESTARTS,
   MAX_RATE_LIMIT_WAITS,
   type ParsedStageReport,
   type PreparedBatch,
@@ -90,10 +102,26 @@ export {
   validateImportParams,
 } from "./import-commands.ts";
 
+export interface ImportProfilesSummary {
+  snapshotDay: string;
+  /** Only profiles seen on or after this day were fetched. Null: all of them. */
+  since: string | null;
+  fetched: number;
+  rowsLoaded: number;
+  skippedChunks: number;
+  /** Repeats of a profile on another page. The latest one was kept. */
+  duplicates: number;
+  rejected: Record<string, number>;
+  discarded: Record<string, number>;
+  restarts: number;
+}
+
+/** Totals cover events only. User profiles are in `profiles`. */
 export interface ImportRunSummary {
   action: "import";
   status: "loaded" | "empty" | "up_to_date";
   runId: string;
+  /** Null when no event day was due. */
   fromDay: string | null;
   toDay: string | null;
   totalBatches: number;
@@ -107,6 +135,8 @@ export interface ImportRunSummary {
   watermark: Json | null;
   /** What a Mixpanel import left out, per reason. Absent for PostHog. */
   details?: StageDetails;
+  /** Absent when the run imported no profiles. */
+  profiles?: ImportProfilesSummary;
 }
 
 export interface ImportVerifySummary {
@@ -327,7 +357,9 @@ async function rollbackImportRun(
  *   `plan` with `lease_busy` 5m backoff cap 90m → `load <day>` with per-day lock heartbeat →
  *   `finalize` → `advance-watermark`) → best-effort `cleanup-run`.
  * - `source: "mixpanel"`: one `stage` per batch does export and staging together, with a 15-minute
- *   sleep on `rate_limited`. Everything before and after it is the same.
+ *   sleep on `rate_limited`. Everything before and after it is the same. After the event batches
+ *   come the user profiles: `fetch-profiles` per 25 pages → `stage-profiles` → `plan` → `load` →
+ *   `finalize` → `advance-profile-marker`. They can also run alone, without event days.
  * - Always stops `IMPORT_CONTAINER` (`standard-2`) in `finally`.
  */
 export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
@@ -439,9 +471,8 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         };
       }
 
-      const runFromDay = prepared.fromDay ?? (prepared.batches[0] as PreparedBatch).fromDay;
-      const runToDay =
-        prepared.toDay ?? (prepared.batches[prepared.batches.length - 1] as PreparedBatch).toDay;
+      const runFromDay = prepared.fromDay ?? prepared.batches[0]?.fromDay ?? null;
+      const runToDay = prepared.toDay ?? prepared.batches.at(-1)?.toDay ?? null;
 
       let completedBatches = 0;
       let daysLoaded = 0;
@@ -467,65 +498,17 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
 
         // Empty batch (0 chunks, no manifest.json) skips plan/load/finalize cleanly.
         if (staged.status === "staged") {
-          const planStep = await this.planBatchWithLeaseWait(
+          const loaded = await this.loadStagedBatch(
             step,
             runner,
             params,
-            batch.batchRunId,
+            batch,
             tag,
             event.instanceId,
           );
-
-          let plan: ImportPlan;
-          try {
-            plan = parseImportPlan(planStep.report, batch);
-          } catch (error) {
-            throw new NonRetryableError((error as Error).message);
-          }
-
-          // Count skipped chunks once from plan (avoid double-counting load's per-day skipped_chunks).
-          skippedChunks += plan.skippedChunks;
-          if (plan.status === "noop" || plan.days.length === 0) {
-            await runJobStep(
-              step,
-              runner,
-              finalizeStepName(tag),
-              importFinalizeCommand(batch.batchRunId, event.instanceId),
-              IMPORT_FINALIZE_POLICY,
-            );
-          } else {
-            for (let dayIdx = 0; dayIdx < plan.days.length; dayIdx++) {
-              const day = plan.days[dayIdx] as string;
-              // Refresh the 2h R2 run lock before each additional day load so slow PyIceberg
-              // retries never let the lock expire mid-batch.
-              if (dayIdx > 0) {
-                await runJobStep(
-                  step,
-                  runner,
-                  refreshLockStepName(tag, `d${dayIdx}`),
-                  stageRefreshLockCommand(event.instanceId, params.source),
-                  IMPORT_SHORT_STEP_POLICY,
-                );
-              }
-              const dayStep = await runJobStep(
-                step,
-                runner,
-                loadStepName(tag, day),
-                importLoadCommand(batch.batchRunId, params, day, event.instanceId),
-                IMPORT_DAY_POLICY,
-                { summarize: summarizeDayReport },
-              );
-              rowsLoaded += typeof dayStep.report.rows === "number" ? dayStep.report.rows : 0;
-              daysLoaded++;
-            }
-            await runJobStep(
-              step,
-              runner,
-              finalizeStepName(tag),
-              importFinalizeCommand(batch.batchRunId, event.instanceId),
-              IMPORT_FINALIZE_POLICY,
-            );
-          }
+          rowsLoaded += loaded.rowsLoaded;
+          daysLoaded += loaded.daysLoaded;
+          skippedChunks += loaded.skippedChunks;
         }
 
         // Advance watermark contiguously after every batch once any input rows have been seen.
@@ -534,7 +517,12 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
             step,
             runner,
             watermarkStepName(tag),
-            stageAdvanceWatermarkCommand(params, runFromDay, batch.toDay, event.instanceId),
+            stageAdvanceWatermarkCommand(
+              params,
+              runFromDay ?? batch.fromDay,
+              batch.toDay,
+              event.instanceId,
+            ),
             IMPORT_SHORT_STEP_POLICY,
           );
           if (wmStep.report.watermark !== undefined) {
@@ -545,9 +533,21 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         completedBatches++;
       }
 
+      const profiles = prepared.profiles
+        ? await this.importProfiles(
+            step,
+            runner,
+            params,
+            prepared.profiles,
+            prepared.batches.length > 0,
+            event.instanceId,
+          )
+        : undefined;
+
       await this.bestEffortCleanup(step, runner, params, event.instanceId);
 
-      const finalStatus: ImportRunSummary["status"] = totalInputRows === 0 ? "empty" : "loaded";
+      const finalStatus: ImportRunSummary["status"] =
+        totalInputRows === 0 && !profiles?.fetched ? "empty" : "loaded";
       log("jobs.workflow.done", {
         instanceId: event.instanceId,
         job: "import",
@@ -563,6 +563,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         skippedChunks,
         hasRevenueCatEvents,
         ...(details ? { details } : {}),
+        ...(profiles ? { profiles } : {}),
       });
 
       return {
@@ -581,6 +582,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         hasRevenueCatEvents,
         watermark: lastWatermark,
         ...(details ? { details } : {}),
+        ...(profiles ? { profiles } : {}),
       };
     } catch (error) {
       log("jobs.workflow.failed", {
@@ -668,6 +670,167 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       await step.sleep(
         rateLimitWaitStepName(tag, wait + 1),
         `${rateLimitSleepSeconds(stageStep.report)} seconds`,
+      );
+    }
+  }
+
+  /**
+   * Copies user profiles as one snapshot on the run's last day. It runs after the event batches and
+   * their watermark, so nothing that fails here undoes them, and `prepare-run` has recorded the
+   * snapshot as owed, so the next run fetches it even when there are no new event days.
+   */
+  private async importProfiles(
+    step: WorkflowStep,
+    runner: JobRunner,
+    params: ValidatedImportParams,
+    profiles: PreparedProfiles,
+    afterEvents: boolean,
+    owner: string,
+  ): Promise<ImportProfilesSummary> {
+    const tag = batchTag(profiles.index);
+    const { fetched, restarts } = await this.fetchProfiles(
+      step,
+      runner,
+      params,
+      profiles,
+      tag,
+      afterEvents,
+      owner,
+    );
+    const stageStep = await runJobStep(
+      step,
+      runner,
+      stageProfilesStepName(tag),
+      stageProfilesCommand(params, profiles, fetched, owner),
+      IMPORT_STAGE_POLICY,
+    );
+    let staged: ReturnType<typeof parseProfileStageReport>;
+    try {
+      staged = parseProfileStageReport(stageStep);
+    } catch (error) {
+      throw new NonRetryableError(`${stageProfilesStepName(tag)}: ${(error as Error).message}`);
+    }
+    const loaded =
+      staged.status === "staged"
+        ? await this.loadStagedBatch(
+            step,
+            runner,
+            params,
+            {
+              batchRunId: profiles.batchRunId,
+              fromDay: profiles.snapshotDay,
+              toDay: profiles.snapshotDay,
+            },
+            tag,
+            owner,
+          )
+        : { rowsLoaded: 0, skippedChunks: 0 };
+    await runJobStep(
+      step,
+      runner,
+      profileMarkerStepName(tag),
+      stageAdvanceProfileMarkerCommand(params, profiles, owner),
+      IMPORT_SHORT_STEP_POLICY,
+    );
+    return {
+      snapshotDay: profiles.snapshotDay,
+      since: profiles.sinceDay,
+      fetched,
+      rowsLoaded: loaded.rowsLoaded,
+      skippedChunks: loaded.skippedChunks,
+      duplicates: staged.duplicates,
+      rejected: staged.rejected,
+      discarded: staged.discarded,
+      restarts,
+    };
+  }
+
+  /**
+   * Reads one complete profile result into staged row files. A lost Mixpanel session starts over at
+   * page 0. On HTTP 429 the Workflow sleeps like for events and then tries the same session.
+   */
+  private async fetchProfiles(
+    step: WorkflowStep,
+    runner: JobRunner,
+    params: ValidatedImportParams,
+    profiles: PreparedProfiles,
+    tag: string,
+    afterEvents: boolean,
+    owner: string,
+  ): Promise<{ fetched: number; restarts: number }> {
+    const incomplete = (stepName: string, reason: string) =>
+      new NonRetryableError(
+        `${stepName}: [profiles_incomplete] ${reason}. No profile was loaded. ${
+          afterEvents ? "The events of this run are loaded and stay loaded. " : ""
+        }Run the import again to fetch the profiles.`,
+      );
+    let restarts = 0;
+    let position: ProfileFetchProgress | null = null;
+    /** Waits since a page was last read, and in total. The total keeps step names unique. */
+    let waits = 0;
+    let totalWaits = 0;
+
+    for (;;) {
+      const page: number = position?.nextPage ?? 0;
+      const stepName = fetchProfilesStepName(tag, restarts, page, waits);
+      const { report } = await runJobStep(
+        step,
+        runner,
+        stepName,
+        stageFetchProfilesCommand(params, profiles, position, owner),
+        IMPORT_STAGE_POLICY,
+        {
+          acceptFailure: ({ error_code }) =>
+            error_code === "rate_limited" || error_code === "profiles_restart",
+        },
+      );
+      if (report.error_code === "profiles_restart") {
+        if (restarts >= MAX_PROFILE_RESTARTS) {
+          throw incomplete(
+            stepName,
+            `${String(report.error ?? "the session was lost")} (gave up after ${MAX_PROFILE_RESTARTS} restarts)`,
+          );
+        }
+        restarts++;
+        position = null;
+        waits = 0;
+        continue;
+      }
+
+      try {
+        position = parseProfileProgress(report);
+      } catch (error) {
+        throw new NonRetryableError(`${stepName}: ${(error as Error).message}`);
+      }
+      const advanced = (position?.nextPage ?? 0) > page;
+      if (report.ok !== false) {
+        if (!position || !advanced) {
+          throw new NonRetryableError(`${stepName}: the report shows no page read`);
+        }
+        if (report.status === "complete") return { fetched: position.fetched, restarts };
+        waits = 0;
+        continue;
+      }
+
+      if (advanced) waits = 0;
+      if (waits >= MAX_RATE_LIMIT_WAITS) {
+        throw incomplete(
+          stepName,
+          `${String(report.error ?? "rate limited")} (gave up after ${MAX_RATE_LIMIT_WAITS} waits)`,
+        );
+      }
+      waits++;
+      totalWaits++;
+      await runJobStep(
+        step,
+        runner,
+        refreshLockStepName(tag, `rl${totalWaits}`),
+        stageRefreshLockCommand(owner, params.source),
+        IMPORT_SHORT_STEP_POLICY,
+      );
+      await step.sleep(
+        rateLimitWaitStepName(tag, totalWaits),
+        `${rateLimitSleepSeconds(report)} seconds`,
       );
     }
   }
@@ -768,6 +931,66 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
     }
 
     throw new NonRetryableError(`export ${tag}: [export_restart_required] ${lastRestartReason}`);
+  }
+
+  /** Commits one staged batch: `plan`, one `load` per day, `finalize`. */
+  private async loadStagedBatch(
+    step: WorkflowStep,
+    runner: JobRunner,
+    params: ValidatedImportParams,
+    batch: Pick<PreparedBatch, "batchRunId" | "fromDay" | "toDay">,
+    tag: string,
+    owner: string,
+  ): Promise<{ daysLoaded: number; rowsLoaded: number; skippedChunks: number }> {
+    const planStep = await this.planBatchWithLeaseWait(
+      step,
+      runner,
+      params,
+      batch.batchRunId,
+      tag,
+      owner,
+    );
+    let plan: ImportPlan;
+    try {
+      plan = parseImportPlan(planStep.report, batch);
+    } catch (error) {
+      throw new NonRetryableError((error as Error).message);
+    }
+
+    let daysLoaded = 0;
+    let rowsLoaded = 0;
+    for (const day of plan.status === "noop" ? [] : plan.days) {
+      // Refresh the 2h R2 run lock before each additional day load so slow PyIceberg
+      // retries never let the lock expire mid-batch.
+      if (daysLoaded > 0) {
+        await runJobStep(
+          step,
+          runner,
+          refreshLockStepName(tag, `d${daysLoaded}`),
+          stageRefreshLockCommand(owner, params.source),
+          IMPORT_SHORT_STEP_POLICY,
+        );
+      }
+      const dayStep = await runJobStep(
+        step,
+        runner,
+        loadStepName(tag, day),
+        importLoadCommand(batch.batchRunId, params, day, owner),
+        IMPORT_DAY_POLICY,
+        { summarize: summarizeDayReport },
+      );
+      rowsLoaded += typeof dayStep.report.rows === "number" ? dayStep.report.rows : 0;
+      daysLoaded++;
+    }
+    await runJobStep(
+      step,
+      runner,
+      finalizeStepName(tag),
+      importFinalizeCommand(batch.batchRunId, owner),
+      IMPORT_FINALIZE_POLICY,
+    );
+    // Skipped chunks come from the plan only: each day's load reports its share of them again.
+    return { daysLoaded, rowsLoaded, skippedChunks: plan.skippedChunks };
   }
 
   /**

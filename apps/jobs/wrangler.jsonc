@@ -104,7 +104,7 @@
   "vars": {
     "HAPSU_INSTANCE": "",
     "HAPSU_NAMESPACE": "hapsu",
-    "HAPSU_IMPORT_SOURCES": "posthog,mixpanel"
+    "HAPSU_IMPORT_SOURCES": "posthog,mixpanel,mixpanel-profiles"
   },
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
   // Bindings are not inherited, so each environment lists its own.
@@ -173,7 +173,7 @@
       "vars": {
         "HAPSU_INSTANCE": "",
         "HAPSU_NAMESPACE": "hapsu",
-        "HAPSU_IMPORT_SOURCES": "posthog,mixpanel"
+        "HAPSU_IMPORT_SOURCES": "posthog,mixpanel,mixpanel-profiles"
       }
     }
   }

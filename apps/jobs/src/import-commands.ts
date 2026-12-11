@@ -66,6 +66,8 @@ export interface MixpanelImportParams extends CommonImportParams {
   mixpanelProjectId: string;
   /** IANA timezone of a project created before 2023 (default `UTC`). */
   mixpanelTimezone?: string;
+  /** Import events only. No effect on `action: "verify"`. */
+  noProfiles?: boolean;
 }
 
 /**
@@ -101,6 +103,7 @@ export interface ValidatedMixpanelImportParams extends CommonValidatedParams {
   mixpanelRegion: MixpanelRegion;
   mixpanelProjectId: string;
   mixpanelTimezone: string;
+  noProfiles: boolean;
 }
 
 export type ValidatedImportParams = ValidatedPostHogImportParams | ValidatedMixpanelImportParams;
@@ -111,6 +114,25 @@ export interface PreparedBatch {
   fromDay: string;
   toDay: string;
   dayCount: number;
+}
+
+/** The profile phase of a Mixpanel run, after its event batches. */
+export interface PreparedProfiles {
+  index: number;
+  batchRunId: string;
+  /** Last day of the run, where every profile row goes. */
+  snapshotDay: string;
+  /** Fetch only profiles seen on or after this day. Null: all of them. */
+  sinceDay: string | null;
+}
+
+/** Where the paging of one profile result stands, as `fetch-profiles` reports it. */
+export interface ProfileFetchProgress {
+  nextPage: number;
+  sessionId: string | null;
+  pageSize: number;
+  total: number;
+  fetched: number;
 }
 
 export interface ParsedStageReport {
@@ -160,6 +182,7 @@ const PARAM_KEYS: Record<ImportSource, ReadonlySet<string>> = {
     "mixpanelRegion",
     "mixpanelProjectId",
     "mixpanelTimezone",
+    "noProfiles",
   ]),
 };
 const PRIVACY_KEYS = new Set(["collectIp", "collectUserAgent", "stripUrlQuery"]);
@@ -182,8 +205,10 @@ export const DEFAULT_EXPORT_LOOKBACK_DAYS = 1;
 export const RATE_LIMIT_SLEEP_SECONDS = 15 * 60;
 /** Cap on `Retry-After`. Half the 2-hour run lock, which is refreshed before every sleep. */
 export const MAX_RATE_LIMIT_SLEEP_SECONDS = 60 * 60;
-/** Max rate-limit waits per batch. */
+/** Max rate-limit waits per batch. For profiles, per page: reading one resets the count. */
 export const MAX_RATE_LIMIT_WAITS = 8;
+/** Times the profile phase starts over with a new Mixpanel session before it gives up. */
+export const MAX_PROFILE_RESTARTS = 2;
 
 /** Canonical step-name builders shared by `ImportWorkflow` and CLI progress parsing/tests. */
 export const IMPORT_STEP_NAMES = {
@@ -221,6 +246,24 @@ export function mixpanelStageStepName(tag: string, wait = 0): string {
 
 export function rateLimitWaitStepName(tag: string, wait: number): string {
   return `rate-limit-wait ${tag} w${wait}`;
+}
+
+export function fetchProfilesStepName(
+  tag: string,
+  restart: number,
+  page: number,
+  wait = 0,
+): string {
+  const attempt = restart === 0 ? "" : ` r${restart}`;
+  return `fetch-profiles ${tag}${attempt} p${page}${wait === 0 ? "" : ` w${wait}`}`;
+}
+
+export function stageProfilesStepName(tag: string): string {
+  return `stage-profiles ${tag}`;
+}
+
+export function profileMarkerStepName(tag: string): string {
+  return `profile-marker ${tag}`;
 }
 
 export function planStepName(tag: string, wait = 0): string {
@@ -297,7 +340,7 @@ function validateMixpanelOrigin(
   p: Record<string, unknown>,
 ): Pick<
   ValidatedMixpanelImportParams,
-  "source" | "mixpanelRegion" | "mixpanelProjectId" | "mixpanelTimezone"
+  "source" | "mixpanelRegion" | "mixpanelProjectId" | "mixpanelTimezone" | "noProfiles"
 > {
   const mixpanelRegion = MIXPANEL_REGIONS.find((r) => r === p.mixpanelRegion);
   if (!mixpanelRegion) {
@@ -314,11 +357,15 @@ function validateMixpanelOrigin(
   ) {
     throw new Error("mixpanelTimezone must be an IANA timezone name");
   }
+  if (p.noProfiles !== undefined && typeof p.noProfiles !== "boolean") {
+    throw new Error("noProfiles must be a boolean");
+  }
   return {
     source: "mixpanel",
     mixpanelRegion,
     mixpanelProjectId: p.mixpanelProjectId,
     mixpanelTimezone,
+    noProfiles: p.noProfiles === true,
   };
 }
 
@@ -497,6 +544,7 @@ export function stagePrepareRunCommand(params: ValidatedImportParams, owner: str
       args.push("--export-lookback-days", String(params.exportLookbackDays));
     }
     if (params.noWatermark) args.push("--no-watermark");
+    if (params.source === "mixpanel" && params.noProfiles) args.push("--no-profiles");
     appendPrivacyFlags(args, params.privacy);
   }
   return nodeStage(params.source, "prepare-run", args);
@@ -576,6 +624,105 @@ export function stageBatchCommand(
   }
   appendPrivacyFlags(args, params.privacy);
   return nodeStage(params.source, "stage", args);
+}
+
+/** Mixpanel's profile API has no PostHog counterpart. */
+function requireMixpanel(
+  params: ValidatedImportParams,
+  job: string,
+): ValidatedMixpanelImportParams {
+  if (params.source !== "mixpanel") throw new Error(`${job} applies only to a Mixpanel import`);
+  return params;
+}
+
+/** Reads the next pages. Without `from`, starts a new result at page 0. */
+export function stageFetchProfilesCommand(
+  params: ValidatedImportParams,
+  profiles: PreparedProfiles,
+  from: ProfileFetchProgress | null,
+  owner: string,
+): JobCommand {
+  const mixpanel = requireMixpanel(params, "fetch-profiles");
+  const args = [
+    "--run-id",
+    profiles.batchRunId,
+    "--owner",
+    owner,
+    ...originFlags(mixpanel),
+    "--mixpanel-timezone",
+    mixpanel.mixpanelTimezone,
+    "--project",
+    mixpanel.projectId,
+    "--snapshot-day",
+    profiles.snapshotDay,
+  ];
+  if (profiles.sinceDay) args.push("--since", profiles.sinceDay);
+  if (from) {
+    args.push(
+      "--page",
+      String(from.nextPage),
+      // One argument, because Mixpanel chooses the ID and it could start with a dash.
+      `--session-id=${from.sessionId ?? ""}`,
+      "--page-size",
+      String(from.pageSize),
+      "--total",
+      String(from.total),
+      "--fetched",
+      String(from.fetched),
+    );
+  }
+  appendPrivacyFlags(args, mixpanel.privacy);
+  return nodeStage("mixpanel", "fetch-profiles", args);
+}
+
+export function stageProfilesCommand(
+  params: ValidatedImportParams,
+  profiles: PreparedProfiles,
+  fetched: number,
+  owner: string,
+): JobCommand {
+  const mixpanel = requireMixpanel(params, "stage-profiles");
+  const args = [
+    "--run-id",
+    profiles.batchRunId,
+    "--owner",
+    owner,
+    ...originFlags(mixpanel),
+    "--project",
+    mixpanel.projectId,
+    "--snapshot-day",
+    profiles.snapshotDay,
+    "--fetched",
+    String(fetched),
+    "--now",
+    mixpanel.now,
+  ];
+  if (mixpanel.retentionDays !== undefined) {
+    args.push("--retention-days", String(mixpanel.retentionDays));
+  }
+  appendPrivacyFlags(args, mixpanel.privacy);
+  return nodeStage("mixpanel", "stage-profiles", args);
+}
+
+export function stageAdvanceProfileMarkerCommand(
+  params: ValidatedImportParams,
+  profiles: PreparedProfiles,
+  owner: string,
+): JobCommand {
+  const mixpanel = requireMixpanel(params, "advance-profile-marker");
+  return nodeStage("mixpanel", "advance-profile-marker", [
+    "--run-id",
+    mixpanel.runId,
+    "--owner",
+    owner,
+    ...originFlags(mixpanel),
+    "--project",
+    mixpanel.projectId,
+    "--snapshot-day",
+    profiles.snapshotDay,
+    "--now",
+    mixpanel.now,
+  ]);
 }
 
 export function stageAdvanceWatermarkCommand(
@@ -678,6 +825,8 @@ export function parsePreparedBatches(report: JobReport): {
   fromDay: string | null;
   toDay: string | null;
   batches: PreparedBatch[];
+  /** Absent when the run imports no profiles. Without it, `ready` always has a batch. */
+  profiles?: PreparedProfiles;
   watermark: Json | null;
 } {
   const status = report.status;
@@ -688,11 +837,12 @@ export function parsePreparedBatches(report: JobReport): {
   if (status === "up_to_date") {
     return { status: "up_to_date", fromDay: null, toDay: null, batches: [], watermark };
   }
+  const profiles = report.profiles === undefined ? null : parsePreparedProfiles(report.profiles);
   const fromDay =
     typeof report.from_day === "string" && DAY.test(report.from_day) ? report.from_day : null;
   const toDay = typeof report.to_day === "string" && DAY.test(report.to_day) ? report.to_day : null;
   const rawBatches = report.batches;
-  if (!Array.isArray(rawBatches) || rawBatches.length === 0) {
+  if (!Array.isArray(rawBatches) || (rawBatches.length === 0 && !profiles)) {
     throw new Error("prepare-run ready report is missing batches array");
   }
   const batches: PreparedBatch[] = [];
@@ -725,7 +875,60 @@ export function parsePreparedBatches(report: JobReport): {
       dayCount: obj.day_count,
     });
   }
-  return { status: "ready", fromDay, toDay, batches, watermark };
+  return {
+    status: "ready",
+    fromDay,
+    toDay,
+    batches,
+    ...(profiles ? { profiles } : {}),
+    watermark,
+  };
+}
+
+function parsePreparedProfiles(raw: Json | undefined): PreparedProfiles {
+  const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const { index, batch_run_id: batchRunId, snapshot_day: snapshotDay, since_day: since } = obj;
+  const sinceDay = since ?? null;
+  if (
+    typeof index !== "number" ||
+    !Number.isInteger(index) ||
+    index < 1 ||
+    typeof batchRunId !== "string" ||
+    !RUN_ID.test(batchRunId) ||
+    typeof snapshotDay !== "string" ||
+    !DAY.test(snapshotDay) ||
+    (sinceDay !== null && (typeof sinceDay !== "string" || !DAY.test(sinceDay)))
+  ) {
+    throw new Error("prepare-run profiles entry has invalid fields");
+  }
+  return { index, batchRunId, snapshotDay, sinceDay };
+}
+
+/**
+ * Reads the position out of a `fetch-profiles` report, successful or `rate_limited`. Strict, since
+ * a wrong one would skip profiles. Null: no page has been read yet.
+ */
+export function parseProfileProgress(report: JobReport): ProfileFetchProgress | null {
+  const count = (key: string): number => {
+    const value = report[key];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      throw new Error(`fetch-profiles report has invalid ${key}: ${String(value)}`);
+    }
+    return value;
+  };
+  const nextPage = count("next_page");
+  if (nextPage === 0) return null;
+  const sessionId = report.session_id ?? null;
+  if (sessionId !== null && typeof sessionId !== "string") {
+    throw new Error("fetch-profiles report has an invalid session_id");
+  }
+  return {
+    nextPage,
+    sessionId,
+    pageSize: count("page_size"),
+    total: count("total"),
+    fetched: count("fetched"),
+  };
 }
 
 /**
@@ -801,6 +1004,26 @@ function parseStageDetails(report: JobReport): StageDetails {
     droppedEdges: counts(report.dropped_edges),
     deduplicatedEdges: count(report.deduplicated_edges),
     insertIdMissing: count(report.insert_id_missing),
+  };
+}
+
+/** What became of the profiles that were fetched. */
+export function parseProfileStageReport(
+  stepResult: Pick<JobStepResult, "report" | "reportTruncated">,
+): {
+  status: "staged" | "empty";
+  duplicates: number;
+  rejected: Record<string, number>;
+  discarded: Record<string, number>;
+} {
+  const { status } = parseStageReport(stepResult);
+  const { rejected, discarded } = parseStageDetails(stepResult.report);
+  const duplicates = stepResult.report.duplicate_profiles;
+  return {
+    status,
+    duplicates: typeof duplicates === "number" ? duplicates : 0,
+    rejected,
+    discarded,
   };
 }
 

@@ -1,5 +1,6 @@
 /**
- * Mixpanel Raw Data Export client (spec `6.9.mixpanel`, design §3.1 and §3.6).
+ * Mixpanel client: Raw Data Export (spec `6.9.mixpanel`, design §3.1 and §3.6) and user profiles
+ * from the Query API (spec `6.9.mixpanel-profiles`, design §3.9).
  *
  * One call is one request. The Workflow owns retries and rate-limit waits, because Mixpanel allows
  * 60 exports per hour and a retry loop in here would spend that quota unseen.
@@ -32,19 +33,53 @@ export const MIXPANEL_EXPORT_HOSTS: Readonly<Record<MixpanelRegion, string>> = {
   in: "data-in.mixpanel.com",
 };
 
+/** Query API hosts. Different from the export hosts. */
+export const MIXPANEL_QUERY_HOSTS: Readonly<Record<MixpanelRegion, string>> = {
+  us: "mixpanel.com",
+  eu: "eu.mixpanel.com",
+  in: "in.mixpanel.com",
+};
+
 /** Longest silence, before or between bytes, that counts as a stalled export. */
 export const EXPORT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const ERROR_BODY_MAX_BYTES = 4_096;
 const ERROR_DETAIL_MAX_CHARS = 300;
+
+/** Mixpanel's documented page size, for an estimate without a usable one. */
+const DEFAULT_PROFILE_PAGE_SIZE = 1_000;
+/** Profile results up to this many pages are read without pacing. */
+export const UNPACED_PROFILE_PAGES = 50;
+/** Pause before each request of a longer result: just under Mixpanel's 60 queries per hour. */
+export const PROFILE_REQUEST_INTERVAL_MS = 61_000;
+
+/** Null before the first page: its size is not known yet. */
+export function isProfileFetchPaced(total: number | null, pageSize: number | null): boolean {
+  return total !== null && pageSize !== null && Math.ceil(total / pageSize) > UNPACED_PROFILE_PAGES;
+}
+
+/** Rough duration of a full profile fetch, for the plan shown before an import starts. */
+export function estimateProfileFetchSeconds(total: number, pageSize: number): number {
+  const size = pageSize > 0 ? pageSize : DEFAULT_PROFILE_PAGE_SIZE;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const secondsPerPage = isProfileFetchPaced(total, size) ? PROFILE_REQUEST_INTERVAL_MS / 1_000 : 2;
+  return pages * secondsPerPage;
+}
 
 /**
  * - `transient`: the same request can succeed later (network, 408, 5xx, incomplete body).
  * - `rate_limited`: HTTP 429. Wait much longer than for a transient failure.
  * - `auth`: HTTP 401 or 403.
  * - `unreachable`: TLS or certificate failure.
+ * - `session_lost`: a paged profile query cannot be completed. Start it again at page 0.
  * - `failed`: anything else. The same request will fail again.
  */
-export type MixpanelErrorKind = "transient" | "rate_limited" | "auth" | "unreachable" | "failed";
+export type MixpanelErrorKind =
+  | "transient"
+  | "rate_limited"
+  | "auth"
+  | "unreachable"
+  | "session_lost"
+  | "failed";
 
 export class MixpanelExportError extends Error {
   override name = "MixpanelExportError";
@@ -77,6 +112,26 @@ export function validateMixpanelProjectId(raw: string): string {
   return id;
 }
 
+export interface ProfilePageRequest {
+  /** 0-based. Every page but the first needs the `sessionId` of the first. */
+  readonly page: number;
+  readonly sessionId?: string | null;
+  /** Only profiles whose `$last_seen` is on or after this day (YYYY-MM-DD). */
+  readonly sinceDay?: string | null;
+}
+
+export interface ProfilePage {
+  readonly sessionId: string | null;
+  readonly pageSize: number;
+  /** Profiles in the whole result. Mixpanel may send it only with the first page. */
+  readonly total: number | null;
+  readonly profiles: readonly unknown[];
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export interface MixpanelClientOptions {
   readonly region: MixpanelRegion;
   readonly projectId: string;
@@ -89,7 +144,8 @@ export interface MixpanelClientOptions {
 }
 
 export class MixpanelClient {
-  private readonly host: string;
+  private readonly exportHost: string;
+  private readonly queryHost: string;
   private readonly projectId: string;
   private readonly authorization: string;
   private readonly secrets: readonly string[];
@@ -98,7 +154,8 @@ export class MixpanelClient {
   private readonly now: () => number;
 
   constructor(options: MixpanelClientOptions) {
-    this.host = MIXPANEL_EXPORT_HOSTS[options.region];
+    this.exportHost = MIXPANEL_EXPORT_HOSTS[options.region];
+    this.queryHost = MIXPANEL_QUERY_HOSTS[options.region];
     this.projectId = validateMixpanelProjectId(options.projectId);
     const pair = parseMixpanelServiceAccount(options.serviceAccount);
     this.authorization = `Basic ${basicCredentials(pair)}`;
@@ -120,19 +177,110 @@ export class MixpanelClient {
       to_date: toDay,
       time_in_ms: "true",
     });
-    const url = `https://${this.host}/api/2.0/export?${query}`;
-    const what = `Mixpanel export ${fromDay}..${toDay}`;
+    const url = `https://${this.exportHost}/api/2.0/export?${query}`;
+    yield* this.request(`Mixpanel export ${fromDay}..${toDay}`, url, {
+      method: "GET",
+      headers: { accept: "application/x-ndjson, text/plain, application/json" },
+    });
+  }
+
+  /**
+   * Reads one page of the current user profiles. Pages of one result share a `session_id`, whose
+   * lifetime Mixpanel does not document, so any answer to a later page that does not continue the
+   * same result is `session_lost`.
+   */
+  async fetchProfilePage(request: ProfilePageRequest): Promise<ProfilePage> {
+    const { page, sessionId = null, sinceDay = null } = request;
+    const form = new URLSearchParams();
+    if (sinceDay) form.set("where", `properties["$last_seen"] >= "${sinceDay}T00:00:00"`);
+    if (page > 0) {
+      if (sessionId === null) throw new TypeError("a later profile page needs a session ID");
+      form.set("session_id", sessionId);
+      form.set("page", String(page));
+    }
+    const what = `Mixpanel profiles page ${page}`;
+    const query = new URLSearchParams({ project_id: this.projectId });
+    const chunks: Uint8Array[] = [];
+    try {
+      const url = `https://${this.queryHost}/api/query/engage?${query}`;
+      for await (const chunk of this.request(what, url, {
+        method: "POST",
+        body: form.toString(),
+        headers: {
+          accept: "application/json",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+      })) {
+        chunks.push(chunk);
+      }
+    } catch (err) {
+      // The same query was accepted for page 0, so what Mixpanel refuses now is the session.
+      if (page > 0 && err instanceof MixpanelExportError && err.kind === "failed") {
+        throw new MixpanelExportError(err.message, "session_lost", { cause: err });
+      }
+      throw err;
+    }
+
+    let answer: unknown;
+    try {
+      answer = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+    } catch {
+      // Without the parser's message, which can quote a profile.
+      throw new MixpanelExportError(`${what}: the response is not complete JSON`, "transient");
+    }
+    const body = (typeof answer === "object" && answer !== null ? answer : {}) as Record<
+      string,
+      unknown
+    >;
+    const session = typeof body.session_id === "string" && body.session_id ? body.session_id : null;
+    const problem =
+      !Array.isArray(body.results) || !isCount(body.page_size) || body.page_size === 0
+        ? "unexpected response"
+        : page === 0 && !isCount(body.total)
+          ? "the response has no total"
+          : body.page !== undefined && body.page !== page
+            ? "the response is for another page"
+            : page > 0 && session !== null && session !== sessionId
+              ? "the response belongs to another session"
+              : null;
+    if (problem !== null) {
+      throw new MixpanelExportError(`${what}: ${problem}`, page === 0 ? "failed" : "session_lost");
+    }
+    return {
+      sessionId: session ?? sessionId,
+      pageSize: body.page_size as number,
+      total: isCount(body.total) ? body.total : null,
+      profiles: body.results as unknown[],
+    };
+  }
+
+  /** How many profiles a full import would fetch. One request. */
+  async countProfiles(): Promise<{ readonly total: number; readonly pageSize: number }> {
+    const { total, pageSize } = await this.fetchProfilePage({ page: 0 });
+    return { total: total as number, pageSize };
+  }
+
+  /** Sends one request and streams its decompressed body. */
+  private async *request(
+    what: string,
+    url: string,
+    init: {
+      readonly method: string;
+      readonly body?: string;
+      readonly headers: Readonly<Record<string, string>>;
+    },
+  ): AsyncGenerator<Uint8Array> {
     const controller = new AbortController();
     try {
       const res = await this.withIdleTimeout(
         this.fetchImpl(url, {
-          method: "GET",
+          ...init,
           redirect: "error",
           signal: controller.signal,
           headers: {
             authorization: this.authorization,
-            accept: "application/x-ndjson, text/plain, application/json",
             "accept-encoding": "gzip",
+            ...init.headers,
           },
         }),
       );
