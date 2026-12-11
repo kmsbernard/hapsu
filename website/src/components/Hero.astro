@@ -74,8 +74,19 @@ const completed = REVENUE.slice(0, -1);
 const total = REVENUE.reduce((sum, point) => sum + point.value, 0);
 const lastDay = completed[completed.length - 1] ?? REVENUE[0];
 const dayBefore = completed[completed.length - 2] ?? lastDay;
-const deltaPct = (((lastDay.value - dayBefore.value) / dayBefore.value) * 100).toFixed(1);
-const average = Number((completed.reduce((sum, point) => sum + point.value, 0) / completed.length).toFixed(1));
+const deltaPct = Number(
+  (((lastDay.value - dayBefore.value) / Math.abs(dayBefore.value)) * 100).toFixed(1),
+);
+const deltaText = `${deltaPct > 0 ? "▲" : deltaPct < 0 ? "▼" : ""}${Math.abs(deltaPct)}%`;
+const deltaClass =
+  deltaPct > 0
+    ? "hp-stat-delta hp-stat-up"
+    : deltaPct < 0
+      ? "hp-stat-delta hp-stat-down"
+      : "hp-stat-delta";
+const average = Number(
+  (completed.reduce((sum, point) => sum + point.value, 0) / completed.length).toFixed(1),
+);
 const best = completed.reduce((top, point) => (point.value > top.value ? point : top));
 const today = REVENUE[REVENUE.length - 1] ?? lastDay;
 
@@ -89,7 +100,9 @@ const points = REVENUE.map((point, index) => ({
 const solid = points.slice(0, -1);
 const lastSolid = solid[solid.length - 1] ?? points[0];
 const partial = points[points.length - 1] ?? lastSolid;
-const linePath = solid.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
+const linePath = solid
+  .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
+  .join(" ");
 const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
 
 // How the agent writes amounts in its answer: exact cents, or whole dollars when rounding.
@@ -154,7 +167,7 @@ const dollars = (value: number, cents = true) =>
         <div
           class="hp-app"
           role="img"
-          aria-label={`Area chart of daily revenue in US dollars over the last 14 days, between ${usd(Math.min(...completed.map((point) => point.value)))} and ${usd(best.value)} a day, ${usd(total)} in total. Today so far: ${usd(today.value)}.`}
+          aria-label={`Area chart of daily revenue in US dollars over the last 14 days, between ${usd(Math.min(...completed.map((point) => point.value)))} and ${usd(best.value)} a day, ${dollars(total)} in total. Today so far: ${usd(today.value)}.`}
         >
           <div class="hp-app-header">
             <div>
@@ -172,7 +185,7 @@ const dollars = (value: number, cents = true) =>
               <div class="hp-stat-label">total (14d)</div>
             </div>
             <div>
-              <div class="hp-stat">{usd(lastDay.value)} <span class="hp-stat-up">▲{deltaPct}%</span></div>
+              <div class="hp-stat">{usd(lastDay.value)} <span class={deltaClass}>{deltaText}</span></div>
               <div class="hp-stat-label">last day</div>
             </div>
             <div>
@@ -214,7 +227,7 @@ const dollars = (value: number, cents = true) =>
           </div>
         </div>
         <p class="hp-say">
-          Revenue over the last 14 days came to <b>{dollars(total)}</b>, about {dollars(average, false)} a day.
+          Revenue over the last 14 days came to <b>{dollars(total)}</b>, and the 13 full days averaged about {dollars(average, false)}.
           The best day was {best.day} at {dollars(best.value)}, and today is still filling in.
         </p>
       </div>
@@ -621,15 +634,27 @@ const dollars = (value: number, cents = true) =>
     font-variant-numeric: tabular-nums;
   }
 
-  .hp-stat-up {
+  .hp-stat-delta {
     font-size: 0.7rem;
     font-weight: 500;
     letter-spacing: 0;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-stat-up {
     color: #16a34a;
+  }
+
+  .hp-stat-down {
+    color: #dc2626;
   }
 
   :global([data-theme="dark"]) .hp-stat-up {
     color: #4ade80;
+  }
+
+  :global([data-theme="dark"]) .hp-stat-down {
+    color: #f87171;
   }
 
   .hp-stat-label {
