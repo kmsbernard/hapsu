@@ -1,6 +1,6 @@
 # RevenueCat L2
 
-Live delivery is in scope on a throwaway RevenueCat project. The local coding agent on the maintainer's always-on Mac runs this page. It does not open a pull request, it does not merge, and it does not message the PM or the maintainer. When it needs an approval it writes `BLOCKED_APPROVAL` and stops. [approvals.md](./approvals.md) is how an approval comes back. If this page and the prompt disagree, this page wins.
+This page records live RevenueCat deliveries on a throwaway project. A step that needs an approval ends the session with `BLOCKED_APPROVAL` until a maintainer has approved it ([README.md](./README.md#stopping-and-reporting)).
 
 The scripts are in [harness/recorders/rn/agent/revenuecat](../../../harness/recorders/rn/agent/revenuecat/README.md). They are the only RevenueCat client. Do not call the API with curl, and do not write another client. `--dry-run` is supported on `webhook.ts create`, `webhook.ts list`, `webhook.ts delete`, and `purchase.ts`; it prints the planned request with secrets redacted and makes no call. Run `--dry-run` before every live network command. `webhook.ts store` and `webhook.ts check-approval` reject `--dry-run` without reading stdin or touching files.
 
@@ -8,7 +8,7 @@ Nothing in this session is created until Preflight 0 has a confirmed plan and th
 
 `pnpm harness preflight` checks the shared vendor state directory. It is not this session's plan check, and a PostHog or Mixpanel cell in that report does not gate this page. The scripts check `credentials.env` and `revenuecat_l2` themselves.
 
-The listener this page starts is the unattended webhook recorder, `pnpm harness record revenuecat webhook --unattended --confirm-live` (#129). Do not pass `--interactive`. Do not edit the manifest, fixtures, or `recorded-deliveries`; the implementer integrates the recorded deliveries in a later pull request.
+The listener this page starts is the unattended webhook recorder, `pnpm harness record revenuecat webhook --unattended --confirm-live` (#129). Do not pass `--interactive`. Do not edit the manifest, fixtures, or `recorded-deliveries`; the recorded deliveries are integrated in a later pull request.
 
 ## Preflight 0 — plan and cost
 
@@ -22,7 +22,7 @@ Public docs, read 2026-12-09:
 | [Pricing](https://www.revenuecat.com/pricing) | One self-serve plan. Free until $2,500 of monthly tracked revenue (MTR) in a billing period, then 1% of MTR. A credit card is optional. No per-project fee is listed. |
 | [Account management](https://www.revenuecat.com/docs/welcome/set-up-revenuecat/account-management) | MTR is revenue tracked before store commission and taxes, including purchases and renewals. Invoices live under the billing category of the project owner's account settings. The docs do not say whether Test Store or sandbox revenue counts as MTR. |
 
-The maintainer's plan is not verified by those pages. Read it on the dashboard:
+Those pages do not say which plan your account is on. Read it on the dashboard:
 
 1. Open the RevenueCat dashboard and the project owner's account settings.
 2. Open the billing category, then the Invoices page named in the account-management doc.
@@ -33,13 +33,13 @@ The maintainer's plan is not verified by those pages. Read it on the dashboard:
 
 A legacy plan that does not list webhooks is not Pro for this page. If the dashboard shows an upgrade price, that price is the expected cost. If it offers a move to the current plan and shows no price, the published price is 0 under $2,500 MTR, and the report says the dashboard showed no price. Unknown is not 0.
 
-Then stop `BLOCKED_APPROVAL` with the amount you read, including 0. Do not create the project in the same turn. Cost approval is the `revenuecat_l2` object in the harness approvals file, written by the approver before the next prompt, plus the approval block in [approvals.md](./approvals.md). The script checks the file. The agent checks the block. Both have to name the same action.
+Then stop `BLOCKED_APPROVAL` with the amount you read, including 0. Do not create the project in the same turn. Cost approval is the `revenuecat_l2` object in the harness approvals file, written by the maintainer who approves it. The scripts check that file.
 
 ```json
 {
   "version": 1,
   "revenuecat_l2": {
-    "approved_by": "PM",
+    "approved_by": "maintainer",
     "approved_at": "2026-12-09T00:00:00Z",
     "max_cost_usd_per_month": 0,
     "running_total_usd_per_month": 0,
@@ -48,7 +48,7 @@ Then stop `BLOCKED_APPROVAL` with the amount you read, including 0. Do not creat
 }
 ```
 
-`approved_by` is `PM` when the running total is at or under 100 USD/month, and `maintainer` when it is above. The PM approves at or under 100. Above 100, the approver is the maintainer (brief amendment 15). Add an action to `actions` only after that action's own approval. A project approval is not a key approval, a tunnel approval, or a webhook approval.
+The fields the scripts accept are in the [script README](../../../harness/recorders/rn/agent/revenuecat/README.md#approval-file). Add an action to `actions` only after that action's own approval. A project approval is not a key approval, a tunnel approval, or a webhook approval.
 
 Check the file with no network:
 
@@ -67,8 +67,7 @@ Exit 2 is `BLOCKED_APPROVAL`. Do not continue.
 | Open a quick tunnel | `tunnel` | 0. The first run still needs approval, because it exposes a local port. |
 | Create the webhook | `webhook` | 0, unless the dashboard or the API shows a charge. |
 | Test Store purchase | `test_store_purchase` | 0 only when Preflight 0 already showed that this traffic cannot reach $2,500 MTR. Otherwise `unknown`. |
-| Install cloudflared, Playwright, or `@revenuecat/purchases-js` | tool install in [approvals.md](./approvals.md) | 0. The scripts do not install them. |
-| Widen the `claude -p` command allowlist beyond the default (`xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, read-only shell) — e.g. to invoke `cloudflared`, `playwright`, or write-capable `node` scripts | allowlist change in [approvals.md](./approvals.md) | 0. Every extra command stays `BLOCKED_APPROVAL` until approved. |
+| Install cloudflared, Playwright, or `@revenuecat/purchases-js` | none; a tool install | 0. The scripts do not install them. |
 
 ## Order
 
@@ -152,7 +151,7 @@ The command prints `stored`, the name, the byte count, and `mode: 600`. If the m
 
 ## Tunnel
 
-`cloudflared` on `PATH` is required. It is not part of the default `claude -p` command allowlist (`xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, read-only shell). If `cloudflared` is missing, stop `BLOCKED_APPROVAL` for the tool install. Do not download it in the same turn. Do not use `npx`. Invoking `cloudflared` also requires an allowlist approval and a `tunnel` approval per [approvals.md](./approvals.md).
+`cloudflared` on `PATH` is required. If `cloudflared` is missing, stop `BLOCKED_APPROVAL` for the tool install. Do not download it in the same turn. Do not use `npx`. Running `cloudflared` also requires the `tunnel` approval.
 
 After `tunnel` is approved, print the recorder plan, then start the listener in the background with a fixed port and a fresh output directory inside the state directory, not the repo:
 
@@ -267,7 +266,7 @@ Test Store is not a source for these, and this session does not construct them e
 | `INVOICE_ISSUANCE` | An unpaid invoice. The event-types table marks it for RevenueCat Billing, not for a Test Store purchase. |
 | Refund `CANCELLATION` | A `CANCELLATION` whose `cancel_reason` is a refund (`CUSTOMER_SUPPORT` in the docs). Test Store has no refund control in this session. A Test Store subscription ending after its renewals is not this row. |
 
-These types stay in the `revenuecat-webhook-deliveries` recording waiver. This agent does not edit the manifest.
+These types stay in the `revenuecat-webhook-deliveries` recording waiver. This session does not edit the manifest.
 
 ## Teardown
 
@@ -300,6 +299,6 @@ A signing secret that gets committed has to belong to this throwaway project, an
 
 ## Report
 
-Write `harness/recorders/rn/results/runs/<run-id>/report.md` as in [approvals.md](./approvals.md). Status is `BLOCKED_APPROVAL`, `BLOCKED_ENV`, `BLOCKED_NEEDS_HUMAN`, `BLOCKED_CREDENTIALS`, `BLOCKED_RATE_LIMIT`, `FAIL`, or `PASS`.
+Write `harness/recorders/rn/results/runs/<run-id>/report.md` as in [README.md](./README.md#stopping-and-reporting). Status is `BLOCKED_APPROVAL`, `BLOCKED_ENV`, `BLOCKED_NEEDS_HUMAN`, `BLOCKED_CREDENTIALS`, `BLOCKED_RATE_LIMIT`, `FAIL`, or `PASS`.
 
 The report may include the plan name you read, the MTR figure, `expected_cost_usd_per_month`, `signing_secret_present` (`yes` or `no`), which trigger was sent, the recorder's `VERDICT` and `end_reason`, the `rejected` counts, and which event types arrived. It must not include an API key, a signing secret, the webhook authorization value, a raw webhook body, or a tunnel credential. `TEST` arrived or did not. Test Store webhooks arrived or did not, by type. That measurement is the point of the first run.
