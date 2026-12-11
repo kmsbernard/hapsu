@@ -4,6 +4,8 @@ import { SYNCED_PAGES } from "../scripts/pages.ts";
 import { buildIndexes, renderAll } from "../scripts/sync-guides.ts";
 import {
   convertAlerts,
+  fencedLines,
+  headingsOf,
   indexSource,
   type LinkContext,
   plainHeading,
@@ -200,6 +202,60 @@ describe("rewriteLinks", () => {
   it("refuses relative URLs in raw HTML, which it cannot rewrite", () => {
     expect(() => rewriteLinks(['<img src="mark.svg">'], ctx())).toThrow(/raw HTML/);
     expect(rewriteLinks(['<a href="https://example.com">x</a>'], ctx())).toHaveLength(1);
+  });
+
+  it.each([
+    '<img src = "missing.svg">',
+    "<img src='missing.svg'>",
+    "<img src=missing.svg>",
+    "<img src = missing.svg>",
+    "<a href=../x.md>x</a>",
+    // A tag can span lines, so the attribute may start its line.
+    "src=missing.svg",
+  ])("refuses the relative URL in %s", (line) => {
+    expect(() => rewriteLinks([line], ctx())).toThrow(/raw HTML/);
+  });
+
+  it.each([
+    '<img src = "https://example.com/a.svg">',
+    "<img src='https://example.com/a.svg'>",
+    "<img src=https://example.com/a.svg>",
+    "<img src = //example.com/a.svg>",
+    "<a href=#anchor>x</a>",
+    "<a href = '#anchor'>x</a>",
+    '<img src="data:image/png;base64,AAAA">',
+    "<img src=data:image/png;base64,AAAA>",
+    "<img data-src=missing.svg>",
+    "`<img src=missing.svg>`",
+    "Set src=`value` first.",
+  ])("allows %s", (line) => {
+    expect(rewriteLinks([line], ctx())).toEqual([line]);
+  });
+});
+
+describe("code fences", () => {
+  const inner = ["[example](README.md)", "# Example", "> [!NOTE]", "> text"];
+  const rows: [string, string[]][] = [
+    ["longer backtick fence", ["````md", "```", ...inner, "```", ...inner, "````"]],
+    ["longer tilde fence", ["~~~~md", "~~~", ...inner, "~~~", ...inner, "~~~~"]],
+    ["other fence character", ["```md", "~~~", ...inner, "~~~", ...inner, "```"]],
+    ["run with info text", ["```md", "```js", ...inner, "```"]],
+    ["run indented 4 spaces", ["```md", "    ```", ...inner, "```"]],
+    ["longer, indented closing run", ["```md", ...inner, "   `````  "]],
+    ["fence in a list item", ["     ```md", ...inner, "     ```"]],
+  ];
+  it.each(rows)("%s: keeps every inner line as written", (_name, block) => {
+    expect(fencedLines([...block, "after"])).toEqual([...block.map(() => true), false]);
+    expect(rewriteLinks(block, ctx())).toEqual(block);
+    expect(convertAlerts(block)).toEqual(block);
+    // Processing resumes after the block closes.
+    const doc = [...block, "## After", "[other](other.md)"];
+    expect(headingsOf(doc).map((h) => h.text)).toEqual(["After"]);
+    expect(rewriteLinks(doc, ctx()).at(-1)).toBe("[other](/hapsu/other/)");
+  });
+
+  it("does not open a block on inline code written with three backticks", () => {
+    expect(fencedLines(["```code``` text", "after"])).toEqual([false, false]);
   });
 });
 

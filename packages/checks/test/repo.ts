@@ -24,7 +24,7 @@ export function walk(dir: string, accept: (rel: string) => boolean, out: string[
 
 export function markdownFiles(options: { readonly skipPoc: boolean }): string[] {
   return walk(repoRoot, (rel) => {
-    if (!rel.endsWith(".md")) return false;
+    if (!/\.mdx?$/.test(rel)) return false;
     if (options.skipPoc && (rel.startsWith("poc/") || rel.includes("/poc/"))) return false;
     return true;
   });

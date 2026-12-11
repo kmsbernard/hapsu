@@ -20,7 +20,15 @@ import GithubSlugger from "github-slugger";
 import { BASE, REPO_URL, type SyncedPage } from "./pages.ts";
 
 const RAW_URL = "https://raw.githubusercontent.com/kmsbernard/hapsu/main";
-const FENCE = /^\s*(?:`{3,}|~{3,})/;
+/** Indent, fence run and the rest of the line. A backtick fence has no backtick in its info string. */
+const FENCE = /^(\s*)(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+/**
+ * An attribute that loads or links a relative URL: quoted or unquoted, with optional whitespace
+ * around `=`. Attributes are matched without their tag, because a tag can span lines.
+ * U+E000 marks inline code masked by rewriteLinks.
+ */
+const RELATIVE_ATTRIBUTE =
+  /(?:^|\s)(?:href|src|srcset)\s*=\s*(?:["']|(?=[^\s"'=<>`\uE000]))(?![a-z][a-z0-9+.-]*:|\/\/|#)/i;
 
 export interface Heading {
   /** 0-based line number in the source file. */
@@ -58,7 +66,6 @@ export function plainHeading(raw: string): string {
     .trim();
 }
 
-/** Marks every line inside a fenced code block (fence lines included). */
 /**
  * Heading text as the site renders it, which is what Starlight slugs. Unlike plainHeading
  * (GitHub's anchors, as packages/checks reads them), underscores inside code stay.
@@ -81,24 +88,38 @@ export function siteHeading(raw: string): string {
     .trim();
 }
 
+/**
+ * Marks every line inside a fenced code block (fence lines included).
+ *
+ * As in CommonMark, a block closes only on a run of the same character that is at least as long as
+ * the opening run, has nothing but whitespace after it, and is indented at most 3 spaces. That
+ * limit is relative to the enclosing list item, which is not tracked here: a fence opened deeper
+ * than 3 spaces is taken to sit in a list item, and its limit counts from its own indent.
+ */
 export function fencedLines(lines: readonly string[]): boolean[] {
-  const inside: boolean[] = [];
-  let open: string | null = null;
-  for (const line of lines) {
-    const fence = FENCE.exec(line)?.[0].trim();
-    if (open === null && fence) {
-      open = fence[0] ?? "`";
-      inside.push(true);
-      continue;
+  let open: { readonly char: string; readonly length: number; readonly maxIndent: number } | null =
+    null;
+  return lines.map((line) => {
+    const [, indent = "", run = "", rest = ""] = FENCE.exec(line) ?? [];
+    if (open === null) {
+      if (run === "") return false;
+      open = {
+        char: run.charAt(0),
+        length: run.length,
+        maxIndent: indent.length > 3 ? indent.length + 3 : 3,
+      };
+      return true;
     }
-    if (open !== null) {
-      inside.push(true);
-      if (fence?.startsWith(open)) open = null;
-      continue;
+    if (
+      run.startsWith(open.char) &&
+      run.length >= open.length &&
+      indent.length <= open.maxIndent &&
+      rest.trim() === ""
+    ) {
+      open = null;
     }
-    inside.push(false);
-  }
-  return inside;
+    return true;
+  });
 }
 
 export function headingsOf(lines: readonly string[]): Heading[] {
@@ -224,7 +245,7 @@ export function rewriteLinks(lines: readonly string[], ctx: LinkContext): string
     if (fenced[i]) return line;
     const spans: string[] = [];
     const masked = line.replace(/`+[^`]*`+/g, (span) => `\uE000${spans.push(span) - 1}\uE000`);
-    if (/\s(?:href|src|srcset)=["'](?![a-z][a-z0-9+.-]*:|\/\/|#)/i.test(masked)) {
+    if (RELATIVE_ATTRIBUTE.test(masked)) {
       throw new Error(`${ctx.source}:${i + 1}: relative URL in raw HTML is not supported`);
     }
     return masked

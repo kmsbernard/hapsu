@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import GithubSlugger from "github-slugger";
 import { describe, expect, it } from "vitest";
+import { BASE, REFERENCE_PAGES, SYNCED_PAGES } from "../../../website/scripts/pages.ts";
 import { isHistoricalFile, markdownFiles, repoRoot } from "./repo.ts";
 
 function plainHeading(raw: string): string {
@@ -63,7 +64,47 @@ function isExternal(dest: string): boolean {
   return /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(dest);
 }
 
+const SITE_DOCS = "website/src/content/docs/";
+const SITE_SLUGS: ReadonlySet<string> = new Set(
+  [...SYNCED_PAGES, ...REFERENCE_PAGES].map((page) => page.slug),
+);
+const SITE_FILES: ReadonlySet<string> = new Set([
+  "index.md",
+  "llms.txt",
+  "llms-small.txt",
+  "llms-full.txt",
+  ...[...SITE_SLUGS].map((slug) => `${slug}.md`),
+]);
+
+/**
+ * A docs site page links to other pages by URL path (`/hapsu/<slug>/`), not by file. The path must
+ * name a page or file the site builds; anchors are checked by the links validator in its build.
+ */
+function isSitePath(dest: string): boolean {
+  const sitePath = dest.replace(/#.*$/, "");
+  if (!sitePath.startsWith(`${BASE}/`)) return false;
+  const rest = sitePath.slice(BASE.length + 1);
+  if (rest === "" || SITE_FILES.has(rest)) return true;
+  // Astro builds pages with `trailingSlash: "always"`.
+  return rest.endsWith("/") && SITE_SLUGS.has(rest.slice(0, -1));
+}
+
 describe("internal markdown links", () => {
+  it("accepts a docs site path only when the site builds it", () => {
+    const rows: [string, boolean][] = [
+      ["/hapsu/", true],
+      ["/hapsu/send/sdks/", true],
+      ["/hapsu/reference/cli/#x", true],
+      ["/hapsu/start/quick-start.md", true],
+      ["/hapsu/llms.txt", true],
+      ["/hapsu/send/sdks", false],
+      ["/hapsu/missing/", false],
+      ["/hapsu/missing.md", false],
+      ["/send/sdks/", false],
+    ];
+    for (const [dest, expected] of rows) expect(isSitePath(dest), dest).toBe(expected);
+  });
+
   it("resolve to a file, and anchors resolve with github-slugger", () => {
     const broken: string[] = [];
     for (const rel of markdownFiles({ skipPoc: true })) {
@@ -71,6 +112,10 @@ describe("internal markdown links", () => {
       const markdown = readFileSync(abs, "utf8");
       for (const dest of destinations(markdown)) {
         if (isExternal(dest)) continue;
+        if (rel.startsWith(SITE_DOCS) && dest.startsWith("/")) {
+          if (!isSitePath(dest)) broken.push(`${rel} -> ${dest}`);
+          continue;
+        }
         const decoded = decodeURI(dest);
         const hashAt = decoded.indexOf("#");
         const filePart = hashAt === -1 ? decoded : decoded.slice(0, hashAt);
@@ -86,7 +131,7 @@ describe("internal markdown links", () => {
           broken.push(`${rel} -> ${dest}`);
           continue;
         }
-        if (anchor.length === 0 || !target.endsWith(".md")) continue;
+        if (anchor.length === 0 || !/\.mdx?$/.test(target)) continue;
         const slug = decodeURIComponent(anchor);
         if (!slugsOf(target).has(slug)) broken.push(`${rel} -> ${dest}`);
       }
