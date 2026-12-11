@@ -9,8 +9,8 @@ const pages = {
   sql: "/analyze/sql-guide/",
   costs: "/operate/costs-and-quotas/",
 };
-const widths = [360, 390, 430, 768];
-const shoot = (w, theme, name) => (name === "landing" && w <= 390) || (name === "quick" && w === 390 && theme === "dark");
+const widths = [360, 390, 430, 768, 1024, 1440];
+const shoot = (w, theme, name) => name === "landing" && theme === "light" && (w === 360 || w === 768 || w === 1024 || w === 1440);
 const _old = (w, theme, name) =>
   (name === "landing") ||
   (w === 390) ||
@@ -23,8 +23,8 @@ for (const w of widths) {
       const context = await browser.newContext({
         viewport: { width: w, height: 844 },
         colorScheme: theme,
-        deviceScaleFactor: w === 768 ? 1 : 2,
-        isMobile: w !== 768,
+        deviceScaleFactor: w >= 768 ? 1 : 2,
+        isMobile: w < 768,
         hasTouch: true,
       });
       await context.addInitScript((t) => localStorage.setItem("starlight-theme", t), theme);
@@ -88,7 +88,7 @@ for (const w of widths) {
       if (shoot(w, theme, name)) {
         await page.screenshot({ path: `/tmp/shots/${name}-${w}-${theme}.jpg`, fullPage: true, type: "jpeg", quality: 70 });
       }
-      if (name === "quick" && w !== 768) {
+      if (name === "quick" && w <= 430) {
         const btn = page.getByRole("button", { name: "Menu" });
         if (await btn.isVisible()) {
           await btn.click();

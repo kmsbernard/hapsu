@@ -557,7 +557,8 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
   /* Data flow */
   .hp-flow {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    /* 2, 3 or 6 columns, so the six steps never leave an empty cell. */
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1px;
     margin: clamp(3rem, 2rem + 3vw, 4.5rem) 0 0;
     padding: 0;
@@ -566,6 +567,18 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
     border-radius: var(--hp-radius-lg);
     background-color: var(--hp-border);
     overflow: hidden;
+  }
+
+  @media (min-width: 36rem) {
+    .hp-flow {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .hp-flow {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
   }
 
   .hp-flow li {
