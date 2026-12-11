@@ -10,7 +10,8 @@ const pages = {
   costs: "/operate/costs-and-quotas/",
 };
 const widths = [360, 390, 430, 768];
-const shoot = (w, theme, name) =>
+const shoot = (w, theme, name) => (name === "landing" && w <= 390) || (name === "quick" && w === 390 && theme === "dark");
+const _old = (w, theme, name) =>
   (name === "landing") ||
   (w === 390) ||
   (w === 360 && theme === "light") ||
@@ -88,7 +89,7 @@ for (const w of widths) {
         await page.screenshot({ path: `/tmp/shots/${name}-${w}-${theme}.jpg`, fullPage: true, type: "jpeg", quality: 70 });
       }
       if (name === "quick" && w !== 768) {
-        const btn = page.locator("starlight-menu-button button");
+        const btn = page.getByRole("button", { name: "Menu" });
         if (await btn.isVisible()) {
           await btn.click();
           await page.waitForTimeout(400);
