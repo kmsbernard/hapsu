@@ -8,6 +8,7 @@ import type { QueryEngine } from "@hapsu/mcp/src/sql/engine.ts";
 import type { KeychainBackend } from "./cf/credentials.ts";
 import { createClackUi, createPromptUi, type UiOptions, type WizardUi } from "./cf/ui.ts";
 import type { WranglerEnv, WranglerRunner } from "./cf/wrangler.ts";
+import { rawFetch } from "./import/raw-http.ts";
 
 export interface EngineConfig {
   readonly accountId: string;
@@ -29,6 +30,8 @@ export interface Io {
   now(): Date;
   sleep(ms: number): Promise<void>;
   readonly fetch: typeof fetch;
+  /** Leaves response bodies compressed, so that a cut-off export is noticed. Default: `fetch`. */
+  readonly rawFetch?: typeof fetch;
   /** Builds the query engine for `tool call`. Default: BasinSqlClient. */
   readonly createEngine?: (config: EngineConfig) => QueryEngine;
   /** Process, filesystem and Wrangler access for Cloudflare deployment commands. Default: the real ones. */
@@ -95,6 +98,7 @@ export function nodeIo(): Io {
     now: () => new Date(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     fetch: (input, init) => fetch(input, init),
+    rawFetch,
     cf: {
       ui: (targetIo, options) =>
         process.stdin.isTTY === true && process.stderr.isTTY === true

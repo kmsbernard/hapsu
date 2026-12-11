@@ -1,6 +1,7 @@
 /** `hapsu status`: what exists of an instance, its URLs and whether its config is complete. */
 
-import { formatWorkflowProgress } from "../import/workflow.ts";
+import type { ImportSource } from "../import/scope.ts";
+import { formatWorkflowProgress, importSourceOfRun } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts";
 import { table } from "../text.ts";
@@ -100,6 +101,7 @@ export async function runStatus(
     readonly readable: boolean;
     readonly latestImport: WorkflowInstanceSummary | null;
     readonly latestAction: string | null;
+    readonly latestSource: ImportSource;
     readonly activeProgress: string | null;
     readonly watermarkDay: string | null;
   }> => {
@@ -108,6 +110,7 @@ export async function runStatus(
         readable: true,
         latestImport: null,
         latestAction: null,
+        latestSource: "posthog",
         activeProgress: null,
         watermarkDay: null,
       };
@@ -120,12 +123,14 @@ export async function runStatus(
         readable: false,
         latestImport: null,
         latestAction: null,
+        latestSource: "posthog",
         activeProgress: null,
         watermarkDay: null,
       };
     }
     const latestImport = instances[0] ?? null;
     let latestAction: string | null = null;
+    let latestSource = importSourceOfRun(latestImport ?? {});
     let activeProgress: string | null = null;
     let watermarkDay: string | null = null;
     if (latestImport && isWorkflowNonTerminal(latestImport.status)) {
@@ -133,6 +138,7 @@ export async function runStatus(
         .getWorkflowInstance(n.importWorkflow, latestImport.id)
         .catch(() => null);
       if (activeDetail) {
+        latestSource = importSourceOfRun({ ...activeDetail, id: latestImport.id });
         const action = activeDetail.params?.action;
         if (typeof action === "string") latestAction = action;
         try {
@@ -155,6 +161,9 @@ export async function runStatus(
     for (let i = 0; i < candidates.length; i++) {
       const inst = candidates[i] as WorkflowInstanceSummary;
       const detail = await api.getWorkflowInstance(n.importWorkflow, inst.id).catch(() => null);
+      if (detail && inst.id === latestImport?.id) {
+        latestSource = importSourceOfRun({ ...detail, id: inst.id });
+      }
       const out = detail?.output;
       if (out && typeof out === "object" && !Array.isArray(out)) {
         const rec = out as Record<string, unknown>;
@@ -173,7 +182,14 @@ export async function runStatus(
         }
       }
     }
-    return { readable: true, latestImport, latestAction, activeProgress, watermarkDay };
+    return {
+      readable: true,
+      latestImport,
+      latestAction,
+      latestSource,
+      activeProgress,
+      watermarkDay,
+    };
   })();
   const yes = (b: boolean) => (b ? "yes" : "MISSING");
   const rows: string[][] = [["RESOURCE", "NAME", "STATE"]];
@@ -349,11 +365,14 @@ export async function runStatus(
     webhookSources.length > 0 ? webhookSources.join(", ") : "none",
   ]);
   const [drops, importStatus] = await Promise.all([dropsPromise, importStatusPromise]);
-  const posthogKeyStored = (s.workers.jobs?.secrets ?? []).includes("POSTHOG_API_KEY");
+  const jobsSecrets = s.workers.jobs?.secrets ?? [];
+  const posthogKeyStored = jobsSecrets.includes("POSTHOG_API_KEY");
+  const mixpanelAccountStored = jobsSecrets.includes("MIXPANEL_SERVICE_ACCOUNT");
   const {
     readable: importReadable,
     latestImport,
     latestAction,
+    latestSource,
     activeProgress,
     watermarkDay,
   } = importStatus;
@@ -380,12 +399,14 @@ export async function runStatus(
           id: latestImport.id,
           status: latestImport.status,
           ...(latestAction ? { action: latestAction } : {}),
+          ...(latestSource === "mixpanel" ? { source: latestSource } : {}),
           ...(activeProgress ? { progress: activeProgress } : {}),
           ...(latestImport.createdOn ? { created_on: latestImport.createdOn } : {}),
         }
       : null,
     watermark_day: watermarkDay,
     posthog_api_key_stored: posthogKeyStored,
+    ...(mixpanelAccountStored ? { mixpanel_service_account_stored: true } : {}),
   };
   const complete = isComplete(s, n.instance);
   const workersVerified = APPS.every(
@@ -436,10 +457,13 @@ export async function runStatus(
         (urls.ingest ? `Ingest URL  ${urls.ingest}\n` : "") +
         (urls.mcp ? `MCP URL     ${urls.mcp}\n` : "") +
         (importActive
-          ? `Import run  watch live progress with \`npx @hapsu/cli import posthog --name ${n.instance} --attach\`\n`
+          ? `Import run  watch live progress with \`npx @hapsu/cli import ${latestSource} --name ${n.instance} --attach\`\n`
           : "") +
         (posthogKeyStored
           ? `Import key  temporary POSTHOG_API_KEY is stored on ${n.worker.jobs} (remove with \`npx @hapsu/cli import posthog --name ${n.instance} --cleanup-secret\` after cutover)\n`
+          : "") +
+        (mixpanelAccountStored
+          ? `Import key  temporary MIXPANEL_SERVICE_ACCOUNT is stored on ${n.worker.jobs} (remove with \`npx @hapsu/cli import mixpanel --name ${n.instance} --cleanup-secret\` after cutover)\n`
           : "") +
         (drops ? `${formatPipelineDrops(drops)}\n` : "") +
         (bucketMarkerStatus === "unverified"
