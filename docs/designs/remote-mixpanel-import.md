@@ -101,7 +101,7 @@ Unchanged from PostHog: `--name`, `--account-id`, `--project`, `--from`, `--to`,
 5. Secret writes keep the existing guard: refused while any TTL, GDPR or import Workflow is running.
 6. Requests use `redirect: "error"` so the header cannot follow a redirect. Error bodies are truncated and redacted.
 
-**Version skew.** An older `hapsu-jobs` rejects the unknown `source` param, but only *after* the CLI has stored the secret. Add a plain var `HAPSU_IMPORT_SOURCES="posthog,mixpanel"` to both environments in `apps/jobs/wrangler.jsonc`. The CLI checks it before asking for credentials and reuses the `jobs_worker_outdated` blocker.
+**Version skew.** An older `hapsu-jobs` rejects the unknown `source` param, but only *after* the CLI has stored the secret. Add a plain var `HAPSU_IMPORT_SOURCES="posthog,mixpanel,mixpanel-profiles"` (`mixpanel-profiles` signals profile import support) to both environments in `apps/jobs/wrangler.jsonc`. The CLI checks it before asking for credentials and reuses the `jobs_worker_outdated` blocker.
 
 ### 2.4 What `--verify` proves
 
@@ -324,7 +324,7 @@ The loader may write only closed days, so a snapshot cannot be stamped "now". Le
 | First run, or no marker | All |
 | Later run with new days | Only `$last_seen` at or after the previous snapshot, minus 2 days |
 | Explicit `--from`, or `--no-watermark` | All |
-| Nothing new to import | None (`up_to_date`), unless the marker is missing |
+| Nothing new to import | None (`up_to_date`), unless the marker is missing or an earlier snapshot is unfinished (a separate pending object, written before the first profile request and deleted once the marker is written) |
 
 - The marker is a small R2 object beside the Mixpanel watermark, written after finalize. It is separate so that advancing the event watermark cannot erase it.
 - Profile edits made in Mixpanel's UI or with `$ignore_time` do not change `$last_seen` [docs], so only a full run picks them up. A profile deleted in Mixpanel is not removed from Hapsu.

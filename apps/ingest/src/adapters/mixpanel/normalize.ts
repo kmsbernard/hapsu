@@ -523,10 +523,14 @@ export async function normalizeMixpanelTrackRecord(
   return { ok: true, row, edge: deriveIdentityEdge(row, { isServerSdk: isServer }) };
 }
 
-/** Normalizes one Mixpanel `/engage` profile-update record (brief §6.3). */
+/**
+ * Normalizes one Mixpanel `/engage` profile-update record (brief §6.3). A profile import passes
+ * `hashTimestamp`, because its `$time` moves with the snapshot day and must not change `event_id`.
+ */
 export async function normalizeMixpanelEngageRecord(
   item: MixpanelRecordItem,
   context: NormalizeContext,
+  options: { readonly hashTimestamp?: string } = {},
 ): Promise<MixpanelEventOutcome> {
   if (!isRecord(item.record)) return reject(MIXPANEL_REJECT_REASONS.recordNotObject);
   if (item.tokenStatus === "missing") return reject(MIXPANEL_REJECT_REASONS.tokenMissing);
@@ -624,7 +628,7 @@ export async function normalizeMixpanelEngageRecord(
     distinctId,
     eventKind: "identify",
     rawEventName: null,
-    hashTimestamp: time.hashTimestamp,
+    hashTimestamp: options.hashTimestamp ?? time.hashTimestamp,
     properties,
     traits,
     about,

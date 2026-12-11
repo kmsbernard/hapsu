@@ -16,7 +16,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
+import { createGunzip, gzipSync } from "node:zlib";
 import { NORMALIZATION_VERSION } from "@hapsu/core";
 import {
   type ObjectStore,
@@ -29,6 +31,15 @@ import {
   MixpanelExportError,
   validateMixpanelProjectId,
 } from "../../../../../packages/cli/src/import/mixpanel-client.ts";
+import {
+  FIRST_PROFILE_PAGE,
+  fetchProfilePages,
+  mixpanelProfileStageSource,
+  PROFILE_IDLE_TIMEOUT_MS,
+  type ProfileFetchResult,
+  type ProfilePosition,
+  type ProfileRowRecord,
+} from "../../../../../packages/cli/src/import/mixpanel-profiles.ts";
 import {
   mixpanelSecretForms,
   parseMixpanelServiceAccount,
@@ -47,6 +58,16 @@ import {
   PostHogHostUnreachableError,
   validatePostHogProjectId,
 } from "../../../../../packages/cli/src/import/posthog-client.ts";
+import {
+  beginProfileSnapshot,
+  completeProfileSnapshot,
+  listProfileBaselineDays,
+  planProfiles,
+  readProfileBaseline,
+  readProfileMarker,
+  readProfilePending,
+  writeProfileBaseline,
+} from "../../../../../packages/cli/src/import/profile-state.ts";
 import {
   acquireRunLock,
   IMPORT_STAGING_SUBPREFIX,
@@ -68,7 +89,9 @@ import {
 import { ImportStager } from "../../../../../packages/cli/src/import/stage.ts";
 import {
   queryHapsuEventCountsByDay,
+  queryHapsuProfileCounts,
   reconcileCounts,
+  reconcileProfiles,
   VerifyQueryError,
 } from "../../../../../packages/cli/src/import/verify.ts";
 import {
@@ -94,9 +117,11 @@ import {
   MIXPANEL_EXPORT_LOOKBACK_DAYS,
   maxUtcDay,
   minUtcDay,
+  PROFILE_STEP_ALLOWANCE,
   parseUtcDay,
   splitIntoExportWindows,
   splitIntoTargetBatches,
+  targetBatchRunId,
   validateImportProjectId,
   validateImportRunId,
   validateRequestedRange,
@@ -112,6 +137,7 @@ import {
   isKnownTimezone,
   MixpanelProjectTimezone,
 } from "../../../../ingest/src/adapters/mixpanel/stored.ts";
+import { normalizeStoredMixpanelProfile } from "../../../../ingest/src/adapters/mixpanel/stored-profile.ts";
 import { BasinSqlClient } from "../../../../mcp/src/sql/basin.ts";
 import type { QueryEngine } from "../../../../mcp/src/sql/engine.ts";
 import { FileObjectStore } from "./file-store.ts";
@@ -136,6 +162,9 @@ Subcommands:
   export-start       Start PostHog file download batch export(s) for one target batch
   export-status      Check status of PostHog export run ID(s) (exit 0 while pending)
   stage              Stream the export, normalize/sort, upload staging chunks & per-day verify files
+  fetch-profiles     Read the next pages of Mixpanel user profiles into staged row files
+  stage-profiles     Sort those rows, upload staging chunks & the profile verify file
+  advance-profile-marker  Record that a profile snapshot is loaded
   advance-watermark  Contiguously advance the R2 import watermark
   verify             Compare source counts vs Basin SQL using per-day R2 baselines
 
@@ -536,6 +565,7 @@ const MIXPANEL_ERROR_CODES = {
   rate_limited: "rate_limited",
   auth: "mixpanel_auth",
   unreachable: "mixpanel_host_unreachable",
+  session_lost: "profiles_restart",
   failed: "export_failed",
 } as const;
 
@@ -696,6 +726,50 @@ function classifyThrownError(
   return { exitCode: EXIT_FAILED, errorCode: "error", message, extra: {} };
 }
 
+/** Staged files of finished profile rows. They never hold a profile as Mixpanel sent it. */
+function profileRowsPrefix(batchRunId: string): string {
+  return `${batchRunId}/profiles/`;
+}
+
+/** `scope`, for a command that only a Mixpanel import has. */
+function requireMixpanelScope(scope: ImportScope, sub: string): MixpanelImportScope {
+  if (scope.source !== "mixpanel") throw new UsageError(`${sub} needs --source mixpanel`);
+  return scope;
+}
+
+/** The position flags of `fetch-profiles`, as the previous `fetch-profiles` reported it. */
+const PROFILE_POSITION_FLAGS = {
+  page: { type: "string" },
+  "session-id": { type: "string" },
+  "page-size": { type: "string" },
+  total: { type: "string" },
+  fetched: { type: "string" },
+} as const;
+
+function parseProfilePosition(
+  flags: {
+    readonly [K in keyof typeof PROFILE_POSITION_FLAGS]?: string | undefined;
+  },
+): ProfilePosition {
+  const page = parseNonNegativeIntFlag(flags.page, 0, "--page");
+  if (page === 0) return FIRST_PROFILE_PAGE;
+  return {
+    page,
+    sessionId: requireStringFlag(flags["session-id"], "--session-id"),
+    pageSize: parsePositiveIntFlag(
+      requireStringFlag(flags["page-size"], "--page-size"),
+      1,
+      "--page-size",
+    ),
+    total: parsePositiveIntFlag(requireStringFlag(flags.total, "--total"), 1, "--total"),
+    fetched: parsePositiveIntFlag(requireStringFlag(flags.fetched, "--fetched"), 1, "--fetched"),
+  };
+}
+
+function sumCounts(counts: Readonly<Record<string, number>>): number {
+  return Object.values(counts).reduce((a, b) => a + b, 0);
+}
+
 async function sweepStagingPrefix(
   stagingStore: ObjectStore,
   filter: (key: string) => boolean,
@@ -748,8 +822,12 @@ export async function runStageCli(
       : new PostHogClient({ host, projectId, apiKey, fetch: fetchImpl, sleep: sleepFn });
   };
 
-  const makeMixpanelClient = (scope: MixpanelImportScope): MixpanelClient =>
+  const makeMixpanelClient = (
+    scope: MixpanelImportScope,
+    options: { readonly idleTimeoutMs?: number } = {},
+  ): MixpanelClient =>
     new MixpanelClient({
+      ...options,
       region: scope.mixpanelRegion,
       projectId: scope.mixpanelProjectId,
       serviceAccount: requireMixpanelServiceAccount(env),
@@ -776,6 +854,7 @@ export async function runStageCli(
             "batch-days": { type: "string" },
             "export-lookback-days": { type: "string" },
             "no-watermark": { type: "boolean" },
+            "no-profiles": { type: "boolean" },
             now: { type: "string" },
             "collect-ip": { type: "boolean" },
             "no-user-agent": { type: "boolean" },
@@ -809,6 +888,9 @@ export async function runStageCli(
         }
         if (scope.source === "mixpanel" && flags["export-lookback-days"] !== undefined) {
           throw new UsageError("--export-lookback-days does not apply to --source mixpanel");
+        }
+        if (scope.source !== "mixpanel" && flags["no-profiles"]) {
+          throw new UsageError("--no-profiles does not apply to --source posthog");
         }
         const exportLookbackDays = parseNonNegativeIntFlag(
           flags["export-lookback-days"],
@@ -875,7 +957,18 @@ export async function runStageCli(
         }
         if (!toDay) toDay = window.latestClosedDay;
 
-        if (!explicitFrom && existingWatermark && fromDay > toDay) {
+        const hasEventDays = Boolean(explicitFrom) || !existingWatermark || fromDay <= toDay;
+        const profilePlan =
+          scope.source === "mixpanel" && !flags["no-profiles"]
+            ? planProfiles({
+                marker: await readProfileMarker(stores.root, scope),
+                pending: await readProfilePending(stores.root, scope),
+                hasEventDays,
+                everything: Boolean(explicitFrom) || !useWatermark,
+              })
+            : null;
+
+        if (!hasEventDays && !profilePlan) {
           emitJson({
             ok: true,
             job: "prepare-run",
@@ -891,13 +984,22 @@ export async function runStageCli(
           return EXIT_OK;
         }
 
-        validateRequestedRange(fromDay, toDay, window);
-        const batches = splitIntoTargetBatches(runId, fromDay, toDay, batchDays);
-        const estimatedSteps = estimateWorstCaseImportSteps(
-          batches,
-          // Each Mixpanel rate-limit wait adds a lock refresh and another `stage`.
-          scope.source === "mixpanel" ? 2 * MAX_RATE_LIMIT_WAITS : MAX_POLLS_PER_BATCH,
-        );
+        // Without event days only the snapshot day has to be a closed one.
+        validateRequestedRange(hasEventDays ? fromDay : toDay, toDay, window);
+        const batches = hasEventDays
+          ? splitIntoTargetBatches(runId, fromDay, toDay, batchDays)
+          : [];
+        const profiles = profilePlan && {
+          index: batches.length + 1,
+          batchRunId: targetBatchRunId(runId, batches.length + 1),
+          ...profilePlan,
+        };
+        const estimatedSteps =
+          estimateWorstCaseImportSteps(
+            batches,
+            // Each Mixpanel rate-limit wait adds a lock refresh and another `stage`.
+            scope.source === "mixpanel" ? 2 * MAX_RATE_LIMIT_WAITS : MAX_POLLS_PER_BATCH,
+          ) + (profiles ? PROFILE_STEP_ALLOWANCE : 0);
         if (estimatedSteps > MAX_ESTIMATED_IMPORT_STEPS) {
           throw new StageJobError(
             `estimated worst-case step count (${estimatedSteps}) exceeds ${MAX_ESTIMATED_IMPORT_STEPS} for ${batches.length} batches (${fromDay}..${toDay} at --batch-days ${batchDays}); increase --batch-days or split the range with --from/--to`,
@@ -936,6 +1038,16 @@ export async function runStageCli(
               last_run_id: runId,
               updated_at: wallNow.toISOString(),
             });
+            // From here on the watermark can pass this run's days, so the snapshot has to be
+            // marked as owed before the first batch and not only when its own requests start.
+            if (profiles) {
+              await beginProfileSnapshot(stores.root, scope, {
+                run_id: profiles.batchRunId,
+                snapshot_day: toDay,
+                full: profiles.sinceDay === null,
+                started_at: wallNow.toISOString(),
+              });
+            }
           } else {
             await writeImportProfile(stores.root, scope, {
               privacy,
@@ -957,8 +1069,8 @@ export async function runStageCli(
           status: "ready",
           run_id: runId,
           batch_count: batches.length,
-          from_day: fromDay,
-          to_day: toDay,
+          from_day: hasEventDays ? fromDay : null,
+          to_day: hasEventDays ? toDay : null,
           scope_hash: scopeHash(scope),
           swept_orphans: sweptOrphans,
           estimated_worst_case_steps: estimatedSteps,
@@ -971,6 +1083,16 @@ export async function runStageCli(
             to_day: b.toDay,
             day_count: b.dayCount,
           })),
+          ...(profiles
+            ? {
+                profiles: {
+                  index: profiles.index,
+                  batch_run_id: profiles.batchRunId,
+                  snapshot_day: toDay,
+                  since_day: profiles.sinceDay,
+                },
+              }
+            : {}),
         });
         return EXIT_OK;
       }
@@ -1295,14 +1417,8 @@ export async function runStageCli(
           });
         }
 
-        const discardedTotal = Object.values(stagingResult.counts.discarded).reduce(
-          (a, b) => a + b,
-          0,
-        );
-        const rejectedTotal = Object.values(stagingResult.counts.rejected).reduce(
-          (a, b) => a + b,
-          0,
-        );
+        const discardedTotal = sumCounts(stagingResult.counts.discarded);
+        const rejectedTotal = sumCounts(stagingResult.counts.rejected);
 
         emitJson({
           ok: true,
@@ -1335,6 +1451,251 @@ export async function runStageCli(
               }
             : {}),
         });
+        return EXIT_OK;
+      }
+
+      case "fetch-profiles": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            ...SOURCE_FLAGS,
+            ...PROFILE_POSITION_FLAGS,
+            "mixpanel-timezone": { type: "string" },
+            project: { type: "string" },
+            "snapshot-day": { type: "string" },
+            since: { type: "string" },
+            "collect-ip": { type: "boolean" },
+            "no-user-agent": { type: "boolean" },
+            "strip-query-string": { type: "boolean" },
+          },
+        });
+        const batchRunId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = requireMixpanelScope(parseScope(flags, projectId, env), sub);
+        const snapshotDay = parseUtcDay(
+          requireStringFlag(flags["snapshot-day"], "--snapshot-day"),
+          "--snapshot-day",
+        );
+        const from = parseProfilePosition(flags);
+        const options = {
+          projectId,
+          snapshotDay,
+          timezone: new MixpanelProjectTimezone(parseMixpanelTimezone(flags["mixpanel-timezone"])),
+          privacy: parsePrivacyFlags(flags),
+        };
+
+        const client = makeMixpanelClient(scope, { idleTimeoutMs: PROFILE_IDLE_TIMEOUT_MS });
+        const stores = await openStores();
+        await assertRunLockHeld(stores.root, owner, nowFn);
+        const prefix = profileRowsPrefix(batchRunId);
+        if (from.page === 0) {
+          // A new result never mixes with rows of an abandoned one, so this must not fail quietly.
+          for (const key of (await stores.staging.list?.(prefix)) ?? []) {
+            await stores.staging.delete?.(key);
+          }
+        }
+
+        // One gzip member per page: only compressed, finished rows stay in memory.
+        const pages: Buffer[] = [];
+        const result: ProfileFetchResult = await fetchProfilePages({
+          client,
+          from,
+          sinceDay: flags.since ? parseUtcDay(flags.since, "--since") : null,
+          sleep: sleepFn,
+          now: () => nowFn().getTime(),
+          async onPage(profiles) {
+            let lines = "";
+            for (const profile of profiles) {
+              const outcome = await normalizeStoredMixpanelProfile(profile, options);
+              const record: ProfileRowRecord =
+                outcome.kind === "row"
+                  ? { row: outcome.row }
+                  : outcome.kind === "rejected"
+                    ? { rejected: outcome.reason }
+                    : { discarded: outcome.reason };
+              lines += `${JSON.stringify(record)}\n`;
+            }
+            if (lines) pages.push(gzipSync(lines));
+          },
+        });
+        if (pages.length > 0) {
+          await stores.staging.put(
+            `${prefix}p${String(from.page).padStart(6, "0")}.jsonl.gz`,
+            Buffer.concat(pages),
+            { contentType: "application/gzip" },
+          );
+        }
+
+        const { position, rateLimited } = result;
+        const progress = {
+          run_id: batchRunId,
+          next_page: position.page,
+          session_id: position.sessionId,
+          page_size: position.pageSize,
+          total: position.total,
+          fetched: position.fetched,
+        };
+        if (rateLimited) {
+          const { errorCode, extra } = classifyThrownError(rateLimited, sub);
+          throw new StageJobError(rateLimited.message, errorCode, {
+            extra: { ...extra, ...progress },
+          });
+        }
+        emitJson({
+          ok: true,
+          job: sub,
+          status: result.done ? "complete" : "partial",
+          ...progress,
+        });
+        return EXIT_OK;
+      }
+
+      case "stage-profiles": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            ...SOURCE_FLAGS,
+            project: { type: "string" },
+            "snapshot-day": { type: "string" },
+            fetched: { type: "string" },
+            now: { type: "string" },
+            "retention-days": { type: "string" },
+            "collect-ip": { type: "boolean" },
+            "no-user-agent": { type: "boolean" },
+            "strip-query-string": { type: "boolean" },
+          },
+        });
+        const batchRunId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = requireMixpanelScope(parseScope(flags, projectId, env), sub);
+        const snapshotDay = parseUtcDay(
+          requireStringFlag(flags["snapshot-day"], "--snapshot-day"),
+          "--snapshot-day",
+        );
+        const fetched = parseNonNegativeIntFlag(
+          requireStringFlag(flags.fetched, "--fetched"),
+          0,
+          "--fetched",
+        );
+        const window = allowedDayWindow(
+          parseReferenceNow(flags.now, nowFn),
+          parsePositiveIntFlag(flags["retention-days"], DEFAULT_RETENTION_DAYS, "--retention-days"),
+        );
+        validateRequestedRange(snapshotDay, snapshotDay, window);
+
+        const stores = await openStores();
+        await assertRunLockHeld(stores.root, owner, nowFn);
+        const workDir = await mkdtemp(join(tmpdir(), "hapsu-stage-"));
+        const stager = new ImportStager({
+          runId: batchRunId,
+          projectId,
+          allowedWindow: window,
+          filterRange: { fromDay: snapshotDay, toDay: snapshotDay },
+          spoolParentDir: workDir,
+          store: stores.staging,
+          trackVerifyCounts: true,
+          source: mixpanelProfileStageSource(snapshotDay),
+        });
+        let staged: Awaited<ReturnType<ImportStager["finalize"]>>;
+        try {
+          for (const key of (await stores.staging.list?.(profileRowsPrefix(batchRunId))) ?? []) {
+            const file = await stores.staging.get(key);
+            if (!file) continue;
+            await stager.addStream(Readable.from([Buffer.from(file.data)]).pipe(createGunzip()), {
+              invalidLine: (lineNo) => new Error(`${key}:${lineNo}: not a profile row`),
+            });
+          }
+          if (stager.counts.totalInputRows !== fetched) {
+            throw new StageJobError(
+              `found ${stager.counts.totalInputRows} staged profiles, expected ${fetched}`,
+              "profiles_incomplete",
+            );
+          }
+          await assertRunLockHeld(stores.root, owner, nowFn);
+          staged = await stager.finalize();
+        } catch (err) {
+          await stager.disposeSpool();
+          await stager.cleanupUploaded().catch(() => {});
+          throw err;
+        } finally {
+          await rm(workDir, { recursive: true, force: true }).catch(() => {});
+        }
+
+        await writeProfileBaseline(stores.root, scope, {
+          day: snapshotDay,
+          run_id: batchRunId,
+          staged_at: nowFn().toISOString(),
+          normalizer_version: NORMALIZATION_VERSION,
+          privacy: parsePrivacyFlags(flags),
+          source_counts: extractDayCounts(staged.sourceCountsByDayEvent, snapshotDay),
+          explained_loss: extractDayCounts(staged.explainedLossByDayEvent, snapshotDay),
+          expected_distinct: extractDayCounts(staged.expectedDistinctByDayEvent, snapshotDay),
+        });
+        emitJson({
+          ok: true,
+          job: sub,
+          status: staged.totalChunks > 0 ? "staged" : "empty",
+          run_id: batchRunId,
+          snapshot_day: snapshotDay,
+          chunks: staged.totalChunks,
+          uploaded_bytes: staged.uploadedBytes,
+          total_input_rows: staged.counts.totalInputRows,
+          accepted_events: staged.counts.acceptedEvents,
+          rejected: staged.counts.rejected,
+          discarded: staged.counts.discarded,
+          duplicate_profiles: staged.counts.collapsedRows,
+          normalizer_version: NORMALIZATION_VERSION,
+        });
+        return EXIT_OK;
+      }
+
+      case "advance-profile-marker": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            ...SOURCE_FLAGS,
+            project: { type: "string" },
+            "snapshot-day": { type: "string" },
+            now: { type: "string" },
+          },
+        });
+        const runId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = requireMixpanelScope(parseScope(flags, projectId, env), sub);
+        const snapshotDay = parseUtcDay(
+          requireStringFlag(flags["snapshot-day"], "--snapshot-day"),
+          "--snapshot-day",
+        );
+        const now = parseReferenceNow(flags.now, nowFn);
+        const stores = await openStores();
+        await assertRunLockHeld(stores.root, owner, nowFn);
+        const marker = await completeProfileSnapshot(stores.root, scope, {
+          snapshotDay,
+          runId,
+          now,
+        });
+        emitJson({ ok: true, job: sub, status: "advanced", marker });
         return EXIT_OK;
       }
 
@@ -1553,7 +1914,37 @@ export async function runStageCli(
           fromDay,
           toDay,
         });
-        const report = reconcileCounts({
+        // Imported profiles have their own baselines. Their rows, and live `$identify` rows of the
+        // same day, stay out of the event comparison. Without `--to`, snapshots newer than the event
+        // watermark count too: it stands still once Mixpanel receives no more events. `toDay` itself
+        // must not move, because the days in between need not have event baselines.
+        const profileDays =
+          scope.source === "mixpanel"
+            ? await listProfileBaselineDays(
+                stores.root,
+                scope,
+                fromDay,
+                flags.to ? toDay : window.latestClosedDay,
+              )
+            : [];
+        const expectedProfiles = new Map<string, number>();
+        for (const day of profileDays) {
+          const baseline =
+            scope.source === "mixpanel" ? await readProfileBaseline(stores.root, scope, day) : null;
+          expectedProfiles.set(day, baseline?.expected_distinct.$identify ?? 0);
+          const key = `${day}\0$identify`;
+          for (const counts of [origin.counts, explainedLoss, expectedDistinct, basin.counts]) {
+            counts.delete(key);
+          }
+        }
+        const profiles =
+          profileDays.length > 0
+            ? reconcileProfiles(
+                expectedProfiles,
+                await queryHapsuProfileCounts({ engine, namespace, projectId, days: profileDays }),
+              )
+            : null;
+        const events = reconcileCounts({
           sourceKind: client ? "posthog-hogql" : "staged-export",
           fromDay,
           toDay,
@@ -1563,6 +1954,9 @@ export async function runStageCli(
           hapsuCounts: basin.counts,
           truncatedSlices: [...origin.truncatedSlices, ...basin.truncatedSlices],
         });
+
+        const report = profiles ? { ...events, ok: events.ok && profiles.ok, profiles } : events;
+        const mismatchCount = events.mismatches.length + (profiles?.missing.length ?? 0);
 
         const reportKey = verifyReportKey(runId);
         await stores.root.put(reportKey, `${JSON.stringify(report, null, 2)}\n`, {
@@ -1577,7 +1971,7 @@ export async function runStageCli(
             ? {}
             : {
                 error_code: "verify_failed",
-                error: `${report.mismatches.length} mismatch(es) found`,
+                error: `${mismatchCount} mismatch(es) found`,
               }),
           run_id: runId,
           report_key: reportKey,
@@ -1590,10 +1984,24 @@ export async function runStageCli(
           total_hapsu_events: report.totalHapsuEvents,
           total_export_omissions: report.totalExportOmissions,
           export_omission_ratio: report.exportOmissionRatio,
-          mismatch_count: report.mismatches.length,
+          mismatch_count: mismatchCount,
           mismatches_sample: report.mismatches.slice(0, 20),
           surplus_count: report.surpluses.length,
           truncated_slices: report.truncatedSlices,
+          ...(profiles
+            ? {
+                profiles: {
+                  ok: profiles.ok,
+                  days_checked: profiles.days.length,
+                  latest_day: profileDays.at(-1) ?? null,
+                  total_expected: profiles.totalExpected,
+                  total_hapsu: profiles.totalHapsu,
+                  missing_sample: profiles.missing.slice(0, 20),
+                  surplus_count: profiles.surpluses.length,
+                  note: profiles.note,
+                },
+              }
+            : {}),
         };
         emitJson(summary);
         return report.ok ? EXIT_OK : EXIT_FAILED;

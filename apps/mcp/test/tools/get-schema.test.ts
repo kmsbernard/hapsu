@@ -237,6 +237,11 @@ describe("get_schema", () => {
 
     const userTraits = guide.find((g) => g.topic === "user_traits")?.sql?.[0] ?? "";
     expect(userTraits).toContain("LEFT JOIN first_edge");
+    // An imported Mixpanel profile can be dated 30 days before its partition (6.9.mixpanel-profiles),
+    // so a 30-day window would hide it from the first day on.
+    expect(userTraits).toContain("e.__ingest_ts >= now() - INTERVAL '365 days'");
+    expect(userTraits).not.toContain("30 days");
+    expect(userTraits.match(/e\.occurred_at >=/g)).toBeNull();
     expect(userTraits).toContain("e.distinct_id_kind <> 'group'");
     expect(userTraits).toContain("e.event_kind <> 'group'");
     expect(userTraits).toContain("json_get_str(e.traits, 'plan') IS NOT NULL");

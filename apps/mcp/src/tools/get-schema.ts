@@ -590,7 +590,9 @@ ORDER BY 1, 2`,
         "actors (distinct_id_kind <> 'group') and group events (event_kind <> 'group', whose traits hold group " +
         "attributes), filter on the specific key being non-null with its typed getter (e.g. " +
         "json_get_str(e.traits, 'plan') IS NOT NULL), and keep the latest row per merged person with QUALIFY " +
-        "ROW_NUMBER(). Do not filter event_kind = 'identify': posthog-python set() stores a track row named " +
+        `ROW_NUMBER(). Look back over the full ${TTL_DAYS}-day retention window, not 30 days: a trait is often ` +
+        "sent only once, and a shorter window loses it for everyone who has been quiet since. " +
+        "Do not filter event_kind = 'identify': posthog-python set() stores a track row named " +
         "'$set' (with platform = 'server' and distinct_id_kind = 'unknown'), PostHog capture(..., $set=...) " +
         "writes traits on track rows, and RevenueCat puts subscriber_attributes in traits on track rows. " +
         "traits holds only overwrite-semantics updates ($set / Segment identify traits). PostHog and Mixpanel " +
@@ -606,7 +608,7 @@ SELECT e.project_id,
        e.occurred_at AS traits_updated_at,
        json_get_str(e.traits, 'plan') AS plan
 ${merged("")}
-WHERE ${e30("")}
+WHERE e.__ingest_ts >= now() - INTERVAL '${TTL_DAYS} days'
   AND e.distinct_id_kind <> 'group'
   AND e.event_kind <> 'group'
   AND json_get_str(e.traits, 'plan') IS NOT NULL

@@ -31,7 +31,7 @@ import { parseJsonc } from "../src/cf/jsonc.ts";
 import { R2Store, StoreError } from "../src/gdpr/store.ts";
 import { PostHogClient } from "../src/import/posthog-client.ts";
 import {
-  IMPORT_SOURCES,
+  IMPORT_CAPABILITIES,
   MIXPANEL_REGIONS,
   readImportProfile,
   runLockKey,
@@ -237,14 +237,14 @@ describe("a Mixpanel import through the Workflow's own commands", () => {
     expect(DEFAULT_BATCH_DAYS).toBe(WINDOW_BATCH_DAYS);
   });
 
-  it("announces both sources in every wrangler environment", async () => {
+  it("announces both sources and profiles in every wrangler environment", async () => {
     const path = new URL("../../../apps/jobs/wrangler.jsonc", import.meta.url);
     const config = parseJsonc(await readFile(path, "utf-8")) as {
       vars: Record<string, string>;
       env: Record<string, { vars: Record<string, string> }>;
     };
     for (const { vars } of [config, ...Object.values(config.env)]) {
-      expect(vars.HAPSU_IMPORT_SOURCES).toBe(IMPORT_SOURCES.join(","));
+      expect(vars.HAPSU_IMPORT_SOURCES).toBe(IMPORT_CAPABILITIES.join(","));
     }
   });
 
