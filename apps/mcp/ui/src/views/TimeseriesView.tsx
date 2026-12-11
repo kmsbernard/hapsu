@@ -14,6 +14,7 @@ import {
   formatExactMetricValue,
   formatMetricValue,
   paletteColor,
+  timeseriesIntervalOptions,
   type ValueFormat,
 } from "../../../src/ui/transforms.ts";
 import { ChartCanvas } from "../components/ChartCanvas.tsx";
@@ -191,11 +192,10 @@ export function TimeseriesView({
     return base.sort((a, b) => a - b);
   }, [payload.days]);
 
-  const intervalOptions = useMemo(() => {
-    const base: ("hour" | "day" | "week")[] = ["day", "week"];
-    if (payload.interval === "hour") base.unshift("hour");
-    return base;
-  }, [payload.interval]);
+  const intervalOptions = useMemo(
+    () => timeseriesIntervalOptions(payload.days, payload.interval),
+    [payload.days, payload.interval],
+  );
 
   const fmt = (v: unknown) => (typeof v === "number" ? formatMetricValue(v, payload.yFormat) : "—");
   const exact = (v: unknown) =>

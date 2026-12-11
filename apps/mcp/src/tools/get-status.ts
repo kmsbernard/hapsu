@@ -235,7 +235,7 @@ export const getStatusTool = defineTool({
         message:
           `${resetPastRows ?? 0} retained event row(s) (${resetPastRows7d ?? 0} in the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, since ${recentSinceIso}) ` +
           "have time_basis = 'reset_past' (events older than 30 days clamped to arrival time; original_at is preserved). " +
-          "If this is an unintended historical replay, use `hapsu import posthog` for PostHog history (Segment has no historical importer in v0).",
+          "If this is an unintended historical replay, use `hapsu import posthog` for PostHog history (Segment and Mixpanel have no historical importer in v0).",
       });
     }
     if ((senderInferredRows ?? 0) > 0 || (senderInferredRows7d ?? 0) > 0) {

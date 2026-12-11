@@ -46,7 +46,7 @@ describe("get_user_timeline", () => {
     });
     expect(sql).toContain("ORDER BY occurred_at DESC, event_id DESC");
     expect(sql).toContain(
-      "(occurred_at < TIMESTAMP '2026-12-01 12:34:56.789' OR (occurred_at = TIMESTAMP '2026-12-01 12:34:56.789' AND event_id < 'ev-42'))",
+      "(occurred_at < TIMESTAMP '2026-12-01 12:34:56.789000' OR (occurred_at = TIMESTAMP '2026-12-01 12:34:56.789000' AND event_id < 'ev-42'))",
     );
     expect(sql).toContain("AND distinct_id_kind <> 'group'");
     expect(sql).toContain("event_name IN ('Purchase', 'Signup')");
@@ -65,8 +65,97 @@ describe("get_user_timeline", () => {
       expect(parsed.ok, bad).toBe(false);
     }
     expect(formatCompositeCursor("2026-12-04 12:00:00", "ev-1")).toBe(
-      "2026-12-04T12:00:00.000Z|ev-1",
+      "2026-12-04T12:00:00.000000Z|ev-1",
     );
+  });
+
+  it.each([
+    ["2026-12-10T12:00:00Z", "2026-12-10 12:00:00.000000"],
+    ["2026-12-10T12:00:00.5Z", "2026-12-10 12:00:00.500000"],
+    ["2026-12-10T12:00:00.123Z", "2026-12-10 12:00:00.123000"],
+    ["2026-12-10T12:00:00.1237Z", "2026-12-10 12:00:00.123700"],
+    ["2026-12-10T12:00:00.123789Z", "2026-12-10 12:00:00.123789"],
+    ["2026-12-10T12:00:00.000009Z", "2026-12-10 12:00:00.000009"],
+    ["2026-12-10T21:00:00.123789+09:00", "2026-12-10 12:00:00.123789"],
+  ])("keeps the full precision of cursor %s in SQL", (before, literal) => {
+    const parsed = parseCursor(before);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const sql = userTimelineEventsSql(context(fakeEngine()), {
+      distinctIds: ["u1"],
+      project: undefined,
+      days: 7,
+      cursor: parsed.cursor,
+      eventNames: undefined,
+      fetchLimit: 26,
+    });
+    expect(sql).toContain(`occurred_at < TIMESTAMP '${literal}'`);
+    expect(guardSql(sql).ok).toBe(true);
+  });
+
+  it.each([
+    ["2026-12-10 12:00:00.123789", "2026-12-10T12:00:00.123789Z|e"],
+    ["2026-12-10T12:00:00.123789Z", "2026-12-10T12:00:00.123789Z|e"],
+    ["2026-12-10T12:00:00.123456789Z", "2026-12-10T12:00:00.123456Z|e"],
+    [Date.UTC(2026, 11, 10, 12) * 1000 + 123_789, "2026-12-10T12:00:00.123789Z|e"],
+    [Date.UTC(2026, 11, 10, 12) + 123, "2026-12-10T12:00:00.123000Z|e"],
+  ])("formats engine timestamp %s as a microsecond cursor", (occurredAt, cursor) => {
+    expect(formatCompositeCursor(occurredAt, "e")).toBe(cursor);
+  });
+
+  it("pages through events in the same millisecond without dropping any", async () => {
+    // Newest first. ev-2 and ev-0 share a microsecond; ev-9 is older but has the largest ID.
+    const stored = [
+      ["ev-2", "2026-12-04 10:00:00.123789"],
+      ["ev-0", "2026-12-04 10:00:00.123789"],
+      ["ev-9", "2026-12-04 10:00:00.123456"],
+      ["ev-1", "2026-12-04 10:00:00.123000"],
+    ] as const;
+    const toRow = ([id, at]: readonly [string, string]) =>
+      EV_COLS.map((c) =>
+        c === "project_id"
+          ? "app"
+          : c === "event_id"
+            ? id
+            : c === "occurred_at"
+              ? at
+              : c === "distinct_id"
+                ? "u1"
+                : null,
+      );
+    const engine = fakeEngine({
+      query: (sql) => {
+        if (sql.includes("identity_edges")) return rowsResult(ID_COLS, []);
+        // Applies the generated cursor predicate; both sides have six fractional digits.
+        const m =
+          /occurred_at < TIMESTAMP '([^']+)' OR \(occurred_at = TIMESTAMP '([^']+)' AND event_id < '([^']+)'/.exec(
+            sql,
+          );
+        const after = stored.filter(
+          ([id, at]) => !m || at < String(m[1]) || (at === m[2] && id < String(m[3])),
+        );
+        return rowsResult(EV_COLS, after.map(toRow));
+      },
+    });
+
+    const seen: string[] = [];
+    let before: string | undefined;
+    for (let page = 0; page < stored.length; page++) {
+      const res = expectSuccess(
+        await registry.call(
+          "get_user_timeline",
+          { id: "u1", limit: 1, ...(before ? { before } : {}) },
+          context(engine),
+          { includeUiMeta: true },
+        ),
+      );
+      const ui = res.ui_meta as { events: { event_id: string }[] };
+      seen.push(...ui.events.map((e) => e.event_id));
+      before = (res.data as { next_before: string | null }).next_before ?? undefined;
+      if (!before) break;
+    }
+    expect(seen).toEqual(["ev-2", "ev-0", "ev-9", "ev-1"]);
+    expect(before).toBeUndefined();
   });
 
   it("runs two steps, deduplicates retries, emits composite next_before, and echoes event_names/limit in ui_meta", async () => {
@@ -171,14 +260,14 @@ describe("get_user_timeline", () => {
       person_ids: ["user-1"],
       distinct_ids: ["user-1", "anon-9"],
       duplicates_removed: 1,
-      next_before: "2026-12-04T10:00:00.500Z|ev-2",
+      next_before: "2026-12-04T10:00:00.500000Z|ev-2",
     });
     expect(res.ui_meta).toMatchObject({
       v: 1,
       view: "timeline",
       limit: 2,
       event_names: ["Purchase"],
-      next_before: "2026-12-04T10:00:00.500Z|ev-2",
+      next_before: "2026-12-04T10:00:00.500000Z|ev-2",
       more_rows: true,
       duplicates_removed: 1,
       total_events: 2,

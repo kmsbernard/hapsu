@@ -103,7 +103,7 @@ Renders an interactive chart (line, bar, stacked_bar, area, heatmap, table, or k
 | `x` | string | no | Column name for the X axis (required for line, bar, stacked_bar, area, heatmap). (1-128 characters) |
 | `y` | array of string | no | One to eight numeric column names for values (required for line, bar, stacked_bar, area, heatmap). (1-8 items) |
 | `series` | string | no | Optional grouping column to split into multiple series (exclusive with multiple y columns; required as Y category for heatmap). (1-128 characters) |
-| `y_format` | `"number"` \| `"percent"` \| `"currency"` | no | Display format for numeric values: number, percent, or currency (USD). (default `"number"`) |
+| `y_format` | `"number"` \| `"percent"` \| `"currency"` | no | Display format for numeric values: number, percent, or currency (USD). percent expects 0–100 values (e.g. 36.9 for 36.9%), not 0–1 fractions. (default `"number"`) |
 | `kpis` | array of object | no | Optional KPI summary cards shown above the chart (or primary content when chart_type is kpi). (1-8 items) |
 | `kpis[].label` | string | yes | (1-60 characters) |
 | `kpis[].value` | string | yes | (1-40 characters) |
