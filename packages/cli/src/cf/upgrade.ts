@@ -1,3 +1,4 @@
+import { importSourceOfRun } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { ApiError, CloudflareApi, isWorkflowNonTerminal } from "./api.ts";
 import type { AuthSourceKind } from "./auth-resolver.ts";
@@ -125,7 +126,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
         "Health verification needs a workers.dev subdomain. For private ingress use --skip-verify.",
       );
     }
-    // Refuse upgrading jobs while any PostHog import Workflow is non-terminal (including dry-run,
+    // Refuse upgrading jobs while any import Workflow is non-terminal (including dry-run,
     // since the check is read-only and avoids misleading "Would deploy" output).
     if (apps.includes("jobs") && snapshot.existingWorkflows.includes(o.names.importWorkflow)) {
       let instances: Awaited<ReturnType<CloudflareApi["listWorkflowInstances"]>>;
@@ -136,15 +137,22 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
           instances = [];
         } else {
           const msg = err instanceof Error ? err.message : String(err);
-          throw new Error(`could not check for an active PostHog import: ${msg}`);
+          throw new Error(
+            `could not check for an active PostHog import or Mixpanel import: ${msg}`,
+          );
         }
       }
       const active = instances.find((inst) => isWorkflowNonTerminal(inst.status));
       if (active) {
+        // The list has no params. Without them the run ID still names the source.
+        const run = await api
+          .getWorkflowInstance(o.names.importWorkflow, active.id)
+          .catch(() => active);
+        const source = importSourceOfRun({ ...run, id: active.id });
         throw new Error(
-          `cannot upgrade ${o.names.worker.jobs} while PostHog import Workflow "${active.id}" is ${active.status}; ` +
-            `wait for it to finish (\`npx @hapsu/cli import posthog --name ${o.names.instance} --attach\`) ` +
-            `or cancel it first (\`npx @hapsu/cli import posthog --name ${o.names.instance} --cancel\`).`,
+          `cannot upgrade ${o.names.worker.jobs} while ${source === "mixpanel" ? "Mixpanel" : "PostHog"} import Workflow "${active.id}" is ${active.status}; ` +
+            `wait for it to finish (\`npx @hapsu/cli import ${source} --name ${o.names.instance} --attach\`) ` +
+            `or cancel it first (\`npx @hapsu/cli import ${source} --name ${o.names.instance} --cancel\`).`,
         );
       }
     }

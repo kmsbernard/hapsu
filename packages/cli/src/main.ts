@@ -15,6 +15,7 @@ import { IMPORT_HELP, importCommand } from "./commands/import.ts";
 import { QUEUE_HELP, queueDeleteUser } from "./commands/queue-delete-user.ts";
 import { TOOL_HELP, tool } from "./commands/tool.ts";
 import { TOKEN_ENV } from "./config.ts";
+import { mixpanelEnvironmentSecrets } from "./import/mixpanel-secret.ts";
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, Redactor, UsageError } from "./io.ts";
 
 /** package.json version, set at build time (build.mjs) and in tests (vitest.config.ts). */
@@ -63,7 +64,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     run: teardownCommand,
   },
   import: {
-    summary: "Import historical events (e.g. from PostHog) into an existing Hapsu instance",
+    summary: "Import stored history from PostHog or Mixpanel into an existing Hapsu instance",
     help: IMPORT_HELP,
     run: importCommand,
   },
@@ -111,6 +112,9 @@ export async function main(argv: readonly string[], rawIo: Io): Promise<number> 
   const rootRedactor =
     rawIo.redactor ?? new Redactor(Object.fromEntries(secretNames.map((n) => [n, rawIo.env[n]])));
   for (const n of secretNames) rootRedactor.add(n, rawIo.env[n]);
+  for (const value of mixpanelEnvironmentSecrets(rawIo.env)) {
+    rootRedactor.add("MIXPANEL_SERVICE_ACCOUNT", value);
+  }
   const io = rawIo.redactor ? rawIo : rootRedactor.wrap(rawIo);
   const [first, ...rest] = argv;
   try {

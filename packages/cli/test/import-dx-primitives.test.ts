@@ -731,5 +731,31 @@ describe("Step 4: blockers, workflow statuses, API endpoints, upgrade guard & st
     expect(stRunningErr.code, stRunningErr.stderr).toBe(0);
     expect(stRunningErr.stdout).toContain("running (imp-active-3)");
     expect(stRunningErr.stdout).not.toContain("Running on Cloudflare");
+
+    // A Mixpanel run and secret are named as such, also when only the params tell the source.
+    const jobsSecrets = fake.workers.get(N.worker.jobs)?.secrets ?? {};
+    jobsSecrets.MIXPANEL_SERVICE_ACCOUNT = "user:fake-secret-0a1b2c3d";
+    for (const run of [
+      { id: "mixpanel-a-w1", params: { action: "import", source: "mixpanel" } },
+      { id: "custom-w1", params: { action: "import", source: "mixpanel" } },
+    ]) {
+      fake.workflowInstances.set(N.importWorkflow, [
+        { ...run, status: "running", created_on: "2026-06-20T12:00:00Z" },
+      ]);
+      const text = await runCf(["status", "--name", NAME]);
+      expect(text.stdout).toContain(`npx @hapsu/cli import mixpanel --name ${NAME} --attach`);
+      expect(text.stdout).toContain("temporary MIXPANEL_SERVICE_ACCOUNT is stored on");
+      expect(text.stdout).toContain(`import mixpanel --name ${NAME} --cleanup-secret`);
+      expect(text.stdout).not.toContain("fake-secret-0a1b2c3d");
+      const json = await runCf(["status", "--name", NAME, "--json"]);
+      expect(JSON.parse(json.stdout).import).toMatchObject({
+        latest_run: { source: "mixpanel" },
+        mixpanel_service_account_stored: true,
+      });
+      const blocked = await runCf(["upgrade", "--name", NAME, "--only", "jobs", "--dry-run"]);
+      expect(blocked.code).toBe(1);
+      expect(blocked.stderr).toContain(`Mixpanel import Workflow "${run.id}" is running`);
+      expect(blocked.stderr).toContain(`import mixpanel --name ${NAME} --cancel`);
+    }
   });
 });

@@ -38,3 +38,59 @@ export function mixpanelSecretForms(raw: string | undefined): string[] {
   const secret = pair.slice(pair.indexOf(":") + 1);
   return [pair, secret, basicCredentials(pair)].filter((form) => form.length >= MIN_SECRET_LENGTH);
 }
+
+/** The environment variables an operator puts the two halves of a service account in. */
+export const MIXPANEL_USERNAME_ENV = "MIXPANEL_SERVICE_ACCOUNT_USERNAME";
+export const MIXPANEL_SECRET_ENV = "MIXPANEL_SERVICE_ACCOUNT_SECRET";
+
+/**
+ * Every form of the service account in the environment that must never be printed. Includes the
+ * stored pair, which an operator may have exported to set it by hand.
+ */
+export function mixpanelEnvironmentSecrets(
+  env: Readonly<Record<string, string | undefined>>,
+): string[] {
+  const username = env[MIXPANEL_USERNAME_ENV]?.trim() ?? "";
+  const secret = env[MIXPANEL_SECRET_ENV]?.trim();
+  return [
+    ...(secret ? mixpanelSecretForms(`${username}:${secret}`) : []),
+    ...mixpanelSecretForms(env.MIXPANEL_SERVICE_ACCOUNT),
+  ];
+}
+
+/**
+ * The `username:secret` pair from the environment: null when neither variable is set, an error
+ * message when the two cannot form a pair. The message never contains any part of a value.
+ */
+export function mixpanelServiceAccountFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): { readonly pair: string } | { readonly problem: string } | null {
+  const username = env[MIXPANEL_USERNAME_ENV]?.trim();
+  const secret = env[MIXPANEL_SECRET_ENV]?.trim();
+  if (!username && !secret) return null;
+  if (!username || !secret) {
+    return { problem: `set both ${MIXPANEL_USERNAME_ENV} and ${MIXPANEL_SECRET_ENV}` };
+  }
+  const problem = mixpanelUsernameProblem(username) ?? mixpanelSecretProblem(secret);
+  return problem ? { problem } : { pair: `${username}:${secret}` };
+}
+
+/** Why this cannot be a service account username, or undefined. */
+export function mixpanelUsernameProblem(raw: string): string | undefined {
+  const username = raw.trim();
+  if (!username) return "Enter the service account username";
+  if (/[\s:]/.test(username)) {
+    return "The service account username must not contain spaces or colons";
+  }
+  return undefined;
+}
+
+/** Why this cannot be a service account secret, or undefined. */
+export function mixpanelSecretProblem(raw: string): string | undefined {
+  const secret = raw.trim();
+  if (secret.length < MIN_SECRET_LENGTH) {
+    return `Paste the full service account secret (at least ${MIN_SECRET_LENGTH} characters)`;
+  }
+  if (/\s/.test(secret)) return "The service account secret must not contain spaces";
+  return undefined;
+}

@@ -1,11 +1,14 @@
 /**
- * `hapsu import posthog`: thin, resilient remote-only PostHog historical backfill & incremental
- * migration CLI (brief 6.9, Amendment 6, docs/designs/remote-posthog-import.md).
+ * `hapsu import posthog` and `hapsu import mixpanel`: thin, resilient remote-only historical
+ * backfill & incremental migration CLI (brief 6.9, Amendments 6 and 17,
+ * docs/designs/remote-posthog-import.md, docs/designs/remote-mixpanel-import.md).
  *
- * All PostHog export downloads, normalization, R2 staging, PyIceberg loading, watermark
+ * One flow serves both sources; `import-source.ts` describes what differs between them.
+ *
+ * All export downloads, normalization, R2 staging, PyIceberg loading, watermark
  * advancement, and Basin SQL verification run remotely inside `<instance>-jobs`
- * (`ImportWorkflow` + `ImportContainer`). After the one-time PostHog Personal API Key setup,
- * every mode (`import`, `--attach`, `--verify`, `--cancel`, `--dry-run`, `--cleanup-secret`)
+ * (`ImportWorkflow` + `ImportContainer`). After the one-time setup of the source's
+ * credential, every mode (`import`, `--attach`, `--verify`, `--cancel`, `--dry-run`, `--cleanup-secret`)
  * requires only `CLOUDFLARE_API_TOKEN` (`Workers Scripts Edit`).
  */
 
@@ -51,23 +54,10 @@ import { CancelledError, createClackUi, type WizardUi, withSpinner } from "../cf
 import { MAX_WAIT_TIMEOUT_MS, type WaitProbeResult } from "../cf/wait-controller.ts";
 import { missingError, TOKEN_ENV } from "../config.ts";
 import { type ObjectStore, R2Store, r2CredentialsFromToken } from "../gdpr/store.ts";
-import {
-  assertPublicPostHogHost,
-  DEFAULT_POSTHOG_HOST,
-  normalizePostHogHost,
-  POSTHOG_API_KEY_ENV,
-  PostHogHostUnreachableError,
-  validatePostHogProjectId,
-} from "../import/posthog-client.ts";
-import {
-  POSTHOG_CLOUD_EU_HOST,
-  POSTHOG_CLOUD_US_HOST,
-  POSTHOG_REQUIRED_SCOPES,
-  parsePostHogProjectInput,
-  validatePostHogKey,
-  validatePostHogKeyInput,
-} from "../import/posthog-probe.ts";
-import { type ImportPrivacySnapshot, listImportProfiles } from "../import/scope.ts";
+import { MIXPANEL_SECRET_ENV, MIXPANEL_USERNAME_ENV } from "../import/mixpanel-secret.ts";
+import { DEFAULT_POSTHOG_HOST } from "../import/posthog-client.ts";
+import { POSTHOG_REQUIRED_SCOPES } from "../import/posthog-probe.ts";
+import type { ImportPrivacySnapshot, ImportSource } from "../import/scope.ts";
 import {
   allowedDayWindow,
   DEFAULT_BATCH_DAYS,
@@ -88,17 +78,28 @@ import {
 import {
   buildImportWorkflowPayload,
   DEFAULT_WORKFLOW_TIMEOUT_MS,
-  extractSavedProfileFromWorkflow,
   extractWorkflowErrorCode,
   followImportWorkflow,
   formatWorkflowError,
   formatWorkflowProgress,
   ImportWorkflowError,
   type ImportWorkflowParams,
-  type SavedImportSource,
+  importSourceOfRun,
 } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, Redactor, UsageError } from "../io.ts";
 import { table } from "../text.ts";
+import { mixpanelImport } from "./import-mixpanel.ts";
+import { posthogImport } from "./import-posthog.ts";
+import {
+  IMPORT_OPTIONS,
+  type ImportFlags,
+  type ImportMode,
+  type ImportSourceDescriptor,
+  parseNonNegativeInt,
+  type SavedSource,
+  SourceBlockedError,
+  type SourceContext,
+} from "./import-source.ts";
 
 const MIN_REMOTE_IMPORT_SUBREQUESTS = 50_000;
 const DEFAULT_HAPSU_PROJECT_ID = "default";
@@ -108,6 +109,13 @@ const DEFAULT_PRIVACY: ImportPrivacySnapshot = {
   collectIp: false,
   collectUserAgent: true,
   stripUrlQuery: false,
+};
+
+type AnySource = ImportSourceDescriptor<unknown>;
+
+const SOURCES: Readonly<Record<ImportSource, AnySource>> = {
+  posthog: posthogImport,
+  mixpanel: mixpanelImport,
 };
 
 const REMOVED_LOCAL_FLAGS: Readonly<Record<string, string>> = {
@@ -139,10 +147,12 @@ export const IMPORT_HELP = `Usage:
   hapsu import posthog --name <instance> --verify [options]
   hapsu import posthog --name <instance> --cancel [instance-id]
   hapsu import posthog --name <instance> --cleanup-secret
+  hapsu import mixpanel [options]   (same modes as posthog)
 
-Copies stored PostHog events into an existing Hapsu instance remotely on Cloudflare
-(hapsu-jobs ImportWorkflow + ImportContainer, brief 6.9). Safe to detach or close your
-terminal after starting — Cloudflare continues running and advancing the watermark per batch.
+Copies stored PostHog events, or Mixpanel events and user profiles, into an existing Hapsu
+instance remotely on Cloudflare (hapsu-jobs ImportWorkflow + ImportContainer, brief 6.9). Safe to
+detach or close your terminal after starting — Cloudflare continues running and advancing the
+watermark per batch.
 
 Only closed UTC day partitions within [today(UTC) - retention, eligible_through(now)]
 (UTC days that ended at least 48 hours ago) are imported; newer days wait for the next run.
@@ -160,25 +170,41 @@ PostHog Source:
       --posthog-host <url>     Public HTTPS PostHog host (or POSTHOG_HOST; default
                                ${DEFAULT_POSTHOG_HOST}).
       --update-posthog-key     Prompt/read a new POSTHOG_API_KEY and update it on <instance>-jobs.
+      --export-lookback-days <n>
+                               Extra days before each batch included in PostHog exports for
+                               late-delivered events, 0-30 (default ${DEFAULT_EXPORT_LOOKBACK_DAYS}).
+
+Mixpanel Source:
+      --mixpanel-project <id>  Mixpanel project ID (Project Settings; optional on repeat runs).
+      --mixpanel-region <us|eu|in>
+                               Where Mixpanel stores the project's data (default us).
+      --mixpanel-timezone <name>
+                               Project timezone as an IANA name such as Asia/Seoul (default UTC).
+                               Needed for projects created before 2023, which store event times in
+                               local time. The import refuses to start when recent events do not
+                               match it.
+      --no-profiles            Import events only. By default user profiles are imported too; they
+                               usually contain names and email addresses.
+      --update-mixpanel-credentials
+                               Prompt/read a new service account and update it on <instance>-jobs.
 
 Modes:
       --attach [id]            Watch an active or latest ImportWorkflow (ID optional).
-      --verify                 Run remote count verification (PostHog HogQL vs Basin SQL) inside
-                               hapsu-jobs using stored credentials.
+      --verify                 Run remote count verification inside hapsu-jobs. PostHog: HogQL vs
+                               Basin SQL with the stored key. Mixpanel: counts recorded while
+                               importing vs Basin SQL, without contacting Mixpanel.
       --cancel [id]            Terminate an active ImportWorkflow with rollback (releases locks
                                and cleans up staging).
       --dry-run                Validate settings & display the import plan without writing
                                secrets or triggering a Workflow.
-      --cleanup-secret         Delete temporary POSTHOG_API_KEY from <instance>-jobs after cutover.
+      --cleanup-secret         Delete the temporary POSTHOG_API_KEY or MIXPANEL_SERVICE_ACCOUNT from
+                               <instance>-jobs after cutover.
 
 Window, Batching & Execution:
       --from <YYYY-MM-DD>      Inclusive UTC start day (default: day after watermark, else
                                retention cutoff — resolved on Cloudflare).
       --to <YYYY-MM-DD>        Inclusive UTC end day (default: latest closed UTC day).
       --batch-days <n>         Target UTC days per remote batch, 1-30 (default ${DEFAULT_BATCH_DAYS}).
-      --export-lookback-days <n>
-                               Extra days before each batch included in PostHog exports for
-                               late-delivered events, 0-30 (default ${DEFAULT_EXPORT_LOOKBACK_DAYS}).
       --retention-days <n>     Retention window in days (default ${DEFAULT_RETENTION_DAYS}; forwarded
                                to ImportWorkflow only when explicitly passed).
       --no-watermark           Ignore and do not advance the R2 import watermark.
@@ -205,47 +231,54 @@ Credentials (environment or guided TTY prompt — never pass tokens as flags):
                                Cloudflare token with Account > Workers Scripts > Edit.
   POSTHOG_API_KEY              PostHog Personal API Key (scopes: ${POSTHOG_REQUIRED_SCOPES.join(", ")};
                                only needed once — stored as a Worker secret on <instance>-jobs).
+  ${MIXPANEL_USERNAME_ENV} / ${MIXPANEL_SECRET_ENV}
+                               Mixpanel service account with the Consumer role in the project
+                               (stored together once as MIXPANEL_SERVICE_ACCOUNT).
+  HAPSU_SQL_TOKEN / BASIN_SQL_TOKEN
+                               Optional. Lets the Mixpanel import warn about live rows that are
+                               older than the profiles can be ordered against.
 
 Exit status: 0 done or detached, 1 failed or verification mismatch, 2 usage error.
 `;
 
-const OPTIONS = {
-  name: { type: "string" },
-  instance: { type: "string" },
-  "account-id": { type: "string" },
-  project: { type: "string", short: "p" },
-  "posthog-project": { type: "string" },
-  "posthog-host": { type: "string" },
-  "update-posthog-key": { type: "boolean" },
-  verify: { type: "boolean" },
-  "dry-run": { type: "boolean" },
-  "cleanup-secret": { type: "boolean" },
-  from: { type: "string" },
-  to: { type: "string" },
-  "batch-days": { type: "string" },
-  "export-lookback-days": { type: "string" },
-  "retention-days": { type: "string" },
-  "no-watermark": { type: "boolean" },
-  "run-id": { type: "string" },
-  now: { type: "string" },
-  wait: { type: "boolean" },
-  detach: { type: "boolean" },
-  "workflow-timeout-minutes": { type: "string" },
-  "collect-ip": { type: "boolean" },
-  "no-user-agent": { type: "boolean" },
-  "strip-query-string": { type: "boolean" },
-  yes: { type: "boolean", short: "y" },
-  json: { type: "boolean" },
-  help: { type: "boolean", short: "h" },
-} as const;
-
 interface ParsedImportArgs {
-  readonly flags: ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
+  readonly flags: ImportFlags;
   readonly positionals: string[];
   readonly attachRequested: boolean;
   readonly attachTarget?: string;
   readonly cancelRequested: boolean;
   readonly cancelTarget?: string;
+}
+
+function isImportSource(value: string): value is ImportSource {
+  return Object.hasOwn(SOURCES, value);
+}
+
+/** The source in a generated run ID. Null when the operator chose the ID with `--run-id`. */
+function sourceFromRunId(wfInstanceId: string): AnySource | null {
+  return Object.values(SOURCES).find((s) => wfInstanceId.startsWith(`${s.id}-`)) ?? null;
+}
+
+function removedFlagText(flagName: string, source: ImportSource = "posthog"): string {
+  const text = REMOVED_LOCAL_FLAGS[flagName] as string;
+  return source === "posthog"
+    ? text
+    : text
+        .replaceAll("v0 PostHog imports", `${SOURCES[source].label} imports`)
+        .replaceAll("import posthog", `import ${source}`);
+}
+
+/** Finds flags that mean nothing for this source, instead of silently ignoring them. */
+function rejectOtherSourceFlags(source: AnySource, flags: ImportFlags): void {
+  for (const other of Object.values(SOURCES)) {
+    if (other.id === source.id) continue;
+    const misplaced = other.ownFlags.find((flag) => flags[flag] !== undefined);
+    if (misplaced) {
+      throw new UsageError(
+        `--${misplaced} is an option of \`hapsu import ${other.id}\`, not of \`hapsu import ${source.id}\``,
+      );
+    }
+  }
 }
 
 function parseImportArgs(args: readonly string[]): ParsedImportArgs {
@@ -254,7 +287,8 @@ function parseImportArgs(args: readonly string[]): ParsedImportArgs {
   let attachTarget: string | undefined;
   let cancelRequested = false;
   let cancelTarget: string | undefined;
-  let seenPosthog = false;
+  let seenSource = false;
+  const named = args.find(isImportSource);
   let afterDoubleDash = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -272,7 +306,7 @@ function parseImportArgs(args: readonly string[]): ParsedImportArgs {
     const eqIdx = arg.indexOf("=");
     const flagName = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
     if (Object.hasOwn(REMOVED_LOCAL_FLAGS, flagName)) {
-      throw new UsageError(`${flagName} is not supported: ${REMOVED_LOCAL_FLAGS[flagName]}`);
+      throw new UsageError(`${flagName} is not supported: ${removedFlagText(flagName, named)}`);
     }
 
     if (flagName === "--attach" || flagName === "--cancel") {
@@ -288,7 +322,7 @@ function parseImportArgs(args: readonly string[]): ParsedImportArgs {
         }
       } else {
         const next = args[i + 1];
-        if (next !== undefined && !next.startsWith("-") && (seenPosthog || next !== "posthog")) {
+        if (next !== undefined && !next.startsWith("-") && (seenSource || !isImportSource(next))) {
           if (isAttach) attachTarget = next.trim();
           else cancelTarget = next.trim();
           i++;
@@ -297,8 +331,8 @@ function parseImportArgs(args: readonly string[]): ParsedImportArgs {
       continue;
     }
 
-    if (!arg.startsWith("-") && !seenPosthog && arg === "posthog") {
-      seenPosthog = true;
+    if (!arg.startsWith("-") && !seenSource && isImportSource(arg)) {
+      seenSource = true;
     }
     cleaned.push(arg);
   }
@@ -306,7 +340,7 @@ function parseImportArgs(args: readonly string[]): ParsedImportArgs {
   try {
     const parsed = parseArgs({
       args: cleaned,
-      options: OPTIONS,
+      options: IMPORT_OPTIONS,
       allowPositionals: true,
       strict: true,
     });
@@ -353,17 +387,18 @@ export async function importCommand(
     rawIo.stdout(IMPORT_HELP);
     return parsed.flags.help ? EXIT_OK : EXIT_USAGE;
   }
-  if (sub !== "posthog") {
-    throw new UsageError(`unknown import source "${sub}" (supported: posthog)`);
+  if (!isImportSource(sub)) {
+    throw new UsageError(
+      `unknown import source "${sub}" (supported: ${Object.keys(SOURCES).join(", ")})`,
+    );
   }
   if (extra.length > 0) {
     throw new UsageError(`unexpected positional argument "${extra[0]}"`);
   }
 
-  return runImportPostHog(parsed, rawIo, deps);
+  rejectOtherSourceFlags(SOURCES[sub], parsed.flags);
+  return runImport(SOURCES[sub], parsed, rawIo, deps);
 }
-
-type ImportMode = "import" | "verify" | "attach" | "cancel" | "cleanup-secret";
 
 function resolveMode(parsed: ParsedImportArgs): ImportMode {
   const modes: ImportMode[] = [];
@@ -528,15 +563,6 @@ function parsePositiveInt(raw: string | undefined, defaultVal: number, flag: str
   return n;
 }
 
-function parseNonNegativeInt(raw: string | undefined, defaultVal: number, flag: string): number {
-  if (raw === undefined) return defaultVal;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 0) {
-    throw new UsageError(`invalid ${flag} "${raw}": expected a non-negative integer`);
-  }
-  return n;
-}
-
 async function listBusyJobsWorkflows(
   api: CloudflareApi,
   names: InstanceNames,
@@ -578,12 +604,13 @@ async function resolveIngestBaseUrl(
   }
 }
 
-async function bestEffortSavedR2Profile(
+async function savedSourceFromR2(
+  source: AnySource,
   accountId: string,
   names: InstanceNames,
   io: Io,
   deps: ImportCommandDeps,
-): Promise<SavedImportSource | null> {
+): Promise<SavedSource<unknown> | null> {
   try {
     let store: ObjectStore | null = null;
     if (deps.createStore) {
@@ -617,34 +644,21 @@ async function bestEffortSavedR2Profile(
         });
       }
     }
-    if (!store) return null;
-    const profiles = await listImportProfiles(store);
-    const newest = profiles[0];
-    if (!newest) return null;
-    return {
-      posthogHost: newest.posthog_host,
-      posthogProjectId: newest.posthog_project_id,
-      projectId: newest.project_id,
-      batchDays: newest.batch_days,
-      exportLookbackDays: newest.export_lookback_days,
-      privacy: newest.privacy,
-      source: "r2-profile",
-    };
+    return store ? await source.savedFromStore(store) : null;
   } catch {
     return null;
   }
 }
 
 function buildEquivalentCommand(opts: {
+  readonly source: AnySource;
+  readonly origin: unknown;
   readonly mode: "import" | "verify";
   readonly instance: string;
-  readonly posthogHost: string;
-  readonly posthogProjectId: string;
   readonly projectId: string;
   readonly fromDay?: string;
   readonly toDay?: string;
   readonly batchDays: number;
-  readonly exportLookbackDays: number;
   readonly retentionDays?: number;
   readonly noWatermark: boolean;
   readonly explicitPrivacyOverrides: {
@@ -653,21 +667,20 @@ function buildEquivalentCommand(opts: {
     readonly stripQueryString: boolean;
   };
 }): string {
-  const parts = ["npx @hapsu/cli import posthog", `--name ${shellQuote(opts.instance)}`];
+  const { source, origin } = opts;
+  const originFlags = source.commandFlags(origin);
+  const quote = (args: readonly string[]) =>
+    args.map((arg) => (arg.startsWith("--") ? arg : shellQuote(arg)));
+  const parts = [`npx @hapsu/cli import ${source.id}`, `--name ${shellQuote(opts.instance)}`];
   if (opts.mode === "verify") parts.push("--verify");
-  parts.push(`--posthog-project ${shellQuote(opts.posthogProjectId)}`);
-  if (opts.posthogHost !== DEFAULT_POSTHOG_HOST) {
-    parts.push(`--posthog-host ${shellQuote(opts.posthogHost)}`);
-  }
+  parts.push(...quote(originFlags.project));
   parts.push(`--project ${shellQuote(opts.projectId)}`);
   if (opts.fromDay) parts.push(`--from ${shellQuote(opts.fromDay)}`);
   if (opts.toDay) parts.push(`--to ${shellQuote(opts.toDay)}`);
   if (opts.mode === "import" && opts.batchDays !== DEFAULT_BATCH_DAYS) {
     parts.push(`--batch-days ${opts.batchDays}`);
   }
-  if (opts.mode === "import" && opts.exportLookbackDays !== DEFAULT_EXPORT_LOOKBACK_DAYS) {
-    parts.push(`--export-lookback-days ${opts.exportLookbackDays}`);
-  }
+  if (opts.mode === "import") parts.push(...quote(originFlags.options));
   if (opts.retentionDays !== undefined) parts.push(`--retention-days ${opts.retentionDays}`);
   if (opts.noWatermark) parts.push("--no-watermark");
   if (opts.explicitPrivacyOverrides.collectIp) parts.push("--collect-ip");
@@ -683,6 +696,14 @@ function blockerCodeForWorkflowError(errorCode: string | undefined): BlockerCode
       return "posthog_auth_failed";
     case "posthog_host_unreachable":
       return "posthog_host_unreachable";
+    case "mixpanel_auth":
+      return "mixpanel_auth_failed";
+    case "mixpanel_host_unreachable":
+      return "mixpanel_check_failed";
+    case "timezone_mismatch":
+      return "mixpanel_timezone_mismatch";
+    case "profiles_incomplete":
+      return "mixpanel_profiles_incomplete";
     case "run_locked":
       return "import_already_running";
     case "verify_baseline_missing":
@@ -692,7 +713,8 @@ function blockerCodeForWorkflowError(errorCode: string | undefined): BlockerCode
   }
 }
 
-async function runImportPostHog(
+async function runImport(
+  source: AnySource,
   parsed: ParsedImportArgs,
   rawIo: Io,
   deps: ImportCommandDeps,
@@ -711,10 +733,10 @@ async function runImportPostHog(
     throw new UsageError(`--dry-run cannot be combined with --${mode}`);
   }
   if (
-    flags["update-posthog-key"] &&
+    flags[source.updateFlag] &&
     (mode === "attach" || mode === "cancel" || mode === "cleanup-secret")
   ) {
-    throw new UsageError(`--update-posthog-key cannot be combined with --${mode}`);
+    throw new UsageError(`--${source.updateFlag} cannot be combined with --${mode}`);
   }
 
   const now = parseNow(flags.now, rawIo.now);
@@ -733,14 +755,7 @@ async function runImportPostHog(
   if (batchDays > 30) {
     throw new UsageError("--batch-days must be between 1 and 30");
   }
-  const exportLookbackDays = parseNonNegativeInt(
-    flags["export-lookback-days"],
-    DEFAULT_EXPORT_LOOKBACK_DAYS,
-    "--export-lookback-days",
-  );
-  if (exportLookbackDays > 30) {
-    throw new UsageError("--export-lookback-days must be between 0 and 30");
-  }
+  source.checkFlags(flags, mode);
   const workflowTimeoutMin = parseNonNegativeInt(
     flags["workflow-timeout-minutes"],
     Math.round(DEFAULT_WORKFLOW_TIMEOUT_MS / 60_000),
@@ -763,8 +778,10 @@ async function runImportPostHog(
 
   // Mutable value-keyed Redactor scrubbing all stdout/stderr/UI output for every secret + account ID.
   const redactor = new Redactor();
+  for (const { environmentSecrets } of Object.values(SOURCES)) {
+    for (const [label, value] of environmentSecrets(rawIo.env)) redactor.add(label, value);
+  }
   for (const name of [
-    ...POSTHOG_API_KEY_ENV,
     ...TOKEN_ENV,
     "HAPSU_DATA_TOKEN",
     "HAPSU_R2_SECRET_ACCESS_KEY",
@@ -793,7 +810,41 @@ async function runImportPostHog(
     io.stderr(`[import] ${msg}\n`);
   };
 
-  if (ui) ui.intro("hapsu import posthog");
+  let accountId: string;
+  let accountName: string | undefined;
+  let cfTokenScope: "account" | "user" = "account";
+  /** Set once the instance is known to exist. */
+  let confirmedInstance: string | undefined;
+  type BlockerDetail = {
+    readonly detail?: string;
+    readonly fixOverride?: string;
+    /** Source of the run the blocker is about, when that is not the source of this command. */
+    readonly runSource?: ImportSource;
+  };
+  const describeBlocker = (code: BlockerCode, about: BlockerDetail = {}): Blocker =>
+    buildPreflightBlocker(code, {
+      accountId,
+      ...(accountName ? { accountName } : {}),
+      tokenScope: cfTokenScope,
+      ...(confirmedInstance ? { instanceName: confirmedInstance } : {}),
+      ...(about.detail !== undefined ? { detail: about.detail } : {}),
+      ...(about.fixOverride ? { fixOverride: about.fixOverride } : {}),
+      importSource: about.runSource ?? source.id,
+    });
+  const fail = (
+    code: BlockerCode,
+    about: BlockerDetail & { readonly extraJson?: Record<string, unknown> } = {},
+  ): number =>
+    emitBlockerFailure({
+      io,
+      ui,
+      json,
+      blocker: describeBlocker(code, about),
+      ...(confirmedInstance ? { instanceName: confirmedInstance } : {}),
+      ...(about.extraJson ? { extraJson: about.extraJson } : {}),
+    });
+
+  if (ui) ui.intro(`hapsu import ${source.id}`);
 
   try {
     // =========================================================================================
@@ -801,9 +852,6 @@ async function runImportPostHog(
     // =========================================================================================
     const accountFlag = flags["account-id"]?.trim();
     let cfToken: string;
-    let accountId: string;
-    let accountName: string | undefined;
-    let cfTokenScope: "account" | "user" = "account";
 
     // Check stored deploy credentials when env token is unset (B2: import reads stored deploy
     // tokens, but NEVER saves a narrow import-only token under cf-deploy:<accountId>).
@@ -891,13 +939,9 @@ async function runImportPostHog(
         if (detailed.scope) cfTokenScope = detailed.scope;
         const failedAuth = detailed.checks.filter((c) => !c.ok);
         if (failedAuth.length > 0 && detailed.status !== "unreachable") {
-          const blocker = buildPreflightBlocker("cf_token_missing_workers_edit", {
-            accountId,
-            ...(accountName ? { accountName } : {}),
-            tokenScope: cfTokenScope,
+          return fail("cf_token_missing_workers_edit", {
             detail: failedAuth.map((c) => `${c.name}: ${c.detail ?? "failed"}`).join("; "),
           });
-          return emitBlockerFailure({ io, ui, json, blocker });
         }
       }
     } else {
@@ -928,13 +972,7 @@ async function runImportPostHog(
         : await api.listWorkers();
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        const blocker = buildPreflightBlocker("cf_token_missing_workers_edit", {
-          accountId,
-          ...(accountName ? { accountName } : {}),
-          tokenScope: cfTokenScope,
-          detail: err.message,
-        });
-        return emitBlockerFailure({ io, ui, json, blocker });
+        return fail("cf_token_missing_workers_edit", { detail: err.message });
       }
       throw err;
     }
@@ -1008,6 +1046,7 @@ async function runImportPostHog(
       }
     }
 
+    confirmedInstance = instanceName;
     const names = instanceNames(instanceName);
 
     // Fetch existing ImportWorkflow instances for active-run, --attach, --cancel, and profile recovery.
@@ -1019,14 +1058,7 @@ async function runImportPostHog(
       if (err instanceof ApiError && err.status === 404) {
         importWorkflowMissing = true;
       } else if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        const blocker = buildPreflightBlocker("cf_token_missing_workers_edit", {
-          accountId,
-          ...(accountName ? { accountName } : {}),
-          tokenScope: cfTokenScope,
-          instanceName,
-          detail: err.message,
-        });
-        return emitBlockerFailure({ io, ui, json, blocker, instanceName });
+        return fail("cf_token_missing_workers_edit", { detail: err.message });
       } else {
         throw err;
       }
@@ -1034,18 +1066,29 @@ async function runImportPostHog(
 
     const activeImports = workflowInstances.filter((w) => isWorkflowNonTerminal(w.status));
 
+    /** Runs of both sources share one Workflow, so what is said about a run comes from the run. */
+    const sourceOfRun = async (wfInstanceId: string): Promise<AnySource> => {
+      const named = sourceFromRunId(wfInstanceId);
+      if (named) return named;
+      const info = await api
+        .getWorkflowInstance(names.importWorkflow, wfInstanceId)
+        .catch(() => null);
+      return info ? SOURCES[importSourceOfRun(info)] : source;
+    };
+
     // --- Helper: Tail any ImportWorkflow instance (Phase D + Phase E) ---
     const tailAndFinish = async (
       wfInstanceId: string,
       opts: {
+        readonly source: AnySource;
         readonly reattached: boolean;
         readonly expectedAction?: "import" | "verify";
         readonly runId?: string;
-        readonly posthogHost?: string;
-        readonly projectId?: string;
+        /** Params of a run this command started. */
+        readonly params?: Readonly<Record<string, unknown>>;
       },
     ): Promise<number> => {
-      const attachCmd = `npx @hapsu/cli import posthog --name ${instanceName} --attach ${wfInstanceId}`;
+      const attachCmd = `npx @hapsu/cli import ${opts.source.id} --name ${instanceName} --attach ${wfInstanceId}`;
       const statusCmd = `npx @hapsu/cli status --name ${instanceName}`;
       const shouldDetachNow = flags.detach === true || (!ui && flags.wait !== true);
 
@@ -1216,6 +1259,7 @@ async function runImportPostHog(
               workflowName: names.importWorkflow,
               instanceId: wfInstanceId,
               instanceName,
+              source: opts.source.id,
               sleep: io.sleep,
               timeoutMs: workflowTimeoutMs,
               ...(deps.workflowPollIntervalMs !== undefined
@@ -1292,6 +1336,10 @@ async function runImportPostHog(
       if (!finalInfo) {
         finalInfo = await api.getWorkflowInstance(names.importWorkflow, wfInstanceId);
       }
+      const runParams = opts.params ?? finalInfo.params ?? {};
+      const runSource = finalInfo.params
+        ? SOURCES[importSourceOfRun({ id: wfInstanceId, params: runParams })]
+        : opts.source;
 
       const terminalStatus = String(finalInfo.status ?? "unknown");
       if (terminalStatus === "terminated") {
@@ -1311,18 +1359,9 @@ async function runImportPostHog(
         const errText = formatWorkflowError(finalInfo.error) || `status "${terminalStatus}"`;
         const mappedBlocker = blockerCodeForWorkflowError(errCode);
         if (mappedBlocker) {
-          const blocker = buildPreflightBlocker(mappedBlocker, {
-            accountId,
-            ...(accountName ? { accountName } : {}),
-            instanceName,
+          return fail(mappedBlocker, {
             detail: errText,
-          });
-          return emitBlockerFailure({
-            io,
-            ui,
-            json,
-            blocker,
-            instanceName,
+            runSource: runSource.id,
             extraJson: {
               status: terminalStatus,
               instance: instanceName,
@@ -1357,7 +1396,7 @@ async function runImportPostHog(
           : {};
       const outAction =
         outObj.action === "verify" ||
-        finalInfo.params?.action === "verify" ||
+        runParams.action === "verify" ||
         opts.expectedAction === "verify"
           ? "verify"
           : "import";
@@ -1377,8 +1416,11 @@ async function runImportPostHog(
           instance_id: wfInstanceId,
           run_id: typeof outObj.runId === "string" ? outObj.runId : opts.runId,
           verify: verifyObj,
+          ...(runSource.verify.notes.length > 0 ? { notes: runSource.verify.notes } : {}),
         };
-        emitOutput(io, json, payload, () => formatVerifyText(verifyObj, ok, names.bucket));
+        emitOutput(io, json, payload, () =>
+          formatVerifyText(runSource, verifyObj, ok, names.bucket),
+        );
         if (ui) {
           if (ok) ui.outro("Verification PASSED.");
           else ui.error("Verification found count mismatches.");
@@ -1389,16 +1431,14 @@ async function runImportPostHog(
       // Import completion + Phase E Cutover Guidance.
       const summaryStatus = typeof outObj.status === "string" ? outObj.status : "loaded";
       const hasRevenueCat = outObj.hasRevenueCatEvents === true;
-      const resolvedHost =
-        opts.posthogHost ??
-        (typeof finalInfo.params?.posthogHost === "string"
-          ? finalInfo.params.posthogHost
-          : DEFAULT_POSTHOG_HOST);
-      const resolvedProject =
-        opts.projectId ??
-        (typeof finalInfo.params?.projectId === "string"
-          ? finalInfo.params.projectId
-          : DEFAULT_HAPSU_PROJECT_ID);
+      const nextSteps = {
+        source: runSource,
+        params: runParams,
+        instanceName,
+        hasRevenueCat,
+        projectId:
+          typeof runParams.projectId === "string" ? runParams.projectId : DEFAULT_HAPSU_PROJECT_ID,
+      };
       const ingestUrl = await resolveIngestBaseUrl(api, names);
 
       const report = {
@@ -1420,34 +1460,20 @@ async function runImportPostHog(
 
       emitOutput(io, json, report, () =>
         formatImportCompleteText({
-          instanceName,
+          ...nextSteps,
           summaryStatus,
           outObj,
           ingestUrl,
-          hasRevenueCat,
-          posthogHost: resolvedHost,
-          projectId: resolvedProject,
           includeNextSteps: !ui,
         }),
       );
 
       if (ui) {
         if (summaryStatus === "empty") {
-          ui.info(
-            "PostHog returned 0 events in this window — old app traffic appears finished; run --verify and retire PostHog.",
-          );
+          ui.info(runSource.emptyNote);
         }
-        ui.note(
-          buildCutoverNextSteps({
-            instanceName,
-            ingestUrl,
-            hasRevenueCat,
-            posthogHost: resolvedHost,
-            projectId: resolvedProject,
-          }).join("\n"),
-          "Next steps",
-        );
-        ui.outro(`PostHog import ${summaryStatus} (${wfInstanceId}).`);
+        ui.note(buildCutoverNextSteps({ ...nextSteps, ingestUrl }).join("\n"), "Next steps");
+        ui.outro(`${runSource.label} import ${summaryStatus} (${wfInstanceId}).`);
       }
       return EXIT_OK;
     };
@@ -1455,13 +1481,9 @@ async function runImportPostHog(
     // --- Mode: `--attach [id]` ---
     if (mode === "attach") {
       if (importWorkflowMissing) {
-        const blocker = buildPreflightBlocker("jobs_worker_outdated", {
-          accountId,
-          ...(accountName ? { accountName } : {}),
-          instanceName,
+        return fail("jobs_worker_outdated", {
           detail: `Workflow "${names.importWorkflow}" was not found`,
         });
-        return emitBlockerFailure({ io, ui, json, blocker, instanceName });
       }
       const explicitTarget =
         parsed.attachTarget && parsed.attachTarget !== "latest" ? parsed.attachTarget : undefined;
@@ -1476,18 +1498,16 @@ async function runImportPostHog(
         }
         throw new UsageError(msg);
       }
-      return tailAndFinish(targetId, { reattached: true });
+      return tailAndFinish(targetId, {
+        source: sourceFromRunId(targetId) ?? source,
+        reattached: true,
+      });
     }
 
     // --- Mode: `--cancel [id]` ---
     if (mode === "cancel") {
       if (importWorkflowMissing) {
-        const blocker = buildPreflightBlocker("jobs_worker_outdated", {
-          accountId,
-          ...(accountName ? { accountName } : {}),
-          instanceName,
-        });
-        return emitBlockerFailure({ io, ui, json, blocker, instanceName });
+        return fail("jobs_worker_outdated");
       }
       const explicitCancelTarget =
         parsed.cancelTarget && parsed.cancelTarget !== "latest" ? parsed.cancelTarget : undefined;
@@ -1498,13 +1518,19 @@ async function runImportPostHog(
           io,
           json,
           payload,
-          () => `No active PostHog import running on ${instanceName}.\n`,
+          () => `No active ${source.label} import running on ${instanceName}.\n`,
         );
         return EXIT_OK;
       }
+      const targetSource = await sourceOfRun(targetId);
+      if (!explicitCancelTarget && targetSource.id !== source.id) {
+        throw new UsageError(
+          `the active run ${targetId} on ${instanceName} is a ${targetSource.label} import; cancel it with \`npx @hapsu/cli import ${targetSource.id} --name ${instanceName} --cancel\``,
+        );
+      }
       if (ui && !yes) {
         const confirmed = await ui.confirm({
-          message: `Cancel active PostHog import (${targetId}) on ${instanceName}? Cloudflare will release locks and clean up staging.`,
+          message: `Cancel active ${targetSource.label} import (${targetId}) on ${instanceName}? Cloudflare will release locks and clean up staging.`,
           initialValue: true,
         });
         if (!confirmed) {
@@ -1537,41 +1563,32 @@ async function runImportPostHog(
         secretNames = await api.workerSecretNames(names.worker.jobs);
       } catch (err) {
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          const blocker = buildPreflightBlocker("cf_token_missing_workers_edit", {
-            accountId,
-            ...(accountName ? { accountName } : {}),
-            tokenScope: cfTokenScope,
-            instanceName,
-            detail: err.message,
-          });
-          return emitBlockerFailure({ io, ui, json, blocker, instanceName });
+          return fail("cf_token_missing_workers_edit", { detail: err.message });
         }
         throw err;
       }
-      if (!secretNames.includes("POSTHOG_API_KEY")) {
+      if (!secretNames.includes(source.secretName)) {
         const payload = {
           ok: true,
           status: "already_absent",
           instance: instanceName,
           worker: names.worker.jobs,
-          secret: "POSTHOG_API_KEY",
-          reminder:
-            "Also revoke the Personal API Key in PostHog Settings > Personal API Keys if you have not already.",
+          secret: source.secretName,
+          reminder: source.cleanup.absentJson,
         };
         emitOutput(
           io,
           json,
           payload,
           () =>
-            `POSTHOG_API_KEY is already absent on ${names.worker.jobs}.\n` +
-            "Reminder: also revoke the Personal API Key in PostHog (Settings > Personal API Keys).\n",
+            `${source.secretName} is already absent on ${names.worker.jobs}.\nReminder: ${source.cleanup.absent}\n`,
         );
         return EXIT_OK;
       }
 
       if (ui && !yes) {
         const confirmed = await ui.confirm({
-          message: `Delete POSTHOG_API_KEY from ${names.worker.jobs}? (This deploys a new Worker version immediately.)`,
+          message: `Delete ${source.secretName} from ${names.worker.jobs}? (This deploys a new Worker version immediately.)`,
           initialValue: true,
         });
         if (!confirmed) {
@@ -1581,6 +1598,7 @@ async function runImportPostHog(
       }
 
       const busyOk = await waitForJobsWorkflowsIdle({
+        source,
         api,
         names,
         io,
@@ -1597,17 +1615,10 @@ async function runImportPostHog(
       if (!busyOk.ok) return busyOk.exitCode;
 
       try {
-        await api.deleteWorkerSecret(names.worker.jobs, "POSTHOG_API_KEY");
+        await api.deleteWorkerSecret(names.worker.jobs, source.secretName);
       } catch (err) {
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          const blocker = buildPreflightBlocker("cf_token_missing_workers_edit", {
-            accountId,
-            ...(accountName ? { accountName } : {}),
-            tokenScope: cfTokenScope,
-            instanceName,
-            detail: err.message,
-          });
-          return emitBlockerFailure({ io, ui, json, blocker, instanceName });
+          return fail("cf_token_missing_workers_edit", { detail: err.message });
         }
         throw err;
       }
@@ -1617,22 +1628,18 @@ async function runImportPostHog(
         status: "deleted",
         instance: instanceName,
         worker: names.worker.jobs,
-        secret: "POSTHOG_API_KEY",
-        reminder:
-          "Deleting the Cloudflare Worker secret does NOT revoke the key in PostHog — also revoke it under PostHog Settings > Personal API Keys.",
+        secret: source.secretName,
+        reminder: source.cleanup.deletedJson,
       };
       emitOutput(
         io,
         json,
         payload,
         () =>
-          `Deleted POSTHOG_API_KEY from ${names.worker.jobs}.\n` +
-          "Important: deleting this Worker secret does NOT revoke the key in PostHog — revoke it in PostHog (Settings > Personal API Keys) too.\n",
+          `Deleted ${source.secretName} from ${names.worker.jobs}.\nImportant: ${source.cleanup.deleted}\n`,
       );
       if (ui) {
-        ui.outro(
-          `Deleted POSTHOG_API_KEY from ${names.worker.jobs}. Remember to revoke the key in PostHog too.`,
-        );
+        ui.outro(`Deleted ${source.secretName} from ${names.worker.jobs}. ${source.cleanup.outro}`);
       }
       return EXIT_OK;
     }
@@ -1640,6 +1647,7 @@ async function runImportPostHog(
     // --- Active-run check for starting a new `import` or `--verify` ---
     if (!dryRun && activeImports.length > 0) {
       const running = activeImports[0] as WorkflowInstanceSummary;
+      const runningSource = await sourceOfRun(running.id);
       if (ui) {
         const action = await ui.select<"attach" | "cancel" | "exit">({
           message: `An import is already ${running.status} on ${instanceName} (${running.id})`,
@@ -1655,7 +1663,7 @@ async function runImportPostHog(
           ],
         });
         if (action === "attach") {
-          return tailAndFinish(running.id, { reattached: true });
+          return tailAndFinish(running.id, { source: runningSource, reattached: true });
         }
         if (action === "exit") {
           ui.outro(`Leaving ${running.id} running on Cloudflare.`);
@@ -1672,49 +1680,37 @@ async function runImportPostHog(
         );
         ui.info(`Cancelled active run ${running.id}.`);
       } else {
-        const blocker = buildPreflightBlocker("import_already_running", {
-          accountId,
-          ...(accountName ? { accountName } : {}),
-          instanceName,
+        return fail("import_already_running", {
           detail: `Active ImportWorkflow ${running.id} is currently "${running.status}".`,
-        });
-        return emitBlockerFailure({
-          io,
-          ui,
-          json,
-          blocker,
-          instanceName,
+          runSource: runningSource.id,
           extraJson: { active_instance_id: running.id, active_status: running.status },
         });
       }
     }
 
-    // Read-only version-skew check upfront (surfaces in `--dry-run` and BEFORE asking for PostHog keys).
+    // Read-only version-skew check upfront (surfaces in `--dry-run` and BEFORE asking for source credentials).
     if (importWorkflowMissing) {
-      const blocker = buildPreflightBlocker("jobs_worker_outdated", {
-        accountId,
-        ...(accountName ? { accountName } : {}),
-        instanceName,
+      return fail("jobs_worker_outdated", {
         detail: `Workflow "${names.importWorkflow}" is missing on ${names.worker.jobs}.`,
       });
-      return emitBlockerFailure({ io, ui, json, blocker, instanceName });
     }
     const jobSettings = await api.workerSettings(names.worker.jobs);
     if (
       jobSettings.limits?.subrequests === undefined ||
       jobSettings.limits.subrequests < MIN_REMOTE_IMPORT_SUBREQUESTS
     ) {
-      const blocker = buildPreflightBlocker("jobs_worker_outdated", {
-        accountId,
-        ...(accountName ? { accountName } : {}),
-        instanceName,
+      return fail("jobs_worker_outdated", {
         detail: `${names.worker.jobs} does not report remote-import limits.subrequests >= ${MIN_REMOTE_IMPORT_SUBREQUESTS}.`,
       });
-      return emitBlockerFailure({ io, ui, json, blocker, instanceName });
+    }
+
+    const unsupported = source.unsupported(jobSettings.bindings, flags, mode);
+    if (unsupported) {
+      return fail("jobs_worker_outdated", { detail: `${names.worker.jobs}: ${unsupported}.` });
     }
 
     // Inspect recent Workflow instances for (a) Last-run banner and (b) saved profile recovery.
-    let savedProfile: SavedImportSource | null = null;
+    let savedProfile: SavedSource<unknown> | null = null;
     let lastRunInfo: WorkflowInstanceInfo | null = null;
     if (workflowInstances.length > 0) {
       for (const summary of workflowInstances.slice(0, MAX_RECENT_WORKFLOWS_FOR_PROFILE)) {
@@ -1724,13 +1720,13 @@ async function runImportPostHog(
         if (!info) continue;
         if (!lastRunInfo) lastRunInfo = info;
         if (!savedProfile) {
-          savedProfile = extractSavedProfileFromWorkflow(info);
+          savedProfile = source.savedFromWorkflow(info);
         }
         if (lastRunInfo && savedProfile) break;
       }
     }
     if (!savedProfile) {
-      savedProfile = await bestEffortSavedR2Profile(accountId, names, io, deps);
+      savedProfile = await savedSourceFromR2(source, accountId, names, io, deps);
     }
 
     if (ui && lastRunInfo && workflowInstances[0]) {
@@ -1783,15 +1779,10 @@ async function runImportPostHog(
           }
           privacySourceLabel = "defaults (ingest settings unreadable)";
         } else if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          const blocker = buildPreflightBlocker("cf_token_missing_workers_edit", {
-            accountId,
-            ...(accountName ? { accountName } : {}),
-            tokenScope: cfTokenScope,
-            instanceName,
+          return fail("cf_token_missing_workers_edit", {
             detail: `Could not read PRIVACY_* settings from ${names.worker.ingest}: ${detail}`,
             fixOverride: `Grant Workers Scripts Read/Edit on CLOUDFLARE_API_TOKEN so Hapsu can read PRIVACY_* settings from ${names.worker.ingest}.`,
           });
-          return emitBlockerFailure({ io, ui, json, blocker, instanceName });
         } else {
           throw new UsageError(
             `could not read PRIVACY_* settings from ${names.worker.ingest}: ${detail}`,
@@ -1812,148 +1803,47 @@ async function runImportPostHog(
     // =========================================================================================
     // Phase B: Source, Target & Key Setup
     // =========================================================================================
-    let posthogHostRaw = flags["posthog-host"]?.trim() || io.env.POSTHOG_HOST?.trim();
-    let posthogProjectRaw = flags["posthog-project"]?.trim();
+    const sourceContext: SourceContext = {
+      io,
+      ui,
+      redactor,
+      openBrowser,
+      flags,
+      mode,
+      dryRun,
+      accountId,
+      bucket: names.bucket,
+      jobsWorker: names.worker.jobs,
+      window,
+      lastDay: explicitTo ?? window.latestClosedDay,
+    };
     let hapsuProjectRaw = flags.project?.trim();
-    let effectiveBatchDays = batchDays;
-    let effectiveLookbackDays = exportLookbackDays;
 
-    let inheritedFromSavedProfile = false;
-    if (savedProfile && !posthogProjectRaw) {
-      let useSaved = true;
-      if (ui) {
-        const hostLabel =
-          savedProfile.posthogHost === POSTHOG_CLOUD_US_HOST
-            ? "US Cloud"
-            : savedProfile.posthogHost === POSTHOG_CLOUD_EU_HOST
-              ? "EU Cloud"
-              : savedProfile.posthogHost;
-        useSaved = await ui.confirm({
-          message: `Continue ${mode === "verify" ? "verifying" : "importing"} PostHog ${savedProfile.posthogProjectId} (${hostLabel}) → "${hapsuProjectRaw ?? savedProfile.projectId}"?`,
+    // Saved settings apply when no source project is named, or when the flags name the same one.
+    let inherited: SavedSource<unknown> | null = null;
+    if (savedProfile) {
+      if (flags[source.projectFlag]?.trim()) {
+        if (source.matchesSaved(flags, io.env, savedProfile.origin)) inherited = savedProfile;
+      } else if (
+        !ui ||
+        (await ui.confirm({
+          message: `Continue ${mode === "verify" ? "verifying" : "importing"} ${source.describeSaved(savedProfile.origin)} → "${hapsuProjectRaw ?? savedProfile.projectId}"?`,
           initialValue: true,
-        });
-      }
-      if (useSaved) {
-        posthogHostRaw = posthogHostRaw ?? savedProfile.posthogHost;
-        posthogProjectRaw = savedProfile.posthogProjectId;
-        hapsuProjectRaw = hapsuProjectRaw ?? savedProfile.projectId;
-        if (flags["batch-days"] === undefined && savedProfile.batchDays !== undefined) {
-          effectiveBatchDays = savedProfile.batchDays;
-        }
-        if (
-          flags["export-lookback-days"] === undefined &&
-          savedProfile.exportLookbackDays !== undefined
-        ) {
-          effectiveLookbackDays = savedProfile.exportLookbackDays;
-        }
-        inheritedFromSavedProfile = true;
-      }
-    } else if (savedProfile && posthogProjectRaw) {
-      // Partial flags (e.g. `--posthog-project 777` without `--project` / `--posthog-host`):
-      // inherit saved settings when targeting the same PostHog project, and refuse silent
-      // fallback to `"default"` when a saved profile targets a different Hapsu project.
-      const parsedPartial = parsePostHogProjectInput(posthogProjectRaw);
-      const candidateHost =
-        flags["posthog-host"]?.trim() || parsedPartial.host || io.env.POSTHOG_HOST?.trim();
-      const hostMatches =
-        !candidateHost || normalizePostHogHost(candidateHost) === savedProfile.posthogHost;
-      if (parsedPartial.projectId === savedProfile.posthogProjectId && hostMatches) {
-        posthogHostRaw = posthogHostRaw ?? savedProfile.posthogHost;
-        hapsuProjectRaw = hapsuProjectRaw ?? savedProfile.projectId;
-        if (flags["batch-days"] === undefined && savedProfile.batchDays !== undefined) {
-          effectiveBatchDays = savedProfile.batchDays;
-        }
-        if (
-          flags["export-lookback-days"] === undefined &&
-          savedProfile.exportLookbackDays !== undefined
-        ) {
-          effectiveLookbackDays = savedProfile.exportLookbackDays;
-        }
-        inheritedFromSavedProfile = true;
+        }))
+      ) {
+        inherited = savedProfile;
       }
     }
-
-    // Interactive source/target prompts when not supplied via flags or saved profile.
-    if (!posthogProjectRaw && ui) {
-      if (!posthogHostRaw) {
-        const hostChoice = await ui.select<"us" | "eu" | "self">({
-          message: "Where is your PostHog project hosted?",
-          initialValue: "us",
-          options: [
-            { value: "us", label: "PostHog Cloud — US", hint: POSTHOG_CLOUD_US_HOST },
-            { value: "eu", label: "PostHog Cloud — EU", hint: POSTHOG_CLOUD_EU_HOST },
-            { value: "self", label: "Self-hosted PostHog (public HTTPS URL)" },
-          ],
-        });
-        if (hostChoice === "us") posthogHostRaw = POSTHOG_CLOUD_US_HOST;
-        else if (hostChoice === "eu") posthogHostRaw = POSTHOG_CLOUD_EU_HOST;
-        else {
-          posthogHostRaw = await ui.text({
-            message: "Self-hosted PostHog HTTPS URL",
-            placeholder: "https://posthog.example.com",
-            validate: (v) => {
-              try {
-                assertPublicPostHogHost(v);
-                return undefined;
-              } catch (err) {
-                return err instanceof Error ? err.message : String(err);
-              }
-            },
-          });
-        }
-      }
-
-      const projInput = await ui.text({
-        message: "PostHog project ID (or paste any PostHog project URL)",
-        placeholder: "12345 or https://us.posthog.com/project/12345/...",
-        validate: (v) => {
-          try {
-            parsePostHogProjectInput(v);
-            return undefined;
-          } catch (err) {
-            return err instanceof Error ? err.message : String(err);
-          }
-        },
-      });
-      const parsedProj = parsePostHogProjectInput(projInput);
-      posthogProjectRaw = parsedProj.projectId;
-      if (parsedProj.host) {
-        posthogHostRaw = parsedProj.host;
-      }
-    }
-
-    if (!posthogProjectRaw) {
-      throw new UsageError(
-        "missing --posthog-project <id> (no saved import profile found for this instance)",
-      );
-    }
-
-    const parsedProjectInput = parsePostHogProjectInput(posthogProjectRaw);
-    const posthogProjectId = validatePostHogProjectId(parsedProjectInput.projectId);
-    let posthogHost = normalizePostHogHost(
-      flags["posthog-host"]?.trim() || parsedProjectInput.host || posthogHostRaw,
-    );
-
-    try {
-      posthogHost = assertPublicPostHogHost(posthogHost);
-    } catch (err) {
-      if (err instanceof PostHogHostUnreachableError) {
-        const blocker = buildPreflightBlocker("posthog_host_unreachable", {
-          accountId,
-          ...(accountName ? { accountName } : {}),
-          instanceName,
-          detail: err.message,
-        });
-        return emitBlockerFailure({ io, ui, json, blocker, instanceName });
-      }
-      throw err;
-    }
+    hapsuProjectRaw ??= inherited?.projectId;
+    const effectiveBatchDays =
+      flags["batch-days"] === undefined ? (inherited?.batchDays ?? batchDays) : batchDays;
+    const requestedOrigin = await source.resolveOrigin(sourceContext, inherited?.origin ?? null);
 
     if (
       !hapsuProjectRaw &&
       !ui &&
       savedProfile &&
-      !inheritedFromSavedProfile &&
+      !inherited &&
       savedProfile.projectId !== DEFAULT_HAPSU_PROJECT_ID
     ) {
       throw new UsageError(
@@ -1993,223 +1883,47 @@ async function runImportPostHog(
       }
     }
 
-    // Check whether POSTHOG_API_KEY is already stored on <instance>-jobs.
     const existingJobSecrets = await api.workerSecretNames(names.worker.jobs);
-    const hasStoredPostHogKey = existingJobSecrets.includes("POSTHOG_API_KEY");
-    const needsPostHogKey = !hasStoredPostHogKey || flags["update-posthog-key"] === true;
-    const envPostHogKey = envValue(io.env, POSTHOG_API_KEY_ENV);
-    let pendingPostHogKey: string | undefined;
-
-    if (needsPostHogKey && !dryRun) {
-      if (envPostHogKey) {
-        redactor.add("posthog-key", envPostHogKey);
-        const inputErr = validatePostHogKeyInput(envPostHogKey);
-        if (inputErr) {
-          const blocker = buildPreflightBlocker("posthog_auth_failed", {
-            accountId,
-            ...(accountName ? { accountName } : {}),
-            instanceName,
-            detail: inputErr,
-            fixOverride:
-              "Set POSTHOG_API_KEY to a PostHog Personal API Key (phx_...) with batch_export:read, batch_export:write, and query:read scopes.",
-          });
-          return emitBlockerFailure({ io, ui, json, blocker, instanceName });
-        }
-        const probe = ui
-          ? await withSpinner(ui, "Validating POSTHOG_API_KEY against PostHog...", () =>
-              validatePostHogKey({
-                host: posthogHost,
-                projectId: posthogProjectId,
-                apiKey: envPostHogKey,
-                fetch: io.fetch,
-                sleep: io.sleep,
-              }),
-            )
-          : await validatePostHogKey({
-              host: posthogHost,
-              projectId: posthogProjectId,
-              apiKey: envPostHogKey,
-              fetch: io.fetch,
-              sleep: io.sleep,
-            });
-
-        if (probe.ok) {
-          pendingPostHogKey = envPostHogKey;
-        } else if (probe.reason === "wrong_region" && probe.suggestedHost && ui) {
-          ui.warn(probe.detail);
-          const switchHost = await ui.confirm({
-            message: `Switch PostHog host to ${probe.suggestedHost} and re-verify?`,
-            initialValue: true,
-          });
-          if (!switchHost) {
-            ui.cancel("Import cancelled.");
-            return EXIT_FAILED;
-          }
-          posthogHost = probe.suggestedHost;
-          const retryProbe = await validatePostHogKey({
-            host: posthogHost,
-            projectId: posthogProjectId,
-            apiKey: envPostHogKey,
-            fetch: io.fetch,
-            sleep: io.sleep,
-          });
-          if (!retryProbe.ok) {
-            const code =
-              retryProbe.reason === "host_unreachable"
-                ? "posthog_host_unreachable"
-                : "posthog_auth_failed";
-            const blocker = buildPreflightBlocker(code, {
-              accountId,
-              ...(accountName ? { accountName } : {}),
-              instanceName,
-              detail: retryProbe.detail,
-            });
-            return emitBlockerFailure({ io, ui, json, blocker, instanceName });
-          }
-          pendingPostHogKey = envPostHogKey;
-        } else {
-          const code =
-            probe.reason === "host_unreachable"
-              ? "posthog_host_unreachable"
-              : "posthog_auth_failed";
-          const blocker = buildPreflightBlocker(code, {
-            accountId,
-            ...(accountName ? { accountName } : {}),
-            instanceName,
-            detail: probe.detail,
-            ...(probe.suggestedHost
-              ? {
-                  fixOverride: `Re-run with --posthog-host ${probe.suggestedHost} (your PostHog key belongs to that region).`,
-                }
-              : {}),
-          });
-          return emitBlockerFailure({ io, ui, json, blocker, instanceName });
-        }
-      } else if (ui) {
-        const keysUrl = `${posthogHost}/settings/user-api-keys`;
-        await offerBrowserOpen(
-          ui,
-          openBrowser,
-          keysUrl,
-          "PostHog Personal API Key",
-          [
-            `Create a Personal API Key on ${posthogHost} with these scopes:`,
-            `  • ${POSTHOG_REQUIRED_SCOPES.join("\n  • ")}`,
-            "",
-            `Hapsu stores this key once as a Worker secret on ${names.worker.jobs} (after you confirm the plan below).`,
-            "Future weekly incremental runs and --verify will reuse it without asking again.",
-          ].join("\n"),
-          {
-            isSsh: isSshSession(io.env),
-            reminder: null,
-            allowedOrigins: [new URL(posthogHost).origin],
-            openedMessage:
-              "Opened PostHog Personal API Keys in your browser. Create the key and paste it below.",
-          },
-        );
-
-        const pasted = await pasteAndVerify<string>({
-          ui,
-          io,
-          redactor,
-          secretLabel: "posthog-key",
-          validate: validatePostHogKeyInput,
-          promptMessage: "Paste your PostHog Personal API Key (hidden)",
-          retryMessage: "Paste a different PostHog Personal API Key?",
-          failTitle: "PostHog API key check failed",
-          verify: async (candidate) => {
-            const probe = await withSpinner(
-              ui,
-              "Checking PostHog API key scopes...",
-              () =>
-                validatePostHogKey({
-                  host: posthogHost,
-                  projectId: posthogProjectId,
-                  apiKey: candidate,
-                  fetch: io.fetch,
-                  sleep: io.sleep,
-                }),
-              {
-                onSuccess: (r) => (r.ok ? "PostHog API key verified" : "PostHog API key rejected"),
-              },
-            );
-            if (probe.ok) return { ok: true, value: posthogHost };
-            if (probe.reason === "wrong_region" && probe.suggestedHost) {
-              ui.warn(probe.detail);
-              const switchHost = await ui.confirm({
-                message: `Switch PostHog host to ${probe.suggestedHost} and re-verify?`,
-                initialValue: true,
-              });
-              if (switchHost) {
-                const retryProbe = await validatePostHogKey({
-                  host: probe.suggestedHost,
-                  projectId: posthogProjectId,
-                  apiKey: candidate,
-                  fetch: io.fetch,
-                  sleep: io.sleep,
-                });
-                if (retryProbe.ok) {
-                  return { ok: true, value: probe.suggestedHost };
-                }
-                return { ok: false, error: retryProbe.detail };
-              }
-            }
-            return { ok: false, error: probe.detail };
-          },
-        });
-        pendingPostHogKey = pasted.token;
-        posthogHost = pasted.value;
-      } else {
-        const blocker = buildPreflightBlocker("posthog_auth_failed", {
-          accountId,
-          ...(accountName ? { accountName } : {}),
-          instanceName,
-          detail: `POSTHOG_API_KEY is not stored on ${names.worker.jobs} and POSTHOG_API_KEY env is not set.`,
-          fixOverride: `Set POSTHOG_API_KEY in the environment (scopes: ${POSTHOG_REQUIRED_SCOPES.join(", ")}) and re-run, or run interactively in a terminal.`,
-        });
-        return emitBlockerFailure({ io, ui, json, blocker, instanceName });
-      }
-    }
+    const secretStored = existingJobSecrets.includes(source.secretName);
+    const credential = await source.resolveCredential(
+      { ...sourceContext, hapsuProjectId: projectId },
+      requestedOrigin,
+      secretStored,
+    );
+    const { origin, secret: pendingSecret, notices = [], warnings = [] } = credential;
 
     // =========================================================================================
     // Phase C: Plan Box & Confirmation (Zero Mutations Before Confirm)
     // =========================================================================================
     const equivalentCmd = buildEquivalentCommand({
+      source,
+      origin,
       mode,
       instance: instanceName,
-      posthogHost,
-      posthogProjectId,
       projectId,
       ...(explicitFrom ? { fromDay: explicitFrom } : {}),
       ...(explicitTo ? { toDay: explicitTo } : {}),
       batchDays: effectiveBatchDays,
-      exportLookbackDays: effectiveLookbackDays,
       ...(retentionDaysExplicit ? { retentionDays } : {}),
       noWatermark: flags["no-watermark"] === true,
       explicitPrivacyOverrides,
     });
 
-    const keyPlanLabel = pendingPostHogKey
-      ? hasStoredPostHogKey
-        ? `will update on ${names.worker.jobs} after confirm`
-        : `will store on ${names.worker.jobs} after confirm`
-      : hasStoredPostHogKey
-        ? `already stored on ${names.worker.jobs}`
-        : `not yet stored on ${names.worker.jobs} (required on real run)`;
+    const secretLabel = pendingSecret
+      ? `will ${secretStored ? "update" : "store"} on ${names.worker.jobs} after confirm`
+      : (credential.storedLabel ??
+        (secretStored
+          ? `already stored on ${names.worker.jobs}`
+          : `not yet stored on ${names.worker.jobs} (required on real run)`));
 
     const windowLabel =
       explicitFrom || explicitTo
         ? `${explicitFrom ?? window.earliestDay} .. ${explicitTo ?? window.latestClosedDay} (closed <= ${window.latestClosedDay})`
         : `resolved on Cloudflare from watermark (closed <= ${window.latestClosedDay})`;
 
-    const staleEnvNotice =
-      hasStoredPostHogKey && envPostHogKey && !flags["update-posthog-key"]
-        ? `POSTHOG_API_KEY in env is ignored (using secret stored on ${names.worker.jobs}; pass --update-posthog-key to replace)`
-        : undefined;
-
     const planLines = [
-      `Action:       ${mode === "verify" ? "remote verify (PostHog HogQL vs Basin SQL)" : "remote import (PostHog -> R2 -> Iceberg)"}`,
-      `Source:       PostHog project ${posthogProjectId} (${posthogHost})`,
+      `Action:       ${source.actionLabel[mode]}`,
+      `Source:       ${source.describeOrigin(origin)}`,
       `Target:       ${instanceName} -> project "${projectId}"`,
       ...(mode === "import"
         ? [`Privacy:      ${privacySourceLabel} (${formatPrivacySummary(privacy)})`]
@@ -2217,13 +1931,21 @@ async function runImportPostHog(
       `Window:       ${windowLabel}`,
       ...(mode === "import"
         ? [
-            `Batching:     ${effectiveBatchDays} day(s)/batch · ${effectiveLookbackDays}d lookback${flags["no-watermark"] ? " · watermark disabled" : ""}`,
+            `Batching:     ${effectiveBatchDays} day(s)/batch${source.batchingNote(origin)}${flags["no-watermark"] ? " · watermark disabled" : ""}`,
           ]
         : []),
-      `PostHog key:  ${keyPlanLabel}`,
-      ...(staleEnvNotice ? [`Env notice:   ${staleEnvNotice}`] : []),
+      `${source.credentialLabel.padEnd(13)} ${secretLabel}`,
+      ...(credential.planLines ?? []),
+      ...notices,
       `CLI command:  ${equivalentCmd}`,
     ];
+
+    const showWarnings = () => {
+      for (const warning of warnings) {
+        if (ui) ui.warn(warning);
+        else io.stderr(`warning: ${warning}\n`);
+      }
+    };
 
     if (dryRun) {
       const dryRunReport = {
@@ -2232,7 +1954,7 @@ async function runImportPostHog(
         action: mode,
         instance: instanceName,
         workflow: names.importWorkflow,
-        source: { posthog_host: posthogHost, posthog_project_id: posthogProjectId },
+        source: source.reportSource(origin),
         target: { project_id: projectId },
         privacy,
         window: {
@@ -2242,8 +1964,10 @@ async function runImportPostHog(
           ...(explicitTo ? { to: explicitTo } : {}),
         },
         batch_days: effectiveBatchDays,
-        export_lookback_days: effectiveLookbackDays,
-        posthog_key_stored: hasStoredPostHogKey,
+        ...source.reportOptions(origin),
+        [source.storedReportField]: secretStored,
+        ...(credential.report ?? {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
         equivalent_command: equivalentCmd,
       };
       emitOutput(
@@ -2252,12 +1976,14 @@ async function runImportPostHog(
         dryRunReport,
         () => `Dry run (no changes made):\n${planLines.map((l) => `  ${l}`).join("\n")}\n`,
       );
+      showWarnings();
       if (ui) ui.outro("Dry run complete — no secrets written and no Workflow started.");
       return EXIT_OK;
     }
 
     if (ui) {
       ui.note(planLines.join("\n"), mode === "verify" ? "Verification plan" : "Import plan");
+      showWarnings();
       if (isNearWeeklyJobsWindow(now)) {
         ui.warn(
           "Weekly TTL/GDPR jobs run Sunday ~18:37 UTC — if they overlap, ImportWorkflow will wait automatically for the shared lease.",
@@ -2267,18 +1993,23 @@ async function runImportPostHog(
         message:
           mode === "verify"
             ? "Start remote verification on Cloudflare?"
-            : "Start remote PostHog history import on Cloudflare?",
+            : `Start remote ${source.label} history import on Cloudflare?`,
         initialValue: true,
       });
       if (!proceed) {
         ui.cancel("Import cancelled — no secrets written and no Workflow started.");
         return EXIT_FAILED;
       }
+    } else {
+      // Nobody sees the plan here, so what it says about user data goes to the log.
+      for (const notice of notices) io.stderr(`[import] ${notice}\n`);
+      showWarnings();
     }
 
-    // --- Post-Confirm Guard: Store/update POSTHOG_API_KEY (immediate-deploy guard + 403 recovery) ---
-    if (pendingPostHogKey) {
+    // --- Post-Confirm Guard: Store/update the source's secret (immediate-deploy guard + 403 recovery) ---
+    if (pendingSecret) {
       const busyOk = await waitForJobsWorkflowsIdle({
+        source,
         api,
         names,
         io,
@@ -2296,40 +2027,33 @@ async function runImportPostHog(
 
       for (;;) {
         try {
+          const store = () =>
+            api.putWorkerSecret(
+              names.worker.jobs,
+              source.secretName,
+              pendingSecret,
+              source.secretForms(pendingSecret),
+            );
           if (ui) {
             await withSpinner(
               ui,
-              `Storing POSTHOG_API_KEY on ${names.worker.jobs}...`,
-              () =>
-                api.putWorkerSecret(
-                  names.worker.jobs,
-                  "POSTHOG_API_KEY",
-                  pendingPostHogKey as string,
-                  [pendingPostHogKey as string],
-                ),
-              { onSuccess: () => `Stored POSTHOG_API_KEY on ${names.worker.jobs}` },
+              `Storing ${source.secretName} on ${names.worker.jobs}...`,
+              store,
+              {
+                onSuccess: () => `Stored ${source.secretName} on ${names.worker.jobs}`,
+              },
             );
           } else {
-            await api.putWorkerSecret(names.worker.jobs, "POSTHOG_API_KEY", pendingPostHogKey, [
-              pendingPostHogKey,
-            ]);
+            await store();
           }
           break;
         } catch (err) {
           if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-            const blocker = buildPreflightBlocker("cf_token_missing_workers_edit", {
-              accountId,
-              ...(accountName ? { accountName } : {}),
-              tokenScope: cfTokenScope,
-              instanceName,
-              detail: err.message,
-            });
-            if (!ui) {
-              return emitBlockerFailure({ io, ui, json, blocker, instanceName });
-            }
-            renderBlockerNote(ui, blocker);
+            const missingEdit = { detail: err.message };
+            if (!ui) return fail("cf_token_missing_workers_edit", missingEdit);
+            renderBlockerNote(ui, describeBlocker("cf_token_missing_workers_edit", missingEdit));
             const fixChoice = await ui.select<"paste" | "wrangler" | "cancel">({
-              message: "How would you like to store POSTHOG_API_KEY?",
+              message: `How would you like to store ${source.secretName}?`,
               initialValue: "paste",
               options: [
                 {
@@ -2349,7 +2073,7 @@ async function runImportPostHog(
             }
             if (fixChoice === "wrangler") {
               ui.note(
-                `npx wrangler secret put POSTHOG_API_KEY --name ${names.worker.jobs}\n\nThen re-run:\n${equivalentCmd}`,
+                `npx wrangler secret put ${source.secretName} --name ${names.worker.jobs}${source.secretFormat ? `\n(enter the value as ${source.secretFormat})` : ""}\n\nThen re-run:\n${equivalentCmd}`,
                 "Manual secret setup",
               );
               return EXIT_FAILED;
@@ -2391,54 +2115,51 @@ async function runImportPostHog(
     }
 
     // --- Trigger ImportWorkflow (NO secrets in params!) ---
-    const runId = explicitRunId ?? newImportRunId(now);
+    const runId = explicitRunId ?? newImportRunId(now, source.id);
     const wfInstanceId = newWorkflowInstanceId(runId);
     const wfParams: ImportWorkflowParams = {
       action: mode,
       runId,
-      posthogHost,
-      posthogProjectId,
+      ...source.workflowOrigin(origin, flags),
       projectId,
       privacy,
       ...(explicitFrom ? { fromDay: explicitFrom } : {}),
       ...(explicitTo ? { toDay: explicitTo } : {}),
       batchDays: effectiveBatchDays,
-      exportLookbackDays: effectiveLookbackDays,
       ...(flags["no-watermark"] ? { noWatermark: true } : {}),
       ...(retentionDaysExplicit ? { retentionDays } : {}),
       ...(flags.now !== undefined ? { now: now.toISOString() } : {}),
     };
 
+    const payload = buildImportWorkflowPayload(wfParams);
     let triggeredId: string;
     try {
-      const payload = buildImportWorkflowPayload(wfParams);
       triggeredId = await api.triggerWorkflow(names.importWorkflow, wfInstanceId, payload);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        const blocker = buildPreflightBlocker("cf_token_missing_workers_edit", {
-          accountId,
-          ...(accountName ? { accountName } : {}),
-          tokenScope: cfTokenScope,
-          instanceName,
-          detail: err.message,
-        });
-        return emitBlockerFailure({ io, ui, json, blocker, instanceName });
+        return fail("cf_token_missing_workers_edit", { detail: err.message });
       }
       throw err;
     }
 
     // Phase D (+ Phase E on completion)
     return tailAndFinish(triggeredId, {
+      source,
       reattached: false,
       expectedAction: mode,
       runId,
-      posthogHost,
-      projectId,
+      params: payload,
     });
   } catch (err) {
     if (err instanceof CancelledError) {
       ui?.cancel(err.message);
       return EXIT_FAILED;
+    }
+    if (err instanceof SourceBlockedError) {
+      return fail(err.code, {
+        detail: err.detail,
+        ...(err.fixOverride ? { fixOverride: err.fixOverride } : {}),
+      });
     }
     throw err;
   }
@@ -2499,6 +2220,7 @@ async function waitForInstanceTerminal(
 }
 
 async function waitForJobsWorkflowsIdle(opts: {
+  readonly source: AnySource;
   readonly api: CloudflareApi;
   readonly names: InstanceNames;
   readonly io: Io;
@@ -2521,6 +2243,7 @@ async function waitForJobsWorkflowsIdle(opts: {
     ...(opts.accountName ? { accountName: opts.accountName } : {}),
     instanceName: opts.instanceName,
     detail: `Active jobs Workflow(s): ${summary}`,
+    importSource: opts.source.id,
   });
 
   if (!opts.ui) {
@@ -2558,7 +2281,7 @@ async function waitForJobsWorkflowsIdle(opts: {
       initialValue: "retry",
       options: [
         { value: "retry", label: "Keep waiting until it finishes" },
-        { value: "stop", label: "Stop without updating POSTHOG_API_KEY" },
+        { value: "stop", label: `Stop without updating ${opts.source.secretName}` },
       ],
     });
     if (choice === "stop") {
@@ -2568,13 +2291,20 @@ async function waitForJobsWorkflowsIdle(opts: {
   }
 }
 
-function buildCutoverNextSteps(opts: {
+interface NextSteps {
+  readonly source: AnySource;
+  /** Workflow params of the finished run. */
+  readonly params: Readonly<Record<string, unknown>>;
   readonly instanceName: string;
   readonly ingestUrl: string | null;
   readonly hasRevenueCat: boolean;
-  readonly posthogHost: string;
   readonly projectId: string;
-}): string[] {
+}
+
+function buildCutoverNextSteps(opts: NextSteps): string[] {
+  const { source } = opts;
+  const command = `npx @hapsu/cli import ${source.id} --name ${opts.instanceName}`;
+  const retire = source.retireStep(opts.params);
   const steps: string[] = [];
   let n = 1;
   steps.push(
@@ -2588,29 +2318,24 @@ function buildCutoverNextSteps(opts: {
     );
   }
   steps.push(
-    `${n++}. Run weekly incremental imports while old app versions still send to PostHog:\n   npx @hapsu/cli import posthog --name ${opts.instanceName} --yes`,
+    `${n++}. Run weekly incremental imports while old app versions still send to ${source.label}:\n   ${command}${source.repeatFlags(opts.params)} --yes`,
   );
-  steps.push(
-    `${n++}. Verify imported event counts against PostHog:\n   npx @hapsu/cli import posthog --name ${opts.instanceName} --verify`,
-  );
-  steps.push(
-    `${n++}. After retiring PostHog, remove the temporary secret AND revoke the key in PostHog:\n   npx @hapsu/cli import posthog --name ${opts.instanceName} --cleanup-secret\n   Revoke in PostHog: ${opts.posthogHost}/settings/user-api-keys`,
-  );
+  steps.push(`${n++}. ${source.verifyStep}:\n   ${command} --verify`);
+  steps.push(`${n++}. ${retire.title}:\n   ${command} --cleanup-secret\n   ${retire.revoke}`);
   return steps;
 }
 
-function formatImportCompleteText(opts: {
-  readonly instanceName: string;
-  readonly summaryStatus: string;
-  readonly outObj: Record<string, unknown>;
-  readonly ingestUrl: string | null;
-  readonly hasRevenueCat: boolean;
-  readonly posthogHost: string;
-  readonly projectId: string;
-  readonly includeNextSteps: boolean;
-}): string {
+function formatImportCompleteText(
+  opts: NextSteps & {
+    readonly summaryStatus: string;
+    readonly outObj: Record<string, unknown>;
+    readonly includeNextSteps: boolean;
+  },
+): string {
   const { outObj, summaryStatus } = opts;
-  const lines: string[] = [`PostHog import: ${summaryStatus} (instance: ${opts.instanceName})`];
+  const lines: string[] = [
+    `${opts.source.label} import: ${summaryStatus} (instance: ${opts.instanceName})`,
+  ];
   if (typeof outObj.fromDay === "string" && typeof outObj.toDay === "string") {
     lines.push(`  Window:        ${outObj.fromDay} .. ${outObj.toDay}`);
   }
@@ -2626,20 +2351,13 @@ function formatImportCompleteText(opts: {
   const wm = (outObj.watermark as { last_completed_day?: string } | null | undefined)
     ?.last_completed_day;
   if (wm) lines.push(`  Watermark:     ${wm}`);
+  lines.push(...opts.source.completionLines(outObj));
   if (summaryStatus === "empty") {
-    lines.push(
-      "  Note:          PostHog returned 0 events in this window — old app traffic appears finished; run --verify and retire PostHog.",
-    );
+    lines.push(`  Note:          ${opts.source.emptyNote}`);
   }
   if (opts.includeNextSteps) {
     lines.push("", "Next steps:");
-    for (const step of buildCutoverNextSteps({
-      instanceName: opts.instanceName,
-      ingestUrl: opts.ingestUrl,
-      hasRevenueCat: opts.hasRevenueCat,
-      posthogHost: opts.posthogHost,
-      projectId: opts.projectId,
-    })) {
+    for (const step of buildCutoverNextSteps(opts)) {
       lines.push(`  ${step.replaceAll("\n", "\n  ")}`);
     }
   }
@@ -2647,6 +2365,7 @@ function formatImportCompleteText(opts: {
 }
 
 function formatVerifyText(
+  source: AnySource,
   verify: Record<string, unknown>,
   ok: boolean,
   bucketName?: string,
@@ -2674,11 +2393,11 @@ function formatVerifyText(
 
   const rangeLabel = fromDay && toDay ? ` [${fromDay}..${toDay}]` : "";
   const lines: string[] = [
-    `Verify (posthog-hogql)${rangeLabel}: ${ok ? "PASS" : "FAIL"} (${checkedPairs} day/event pairs, PostHog=${totalSource}, exported=${totalExported}, Hapsu=${totalHapsu}, explained_loss=${totalLoss})`,
+    `Verify (${source.verify.kind})${rangeLabel}: ${ok ? "PASS" : "FAIL"} (${checkedPairs} day/event pairs, ${source.verify.counts({ source: totalSource, exported: totalExported, hapsu: totalHapsu, loss: totalLoss })})`,
   ];
   if (totalOmissions > 0) {
     lines.push(
-      `  PostHog export omissions: ${totalOmissions} (${(omissionRatio * 100).toFixed(2)}%)`,
+      `  ${source.label} export omissions: ${totalOmissions} (${(omissionRatio * 100).toFixed(2)}%)`,
     );
   }
   if (surplusCount > 0) {
@@ -2719,5 +2438,6 @@ function formatVerifyText(
   } else if (mismatchCount > 0) {
     lines.push(`  Mismatches: ${mismatchCount} (see full report in R2)`);
   }
+  for (const note of source.verify.notes) lines.push(`  Note: ${note}`);
   return `${lines.join("\n")}\n`;
 }

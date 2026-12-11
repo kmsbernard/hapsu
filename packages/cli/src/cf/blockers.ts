@@ -36,6 +36,10 @@ export type BlockerCode =
   | "cf_token_missing_workers_edit"
   | "posthog_auth_failed"
   | "posthog_host_unreachable"
+  | "mixpanel_auth_failed"
+  | "mixpanel_check_failed"
+  | "mixpanel_timezone_mismatch"
+  | "mixpanel_profiles_incomplete"
   | "jobs_worker_outdated"
   | "verify_baseline_missing"
   | "unclassified";
@@ -555,6 +559,16 @@ export function classifyStepFailure(input: StepFailureInput): Blocker {
   };
 }
 
+/** Words of the import blockers both sources share. Not from `commands/`: this is a leaf module. */
+const IMPORT_SOURCE_TEXT = {
+  posthog: { label: "PostHog", secret: "POSTHOG_API_KEY", support: "remote PostHog import" },
+  mixpanel: {
+    label: "Mixpanel",
+    secret: "MIXPANEL_SERVICE_ACCOUNT",
+    support: "Mixpanel history import",
+  },
+} as const;
+
 /** Builds a Blocker description for a preflight `BlockerCode`. */
 export function buildPreflightBlocker(
   code: BlockerCode,
@@ -567,11 +581,15 @@ export function buildPreflightBlocker(
     readonly fixOverride?: string;
     readonly missingPermissions?: readonly string[];
     readonly tokenInactive?: boolean;
+    /** Source of the import the blocker is about. Default: PostHog. */
+    readonly importSource?: keyof typeof IMPORT_SOURCE_TEXT;
   } = {},
 ): Blocker {
   const acctLabel = options.accountName ? ` on "${options.accountName}"` : "";
   const inst = options.instanceName ?? "<instance>";
   const fix = (fallback: string) => options.fixOverride ?? fallback;
+  const source = IMPORT_SOURCE_TEXT[options.importSource ?? "posthog"];
+  const importCmd = `npx @hapsu/cli import ${options.importSource ?? "posthog"} --name ${inst}`;
   switch (code) {
     case "account_mismatch":
       return {
@@ -759,15 +777,15 @@ export function buildPreflightBlocker(
     case "import_already_running":
       return {
         code,
-        title: "A PostHog import is already running",
+        title: `A ${source.label} import is already running`,
         explanation:
           "Another ImportWorkflow instance is still active on Cloudflare. Attach to watch it or cancel it before starting a new import.",
         mode: "cli_direct",
         steps: [
-          `Run \`npx @hapsu/cli import posthog --name ${inst} --attach\` to watch progress, or \`--cancel\` to terminate it cleanly.`,
+          `Run \`${importCmd} --attach\` to watch progress, or \`--cancel\` to terminate it cleanly.`,
         ],
         nonInteractiveFix: fix(
-          `Attach with \`npx @hapsu/cli import posthog --name ${inst} --attach\` or cancel with \`--cancel\`.`,
+          `Attach with \`${importCmd} --attach\` or cancel with \`--cancel\`.`,
         ),
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),
@@ -776,8 +794,7 @@ export function buildPreflightBlocker(
       return {
         code,
         title: "A hapsu-jobs Workflow is currently running",
-        explanation:
-          "Updating or deleting POSTHOG_API_KEY deploys a new Worker version immediately, which can interrupt an in-flight container job. Waiting for active Workflows to finish keeps the run safe.",
+        explanation: `Updating or deleting ${source.secret} deploys a new Worker version immediately, which can interrupt an in-flight container job. Waiting for active Workflows to finish keeps the run safe.`,
         mode: "local_autopoll",
         steps: ["Wait for the active Workflow (TTL, GDPR, or import) to complete, then retry."],
         nonInteractiveFix: fix(
@@ -791,14 +808,13 @@ export function buildPreflightBlocker(
       return {
         code,
         title: `Cloudflare token lacks Workers Scripts Edit${acctLabel}`,
-        explanation:
-          "Storing or deleting POSTHOG_API_KEY and triggering ImportWorkflow require Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN.",
+        explanation: `Storing or deleting ${source.secret} and triggering ImportWorkflow require Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN.`,
         mode: "token_fix",
         steps: [
-          `Grant Account > Workers Scripts > Edit on your Cloudflare API token (or store the key manually with \`npx wrangler secret put POSTHOG_API_KEY --name ${inst}-jobs\`).`,
+          `Grant Account > Workers Scripts > Edit on your Cloudflare API token (or store the key manually with \`npx wrangler secret put ${source.secret} --name ${inst}-jobs\`).`,
         ],
         nonInteractiveFix: fix(
-          `Grant Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN, or run \`npx wrangler secret put POSTHOG_API_KEY --name ${inst}-jobs\`.`,
+          `Grant Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN, or run \`npx wrangler secret put ${source.secret} --name ${inst}-jobs\`.`,
         ),
         ...links,
         pollable: false,
@@ -841,10 +857,74 @@ export function buildPreflightBlocker(
       return {
         code,
         title: "hapsu-jobs Worker must be upgraded before remote import",
-        explanation: `The deployed ${inst}-jobs Worker predates remote PostHog import support. Upgrade it before storing POSTHOG_API_KEY or triggering ImportWorkflow.`,
+        explanation: `The deployed ${inst}-jobs Worker predates ${source.support} support. Upgrade it before storing ${source.secret} or triggering ImportWorkflow.`,
         mode: "cli_direct",
         steps: [`Run \`npx @hapsu/cli upgrade --name ${inst} --only jobs\` and then retry.`],
         nonInteractiveFix: fix(`Run: npx @hapsu/cli upgrade --name ${inst} --only jobs`),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "mixpanel_auth_failed":
+      return {
+        code,
+        title: "Mixpanel rejected the service account",
+        explanation:
+          "Mixpanel rejected the service account (wrong region or project ID, deleted account, or a role without access to this project).",
+        mode: "token_fix",
+        steps: [
+          `Check the region (us, eu or in), the project ID and that the service account has at least the Consumer role in the project, then re-run \`${importCmd} --update-mixpanel-credentials\`.`,
+        ],
+        nonInteractiveFix: fix(
+          `Check --mixpanel-region, --mixpanel-project and the service account's role, set MIXPANEL_SERVICE_ACCOUNT_USERNAME and MIXPANEL_SERVICE_ACCOUNT_SECRET, then re-run \`${importCmd} --update-mixpanel-credentials\`.`,
+        ),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "mixpanel_check_failed":
+      return {
+        code,
+        title: "Mixpanel could not be reached or did not complete the check",
+        explanation:
+          "Mixpanel did not give a usable answer, so the service account and the project timezone could not be checked.",
+        mode: "retry",
+        steps: [
+          "Wait and run the command again. Mixpanel allows 60 exports per hour and project, so a rate limit can take up to an hour to clear.",
+        ],
+        nonInteractiveFix: fix(
+          "Wait and run the command again (Mixpanel allows 60 exports per hour and project).",
+        ),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "mixpanel_timezone_mismatch":
+      return {
+        code,
+        title: "The project timezone does not match the Mixpanel events",
+        explanation:
+          "Mixpanel projects created before 2023 store event times in the project's local time. Importing them with the wrong timezone would shift every event.",
+        mode: "cli_direct",
+        steps: [
+          "Look up the timezone under Project Settings in Mixpanel and pass it as `--mixpanel-timezone <IANA name>`, for example `Asia/Seoul`.",
+        ],
+        nonInteractiveFix: fix(
+          "Pass the timezone from Mixpanel's Project Settings as --mixpanel-timezone <IANA name>, for example Asia/Seoul.",
+        ),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "mixpanel_profiles_incomplete":
+      return {
+        code,
+        title: "Events were imported, but user profiles were not",
+        explanation:
+          "Mixpanel did not return a complete set of user profiles. The imported events and the watermark are saved, and no partial profile snapshot was loaded.",
+        mode: "cli_direct",
+        steps: [
+          `Run \`${importCmd}\` again: it skips the events already imported and fetches the profiles. Add \`--no-profiles\` to leave them out.`,
+        ],
+        nonInteractiveFix: fix(
+          `Run \`${importCmd} --yes\` again: it skips the events already imported and fetches the profiles. Add --no-profiles to leave them out.`,
+        ),
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),
       };
@@ -856,10 +936,10 @@ export function buildPreflightBlocker(
           "Remote `--verify` requires per-day verification baseline files written during remote staging. Days imported before remote staging or never imported have no baseline file.",
         mode: "cli_direct",
         steps: [
-          `Re-import the missing day range with \`npx @hapsu/cli import posthog --name ${inst} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` (safe & idempotent), then re-run \`--verify\`.`,
+          `Re-import the missing day range with \`${importCmd} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` (safe & idempotent), then re-run \`--verify\`.`,
         ],
         nonInteractiveFix: fix(
-          `Re-import the missing day range with \`npx @hapsu/cli import posthog --name ${inst} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` and re-run \`--verify\`.`,
+          `Re-import the missing day range with \`${importCmd} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` and re-run \`--verify\`.`,
         ),
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),
