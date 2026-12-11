@@ -84,3 +84,11 @@ jobs:
           name: docs-screenshots
           path: /tmp/shots
           retention-days: 3
+      - name: Print screenshots as base64
+        run: |
+          cd /tmp/shots
+          for f in *.png; do
+            echo "@@BEGIN $f"
+            base64 -w 50000 "$f" | sed 's/^/@@B64 /'
+            echo "@@END $f"
+          done
