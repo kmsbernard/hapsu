@@ -92,12 +92,12 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
       <div class="hp-session-body">
         <p class="hp-ask">Which platform brought the most sign-ups in the last 7 days?</p>
         <p class="hp-say">I'll chart sign-ups by platform from your Hapsu events.</p>
-        <div class="hp-toolcall" aria-label="Collapsed tool call: render_chart on the hapsu server">
+        <div class="hp-toolcall">
           <svg class="hp-chev" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
           <span class="hp-toolname">render_chart</span>
           <span class="hp-toolserver">hapsu</span>
         </div>
-        <div class="hp-app" role="img" aria-label={`Bar chart, sign-ups by platform: ${BARS.map((bar) => `${bar.label} ${bar.value.toLocaleString("en-US")}`).join(", ")}`}>
+        <div class="hp-app" role="img" aria-label={`Bar chart, sign-ups by platform in the last 7 days: ${BARS.map((bar) => `${bar.label} ${bar.value.toLocaleString("en-US")}`).join(", ")}`}>
           <div class="hp-app-title">Sign-ups by platform</div>
           <div class="hp-app-subtitle">Last 7 days</div>
           <div class="hp-chart" aria-hidden="true">
@@ -524,7 +524,8 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
     position: relative;
     display: block;
     border-radius: 3px 3px 0 0;
-    background-color: var(--hp-app-series);
+    /* The viewer draws bars at 85% opacity. */
+    background-color: color-mix(in srgb, var(--hp-app-series) 85%, transparent);
   }
 
   .hp-col-label {
