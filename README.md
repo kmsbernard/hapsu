@@ -1,4 +1,4 @@
-# Hapsu (합수)
+# Hapsu
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/brand/hapsu-logo-dark.svg">
@@ -11,7 +11,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 
 **There is no web dashboard to host or maintain.** In clients that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), Hapsu draws [interactive charts, funnels, and user timelines](#visualizations-without-a-dashboard) directly in the chat.
 
-*Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
+*Hapsu (合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
 **[Documentation](https://kmsbernard.github.io/hapsu/)** ([`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt)) · [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
