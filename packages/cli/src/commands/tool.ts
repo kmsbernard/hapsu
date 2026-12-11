@@ -27,9 +27,10 @@ export const TOOL_HELP = `Usage:
   hapsu tool list [--pretty]
   hapsu tool call <tool> [<json-args> | -] [options]
 
-Runs the hapsu-mcp tools (get_schema, get_status, list_events, list_property_keys,
-resolve_identity, run_sql) against your data with the Worker's registry, SQL guard and
-scan-byte limit. Prints the tool's result envelope as JSON; --pretty prints it as text.
+Runs the hapsu-mcp tools (get_schema, run_sql, list_events, list_property_keys,
+resolve_identity, get_user_timeline, get_status, render_chart, metric_timeseries, funnel)
+against your data with the Worker's registry, SQL guard and scan-byte limit. Prints the
+tool's result envelope as JSON; --pretty prints it as text.
 
 Arguments:
   <tool>                 Tool name (see: hapsu tool list).

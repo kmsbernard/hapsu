@@ -42,7 +42,7 @@ import {
   preflightCustomDomains,
   targetsFromConfig,
 } from "./domains.ts";
-import { resumeMarkerProblems, runInit, steps, workersComplete } from "./init.ts";
+import { issuesWriteKey, resumeMarkerProblems, runInit, steps, workerComplete } from "./init.ts";
 import {
   buildInitCommand,
   defaultQuotaBudgets,
@@ -57,7 +57,7 @@ import {
   worstCaseUsdPerDay,
 } from "./init-args.ts";
 import { discover, existing, isComplete } from "./instance.ts";
-import { assertInstanceOperationAllowed, instanceNames } from "./naming.ts";
+import { APPS, assertInstanceOperationAllowed, instanceNames } from "./naming.ts";
 import { runAccountPreflightWithRepair } from "./remediate.ts";
 import type { DeploySource, QuotaBudgets } from "./source.ts";
 import {
@@ -644,10 +644,16 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         ...(plannedAccess ? { plannedAccess } : {}),
       };
     } else {
-      const preserveExistingWorkers = workersComplete(snapshot, names);
-      if (preserveExistingWorkers) {
+      const kept = APPS.filter((app) => workerComplete(snapshot, names, app));
+      const newWriteKey = issuesWriteKey(snapshot);
+      const newIngest = snapshot.workers.ingest === undefined;
+      if (kept.length === APPS.length) {
         ui.info(
           "Existing Workers, variables, workers.dev settings, and credentials will be preserved; only missing or drifted resources will be repaired.",
+        );
+      } else if (kept.length > 0) {
+        ui.info(
+          `${kept.map((app) => names.worker[app]).join(", ")} will be kept with their variables, workers.dev settings, and credentials; only missing or incomplete resources will be deployed.`,
         );
       }
 
@@ -655,7 +661,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       let project: string;
       if (input.projectFlag !== undefined) {
         project = input.projectFlag;
-      } else if (preserveExistingWorkers) {
+      } else if (!newWriteKey) {
         project = "default";
       } else {
         const answeredProject = await ui.text({
@@ -668,9 +674,12 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       }
 
       // 5. Spend-bound byte quotas
-      const quota = preserveExistingWorkers
-        ? {}
-        : await promptForQuotas(ui, defaultQuota, input.quotaDailyFlag, input.quotaHourlyFlag);
+      const quota = newIngest
+        ? await promptForQuotas(ui, defaultQuota, input.quotaDailyFlag, input.quotaHourlyFlag)
+        : {
+            ...(input.quotaDailyFlag !== undefined ? { dailyBytes: input.quotaDailyFlag } : {}),
+            ...(input.quotaHourlyFlag !== undefined ? { hourlyBytes: input.quotaHourlyFlag } : {}),
+          };
 
       const reproduceCommand = buildInitCommand({
         ...(input.nameFlag !== undefined ? { instanceName: names.instance } : {}),
@@ -716,7 +725,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       };
 
       // 6. Plan summary & confirmation
-      const allSteps = steps(preserveExistingWorkers, names.instance);
+      const allSteps = steps(names);
       const toCreate = allSteps.filter((s) => s.kind === "create" && !s.done(snapshot)).length;
       const toDeploy = allSteps.filter((s) => s.kind === "deploy" && !s.done(snapshot)).length;
       const toSkip = allSteps.filter((s) => s.kind !== "verify" && s.done(snapshot)).length;
@@ -730,8 +739,8 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
 
       const planLines = [
         `Instance     ${names.instance}`,
-        `Project      ${preserveExistingWorkers ? "(preserved on existing Workers)" : project}`,
-        `Spend bound  ${preserveExistingWorkers ? "(preserved on existing Workers)" : q.text}`,
+        `Project      ${newWriteKey ? project : "(preserved on existing Workers)"}`,
+        `Spend bound  ${newIngest ? q.text : "(preserved on existing Workers)"}`,
         `Tokens       ${tokens.single ? "single-token (deploy token reused)" : tokens.sql !== tokens.data ? "separate deploy / data / sql" : "separate deploy / data"}`,
         `Steps        ${actionParts.join(", ")}`,
         `CLI command  ${reproduceCommand}`,

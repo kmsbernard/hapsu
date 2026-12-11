@@ -2338,7 +2338,7 @@ async function runImportPostHog(
                 },
                 {
                   value: "wrangler",
-                  label: "Print manual `wrangler secret put` command and exit",
+                  label: "Print manual `npx wrangler secret put` command and exit",
                 },
                 { value: "cancel", label: "Cancel" },
               ],
@@ -2349,7 +2349,7 @@ async function runImportPostHog(
             }
             if (fixChoice === "wrangler") {
               ui.note(
-                `wrangler secret put POSTHOG_API_KEY --name ${names.worker.jobs}\n\nThen re-run:\n${equivalentCmd}`,
+                `npx wrangler secret put POSTHOG_API_KEY --name ${names.worker.jobs}\n\nThen re-run:\n${equivalentCmd}`,
                 "Manual secret setup",
               );
               return EXIT_FAILED;

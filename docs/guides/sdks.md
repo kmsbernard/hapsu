@@ -120,7 +120,10 @@ export const posthog = new PostHog("<WRITE_KEY>", {
 ```js
 import posthog from "posthog-js";
 
-posthog.init("<POSTHOG_PROJECT_KEY>", { api_host: "https://<ingest-host>" });
+posthog.init("<POSTHOG_PROJECT_KEY>", {
+  api_host: "https://<ingest-host>",
+  disable_external_dependency_loading: true, // no lazy-loaded scripts from PostHog's CDN
+});
 posthog.capture("order_completed", { amount: 49.99, currency: "USD" });
 ```
 

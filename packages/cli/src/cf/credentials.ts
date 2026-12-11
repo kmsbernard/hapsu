@@ -13,7 +13,16 @@
  *   and unlinks `credentials.json` when empty.
  */
 
-import { existsSync, unlinkSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  constants as fsConstants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  unlinkSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { z } from "zod";
 import { UsageError } from "../io.ts";
@@ -50,7 +59,10 @@ export interface KeychainBackend {
   get(accountId: string, options?: { readonly onSlow?: () => void }): Promise<string | null>;
   set(accountId: string, token: string, options?: { readonly onSlow?: () => void }): Promise<void>;
   delete(accountId: string, options?: { readonly onSlow?: () => void }): Promise<boolean>;
-  /** Lists Cloudflare account IDs currently stored under `KEYCHAIN_SERVICE` (for `logout --all`). */
+  /**
+   * Lists Cloudflare account IDs currently stored under `KEYCHAIN_SERVICE` (for `logout --all`).
+   * Empty when there is no usable keychain; throws when it is locked or access is denied.
+   */
   listAccounts(options?: { readonly onSlow?: () => void }): Promise<readonly string[]>;
 }
 
@@ -281,7 +293,8 @@ export function createOsKeychainBackend(options: OsKeychainOptions = {}): Keycha
           .filter((a) => a.startsWith(KEYCHAIN_ACCOUNT_PREFIX))
           .map((a) => a.slice(KEYCHAIN_ACCOUNT_PREFIX.length))
           .filter((id) => id.length > 0);
-      } catch {
+      } catch (err) {
+        if (err instanceof KeychainError && err.kind === "locked_or_denied") throw err;
         return [];
       }
     },
@@ -378,26 +391,55 @@ export class InsecureFileStore {
     });
   }
 
+  private unlink(): boolean {
+    try {
+      unlinkSync(this.filePath);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Restores mode 0600 on our own regular file, so logout can rewrite a file the strict read
+   * refuses for loose permissions. Anything else is left for that read to refuse.
+   */
+  private tightenPermissions(): void {
+    if (this.platform === "win32") return;
+    let fd: number;
+    try {
+      fd = openSync(this.filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    } catch {
+      return;
+    }
+    try {
+      const st = fstatSync(fd);
+      if (st.isFile() && st.uid === process.getuid?.() && (st.mode & 0o077) !== 0) {
+        fchmodSync(fd, 0o600);
+      }
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Returns true when a stored token was removed; throws when one could not be. */
   delete(accountId: string | "all"): boolean {
     if (!this.exists()) return false;
     if (accountId === "all") {
-      try {
-        unlinkSync(this.filePath);
-        return true;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
-        throw err;
+      if (lstatSync(this.filePath).isSymbolicLink()) {
+        throw new Error(
+          `${this.filePath} is a symbolic link; delete the link and the file it points to`,
+        );
       }
+      return this.unlink();
     }
+    this.tightenPermissions();
     const data = this.readAll();
     if (!(accountId in data.tokens)) return false;
     delete data.tokens[accountId];
     if (Object.keys(data.tokens).length === 0) {
-      try {
-        unlinkSync(this.filePath);
-      } catch {
-        // ignore ENOENT race
-      }
+      this.unlink();
     } else {
       writeFileAtomic0600(this.filePath, `${JSON.stringify(data, null, 2)}\n`, {
         platform: this.platform,
@@ -421,6 +463,21 @@ export interface SaveTokenMetadata {
   readonly defaultInstance?: string;
   readonly addSingleTokenInstance?: string;
   readonly setAsDefaultAccount?: boolean;
+}
+
+/** A stored credential that `logout` could not remove, and where it is (or may be). */
+export interface LogoutFailure {
+  /** Absent when it is not tied to one account (the whole file, or listing the keychain). */
+  readonly accountId?: string;
+  readonly location: string;
+  readonly detail: string;
+}
+
+export interface LogoutResult {
+  readonly removedKeychain: string[];
+  readonly removedPlaintext: boolean;
+  readonly failures: readonly LogoutFailure[];
+  readonly configResult: SaveConfigResult;
 }
 
 export class StoredAuthManager {
@@ -599,63 +656,74 @@ export class StoredAuthManager {
   /**
    * Removes stored deploy token(s) from BOTH OS keychain and `credentials.json` (idempotent).
    * When `target === "all"`, also sweeps orphaned keychain entries via `listAccounts()`.
+   *
+   * A credential that could not be removed is returned in `failures` and its account stays in
+   * `config.json`, so the leftover is not orphaned. An unavailable keychain is ignored only for
+   * an account recorded as `insecure-file`, whose token was never in it.
    */
   async logout(
     target: string | "all",
     options: { readonly onSlow?: () => void } = {},
-  ): Promise<{
-    readonly removedKeychain: string[];
-    readonly removedPlaintext: boolean;
-    readonly configResult: SaveConfigResult;
-  }> {
+  ): Promise<LogoutResult> {
     const loaded = this.loadConfig();
+    const { accounts } = loaded.config;
     const insecure = this.insecureStore(loaded);
     const removedKeychain: string[] = [];
+    const failures: LogoutFailure[] = [];
+    const detailOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+    const candidateIds = new Set(target === "all" ? Object.keys(accounts) : [target]);
     if (target === "all") {
-      const candidateIds = new Set<string>(Object.keys(loaded.config.accounts));
-      for (const id of await this.keychain.listAccounts(options)) {
-        candidateIds.add(id);
-      }
-      for (const id of candidateIds) {
-        try {
-          if (await this.keychain.delete(id, options)) {
-            removedKeychain.push(id);
-          }
-        } catch {
-          // Best-effort sweep when keychain is unavailable on this machine.
-        }
-      }
-      let removedPlaintext = false;
       try {
-        removedPlaintext = insecure.delete("all");
-      } catch {
-        // ignore if already absent
+        for (const id of await this.keychain.listAccounts(options)) candidateIds.add(id);
+      } catch (err) {
+        failures.push({ location: this.keychain.name, detail: detailOf(err) });
       }
-      const configResult = saveConfig(loaded, clearAccountAuthInConfig(loaded.config, "all"), {
-        now: this.now(),
-        platform: this.platform,
-      });
-      return { removedKeychain, removedPlaintext, configResult };
+    }
+    const keep = new Set<string>();
+    for (const id of candidateIds) {
+      try {
+        if (await this.keychain.delete(id, options)) removedKeychain.push(id);
+      } catch (err) {
+        const neverThere =
+          err instanceof KeychainError &&
+          err.kind === "unavailable" &&
+          accounts[id]?.credentialBackend === "insecure-file";
+        if (neverThere) continue;
+        keep.add(id);
+        failures.push({ accountId: id, location: this.keychain.name, detail: detailOf(err) });
+      }
     }
 
-    try {
-      if (await this.keychain.delete(target, options)) {
-        removedKeychain.push(target);
-      }
-    } catch {
-      // Keychain may not be available (e.g., logging out an insecure-file account on headless box).
-    }
     let removedPlaintext = false;
     try {
       removedPlaintext = insecure.delete(target);
-    } catch {
-      // ignore if file had no entry
+    } catch (err) {
+      failures.push({
+        ...(target !== "all" ? { accountId: target } : {}),
+        location: insecure.filePath,
+        detail: detailOf(err),
+      });
+      // Any account may still have its token in the file. The recorded backend does not rule that
+      // out: `saveToKeychain()` records `keychain` even when it could not delete the old copy.
+      for (const id of candidateIds) keep.add(id);
     }
-    const configResult = saveConfig(loaded, clearAccountAuthInConfig(loaded.config, target), {
-      now: this.now(),
-      platform: this.platform,
-    });
-    return { removedKeychain, removedPlaintext, configResult };
+
+    if (keep.size === 0) {
+      const configResult = saveConfig(loaded, clearAccountAuthInConfig(loaded.config, target), {
+        now: this.now(),
+        platform: this.platform,
+      });
+      return { removedKeychain, removedPlaintext, failures, configResult };
+    }
+    let next = loaded.config;
+    for (const id of Object.keys(accounts)) {
+      if (candidateIds.has(id) && !keep.has(id)) next = clearAccountAuthInConfig(next, id);
+    }
+    const configResult: SaveConfigResult =
+      next === loaded.config
+        ? { written: false }
+        : saveConfig(loaded, next, { now: this.now(), platform: this.platform });
+    return { removedKeychain, removedPlaintext, failures, configResult };
   }
 }

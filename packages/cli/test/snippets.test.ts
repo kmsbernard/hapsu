@@ -52,6 +52,31 @@ describe("hapsu init Mixpanel snippets", () => {
   );
 });
 
+describe("hapsu init PostHog Web snippet", () => {
+  it("keeps posthog-js from loading scripts from PostHog's CDN, as the SDK guide does", () => {
+    expect(render()).toContain(
+      `posthog.init("${WRITE_KEY}", { api_host: "${INGEST}", disable_external_dependency_loading: true })`,
+    );
+    expect(readFileSync(`${REPO}docs/guides/sdks.md`, "utf8")).toContain(
+      "disable_external_dependency_loading: true",
+    );
+  });
+});
+
+describe("Wrangler commands the CLI prints", () => {
+  it.each([
+    "cf/webhook.ts",
+    "cf/blockers.ts",
+    "cf/init.ts",
+    "cf/snippets.ts",
+    "commands/import.ts",
+  ])("%s never prints a bare `wrangler secret put`", (file) => {
+    const source = readFileSync(`${REPO}packages/cli/src/${file}`, "utf8");
+    expect(source).toContain("npx wrangler secret put");
+    expect(source).not.toMatch(/(?<!npx )wrangler secret put/);
+  });
+});
+
 describe("hapsu init credential rotation note", () => {
   const out = render();
 

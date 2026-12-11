@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import {
   createStoredAuthManager,
   formatInsecureStorageWarning,
+  formatLogoutFailures,
   formatShortAccountId,
   isStoredAuthBlockedByCi,
   isStoredAuthDisabled,
@@ -634,7 +635,16 @@ async function runAuthLogout(
       }
     } else {
       // No accounts in config.json: check whether orphaned credentials exist before sweeping.
-      const orphanedKeychain = await manager.keychain.listAccounts();
+      let orphanedKeychain: readonly string[];
+      try {
+        orphanedKeychain = await manager.keychain.listAccounts();
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        io.stderr(
+          `error: ${formatLogoutFailures([{ location: manager.keychain.name, detail }])}\n`,
+        );
+        return EXIT_FAILED;
+      }
       const hasPlaintext = manager.insecureStore(loadedCfg).exists();
       if (orphanedKeychain.length === 0 && !hasPlaintext) {
         io.stdout("No stored deploy credentials found.\n");
@@ -677,7 +687,7 @@ async function runAuthLogout(
   if (res.configResult.skippedReason) {
     io.stderr(`warning: ${res.configResult.skippedReason}\n`);
   }
-  const removedAny = res.removedKeychain.length > 0 || res.removedPlaintext || storedIds.length > 0;
+  const removedAny = res.removedKeychain.length > 0 || res.removedPlaintext;
   if (removedAny) {
     const parts: string[] = [];
     if (res.removedKeychain.length > 0) {
@@ -686,14 +696,17 @@ async function runAuthLogout(
       );
     }
     if (res.removedPlaintext) parts.push("plaintext credentials file");
-    const detail = parts.length > 0 ? ` (${parts.join(", ")})` : "";
     io.stdout(
-      `Removed stored deploy credentials${detail}.\n` +
+      `Removed stored deploy credentials (${parts.join(", ")}).\n` +
         `Note: This does not revoke the API token at Cloudflare. To revoke it, open:\n` +
         `  ${CLOUDFLARE_REVOKE_URL}\n`,
     );
-  } else {
+  } else if (res.failures.length === 0) {
     io.stdout("No stored deploy credentials found.\n");
+  }
+  if (res.failures.length > 0) {
+    io.stderr(`error: ${formatLogoutFailures(res.failures)}\n`);
+    return EXIT_FAILED;
   }
   return EXIT_OK;
 }

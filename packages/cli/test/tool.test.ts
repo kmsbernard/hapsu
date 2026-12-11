@@ -48,6 +48,15 @@ function fakeEngine(rows: unknown[][] = [["Purchase", "track", 3]], estimatedByt
 const SQL =
   "SELECT event_name, event_kind, COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= now() - INTERVAL '1 day' GROUP BY 1, 2";
 
+describe("hapsu tool --help", () => {
+  it("names every registered tool", async () => {
+    const res = await run(["tool", "--help"]);
+    expect(res.code).toBe(0);
+    const listed = /Runs the hapsu-mcp tools \(([^)]+)\)/.exec(res.stdout)?.[1]?.split(/,\s+/);
+    expect(listed?.sort()).toEqual([...createToolRegistry().names()].sort());
+  });
+});
+
 describe("hapsu tool list", () => {
   it("prints the registry's listing as JSON, needing no credentials", async () => {
     const res = await run(["tool", "list"]);
