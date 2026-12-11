@@ -36,12 +36,12 @@ identify/alias events. Segment supplied no session ID on either platform.
 
 Android completed 13/13 scenarios and iOS completed 5/12 required scenarios across both
 SDKs. The seven iOS retry scenarios resume after G1.
-[Recording checkpoint and retry reports](../../poc/5/rn-recorder/results/README.md)
+[Recording checkpoint and retry reports](https://github.com/kmsbernard/hapsu/blob/ebb2978a161ddcdffc8c6ef9bd03ddf075eb74d4/poc/5/rn-recorder/results/README.md)
 
 ## `rn-legacy/2.20.5/` — iOS recorded, Android constructed
 
 `recorded-ios/` is recorded from the real 2.20.5 SDK on iOS Simulator (#94), built from
-`poc/5/rn-recorder/app/variants/segment-legacy` (scenarios `startup` and `baseline-segment`).
+`harness/recorders/rn/app/variants/segment-legacy` (scenarios `startup` and `baseline-segment`).
 
 Android cannot be recorded: 2.20.5's Android native module (`AnalyticsReactNativeModule.kt`)
 does not compile on React Native 0.88.1, the sample app's version (`currentActivity` and the

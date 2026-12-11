@@ -177,7 +177,7 @@ All three container classes (`JobsContainer`, `GdprContainer`, `ImportContainer`
 
 1. **Bundle script:** `apps/jobs/container/build-stage.mjs` (esbuild, **zero externals**) writes gitignored `apps/jobs/container/stage/stage.mjs`, importing the single shared `scope-hash` / `watermark` / `window` / `stored.ts` modules.
 2. **Dockerfile (`apps/jobs/container/Dockerfile`):**
-   - Keep build context strictly `apps/jobs/container` (never repo root — protects `poc/.state/`).
+   - Keep build context strictly `apps/jobs/container` (never repo root — protects `.state/`).
    - `COPY --from=node:24-bookworm-slim /usr/local/bin/node /usr/local/bin/node` (~100 MB; no npm/headers).
    - `COPY stage/stage.mjs /app/stage/stage.mjs` (missing artifact fails Docker build loudly).
 3. **CI & Release (`ci.yml`, `release.yml`, `deploy.ts`):**
@@ -308,7 +308,7 @@ Explicit prerequisites before building the new import CLI (all small, clean gene
 | Shared CLI DX primitives | `packages/cli/src/cf/{wait-controller,ui,tokens-guide,context,blockers,api,upgrade,status}.ts` | Extensions in §5.5; `deleteWorkerSecret`/`listWorkflowInstances`/`terminateWorkflowInstance`; refuse `hapsu upgrade` while import active; add `import` row to `hapsu status` |
 | Import CLI | `packages/cli/src/commands/import.ts`, `packages/cli/src/import/{wizard,workflow}.ts` | Remove local export/staging/`--from-files`/`--load-staged`/`--stage-only`/`--work-dir`; implement Phases A–E, `--name` primary (`--instance` alias), auto-read `PRIVACY_*`, `--attach [latest|<id>]`, `--verify`, `--cancel`, `--dry-run`, `--wait`/`--detach`, `--update-posthog-key`, `--cleanup-secret`; clean stale `--load-staged`/`--workflow` copy in `workflow.ts` |
 | Minor post-merge copy polish | `packages/cli/src/cf/{blockers,init-wizard,remediate,tokens-guide}.ts` | Update remaining `"cleanup Worker"` / `"cleanup container image"` strings from `main` to `"jobs Worker"` / `"jobs container image"` |
-| CI, Release, PoC & Docs | `.github/workflows/{ci,release}.yml`, `poc/6/poc6.mjs`, `docs/guides/migrating-from-posthog.md`, `docs/issue-tracking.md` | Build `stage.mjs` once in release + `node`/`stage.mjs` smoke test; update PoC 6 harness for remote rehearsal; update migration guide (RevenueCat webhook cutover + flattened CLI) |
+| CI, Release, PoC & Docs | `.github/workflows/{ci,release}.yml`, PoC 6 harness (removed), `docs/guides/migrating-from-posthog.md`, `docs/issue-tracking.md` | Build `stage.mjs` once in release + `node`/`stage.mjs` smoke test; update PoC 6 harness for remote rehearsal; update migration guide (RevenueCat webhook cutover + flattened CLI) |
 | Follow-up PR (separate) | `apps/jobs/src/gdpr-workflow.ts`, `apps/jobs/test/gdpr-workflow.test.ts` | Bounded wait (`1m × 30`) on `error_code === "lease_busy" && lease.kind === "import"` |
 
 ---

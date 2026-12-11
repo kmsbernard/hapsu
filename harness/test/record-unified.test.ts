@@ -388,9 +388,9 @@ describe("H4 unified manifest-driven recorder proxy (§5)", () => {
       "utf8",
     );
     const pySrc = fs.readFileSync(path.join(repoRoot, "apps/ingest/contract/run.ts"), "utf8");
-    const webSrc = fs.readFileSync(path.join(repoRoot, "poc/5/web-recorder/record.mjs"), "utf8");
+    const webSrc = fs.readFileSync(path.join(repoRoot, "harness/recorders/web/record.mjs"), "utf8");
     const rnSrc = fs.readFileSync(
-      path.join(repoRoot, "poc/5/rn-recorder/recorder/recorder.ts"),
+      path.join(repoRoot, "harness/recorders/rn/recorder/recorder.ts"),
       "utf8",
     );
 
@@ -447,7 +447,7 @@ describe("H4 unified `pnpm harness record` CLI dispatcher (§5)", () => {
     const webPlan = buildRecordDispatchPlan(posthogManifest, webSender, webParsed, "/repo");
     expect(webPlan.kind).toBe("spawn");
     if (webPlan.kind === "spawn") {
-      expect(webPlan.args).toContain("/repo/poc/5/web-recorder/record.mjs");
+      expect(webPlan.args).toContain("/repo/harness/recorders/web/record.mjs");
       expect(webPlan.args).toContain("desktop");
     }
     // Explicit `--upstream worker` on web-playwright fails closed instead of silently using stub.

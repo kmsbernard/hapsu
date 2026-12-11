@@ -2,7 +2,7 @@
 
 Live delivery is in scope on a throwaway RevenueCat project. The local coding agent on the maintainer's always-on Mac runs this page. It does not open a pull request, it does not merge, and it does not message the PM or the maintainer. When it needs an approval it writes `BLOCKED_APPROVAL` and stops. [approvals.md](./approvals.md) is how an approval comes back. If this page and the prompt disagree, this page wins.
 
-The scripts are in [poc/5/rn-recorder/agent/revenuecat](../../../poc/5/rn-recorder/agent/revenuecat/README.md). They are the only RevenueCat client. Do not call the API with curl, and do not write another client. `--dry-run` is supported on `webhook.ts create`, `webhook.ts list`, `webhook.ts delete`, and `purchase.ts`; it prints the planned request with secrets redacted and makes no call. Run `--dry-run` before every live network command. `webhook.ts store` and `webhook.ts check-approval` reject `--dry-run` without reading stdin or touching files.
+The scripts are in [harness/recorders/rn/agent/revenuecat](../../../harness/recorders/rn/agent/revenuecat/README.md). They are the only RevenueCat client. Do not call the API with curl, and do not write another client. `--dry-run` is supported on `webhook.ts create`, `webhook.ts list`, `webhook.ts delete`, and `purchase.ts`; it prints the planned request with secrets redacted and makes no call. Run `--dry-run` before every live network command. `webhook.ts store` and `webhook.ts check-approval` reject `--dry-run` without reading stdin or touching files.
 
 Nothing in this session is created until Preflight 0 has a confirmed plan and the matching action is in the harness approvals file. The harness state directory is `$HAPSU_HARNESS_STATE_DIR`, or `$XDG_STATE_HOME/hapsu-harness`, or `~/.local/state/hapsu-harness`. If that directory or `projects.json` is missing, stop `BLOCKED_ENV`. Do not create the directory to have somewhere to write, and never guess a project id. Every live `webhook.ts` (`create`, `list`, `delete`) and `purchase.ts` command fails closed unless `projects.json` is valid and explicitly authorizes `HAPSU_HARNESS_REVENUECAT_PROJECT_ID` under `service: "revenuecat"`, `role: "scratch"`, `host: "https://api.revenuecat.com"`. `sample` is read-only and refused; `seeded` is refused; unlisted project ids are refused. Synthetic data only.
 
@@ -53,7 +53,7 @@ Then stop `BLOCKED_APPROVAL` with the amount you read, including 0. Do not creat
 Check the file with no network:
 
 ```bash
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts check-approval --action create_project
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts check-approval --action create_project
 ```
 
 Exit 2 is `BLOCKED_APPROVAL`. Do not continue.
@@ -136,13 +136,13 @@ The secret key is a project secret API key for REST API v2, prefixed `sk_` ([Aut
 Store each value from stdin so it is not a shell argument:
 
 ```bash
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts store \
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts store \
   --name HAPSU_HARNESS_REVENUECAT_PROJECT_ID
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts store \
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts store \
   --name HAPSU_HARNESS_REVENUECAT_TEST_STORE_API_KEY
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts store \
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts store \
   --name HAPSU_HARNESS_REVENUECAT_SECRET_API_KEY
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts store \
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts store \
   --name HAPSU_HARNESS_REVENUECAT_WEBHOOK_AUTHORIZATION
 ```
 
@@ -157,7 +157,7 @@ The command prints `stored`, the name, the byte count, and `mode: 600`. If the m
 After `tunnel` is approved, print the recorder plan, then start the listener in the background with a fixed port and a fresh output directory inside the state directory, not the repo:
 
 ```bash
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts check-approval --action tunnel
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts check-approval --action tunnel
 pnpm harness record revenuecat webhook --unattended --dry-run \
   --port 8787 --out "$STATE_DIR/revenuecat-l2/$RUN_ID"
 pnpm harness record revenuecat webhook --unattended --confirm-live \
@@ -184,9 +184,9 @@ A quick tunnel needs no Cloudflare login and no named tunnel. It exposes local p
 After `webhook` is approved:
 
 ```bash
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts create --dry-run \
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts create --dry-run \
   --url "https://<tunnel-host>/webhooks/revenuecat"
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts create \
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts create \
   --url "https://<tunnel-host>/webhooks/revenuecat"
 ```
 
@@ -202,8 +202,8 @@ The create body leaves `environment` null because the API allows null and the do
 `list` and `delete` are the same script. `delete` requires a stored `HAPSU_HARNESS_REVENUECAT_WEBHOOK_ID` in `credentials.env` and removes only that stored id (`--id` is an optional equality assertion against the stored id and cannot target an unrecorded id). On confirmed remote deletion (HTTP 200 or 204, even if the optional response body cannot be read), `delete` removes `HAPSU_HARNESS_REVENUECAT_WEBHOOK_ID` and clears `revenuecat-l2-state.json`, while preserving `HAPSU_HARNESS_REVENUECAT_SIGNING_SECRET` so recorded deliveries can still be verified locally. If either local cleanup step fails after a confirmed remote `DELETE`, `delete` exits 2 with `remote_deleted: yes` and `local_cleanup_complete: no` (identifying which local file failed) so you repair local state without repeating remote `DELETE`:
 
 ```bash
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts list --dry-run
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts list
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts list --dry-run
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts list
 ```
 
 ### signing_secret and the harness HMAC
@@ -246,8 +246,8 @@ Only after the test event has been sent, and only after `test_store_purchase` is
 Playwright is the same kind of install. The script does not install either. If the package or the browser is missing it exits `BLOCKED_APPROVAL`.
 
 ```bash
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/purchase.ts --dry-run
-node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/purchase.ts
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/purchase.ts --dry-run
+node --experimental-strip-types harness/recorders/rn/agent/revenuecat/purchase.ts
 ```
 
 The script configures the Web SDK with the Test Store public key, calls `getOfferings`, then `purchase` on the first package of the current offering (or `--package`). The Test Store doc says the modal has a success control, a failure control, and a cancel control, and it does not name them. The script clicks `Test valid purchase`, then `Test Valid Purchase`, then `Successful purchase`. `Test valid purchase` is the native SDK label. The purchases-js label is unverified. If none of those buttons is present, the script exits `BLOCKED_NEEDS_HUMAN` and prints the button labels it saw. Do not click a different button. If a card checkout frame loads (Stripe or Paddle), the script stops. Do not type a card. Do not use an Apple ID. Do not set `DEBUG=pw:api`. That log includes the key passed into the page. The script removes `pw:` entries from `DEBUG` before it launches the browser.
@@ -285,8 +285,8 @@ Always execute Phase A before reporting any error or `BLOCKED_*` status, even wh
 1. Delete the recorded webhook (`DELETE /v2/projects/{project_id}/integrations/webhooks/{id}` for the id stored in `credentials.env`):
 
    ```bash
-   node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts delete --dry-run
-   node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts delete
+   node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts delete --dry-run
+   node --experimental-strip-types harness/recorders/rn/agent/revenuecat/webhook.ts delete
    ```
 
    - Confirmed deletion (HTTP 200 or 204) clears `HAPSU_HARNESS_REVENUECAT_WEBHOOK_ID` and removes `revenuecat-l2-state.json` while keeping `HAPSU_HARNESS_REVENUECAT_SIGNING_SECRET` for local delivery verification.
@@ -300,6 +300,6 @@ A signing secret that gets committed has to belong to this throwaway project, an
 
 ## Report
 
-Write `poc/5/rn-recorder/results/runs/<run-id>/report.md` as in [approvals.md](./approvals.md). Status is `BLOCKED_APPROVAL`, `BLOCKED_ENV`, `BLOCKED_NEEDS_HUMAN`, `BLOCKED_CREDENTIALS`, `BLOCKED_RATE_LIMIT`, `FAIL`, or `PASS`.
+Write `harness/recorders/rn/results/runs/<run-id>/report.md` as in [approvals.md](./approvals.md). Status is `BLOCKED_APPROVAL`, `BLOCKED_ENV`, `BLOCKED_NEEDS_HUMAN`, `BLOCKED_CREDENTIALS`, `BLOCKED_RATE_LIMIT`, `FAIL`, or `PASS`.
 
 The report may include the plan name you read, the MTR figure, `expected_cost_usd_per_month`, `signing_secret_present` (`yes` or `no`), which trigger was sent, the recorder's `VERDICT` and `end_reason`, the `rejected` counts, and which event types arrived. It must not include an API key, a signing secret, the webhook authorization value, a raw webhook body, or a tunnel credential. `TEST` arrived or did not. Test Store webhooks arrived or did not, by type. That measurement is the point of the first run.

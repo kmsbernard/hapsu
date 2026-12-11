@@ -3,7 +3,7 @@
 Run it only inside a disposable stack (it needs the HTTP stream endpoints):
 
     set -a; . ./.env; set +a
-    uv run --script poc/lib/provision/provision.py run --task c2 --http-ingest -- \
+    uv run --script harness/tools/provision/provision.py run --task c2 --http-ingest -- \
       uv run --project apps/jobs/container --frozen python apps/jobs/container/live/verify_gdpr.py
 
 Steps: send one row per stream so Pipelines creates both tables (~2 minutes) and keep

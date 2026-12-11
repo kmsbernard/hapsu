@@ -458,7 +458,7 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
   const gitCheck = checkCmd("git", ["--version"]);
   const pyIcebergPath = path.join(REPO_ROOT, "apps/jobs/container/.venv");
   const playwrightAvailable =
-    fs.existsSync(path.join(REPO_ROOT, "poc/5/web-recorder/node_modules/playwright")) ||
+    fs.existsSync(path.join(REPO_ROOT, "harness/recorders/web/node_modules/playwright")) ||
     fs.existsSync(path.join(REPO_ROOT, "node_modules/playwright"));
 
   const tools = {

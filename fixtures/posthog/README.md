@@ -51,14 +51,14 @@ What the recording shows:
 These first-attempt successes cover startup, baseline, identity and lifecycle requests,
 including `GET /array/<token>/config` and `POST /flags/?v=2`. The Android recorder finished
 13/13 scenarios. iOS finished 5/12 required scenarios across the two SDKs, with seven retry
-scenarios pending after G1. The [recording reports](../../poc/5/rn-recorder/results/README.md)
+scenarios pending after G1. The [recording reports](https://github.com/kmsbernard/hapsu/blob/ebb2978a161ddcdffc8c6ef9bd03ddf075eb74d4/poc/5/rn-recorder/results/README.md)
 contain the error and retry measurements.
 
 On both platforms, `identify(B)` after `identify(A)` without `reset()` sent the anonymous UUID
 already used for the journey's anonymous event and first identify. The second edge also
 starts at that UUID and ends at B. The original claim that `$anon_distinct_id = A` received
 the verdict `CONTRADICTED` (`is_previous_user: false`).
-[Android identity journey](../../poc/5/rn-recorder/results/posthog-react-native-4.87.3-android.md#identity-journey) · [iOS identity journey](../../poc/5/rn-recorder/results/posthog-react-native-4.87.3-ios.md#identity-journey)
+[Android identity journey](https://github.com/kmsbernard/hapsu/blob/ebb2978a161ddcdffc8c6ef9bd03ddf075eb74d4/poc/5/rn-recorder/results/posthog-react-native-4.87.3-android.md#identity-journey) · [iOS identity journey](https://github.com/kmsbernard/hapsu/blob/ebb2978a161ddcdffc8c6ef9bd03ddf075eb74d4/poc/5/rn-recorder/results/posthog-react-native-4.87.3-ios.md#identity-journey)
 
 ## `posthog-react-native` 4.87.3 source notes
 

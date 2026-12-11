@@ -1,0 +1,1284 @@
+{
+  "tool": "list_property_keys",
+  "recorded_against": "PoC 1 stack, namespace hapsu, project hapsu-poc, 100M-row events",
+  "now": "2026-11-01T00:00:00.000Z",
+  "context": {
+    "namespace": "hapsu",
+    "defaultProjectId": "hapsu-poc"
+  },
+  "cases": [
+    {
+      "name": "product_viewed properties",
+      "input": {
+        "event_name": "product_viewed",
+        "sample_size": 200
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "SELECT properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-25 00:00:00'\n  AND event_name = 'product_viewed'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 200",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 706545775,
+              "scans": 1,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "SELECT properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-25 00:00:00'\n  AND event_name = 'product_viewed'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 200",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "properties",
+                  "type": "string"
+                }
+              ],
+              "rows": [
+                [
+                  "{\"product_id\":\"p_15266\",\"sku\":\"SKU-015266\",\"category\":\"home\",\"price\":9.90,\"position\":29,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_15266\",\"name\":\"beauty item 15266\",\"price\":9.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_12850\",\"sku\":\"SKU-012850\",\"category\":\"home\",\"price\":49.90,\"position\":55,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_12850\",\"name\":\"beauty item 12850\",\"price\":49.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11876\",\"sku\":\"SKU-011876\",\"category\":\"sports\",\"price\":19.90,\"position\":39,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_11876\",\"name\":\"sports item 11876\",\"price\":19.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7c56-a386-469b10e51146\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":false,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_17007\",\"sku\":\"SKU-017007\",\"category\":\"beauty\",\"price\":299.00,\"position\":56,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_17007\",\"name\":\"toys item 17007\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_15670\",\"sku\":\"SKU-015670\",\"category\":\"beauty\",\"price\":899.00,\"position\":58,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_15670\",\"name\":\"food item 15670\",\"price\":899.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_3957\",\"sku\":\"SKU-003957\",\"category\":\"beauty\",\"price\":29.90,\"position\":23,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_3957\",\"name\":\"books item 3957\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7b5f-9e03-15ea5a2f5ebe\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_204\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7850\",\"sku\":\"SKU-007850\",\"category\":\"food\",\"price\":899.00,\"position\":35,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_7850\",\"name\":\"beauty item 7850\",\"price\":899.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-79c2-a5cd-b599c1ff667b\",\"$is_identified\":false,\"$network_carrier\":\"Singtel\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_15504\",\"sku\":\"SKU-015504\",\"category\":\"electronics\",\"price\":19.90,\"position\":14,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_15504\",\"name\":\"electronics item 15504\",\"price\":19.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9333\",\"sku\":\"SKU-009333\",\"category\":\"electronics\",\"price\":9.90,\"position\":8,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_9333\",\"name\":\"books item 9333\",\"price\":9.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8557\",\"sku\":\"SKU-008557\",\"category\":\"books\",\"price\":149.00,\"position\":34,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_8557\",\"name\":\"books item 8557\",\"price\":149.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7667-84db-49639a5aff68\",\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_11922\",\"sku\":\"SKU-011922\",\"category\":\"sports\",\"price\":149.00,\"position\":59,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_11922\",\"name\":\"beauty item 11922\",\"price\":149.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_12366\",\"sku\":\"SKU-012366\",\"category\":\"sports\",\"price\":15.00,\"position\":19,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_12366\",\"name\":\"food item 12366\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7555-ab1d-e05030a55de4\",\"$network_carrier\":\"KT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_14314\",\"sku\":\"SKU-014314\",\"category\":\"electronics\",\"price\":299.00,\"position\":3,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_14314\",\"name\":\"beauty item 14314\",\"price\":299.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7812\",\"sku\":\"SKU-007812\",\"category\":\"food\",\"price\":99.00,\"position\":11,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_7812\",\"name\":\"sports item 7812\",\"price\":99.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7cc8-b1bd-43940f37bbf0\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_1203\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13737\",\"sku\":\"SKU-013737\",\"category\":\"sports\",\"price\":29.90,\"position\":53,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_13737\",\"name\":\"fashion item 13737\",\"price\":29.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_12064\",\"sku\":\"SKU-012064\",\"category\":\"food\",\"price\":299.00,\"position\":59,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_12064\",\"name\":\"electronics item 12064\",\"price\":299.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13917\",\"sku\":\"SKU-013917\",\"category\":\"fashion\",\"price\":299.00,\"position\":27,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_13917\",\"name\":\"books item 13917\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7366-a626-595a905a66cf\",\"$network_carrier\":\"LG U+\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_14913\",\"sku\":\"SKU-014913\",\"category\":\"toys\",\"price\":39.00,\"position\":16,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_14913\",\"name\":\"fashion item 14913\",\"price\":39.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_16175\",\"sku\":\"SKU-016175\",\"category\":\"toys\",\"price\":19.90,\"position\":36,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_16175\",\"name\":\"toys item 16175\",\"price\":19.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7793-b156-9f8d3d033cd2\",\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3736\",\"sku\":\"SKU-003736\",\"category\":\"toys\",\"price\":29.90,\"position\":24,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_3736\",\"name\":\"electronics item 3736\",\"price\":29.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_18088\",\"sku\":\"SKU-018088\",\"category\":\"beauty\",\"price\":899.00,\"position\":41,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_18088\",\"name\":\"electronics item 18088\",\"price\":899.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7350-b61a-f889b26c8fa9\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_12109\",\"sku\":\"SKU-012109\",\"category\":\"home\",\"price\":79.00,\"position\":16,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_12109\",\"name\":\"books item 12109\",\"price\":79.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-77e9-b327-af95ef2496fd\",\"$is_identified\":false,\"$network_carrier\":\"AT&T\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_1602\",\"sku\":\"SKU-001602\",\"category\":\"sports\",\"price\":149.00,\"position\":1,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_1602\",\"name\":\"beauty item 1602\",\"price\":149.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-73ce-b645-8cfd30e86320\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_12679\",\"sku\":\"SKU-012679\",\"category\":\"beauty\",\"price\":99.00,\"position\":5,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_12679\",\"name\":\"toys item 12679\",\"price\":99.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7ad6-9051-4106eee292cc\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_2764\",\"sku\":\"SKU-002764\",\"category\":\"home\",\"price\":39.00,\"position\":21,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_2764\",\"name\":\"sports item 2764\",\"price\":39.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11463\",\"sku\":\"SKU-011463\",\"category\":\"beauty\",\"price\":899.00,\"position\":8,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_11463\",\"name\":\"toys item 11463\",\"price\":899.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9414\",\"sku\":\"SKU-009414\",\"category\":\"electronics\",\"price\":49.90,\"position\":46,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_9414\",\"name\":\"food item 9414\",\"price\":49.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7449-9f61-a8980cc5397f\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_93\",\"sku\":\"SKU-000093\",\"category\":\"fashion\",\"price\":49.90,\"position\":54,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_93\",\"name\":\"books item 93\",\"price\":49.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7b40-b99b-3bea6457ddc3\",\"$is_identified\":true,\"$network_carrier\":\"LG U+\",\"$network_wifi\":false,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_13614\",\"sku\":\"SKU-013614\",\"category\":\"toys\",\"price\":899.00,\"position\":36,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_13614\",\"name\":\"food item 13614\",\"price\":899.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1901d-4600-7364-ae8d-1a6044492100\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3045\",\"sku\":\"SKU-003045\",\"category\":\"home\",\"price\":99.00,\"position\":41,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_3045\",\"name\":\"books item 3045\",\"price\":99.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7154\",\"sku\":\"SKU-007154\",\"category\":\"home\",\"price\":49.90,\"position\":40,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_7154\",\"name\":\"beauty item 7154\",\"price\":49.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13996\",\"sku\":\"SKU-013996\",\"category\":\"books\",\"price\":9.90,\"position\":48,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_13996\",\"name\":\"sports item 13996\",\"price\":9.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7573\",\"sku\":\"SKU-007573\",\"category\":\"home\",\"price\":9.90,\"position\":12,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_7573\",\"name\":\"books item 7573\",\"price\":9.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7ee1-8854-b22b146b3e2c\",\"$is_identified\":false,\"$network_carrier\":\"LG U+\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_1810\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_15497\",\"sku\":\"SKU-015497\",\"category\":\"books\",\"price\":19.90,\"position\":54,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_15497\",\"name\":\"fashion item 15497\",\"price\":19.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7367\",\"sku\":\"SKU-007367\",\"category\":\"books\",\"price\":99.00,\"position\":47,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_7367\",\"name\":\"toys item 7367\",\"price\":99.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8322\",\"sku\":\"SKU-008322\",\"category\":\"sports\",\"price\":49.90,\"position\":1,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_8322\",\"name\":\"beauty item 8322\",\"price\":49.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8405\",\"sku\":\"SKU-008405\",\"category\":\"electronics\",\"price\":79.00,\"position\":50,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_8405\",\"name\":\"books item 8405\",\"price\":79.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7de7-8f71-6cd88146217e\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_18044\",\"sku\":\"SKU-018044\",\"category\":\"food\",\"price\":4.90,\"position\":44,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_18044\",\"name\":\"sports item 18044\",\"price\":4.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_16941\",\"sku\":\"SKU-016941\",\"category\":\"fashion\",\"price\":15.00,\"position\":31,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_16941\",\"name\":\"books item 16941\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_17707\",\"sku\":\"SKU-017707\",\"category\":\"electronics\",\"price\":49.90,\"position\":54,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_17707\",\"name\":\"home item 17707\",\"price\":49.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8154\",\"sku\":\"SKU-008154\",\"category\":\"toys\",\"price\":49.90,\"position\":59,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_8154\",\"name\":\"beauty item 8154\",\"price\":49.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_4650\",\"sku\":\"SKU-004650\",\"category\":\"toys\",\"price\":29.90,\"position\":34,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_4650\",\"name\":\"beauty item 4650\",\"price\":29.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8779\",\"sku\":\"SKU-008779\",\"category\":\"beauty\",\"price\":19.90,\"position\":12,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_8779\",\"name\":\"home item 8779\",\"price\":19.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7366-a131-4e687418d28d\",\"$is_identified\":true,\"$network_carrier\":\"KT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_8810\",\"sku\":\"SKU-008810\",\"category\":\"electronics\",\"price\":149.00,\"position\":45,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_8810\",\"name\":\"beauty item 8810\",\"price\":149.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7d01-b835-05f04d1c9692\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_15949\",\"sku\":\"SKU-015949\",\"category\":\"beauty\",\"price\":15.00,\"position\":38,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_15949\",\"name\":\"books item 15949\",\"price\":15.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13830\",\"sku\":\"SKU-013830\",\"category\":\"books\",\"price\":4.90,\"position\":56,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_13830\",\"name\":\"food item 13830\",\"price\":4.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7685-9e3b-f6b0cc7a4398\",\"$is_identified\":true,\"$network_carrier\":\"Viettel\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_3560\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_356\",\"sku\":\"SKU-000356\",\"category\":\"beauty\",\"price\":299.00,\"position\":47,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_356\",\"name\":\"sports item 356\",\"price\":299.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_5048\",\"sku\":\"SKU-005048\",\"category\":\"fashion\",\"price\":99.00,\"position\":14,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_5048\",\"name\":\"electronics item 5048\",\"price\":99.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_1502\",\"sku\":\"SKU-001502\",\"category\":\"food\",\"price\":4.90,\"position\":16,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_1502\",\"name\":\"food item 1502\",\"price\":4.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7f31-bded-34730087cce1\",\"$is_identified\":true,\"$network_carrier\":\"Viettel\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_13256\",\"sku\":\"SKU-013256\",\"category\":\"books\",\"price\":99.00,\"position\":18,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_13256\",\"name\":\"electronics item 13256\",\"price\":99.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_19059\",\"sku\":\"SKU-019059\",\"category\":\"food\",\"price\":299.00,\"position\":50,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_19059\",\"name\":\"home item 19059\",\"price\":299.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_836\",\"sku\":\"SKU-000836\",\"category\":\"electronics\",\"price\":19.90,\"position\":32,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_836\",\"name\":\"sports item 836\",\"price\":19.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-75f2-a6a6-c0f322e0dab3\",\"$is_identified\":false,\"$network_carrier\":\"AT&T\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_4769\",\"sku\":\"SKU-004769\",\"category\":\"food\",\"price\":79.00,\"position\":28,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_4769\",\"name\":\"fashion item 4769\",\"price\":79.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_3972\",\"sku\":\"SKU-003972\",\"category\":\"home\",\"price\":79.00,\"position\":7,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_3972\",\"name\":\"sports item 3972\",\"price\":79.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-79f8-bae7-750eea9e26bd\",\"$network_carrier\":\"Verizon\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_3179\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9319\",\"sku\":\"SKU-009319\",\"category\":\"toys\",\"price\":79.00,\"position\":10,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_9319\",\"name\":\"toys item 9319\",\"price\":79.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_19082\",\"sku\":\"SKU-019082\",\"category\":\"electronics\",\"price\":15.00,\"position\":0,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_19082\",\"name\":\"beauty item 19082\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_16268\",\"sku\":\"SKU-016268\",\"category\":\"sports\",\"price\":299.00,\"position\":41,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_16268\",\"name\":\"sports item 16268\",\"price\":299.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-78ce-b95a-3703248d9aa1\",\"$is_identified\":false,\"$network_carrier\":\"AT&T\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_17719\",\"sku\":\"SKU-017719\",\"category\":\"books\",\"price\":79.00,\"position\":19,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_17719\",\"name\":\"toys item 17719\",\"price\":79.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9573\",\"sku\":\"SKU-009573\",\"category\":\"fashion\",\"price\":149.00,\"position\":35,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_9573\",\"name\":\"books item 9573\",\"price\":149.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-733a-8750-0c8680390f2c\",\"$is_identified\":true,\"$network_carrier\":\"Verizon\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_312\",\"sku\":\"SKU-000312\",\"category\":\"sports\",\"price\":15.00,\"position\":2,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_312\",\"name\":\"electronics item 312\",\"price\":15.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_2752\",\"sku\":\"SKU-002752\",\"category\":\"beauty\",\"price\":29.90,\"position\":39,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_2752\",\"name\":\"electronics item 2752\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7716-8ba5-f731c8955e7d\",\"$is_identified\":true,\"$network_carrier\":\"Chunghwa\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_4973\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11708\",\"sku\":\"SKU-011708\",\"category\":\"sports\",\"price\":149.00,\"position\":27,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_11708\",\"name\":\"sports item 11708\",\"price\":149.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_532\",\"sku\":\"SKU-000532\",\"category\":\"home\",\"price\":4.90,\"position\":40,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_532\",\"name\":\"sports item 532\",\"price\":4.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_19675\",\"sku\":\"SKU-019675\",\"category\":\"books\",\"price\":29.90,\"position\":59,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_19675\",\"name\":\"home item 19675\",\"price\":29.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9113\",\"sku\":\"SKU-009113\",\"category\":\"beauty\",\"price\":149.00,\"position\":5,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_9113\",\"name\":\"fashion item 9113\",\"price\":149.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7644-bc9c-7996f5fde25a\",\"$is_identified\":false,\"$network_carrier\":\"KT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_17972\",\"sku\":\"SKU-017972\",\"category\":\"sports\",\"price\":29.90,\"position\":51,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_17972\",\"name\":\"sports item 17972\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9192\",\"sku\":\"SKU-009192\",\"category\":\"fashion\",\"price\":4.90,\"position\":41,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_9192\",\"name\":\"electronics item 9192\",\"price\":4.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7436\",\"sku\":\"SKU-007436\",\"category\":\"home\",\"price\":39.00,\"position\":52,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_7436\",\"name\":\"sports item 7436\",\"price\":39.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_18361\",\"sku\":\"SKU-018361\",\"category\":\"food\",\"price\":19.90,\"position\":46,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_18361\",\"name\":\"fashion item 18361\",\"price\":19.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_6531\",\"sku\":\"SKU-006531\",\"category\":\"toys\",\"price\":49.90,\"position\":51,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_6531\",\"name\":\"home item 6531\",\"price\":49.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_2633\",\"sku\":\"SKU-002633\",\"category\":\"beauty\",\"price\":299.00,\"position\":48,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_2633\",\"name\":\"fashion item 2633\",\"price\":299.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7d78-b380-aa49706895d7\",\"$is_identified\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3427\",\"sku\":\"SKU-003427\",\"category\":\"food\",\"price\":4.90,\"position\":26,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_3427\",\"name\":\"home item 3427\",\"price\":4.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_4883\",\"sku\":\"SKU-004883\",\"category\":\"toys\",\"price\":15.00,\"position\":6,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_4883\",\"name\":\"home item 4883\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_19589\",\"sku\":\"SKU-019589\",\"category\":\"beauty\",\"price\":79.00,\"position\":31,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_19589\",\"name\":\"books item 19589\",\"price\":79.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7733-9e9e-857efd3f908e\",\"$is_identified\":false,\"$network_carrier\":\"Singtel\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_465\"},\"$set_once\":{\"first_app_version\":\"3.0.0\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11767\",\"sku\":\"SKU-011767\",\"category\":\"sports\",\"price\":299.00,\"position\":11,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_11767\",\"name\":\"toys item 11767\",\"price\":299.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7795\",\"sku\":\"SKU-007795\",\"category\":\"home\",\"price\":99.00,\"position\":45,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_7795\",\"name\":\"home item 7795\",\"price\":99.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7098-b2f5-d600dcf6b96d\",\"$is_identified\":false,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_99\",\"sku\":\"SKU-000099\",\"category\":\"sports\",\"price\":39.00,\"position\":3,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_99\",\"name\":\"home item 99\",\"price\":39.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7cf7-8efe-c26096ac6ef8\",\"$is_identified\":false,\"$network_carrier\":\"Viettel\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_4554\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_2979\",\"sku\":\"SKU-002979\",\"category\":\"toys\",\"price\":15.00,\"position\":36,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_2979\",\"name\":\"home item 2979\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_3954\",\"sku\":\"SKU-003954\",\"category\":\"electronics\",\"price\":149.00,\"position\":0,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_3954\",\"name\":\"beauty item 3954\",\"price\":149.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_694\",\"sku\":\"SKU-000694\",\"category\":\"books\",\"price\":149.00,\"position\":55,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_694\",\"name\":\"food item 694\",\"price\":149.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_6146\",\"sku\":\"SKU-006146\",\"category\":\"electronics\",\"price\":4.90,\"position\":44,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_6146\",\"name\":\"beauty item 6146\",\"price\":4.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_17919\",\"sku\":\"SKU-017919\",\"category\":\"sports\",\"price\":15.00,\"position\":14,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_17919\",\"name\":\"toys item 17919\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_2905\",\"sku\":\"SKU-002905\",\"category\":\"electronics\",\"price\":899.00,\"position\":44,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_2905\",\"name\":\"fashion item 2905\",\"price\":899.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7a49-80a3-869d6a900c7f\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_17358\",\"sku\":\"SKU-017358\",\"category\":\"toys\",\"price\":19.90,\"position\":5,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_17358\",\"name\":\"food item 17358\",\"price\":19.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-750d-a391-24c2f105869d\",\"$is_identified\":true,\"$network_carrier\":\"Singtel\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_15760\",\"sku\":\"SKU-015760\",\"category\":\"beauty\",\"price\":29.90,\"position\":33,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_15760\",\"name\":\"electronics item 15760\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_5611\",\"sku\":\"SKU-005611\",\"category\":\"toys\",\"price\":19.90,\"position\":29,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_5611\",\"name\":\"home item 5611\",\"price\":19.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7e19-a998-fa9045103b4d\",\"$is_identified\":false,\"$network_carrier\":\"LG U+\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3812\",\"sku\":\"SKU-003812\",\"category\":\"home\",\"price\":899.00,\"position\":15,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_3812\",\"name\":\"sports item 3812\",\"price\":899.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9185\",\"sku\":\"SKU-009185\",\"category\":\"fashion\",\"price\":9.90,\"position\":51,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_9185\",\"name\":\"fashion item 9185\",\"price\":9.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7f01-9ba2-a87a27cdc23c\",\"$is_identified\":true,\"$network_carrier\":\"Chunghwa\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_2149\",\"sku\":\"SKU-002149\",\"category\":\"home\",\"price\":79.00,\"position\":51,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_2149\",\"name\":\"books item 2149\",\"price\":79.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-721a-abe8-29d30fb5e81a\",\"$is_identified\":false,\"$network_carrier\":\"LG U+\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_1234\",\"sku\":\"SKU-001234\",\"category\":\"home\",\"price\":79.00,\"position\":3,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_1234\",\"name\":\"beauty item 1234\",\"price\":79.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-78f9-8821-0667a406e66c\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_12010\",\"sku\":\"SKU-012010\",\"category\":\"beauty\",\"price\":4.90,\"position\":20,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_12010\",\"name\":\"beauty item 12010\",\"price\":4.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_154\",\"sku\":\"SKU-000154\",\"category\":\"beauty\",\"price\":899.00,\"position\":12,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_154\",\"name\":\"beauty item 154\",\"price\":899.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11051\",\"sku\":\"SKU-011051\",\"category\":\"sports\",\"price\":79.00,\"position\":8,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_11051\",\"name\":\"home item 11051\",\"price\":79.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11686\",\"sku\":\"SKU-011686\",\"category\":\"books\",\"price\":39.00,\"position\":50,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_11686\",\"name\":\"food item 11686\",\"price\":39.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_497\",\"sku\":\"SKU-000497\",\"category\":\"home\",\"price\":29.90,\"position\":57,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_497\",\"name\":\"fashion item 497\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_3097\",\"sku\":\"SKU-003097\",\"category\":\"food\",\"price\":39.00,\"position\":34,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_3097\",\"name\":\"fashion item 3097\",\"price\":39.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-73ff-8d75-ad3297d01173\",\"$network_carrier\":\"docomo\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_690\",\"sku\":\"SKU-000690\",\"category\":\"books\",\"price\":29.90,\"position\":44,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_690\",\"name\":\"beauty item 690\",\"price\":29.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_15946\",\"sku\":\"SKU-015946\",\"category\":\"sports\",\"price\":299.00,\"position\":24,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_15946\",\"name\":\"beauty item 15946\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7f0e-a7e2-cfe05264f5b3\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3427\",\"sku\":\"SKU-003427\",\"category\":\"food\",\"price\":4.90,\"position\":26,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_3427\",\"name\":\"home item 3427\",\"price\":4.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8731\",\"sku\":\"SKU-008731\",\"category\":\"books\",\"price\":9.90,\"position\":18,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_8731\",\"name\":\"home item 8731\",\"price\":9.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-72a4-a08a-3ce5ac3c18da\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_15209\",\"sku\":\"SKU-015209\",\"category\":\"fashion\",\"price\":149.00,\"position\":17,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_15209\",\"name\":\"fashion item 15209\",\"price\":149.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7772-af22-c0e89ff9d7fd\",\"$is_identified\":false,\"$network_carrier\":\"docomo\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_1457\",\"sku\":\"SKU-001457\",\"category\":\"toys\",\"price\":19.90,\"position\":25,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_1457\",\"name\":\"fashion item 1457\",\"price\":19.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11292\",\"sku\":\"SKU-011292\",\"category\":\"home\",\"price\":299.00,\"position\":2,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_11292\",\"name\":\"sports item 11292\",\"price\":299.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-70e1-a45e-6ad5d3a213f4\",\"$is_identified\":true,\"$network_carrier\":\"Singtel\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_16732\",\"sku\":\"SKU-016732\",\"category\":\"fashion\",\"price\":899.00,\"position\":34,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_16732\",\"name\":\"sports item 16732\",\"price\":899.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-789b-b1b6-9917dcc872eb\",\"$is_identified\":true,\"$network_carrier\":\"Chunghwa\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_17091\",\"sku\":\"SKU-017091\",\"category\":\"sports\",\"price\":79.00,\"position\":15,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_17091\",\"name\":\"home item 17091\",\"price\":79.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11211\",\"sku\":\"SKU-011211\",\"category\":\"food\",\"price\":29.90,\"position\":49,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_11211\",\"name\":\"home item 11211\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-79fe-8ee4-f74bad5bc3ef\",\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_3506\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13500\",\"sku\":\"SKU-013500\",\"category\":\"home\",\"price\":15.00,\"position\":14,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_13500\",\"name\":\"sports item 13500\",\"price\":15.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-77cf-afad-1c86e4a43f49\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3347\",\"sku\":\"SKU-003347\",\"category\":\"food\",\"price\":149.00,\"position\":2,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_3347\",\"name\":\"home item 3347\",\"price\":149.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a19430-f980-7f00-9cf6-6f276e201113\",\"$network_carrier\":\"KT\",\"$network_wifi\":false,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_997\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_12850\",\"sku\":\"SKU-012850\",\"category\":\"home\",\"price\":49.90,\"position\":55,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_12850\",\"name\":\"beauty item 12850\",\"price\":49.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_4516\",\"sku\":\"SKU-004516\",\"category\":\"toys\",\"price\":149.00,\"position\":19,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_4516\",\"name\":\"sports item 4516\",\"price\":149.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-775c-b49e-d971303a47ae\",\"$is_identified\":false,\"$network_carrier\":\"docomo\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_1602\",\"sku\":\"SKU-001602\",\"category\":\"electronics\",\"price\":149.00,\"position\":7,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_1602\",\"name\":\"beauty item 1602\",\"price\":149.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-754a-83fc-6fb66bc4e5e0\",\"$network_carrier\":\"Viettel\",\"$network_wifi\":false,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_2932\",\"sku\":\"SKU-002932\",\"category\":\"toys\",\"price\":39.00,\"position\":53,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_2932\",\"name\":\"sports item 2932\",\"price\":39.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_14999\",\"sku\":\"SKU-014999\",\"category\":\"fashion\",\"price\":99.00,\"position\":45,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_14999\",\"name\":\"toys item 14999\",\"price\":99.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7a78-af4a-62fc9a23aec1\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_6663\",\"sku\":\"SKU-006663\",\"category\":\"toys\",\"price\":19.90,\"position\":5,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_6663\",\"name\":\"toys item 6663\",\"price\":19.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_972\",\"sku\":\"SKU-000972\",\"category\":\"toys\",\"price\":99.00,\"position\":46,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_972\",\"name\":\"sports item 972\",\"price\":99.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_14001\",\"sku\":\"SKU-014001\",\"category\":\"home\",\"price\":899.00,\"position\":18,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_14001\",\"name\":\"fashion item 14001\",\"price\":899.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7432-82b8-c683424a53c1\",\"$is_identified\":true,\"$network_carrier\":\"Singtel\",\"$network_wifi\":false,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_8203\",\"sku\":\"SKU-008203\",\"category\":\"fashion\",\"price\":149.00,\"position\":12,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_8203\",\"name\":\"home item 8203\",\"price\":149.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7abb-8a93-4d7ec3262fc8\",\"$is_identified\":false,\"$network_carrier\":\"Verizon\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_5892\",\"sku\":\"SKU-005892\",\"category\":\"home\",\"price\":4.90,\"position\":34,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_5892\",\"name\":\"sports item 5892\",\"price\":4.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7abb-898c-0a58a4989c02\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_13517\",\"sku\":\"SKU-013517\",\"category\":\"beauty\",\"price\":9.90,\"position\":41,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_13517\",\"name\":\"books item 13517\",\"price\":9.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_5646\",\"sku\":\"SKU-005646\",\"category\":\"fashion\",\"price\":4.90,\"position\":19,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_5646\",\"name\":\"food item 5646\",\"price\":4.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-775e-b198-f134e281e579\",\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_540\"},\"$set_once\":{\"first_app_version\":\"3.0.0\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_3019\",\"sku\":\"SKU-003019\",\"category\":\"books\",\"price\":9.90,\"position\":23,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_3019\",\"name\":\"home item 3019\",\"price\":9.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9828\",\"sku\":\"SKU-009828\",\"category\":\"toys\",\"price\":4.90,\"position\":55,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_9828\",\"name\":\"sports item 9828\",\"price\":4.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_3533\",\"sku\":\"SKU-003533\",\"category\":\"electronics\",\"price\":79.00,\"position\":24,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_3533\",\"name\":\"books item 3533\",\"price\":79.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-71b9-9863-da640dd49b8d\",\"$network_carrier\":\"LG U+\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_2494\",\"sku\":\"SKU-002494\",\"category\":\"toys\",\"price\":4.90,\"position\":27,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_2494\",\"name\":\"food item 2494\",\"price\":4.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"},\"$session_id\":\"01a193de-93c0-7b1d-9648-c550b80d66b9\",\"$is_identified\":true,\"$network_carrier\":\"Viettel\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_5733\",\"sku\":\"SKU-005733\",\"category\":\"fashion\",\"price\":9.90,\"position\":7,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_5733\",\"name\":\"books item 5733\",\"price\":9.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7443\",\"sku\":\"SKU-007443\",\"category\":\"books\",\"price\":29.90,\"position\":46,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_7443\",\"name\":\"home item 7443\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_19735\",\"sku\":\"SKU-019735\",\"category\":\"home\",\"price\":99.00,\"position\":18,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_19735\",\"name\":\"toys item 19735\",\"price\":99.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-790f-a89d-0a2c4cff19e6\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_2768\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_14301\",\"sku\":\"SKU-014301\",\"category\":\"toys\",\"price\":19.90,\"position\":11,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_14301\",\"name\":\"books item 14301\",\"price\":19.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_4517\",\"sku\":\"SKU-004517\",\"category\":\"home\",\"price\":9.90,\"position\":52,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_4517\",\"name\":\"books item 4517\",\"price\":9.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_19379\",\"sku\":\"SKU-019379\",\"category\":\"electronics\",\"price\":4.90,\"position\":42,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_19379\",\"name\":\"home item 19379\",\"price\":4.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7b61-a3a3-3d962faa075b\",\"$is_identified\":false,\"$network_carrier\":\"KT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_17095\",\"sku\":\"SKU-017095\",\"category\":\"beauty\",\"price\":79.00,\"position\":58,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_17095\",\"name\":\"toys item 17095\",\"price\":79.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a19182-5440-71e9-8ddd-365565b36c50\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3988\",\"sku\":\"SKU-003988\",\"category\":\"home\",\"price\":29.90,\"position\":14,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_3988\",\"name\":\"sports item 3988\",\"price\":29.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-77fc-8bd1-93c1fa356e72\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":false,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_6714\",\"sku\":\"SKU-006714\",\"category\":\"toys\",\"price\":79.00,\"position\":6,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_6714\",\"name\":\"beauty item 6714\",\"price\":79.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_6933\",\"sku\":\"SKU-006933\",\"category\":\"fashion\",\"price\":79.00,\"position\":7,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_6933\",\"name\":\"books item 6933\",\"price\":79.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7efa-9175-9593e3988cbb\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_3049\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11049\",\"sku\":\"SKU-011049\",\"category\":\"electronics\",\"price\":79.00,\"position\":10,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_11049\",\"name\":\"fashion item 11049\",\"price\":79.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_17175\",\"sku\":\"SKU-017175\",\"category\":\"fashion\",\"price\":29.90,\"position\":48,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_17175\",\"name\":\"toys item 17175\",\"price\":29.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_10986\",\"sku\":\"SKU-010986\",\"category\":\"sports\",\"price\":15.00,\"position\":51,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_10986\",\"name\":\"beauty item 10986\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_2192\",\"sku\":\"SKU-002192\",\"category\":\"home\",\"price\":99.00,\"position\":48,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_2192\",\"name\":\"electronics item 2192\",\"price\":99.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8090\",\"sku\":\"SKU-008090\",\"category\":\"toys\",\"price\":9.90,\"position\":37,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_8090\",\"name\":\"beauty item 8090\",\"price\":9.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_16412\",\"sku\":\"SKU-016412\",\"category\":\"toys\",\"price\":9.90,\"position\":17,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_16412\",\"name\":\"sports item 16412\",\"price\":9.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7b81-98c4-9b83523af0ed\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_2351\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_12583\",\"sku\":\"SKU-012583\",\"category\":\"books\",\"price\":4.90,\"position\":38,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_12583\",\"name\":\"toys item 12583\",\"price\":4.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13937\",\"sku\":\"SKU-013937\",\"category\":\"beauty\",\"price\":49.90,\"position\":11,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_13937\",\"name\":\"fashion item 13937\",\"price\":49.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_17500\",\"sku\":\"SKU-017500\",\"category\":\"books\",\"price\":29.90,\"position\":3,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_17500\",\"name\":\"sports item 17500\",\"price\":29.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13269\",\"sku\":\"SKU-013269\",\"category\":\"sports\",\"price\":15.00,\"position\":32,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_13269\",\"name\":\"books item 13269\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a19430-f980-730b-8e9e-1ba8c1f6ca6a\",\"$network_carrier\":\"Singtel\",\"$network_wifi\":false,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_3261\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_2153\",\"sku\":\"SKU-002153\",\"category\":\"electronics\",\"price\":19.90,\"position\":20,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_2153\",\"name\":\"fashion item 2153\",\"price\":19.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7c4b-b5be-5c9f4188637d\",\"$is_identified\":false,\"$network_carrier\":\"LG U+\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_15696\",\"sku\":\"SKU-015696\",\"category\":\"toys\",\"price\":99.00,\"position\":2,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_15696\",\"name\":\"electronics item 15696\",\"price\":99.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_18584\",\"sku\":\"SKU-018584\",\"category\":\"home\",\"price\":19.90,\"position\":52,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_18584\",\"name\":\"electronics item 18584\",\"price\":19.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_9086\",\"sku\":\"SKU-009086\",\"category\":\"fashion\",\"price\":39.00,\"position\":25,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_9086\",\"name\":\"food item 9086\",\"price\":39.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_6969\",\"sku\":\"SKU-006969\",\"category\":\"home\",\"price\":299.00,\"position\":53,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_6969\",\"name\":\"fashion item 6969\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-73bc-bc8d-c3c6d832d325\",\"$is_identified\":true,\"$network_carrier\":\"LG U+\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_11204\",\"sku\":\"SKU-011204\",\"category\":\"sports\",\"price\":15.00,\"position\":58,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_11204\",\"name\":\"sports item 11204\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_12015\",\"sku\":\"SKU-012015\",\"category\":\"books\",\"price\":49.90,\"position\":30,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_12015\",\"name\":\"toys item 12015\",\"price\":49.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_6506\",\"sku\":\"SKU-006506\",\"category\":\"food\",\"price\":149.00,\"position\":33,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_6506\",\"name\":\"beauty item 6506\",\"price\":149.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7f1a-aac9-90c17f1306a6\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_4097\",\"sku\":\"SKU-004097\",\"category\":\"home\",\"price\":39.00,\"position\":22,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_4097\",\"name\":\"fashion item 4097\",\"price\":39.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_10030\",\"sku\":\"SKU-010030\",\"category\":\"beauty\",\"price\":99.00,\"position\":0,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_10030\",\"name\":\"food item 10030\",\"price\":99.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7291-8070-c71e03876a4c\",\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_6470\",\"sku\":\"SKU-006470\",\"category\":\"food\",\"price\":4.90,\"position\":28,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_6470\",\"name\":\"food item 6470\",\"price\":4.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_7268\",\"sku\":\"SKU-007268\",\"category\":\"fashion\",\"price\":19.90,\"position\":49,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_7268\",\"name\":\"sports item 7268\",\"price\":19.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13064\",\"sku\":\"SKU-013064\",\"category\":\"beauty\",\"price\":29.90,\"position\":31,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_13064\",\"name\":\"electronics item 13064\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_15210\",\"sku\":\"SKU-015210\",\"category\":\"sports\",\"price\":899.00,\"position\":37,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_15210\",\"name\":\"beauty item 15210\",\"price\":899.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_18444\",\"sku\":\"SKU-018444\",\"category\":\"home\",\"price\":19.90,\"position\":23,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_18444\",\"name\":\"sports item 18444\",\"price\":19.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-789a-8f23-4189a6fde262\",\"$network_carrier\":\"Chunghwa\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_5954\",\"sku\":\"SKU-005954\",\"category\":\"food\",\"price\":4.90,\"position\":5,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_5954\",\"name\":\"beauty item 5954\",\"price\":4.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_17643\",\"sku\":\"SKU-017643\",\"category\":\"fashion\",\"price\":899.00,\"position\":0,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_17643\",\"name\":\"home item 17643\",\"price\":899.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-70e9-a781-c10db9e2e5d7\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_8567\",\"sku\":\"SKU-008567\",\"category\":\"home\",\"price\":149.00,\"position\":19,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_8567\",\"name\":\"toys item 8567\",\"price\":149.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8611\",\"sku\":\"SKU-008611\",\"category\":\"electronics\",\"price\":79.00,\"position\":14,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_8611\",\"name\":\"home item 8611\",\"price\":79.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8140\",\"sku\":\"SKU-008140\",\"category\":\"beauty\",\"price\":79.00,\"position\":6,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_8140\",\"name\":\"sports item 8140\",\"price\":79.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a193fa-0b00-7f8d-9058-31ea6c6f5885\",\"$is_identified\":false,\"$network_carrier\":\"KT\",\"$network_wifi\":false,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_18135\",\"sku\":\"SKU-018135\",\"category\":\"beauty\",\"price\":29.90,\"position\":52,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_18135\",\"name\":\"toys item 18135\",\"price\":29.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_5396\",\"sku\":\"SKU-005396\",\"category\":\"sports\",\"price\":99.00,\"position\":53,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_5396\",\"name\":\"sports item 5396\",\"price\":99.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7ee8-9649-ebc429181593\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3370\",\"sku\":\"SKU-003370\",\"category\":\"beauty\",\"price\":29.90,\"position\":27,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_3370\",\"name\":\"beauty item 3370\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_10101\",\"sku\":\"SKU-010101\",\"category\":\"electronics\",\"price\":299.00,\"position\":12,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_10101\",\"name\":\"books item 10101\",\"price\":299.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_5907\",\"sku\":\"SKU-005907\",\"category\":\"sports\",\"price\":299.00,\"position\":24,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_5907\",\"name\":\"home item 5907\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_2746\",\"sku\":\"SKU-002746\",\"category\":\"sports\",\"price\":49.90,\"position\":36,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_2746\",\"name\":\"beauty item 2746\",\"price\":49.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7bf0-b648-4033f23332aa\",\"$is_identified\":false,\"$network_carrier\":\"LG U+\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_14279\",\"sku\":\"SKU-014279\",\"category\":\"electronics\",\"price\":39.00,\"position\":57,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_14279\",\"name\":\"toys item 14279\",\"price\":39.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7f67-a1e7-634891a851f4\",\"$is_identified\":true,\"$network_carrier\":\"Chunghwa\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true,\"$groups\":{\"company\":\"org_1539\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_8115\",\"sku\":\"SKU-008115\",\"category\":\"beauty\",\"price\":299.00,\"position\":54,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_8115\",\"name\":\"home item 8115\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a19415-8240-760f-83b0-0f9b9c91cc65\",\"$network_carrier\":\"AT&T\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_7603\",\"sku\":\"SKU-007603\",\"category\":\"toys\",\"price\":49.90,\"position\":23,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_7603\",\"name\":\"home item 7603\",\"price\":49.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7d25-87c4-c0ee726acd44\",\"$network_carrier\":\"LG U+\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_357\",\"sku\":\"SKU-000357\",\"category\":\"sports\",\"price\":299.00,\"position\":0,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_357\",\"name\":\"books item 357\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_14096\",\"sku\":\"SKU-014096\",\"category\":\"fashion\",\"price\":4.90,\"position\":21,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_14096\",\"name\":\"electronics item 14096\",\"price\":4.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_19659\",\"sku\":\"SKU-019659\",\"category\":\"home\",\"price\":49.90,\"position\":39,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_19659\",\"name\":\"home item 19659\",\"price\":49.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"},\"$session_id\":\"01a19430-f980-7a32-8a57-88cd57b5b453\",\"$is_identified\":true,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_17111\",\"sku\":\"SKU-017111\",\"category\":\"fashion\",\"price\":15.00,\"position\":48,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_17111\",\"name\":\"toys item 17111\",\"price\":15.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-74d9-b294-426198cd40d5\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_572\",\"sku\":\"SKU-000572\",\"category\":\"sports\",\"price\":19.90,\"position\":57,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_572\",\"name\":\"sports item 572\",\"price\":19.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7c1a-b96c-e6c5199078ad\",\"$is_identified\":true,\"$network_carrier\":\"LG U+\",\"$network_wifi\":false,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_3753\",\"sku\":\"SKU-003753\",\"category\":\"books\",\"price\":19.90,\"position\":0,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_3753\",\"name\":\"fashion item 3753\",\"price\":19.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7708-81d5-aacf921f9b8b\",\"$network_carrier\":\"SKT\",\"$network_wifi\":false,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_1442\",\"sku\":\"SKU-001442\",\"category\":\"fashion\",\"price\":29.90,\"position\":42,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_1442\",\"name\":\"beauty item 1442\",\"price\":29.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-782a-a673-497251a3c7f2\",\"$network_carrier\":\"SKT\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_15668\",\"sku\":\"SKU-015668\",\"category\":\"fashion\",\"price\":49.90,\"position\":20,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_15668\",\"name\":\"sports item 15668\",\"price\":49.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_5297\",\"sku\":\"SKU-005297\",\"category\":\"food\",\"price\":99.00,\"position\":24,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_5297\",\"name\":\"fashion item 5297\",\"price\":99.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11708\",\"sku\":\"SKU-011708\",\"category\":\"books\",\"price\":149.00,\"position\":53,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_11708\",\"name\":\"sports item 11708\",\"price\":149.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_6427\",\"sku\":\"SKU-006427\",\"category\":\"sports\",\"price\":9.90,\"position\":45,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_6427\",\"name\":\"home item 6427\",\"price\":9.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_15363\",\"sku\":\"SKU-015363\",\"category\":\"food\",\"price\":99.00,\"position\":21,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_15363\",\"name\":\"home item 15363\",\"price\":99.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-7267-bc81-80e9bdea76b5\",\"$network_carrier\":\"SKT\",\"$network_wifi\":false,\"$active_feature_flags\":[\"new-checkout\",\"dark-mode\"],\"$feature/new-checkout\":true,\"$feature/dark-mode\":\"variant-b\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_19702\",\"sku\":\"SKU-019702\",\"category\":\"home\",\"price\":39.00,\"position\":49,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_19702\",\"name\":\"food item 19702\",\"price\":39.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7f78-b229-dd90a79394ac\",\"$is_identified\":false,\"$network_carrier\":\"KT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_12922\",\"sku\":\"SKU-012922\",\"category\":\"toys\",\"price\":15.00,\"position\":55,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_12922\",\"name\":\"beauty item 12922\",\"price\":15.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test_b\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_11162\",\"sku\":\"SKU-011162\",\"category\":\"toys\",\"price\":299.00,\"position\":54,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_11162\",\"name\":\"beauty item 11162\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1944c-70c0-796a-b310-6c46a5bba02c\",\"$is_identified\":false,\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_12828\",\"sku\":\"SKU-012828\",\"category\":\"home\",\"price\":4.90,\"position\":33,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_12828\",\"name\":\"sports item 12828\",\"price\":4.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13539\",\"sku\":\"SKU-013539\",\"category\":\"sports\",\"price\":49.90,\"position\":39,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_13539\",\"name\":\"home item 13539\",\"price\":49.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13162\",\"sku\":\"SKU-013162\",\"category\":\"sports\",\"price\":299.00,\"position\":23,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_13162\",\"name\":\"beauty item 13162\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"},\"$session_id\":\"01a1931e-5100-7ae3-9a7e-11d63f1785e8\",\"$network_carrier\":\"AT&T\",\"$network_wifi\":true,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_10292\",\"sku\":\"SKU-010292\",\"category\":\"food\",\"price\":49.90,\"position\":5,\"list_name\":\"기획전\",\"item\":{\"id\":\"p_10292\",\"name\":\"sports item 10292\",\"price\":49.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-73ce-b0b4-70188236b7a8\",\"$network_carrier\":\"SKT\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_7186\",\"sku\":\"SKU-007186\",\"category\":\"toys\",\"price\":19.90,\"position\":24,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_7186\",\"name\":\"beauty item 7186\",\"price\":19.90},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13117\",\"sku\":\"SKU-013117\",\"category\":\"toys\",\"price\":4.90,\"position\":2,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_13117\",\"name\":\"books item 13117\",\"price\":4.90},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-722c-aa08-a591245f3b0a\",\"$is_identified\":true,\"$network_carrier\":\"Verizon\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_13943\",\"sku\":\"SKU-013943\",\"category\":\"beauty\",\"price\":299.00,\"position\":42,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_13943\",\"name\":\"toys item 13943\",\"price\":299.00},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-71ec-aab8-7e9aeabef01f\",\"$network_carrier\":\"LG U+\",\"$network_wifi\":true,\"$active_feature_flags\":[\"new-checkout\"],\"$feature/new-checkout\":true,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_18975\",\"sku\":\"SKU-018975\",\"category\":\"books\",\"price\":29.90,\"position\":51,\"list_name\":\"category_best\",\"item\":{\"id\":\"p_18975\",\"name\":\"toys item 18975\",\"price\":29.90},\"experiment\":{\"name\":\"reco_v2\",\"variant\":\"test_b\"},\"$session_id\":\"01a1944c-70c0-7fe0-ae43-0658479fbd8e\",\"$network_carrier\":\"SKT\",\"$network_wifi\":false,\"$active_feature_flags\":[\"reco-v2\"],\"$feature/reco-v2\":\"control\",\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_9526\",\"sku\":\"SKU-009526\",\"category\":\"toys\",\"price\":149.00,\"position\":6,\"list_name\":\"search_results\",\"item\":{\"id\":\"p_9526\",\"name\":\"food item 9526\",\"price\":149.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_5907\",\"sku\":\"SKU-005907\",\"category\":\"sports\",\"price\":299.00,\"position\":24,\"list_name\":\"홈 추천\",\"item\":{\"id\":\"p_5907\",\"name\":\"home item 5907\",\"price\":299.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"test\"}}"
+                ],
+                [
+                  "{\"product_id\":\"p_13916\",\"sku\":\"SKU-013916\",\"category\":\"food\",\"price\":899.00,\"position\":20,\"list_name\":\"home_feed\",\"item\":{\"id\":\"p_13916\",\"name\":\"sports item 13916\",\"price\":899.00},\"experiment\":{\"name\":\"price_badge\",\"variant\":\"control\"},\"$session_id\":\"01a1944c-70c0-7b59-8827-bcd776995e7e\",\"$is_identified\":true,\"$network_carrier\":\"KT\",\"$network_wifi\":false,\"$active_feature_flags\":[],\"$feature/new-checkout\":false,\"$process_person_profile\":true}"
+                ],
+                [
+                  "{\"product_id\":\"p_9812\",\"sku\":\"SKU-009812\",\"category\":\"fashion\",\"price\":99.00,\"position\":20,\"list_name\":\"recently_viewed\",\"item\":{\"id\":\"p_9812\",\"name\":\"sports item 9812\",\"price\":99.00},\"experiment\":{\"name\":\"checkout_flow\",\"variant\":\"control\"}}"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 47427741,
+                "filesScanned": 15,
+                "storageRequests": 27,
+                "cacheHits": 26
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "list_property_keys",
+        "format": "rows",
+        "columns": ["key", "types", "getter", "fill_rate", "examples", "examples_redacted"],
+        "rows": [
+          [
+            "category",
+            "string:200",
+            "json_get_str(properties, 'category')",
+            1,
+            ["home", "sports", "beauty"],
+            null
+          ],
+          [
+            "experiment.name",
+            "string:200",
+            "json_get_str(properties, 'experiment', 'name')",
+            1,
+            [],
+            "key"
+          ],
+          [
+            "experiment.variant",
+            "string:200",
+            "json_get_str(properties, 'experiment', 'variant')",
+            1,
+            ["test", "test_b", "control"],
+            null
+          ],
+          ["item.id", "string:200", "json_get_str(properties, 'item', 'id')", 1, [], "key"],
+          ["item.name", "string:200", "json_get_str(properties, 'item', 'name')", 1, [], "key"],
+          [
+            "item.price",
+            "integer:111,float:89",
+            "json_get_float(properties, 'item', 'price')",
+            1,
+            [9.9, 49.9, 19.9],
+            null
+          ],
+          [
+            "list_name",
+            "string:200",
+            "json_get_str(properties, 'list_name')",
+            1,
+            ["홈 추천", "search_results", "기획전"],
+            null
+          ],
+          [
+            "position",
+            "integer:200",
+            "json_get_int(properties, 'position')",
+            1,
+            [29, 55, 39],
+            null
+          ],
+          [
+            "price",
+            "integer:111,float:89",
+            "json_get_float(properties, 'price')",
+            1,
+            [9.9, 49.9, 19.9],
+            null
+          ],
+          ["product_id", "string:200", "json_get_str(properties, 'product_id')", 1, [], "key"],
+          [
+            "sku",
+            "string:200",
+            "json_get_str(properties, 'sku')",
+            1,
+            ["SKU-015266", "SKU-012850", "SKU-011876"],
+            null
+          ],
+          [
+            "$active_feature_flags",
+            "array:88",
+            null,
+            0.44,
+            ["[0 items]", "[1 items]", "[2 items]"],
+            null
+          ],
+          [
+            "$process_person_profile",
+            "boolean:88",
+            "json_get_bool(properties, '$process_person_profile')",
+            0.44,
+            [true],
+            null
+          ],
+          ["$session_id", "string:88", "json_get_str(properties, '$session_id')", 0.44, [], "key"],
+          [
+            "$network_carrier",
+            "string:85",
+            "json_get_str(properties, '$network_carrier')",
+            0.425,
+            ["SKT", "Singtel", "KT"],
+            null
+          ],
+          [
+            "$network_wifi",
+            "boolean:85",
+            "json_get_bool(properties, '$network_wifi')",
+            0.425,
+            [false, true],
+            null
+          ],
+          [
+            "$is_identified",
+            "boolean:65",
+            "json_get_bool(properties, '$is_identified')",
+            0.325,
+            [false, true],
+            null
+          ],
+          [
+            "$feature/new-checkout",
+            "boolean:64",
+            "json_get_bool(properties, '$feature/new-checkout')",
+            0.32,
+            [false, true],
+            null
+          ],
+          [
+            "$feature/reco-v2",
+            "string:24",
+            "json_get_str(properties, '$feature/reco-v2')",
+            0.12,
+            ["control"],
+            null
+          ],
+          [
+            "$feature/dark-mode",
+            "string:18",
+            "json_get_str(properties, '$feature/dark-mode')",
+            0.09,
+            ["variant-b"],
+            null
+          ],
+          [
+            "$groups.company",
+            "string:16",
+            "json_get_str(properties, '$groups', 'company')",
+            0.08,
+            ["org_204", "org_1203", "org_1810"],
+            null
+          ],
+          [
+            "$set_once.first_app_version",
+            "string:2",
+            "json_get_str(properties, '$set_once', 'first_app_version')",
+            0.01,
+            ["3.0.0"],
+            null
+          ]
+        ],
+        "row_count": 22,
+        "truncated": false,
+        "data": {
+          "event_name": "product_viewed",
+          "column": "properties",
+          "sampled_rows": 200,
+          "unparseable_rows": 0,
+          "null_rows": 0
+        },
+        "warnings": [],
+        "notes": [
+          "fill_rate is the share of sampled rows (duplicates included) where the key is present and not null."
+        ],
+        "query": {
+          "sql": "SELECT properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-25 00:00:00'\n  AND event_name = 'product_viewed'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 200",
+          "elapsed_ms": 0,
+          "bytes_scanned": 47427741,
+          "files_scanned": 15,
+          "estimated_bytes": 706545775
+        }
+      }
+    },
+    {
+      "name": "order_completed context",
+      "input": {
+        "event_name": "order_completed",
+        "column": "context",
+        "sample_size": 50,
+        "days": 3
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "SELECT context\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-29 00:00:00'\n  AND event_name = 'order_completed'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 50",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 305753545,
+              "scans": 1,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "SELECT context\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-29 00:00:00'\n  AND event_name = 'order_completed'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 50",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "context",
+                  "type": "string"
+                }
+              ],
+              "rows": [
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"310\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.0\"},\"device\":{\"manufacturer\":\"samsung\",\"model\":\"SM-S921N\",\"name\":\"Galaxy S24\",\"type\":\"Mobile\"},\"os\":{\"name\":\"Android\",\"version\":\"12\"},\"screen\":{\"height\":800,\"width\":360},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Seoul\",\"country\":\"KR\",\"region\":\"11\"},\"current_view_name\":\"Reviews\"}"
+                ],
+                ["{}"],
+                ["{}"],
+                [
+                  "{\"app\":{\"build\":\"300\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.0.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone15,2\",\"name\":\"iPhone 14 Pro\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"18.3\"},\"screen\":{\"height\":852,\"width\":393},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Seoul\",\"country\":\"KR\",\"region\":\"11\"},\"current_view_name\":\"Wishlist\"}"
+                ],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"312\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.2\"},\"device\":{\"id\":\"83f3d08b-cdb4-4129-a22e-5729cf520e32\",\"manufacturer\":\"Xiaomi\",\"model\":\"2201117TG\",\"name\":\"Redmi Note 11\",\"type\":\"android\"},\"os\":{\"name\":\"Android\",\"version\":\"15\"},\"screen\":{\"density\":2.625,\"height\":915,\"width\":412},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"ko-KR\",\"network\":{\"carrier\":\"SKT\",\"cellular\":false,\"wifi\":true},\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Seoul\",\"country\":\"KR\",\"region\":\"11\"}}"
+                ],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"330\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.3.0\"},\"device\":{\"id\":\"845a5e2d-8667-47fe-8502-feafac0adb04\",\"manufacturer\":\"Apple\",\"model\":\"iPhone15,2\",\"name\":\"iPhone 14 Pro\",\"type\":\"ios\"},\"os\":{\"name\":\"iOS\",\"version\":\"18.1\"},\"screen\":{\"density\":3,\"height\":844,\"width\":390},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"ko-KR\",\"network\":{\"carrier\":\"LG U+\",\"cellular\":false,\"wifi\":true},\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Incheon\",\"country\":\"KR\",\"region\":\"28\"}}"
+                ],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"300\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.0.0\"},\"device\":{\"id\":\"f2b5693b-39dc-4fef-848b-7ec2d099a1be\",\"manufacturer\":\"Apple\",\"model\":\"iPhone17,3\",\"name\":\"iPhone 16\",\"type\":\"ios\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.4.1\"},\"screen\":{\"density\":3,\"height\":852,\"width\":393},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"ko-KR\",\"network\":{\"carrier\":\"SKT\",\"cellular\":false,\"wifi\":true},\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Seoul\",\"country\":\"KR\",\"region\":\"11\"}}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"300\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.0.0\"},\"device\":{\"id\":\"d44fb5f3-ce17-4608-b360-e4e370cccc80\",\"manufacturer\":\"Apple\",\"model\":\"iPhone16,1\",\"name\":\"iPhone 15 Pro\",\"type\":\"ios\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.6\"},\"screen\":{\"density\":3,\"height\":932,\"width\":430},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"zh-TW\",\"network\":{\"carrier\":\"Chunghwa\",\"cellular\":false,\"wifi\":true},\"timezone\":\"Asia/Taipei\",\"geo\":{\"city\":\"Taipei\",\"country\":\"TW\",\"region\":\"TPE\"}}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"320\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.2.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone15,2\",\"name\":\"iPhone 14 Pro\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.4.1\"},\"screen\":{\"height\":844,\"width\":390},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Seoul\",\"country\":\"KR\",\"region\":\"11\"},\"current_view_name\":\"Feed\"}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"300\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.0.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone17,3\",\"name\":\"iPhone 16\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"18.3\"},\"screen\":{\"height\":852,\"width\":393},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"vi-VN\",\"timezone\":\"Asia/Ho_Chi_Minh\",\"geo\":{\"city\":\"Ho Chi Minh City\",\"country\":\"VN\",\"region\":\"SG\"},\"current_view_name\":\"Reviews\"}"
+                ],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"330\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.3.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone15,2\",\"name\":\"iPhone 14 Pro\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"16.7.8\"},\"screen\":{\"height\":844,\"width\":390},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Daejeon\",\"country\":\"KR\",\"region\":\"30\"},\"current_view_name\":\"SignUp\"}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"330\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.3.0\"},\"device\":{\"manufacturer\":\"samsung\",\"model\":\"SM-S918N\",\"name\":\"Galaxy S23 Ultra\",\"type\":\"Mobile\"},\"os\":{\"name\":\"Android\",\"version\":\"14\"},\"screen\":{\"height\":854,\"width\":384},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"zh-TW\",\"timezone\":\"Asia/Taipei\",\"geo\":{\"city\":\"Taipei\",\"country\":\"TW\",\"region\":\"TPE\"},\"current_view_name\":\"Onboarding3\"}"
+                ],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"300\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.0.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone15,2\",\"name\":\"iPhone 14 Pro\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.4.1\"},\"screen\":{\"height\":852,\"width\":393},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"en-US\",\"timezone\":\"America/New_York\",\"geo\":{\"city\":\"New York\",\"country\":\"US\",\"region\":\"NY\"},\"current_view_name\":\"Profile\"}"
+                ],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"330\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.3.0\"},\"device\":{\"id\":\"207813af-06b0-4bb9-abbf-597af8b80844\",\"manufacturer\":\"Apple\",\"model\":\"iPhone14,5\",\"name\":\"iPhone 13\",\"type\":\"ios\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.6\"},\"screen\":{\"density\":3,\"height\":852,\"width\":393},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"en-US\",\"network\":{\"carrier\":\"AT&T\",\"cellular\":true,\"wifi\":false},\"timezone\":\"America/New_York\",\"geo\":{\"city\":\"New York\",\"country\":\"US\",\"region\":\"NY\"}}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"312\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.2\"},\"device\":{\"manufacturer\":\"Google\",\"model\":\"Pixel 8\",\"name\":\"Pixel 8\",\"type\":\"Mobile\"},\"os\":{\"name\":\"Android\",\"version\":\"15\"},\"screen\":{\"height\":800,\"width\":360},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"en-SG\",\"timezone\":\"Asia/Singapore\",\"geo\":{\"city\":\"Singapore\",\"country\":\"SG\",\"region\":\"01\"},\"current_view_name\":\"Search\"}"
+                ],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"310\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.0\"},\"device\":{\"id\":\"2bee8426-35c8-4a6a-9ddf-8dec3d938a17\",\"manufacturer\":\"Apple\",\"model\":\"iPhone15,2\",\"name\":\"iPhone 14 Pro\",\"type\":\"ios\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.6\"},\"screen\":{\"density\":3,\"height\":932,\"width\":430},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"ko-KR\",\"network\":{\"carrier\":\"SKT\",\"cellular\":false,\"wifi\":true},\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Seoul\",\"country\":\"KR\",\"region\":\"11\"}}"
+                ],
+                [
+                  "{\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Seoul\",\"country\":\"KR\",\"region\":\"11\"},\"page\":{\"path\":\"/my-page\",\"referrer\":\"\",\"title\":\"MyPage\",\"url\":\"https://demo.hapsu.dev/my-page\"},\"os\":{\"name\":\"Mac OS X\",\"version\":\"14.4\"},\"screen\":{\"height\":900,\"width\":1440},\"userAgent\":\"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15\"}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"330\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.3.0\"},\"device\":{\"id\":\"50e6baff-4d83-4ea1-bdb6-b9c0cc9cf9e4\",\"manufacturer\":\"samsung\",\"model\":\"SM-S918N\",\"name\":\"Galaxy S23 Ultra\",\"type\":\"android\"},\"os\":{\"name\":\"Android\",\"version\":\"14\"},\"screen\":{\"density\":3,\"height\":800,\"width\":360},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"en-US\",\"network\":{\"carrier\":\"Verizon\",\"cellular\":true,\"wifi\":false},\"timezone\":\"America/Los_Angeles\",\"geo\":{\"city\":\"San Francisco\",\"country\":\"US\",\"region\":\"CA\"}}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"310\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.0\"},\"device\":{\"manufacturer\":\"samsung\",\"model\":\"SM-A546N\",\"name\":\"Galaxy A54\",\"type\":\"Mobile\"},\"os\":{\"name\":\"Android\",\"version\":\"12\"},\"screen\":{\"height\":915,\"width\":412},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"vi-VN\",\"timezone\":\"Asia/Ho_Chi_Minh\",\"geo\":{\"city\":\"Ho Chi Minh City\",\"country\":\"VN\",\"region\":\"SG\"},\"current_view_name\":\"Profile\"}"
+                ],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"300\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.0.0\"},\"device\":{\"manufacturer\":\"Google\",\"model\":\"Pixel 8\",\"name\":\"Pixel 8\",\"type\":\"Mobile\"},\"os\":{\"name\":\"Android\",\"version\":\"13\"},\"screen\":{\"height\":854,\"width\":384},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Daejeon\",\"country\":\"KR\",\"region\":\"30\"},\"current_view_name\":\"Notifications\"}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"320\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.2.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone16,1\",\"name\":\"iPhone 15 Pro\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"16.7.8\"},\"screen\":{\"height\":844,\"width\":390},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Busan\",\"country\":\"KR\",\"region\":\"26\"},\"current_view_name\":\"Chat\"}"
+                ],
+                ["{}"],
+                [
+                  "{\"app\":{\"build\":\"320\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.2.0\"},\"device\":{\"id\":\"41674624-68a8-42c5-a774-56ec2fbdccb2\",\"manufacturer\":\"samsung\",\"model\":\"SM-S918N\",\"name\":\"Galaxy S23 Ultra\",\"type\":\"android\"},\"os\":{\"name\":\"Android\",\"version\":\"12\"},\"screen\":{\"density\":3,\"height\":800,\"width\":360},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"en-SG\",\"network\":{\"carrier\":\"Singtel\",\"cellular\":true,\"wifi\":false},\"timezone\":\"Asia/Singapore\",\"geo\":{\"city\":\"Singapore\",\"country\":\"SG\",\"region\":\"01\"}}"
+                ],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"310\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.0\"},\"device\":{\"manufacturer\":\"samsung\",\"model\":\"SM-S918N\",\"name\":\"Galaxy S23 Ultra\",\"type\":\"Mobile\"},\"os\":{\"name\":\"Android\",\"version\":\"15\"},\"screen\":{\"height\":915,\"width\":412},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Incheon\",\"country\":\"KR\",\"region\":\"28\"},\"current_view_name\":\"Chat\"}"
+                ],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"310\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.0\"},\"device\":{\"id\":\"68a8101e-b9ea-4ab0-a077-b38176ffcd8a\",\"manufacturer\":\"Apple\",\"model\":\"iPhone16,1\",\"name\":\"iPhone 15 Pro\",\"type\":\"ios\"},\"os\":{\"name\":\"iOS\",\"version\":\"18.1\"},\"screen\":{\"density\":3,\"height\":932,\"width\":430},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"ko-KR\",\"network\":{\"carrier\":\"KT\",\"cellular\":false,\"wifi\":true},\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Busan\",\"country\":\"KR\",\"region\":\"26\"}}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"310\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.0\"},\"device\":{\"id\":\"9ca164ef-1078-4e52-95d8-7ee07c3eaae3\",\"manufacturer\":\"Apple\",\"model\":\"iPhone17,3\",\"name\":\"iPhone 16\",\"type\":\"ios\"},\"os\":{\"name\":\"iOS\",\"version\":\"18.1\"},\"screen\":{\"density\":3,\"height\":852,\"width\":393},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.3\"},\"locale\":\"ko-KR\",\"network\":{\"carrier\":\"SKT\",\"cellular\":false,\"wifi\":true},\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Seoul\",\"country\":\"KR\",\"region\":\"11\"}}"
+                ],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"312\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.1.2\"},\"device\":{\"manufacturer\":\"Xiaomi\",\"model\":\"2201117TG\",\"name\":\"Redmi Note 11\",\"type\":\"Mobile\"},\"os\":{\"name\":\"Android\",\"version\":\"12\"},\"screen\":{\"height\":800,\"width\":360},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"en-SG\",\"timezone\":\"Asia/Singapore\",\"geo\":{\"city\":\"Singapore\",\"country\":\"SG\",\"region\":\"01\"},\"current_view_name\":\"ProductDetail\"}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"330\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.3.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone17,3\",\"name\":\"iPhone 16\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.6\"},\"screen\":{\"height\":852,\"width\":393},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"en-US\",\"timezone\":\"America/Los_Angeles\",\"geo\":{\"city\":\"San Francisco\",\"country\":\"US\",\"region\":\"CA\"},\"current_view_name\":\"Feed\"}"
+                ],
+                ["{\"library\":{\"name\":\"posthog-python\",\"version\":\"7.91.4\"}}"],
+                [
+                  "{\"app\":{\"build\":\"330\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.3.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone15,2\",\"name\":\"iPhone 14 Pro\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.4.1\"},\"screen\":{\"height\":852,\"width\":393},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Daejeon\",\"country\":\"KR\",\"region\":\"30\"}}"
+                ],
+                [
+                  "{\"app\":{\"build\":\"320\",\"name\":\"Hapsu Demo\",\"namespace\":\"com.hapsu.demo\",\"version\":\"3.2.0\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone17,3\",\"name\":\"iPhone 16\",\"type\":\"Mobile\"},\"os\":{\"name\":\"iOS\",\"version\":\"17.4.1\"},\"screen\":{\"height\":932,\"width\":430},\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.10.2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"geo\":{\"city\":\"Daejeon\",\"country\":\"KR\",\"region\":\"30\"},\"current_view_name\":\"Help\"}"
+                ],
+                ["{\"library\":{\"name\":\"analytics-python\",\"version\":\"2.3.4\"}}"]
+              ],
+              "metrics": {
+                "bytesScanned": 33889484,
+                "filesScanned": 10,
+                "storageRequests": 15,
+                "cacheHits": 14
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "list_property_keys",
+        "format": "rows",
+        "columns": ["key", "types", "getter", "fill_rate", "examples", "examples_redacted"],
+        "rows": [
+          [
+            "library.name",
+            "string:47",
+            "json_get_str(context, 'library', 'name')",
+            0.94,
+            [],
+            "key"
+          ],
+          [
+            "library.version",
+            "string:47",
+            "json_get_str(context, 'library', 'version')",
+            0.94,
+            ["2.3.4", "4.10.2", "7.91.4"],
+            null
+          ],
+          ["geo.city", "string:27", "json_get_str(context, 'geo', 'city')", 0.54, [], "key"],
+          [
+            "geo.country",
+            "string:27",
+            "json_get_str(context, 'geo', 'country')",
+            0.54,
+            ["KR", "TW", "VN"],
+            null
+          ],
+          [
+            "geo.region",
+            "string:27",
+            "json_get_str(context, 'geo', 'region')",
+            0.54,
+            ["11", "28", "TPE"],
+            null
+          ],
+          [
+            "locale",
+            "string:27",
+            "json_get_str(context, 'locale')",
+            0.54,
+            ["ko-KR", "zh-TW", "vi-VN"],
+            null
+          ],
+          ["os.name", "string:27", "json_get_str(context, 'os', 'name')", 0.54, [], "key"],
+          [
+            "os.version",
+            "string:27",
+            "json_get_str(context, 'os', 'version')",
+            0.54,
+            ["12", "18.3", "15"],
+            null
+          ],
+          [
+            "screen.height",
+            "integer:27",
+            "json_get_int(context, 'screen', 'height')",
+            0.54,
+            [800, 852, 915],
+            null
+          ],
+          [
+            "screen.width",
+            "integer:27",
+            "json_get_int(context, 'screen', 'width')",
+            0.54,
+            [360, 393, 412],
+            null
+          ],
+          [
+            "timezone",
+            "string:27",
+            "json_get_str(context, 'timezone')",
+            0.54,
+            ["Asia/Seoul", "Asia/Taipei", "Asia/Ho_Chi_Minh"],
+            null
+          ],
+          [
+            "app.build",
+            "string:26",
+            "json_get_str(context, 'app', 'build')",
+            0.52,
+            ["310", "300", "312"],
+            null
+          ],
+          ["app.name", "string:26", "json_get_str(context, 'app', 'name')", 0.52, [], "key"],
+          [
+            "app.namespace",
+            "string:26",
+            "json_get_str(context, 'app', 'namespace')",
+            0.52,
+            ["com.hapsu.demo"],
+            null
+          ],
+          [
+            "app.version",
+            "string:26",
+            "json_get_str(context, 'app', 'version')",
+            0.52,
+            ["3.1.0", "3.0.0", "3.1.2"],
+            null
+          ],
+          [
+            "device.manufacturer",
+            "string:26",
+            "json_get_str(context, 'device', 'manufacturer')",
+            0.52,
+            ["samsung", "Apple", "Xiaomi"],
+            null
+          ],
+          [
+            "device.model",
+            "string:26",
+            "json_get_str(context, 'device', 'model')",
+            0.52,
+            ["SM-S921N", "iPhone15,2", "2201117TG"],
+            null
+          ],
+          ["device.name", "string:26", "json_get_str(context, 'device', 'name')", 0.52, [], "key"],
+          [
+            "device.type",
+            "string:26",
+            "json_get_str(context, 'device', 'type')",
+            0.52,
+            ["Mobile", "android", "ios"],
+            null
+          ],
+          [
+            "current_view_name",
+            "string:15",
+            "json_get_str(context, 'current_view_name')",
+            0.3,
+            ["Reviews", "Wishlist", "Feed"],
+            null
+          ],
+          ["device.id", "string:10", "json_get_str(context, 'device', 'id')", 0.2, [], "key"],
+          [
+            "network.carrier",
+            "string:10",
+            "json_get_str(context, 'network', 'carrier')",
+            0.2,
+            ["SKT", "LG U+", "Chunghwa"],
+            null
+          ],
+          [
+            "network.cellular",
+            "boolean:10",
+            "json_get_bool(context, 'network', 'cellular')",
+            0.2,
+            [false, true],
+            null
+          ],
+          [
+            "network.wifi",
+            "boolean:10",
+            "json_get_bool(context, 'network', 'wifi')",
+            0.2,
+            [true, false],
+            null
+          ],
+          [
+            "screen.density",
+            "integer:9,float:1",
+            "json_get_float(context, 'screen', 'density')",
+            0.2,
+            [2.625, 3],
+            null
+          ],
+          [
+            "page.path",
+            "string:1",
+            "json_get_str(context, 'page', 'path')",
+            0.02,
+            ["/my-page"],
+            null
+          ],
+          [
+            "page.referrer",
+            "string:1",
+            "json_get_str(context, 'page', 'referrer')",
+            0.02,
+            [""],
+            null
+          ],
+          [
+            "page.title",
+            "string:1",
+            "json_get_str(context, 'page', 'title')",
+            0.02,
+            ["MyPage"],
+            null
+          ],
+          [
+            "page.url",
+            "string:1",
+            "json_get_str(context, 'page', 'url')",
+            0.02,
+            ["https://demo.hapsu.dev/my-page"],
+            null
+          ],
+          ["userAgent", "string:1", "json_get_str(context, 'userAgent')", 0.02, [], "key"]
+        ],
+        "row_count": 30,
+        "truncated": false,
+        "data": {
+          "event_name": "order_completed",
+          "column": "context",
+          "sampled_rows": 50,
+          "unparseable_rows": 0,
+          "null_rows": 0
+        },
+        "warnings": [],
+        "notes": [
+          "fill_rate is the share of sampled rows (duplicates included) where the key is present and not null."
+        ],
+        "query": {
+          "sql": "SELECT context\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-29 00:00:00'\n  AND event_name = 'order_completed'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 50",
+          "elapsed_ms": 0,
+          "bytes_scanned": 33889484,
+          "files_scanned": 10,
+          "estimated_bytes": 305753545
+        }
+      }
+    },
+    {
+      "name": "unknown event (no rows)",
+      "input": {
+        "event_name": "no_such_event",
+        "days": 1
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "SELECT properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-31 00:00:00'\n  AND event_name = 'no_such_event'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 200",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 109816784,
+              "scans": 1,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "SELECT properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-31 00:00:00'\n  AND event_name = 'no_such_event'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 200",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "properties",
+                  "type": "string"
+                }
+              ],
+              "rows": [],
+              "metrics": {
+                "bytesScanned": 3225429,
+                "filesScanned": 8,
+                "storageRequests": 7,
+                "cacheHits": 6
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "list_property_keys",
+        "format": "rows",
+        "columns": ["key", "types", "getter", "fill_rate", "examples", "examples_redacted"],
+        "rows": [],
+        "row_count": 0,
+        "truncated": false,
+        "data": {
+          "event_name": "no_such_event",
+          "column": "properties",
+          "sampled_rows": 0,
+          "unparseable_rows": 0,
+          "null_rows": 0
+        },
+        "warnings": [],
+        "notes": [
+          "No no_such_event rows in the last 1 days. Check the spelling with list_events or raise days.",
+          "fill_rate is the share of sampled rows (duplicates included) where the key is present and not null."
+        ],
+        "query": {
+          "sql": "SELECT properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-31 00:00:00'\n  AND event_name = 'no_such_event'\n  AND project_id = 'hapsu-poc'\nORDER BY __ingest_ts DESC\nLIMIT 200",
+          "elapsed_ms": 0,
+          "bytes_scanned": 3225429,
+          "files_scanned": 8,
+          "estimated_bytes": 109816784
+        }
+      }
+    }
+  ]
+}

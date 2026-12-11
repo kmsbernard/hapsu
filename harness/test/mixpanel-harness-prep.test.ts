@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { inspectRequestWithManifest } from "../../poc/5/rn-recorder/recorder/lib.ts";
+import { inspectRequestWithManifest } from "../../harness/recorders/rn/recorder/lib.ts";
 import {
   bytesToBase64,
   bytesToUtf8,

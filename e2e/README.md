@@ -19,13 +19,13 @@ If the CLI is already built, you can invoke the runner directly with flags:
 
 ```bash
 node e2e/src/run.ts \
-  --report poc/.state/hapsu-e2e-report.json \
-  --state-file poc/.state/hapsu-e2e-state.json \
+  --report .state/hapsu-e2e-report.json \
+  --state-file .state/hapsu-e2e-state.json \
   --visibility-timeout 240 \
   --workflow-timeout 600
 ```
 
-- Instance names and temporary credentials are written only to `$RUNNER_TEMP` (CI) or `poc/.state/` (local, gitignored) and removed on clean teardown.
+- Instance names and temporary credentials are written only to `$RUNNER_TEMP` (CI) or `.state/` (local, gitignored) and removed on clean teardown.
 - The JSON report never records `CF_API_TOKEN`, `CF_ACCOUNT_ID`, write keys (`hk_…`), MCP tokens, or authorization headers (recursive redaction applied before serialization).
 - Local unit tests (no Cloudflare account required):
 
@@ -67,7 +67,7 @@ Because the runner invokes `hapsu init --disposable --label e2e --single-token` 
   - Segment/PostHog ingest adapters, ~2-minute Pipelines visibility, Remote MCP Streamable HTTP (Bearer), Basin SQL queries, JSON getters, `result.metrics`, and static SQL guardrails (mandatory `__ingest_ts`)
   - Cold-start end-to-end execution of `hapsu-jobs` TTL/GDPR Workflows and PyIceberg containers on a live account, including GDPR `plan` reading and claiming a queue entry written by `queue-delete-user`, toggling/restoring compaction, and finalizing
 - **Not covered**:
-  - **Actual TTL partition drops, GDPR row rewrites, concurrent commit conflicts (`snap_changed=True`), and post-expiration R2 object disappearance**: A newly provisioned instance has neither >365-day partitions nor >48-hour closed partitions, so Nightly E2E verifies clean completion with no eligible closed partitions (`noop` / `units: 0`). Actual deletion, non-resurrection, and orphan cleanup are verified by **PoC 3** (`poc/3/`).
+  - **Actual TTL partition drops, GDPR row rewrites, concurrent commit conflicts (`snap_changed=True`), and post-expiration R2 object disappearance**: A newly provisioned instance has neither >365-day partitions nor >48-hour closed partitions, so Nightly E2E verifies clean completion with no eligible closed partitions (`noop` / `units: 0`). Actual deletion, non-resurrection, and orphan cleanup are verified by **PoC 3** (`docs/evidence/poc-3.json`).
   - **Workers Cache API hit verification**: Requires a custom domain rather than `workers.dev`; covered by `apps/mcp/scripts/staging-cache-check.mjs` and PoC 4.
   - **Long soaks, large-scale cost, and real-device RN contracts**: Covered by PoCs 1, 2, and 5.
 

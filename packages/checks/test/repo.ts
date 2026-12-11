@@ -11,6 +11,8 @@ export function relPath(abs: string): string {
 export function walk(dir: string, accept: (rel: string) => boolean, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     if (name === "node_modules" || name === ".git" || name === "dist" || name === ".venv") continue;
+    // Gitignored local instance state (.state/, and poc/.state/ from before poc/ was removed).
+    if (name === ".state") continue;
     const abs = path.join(dir, name);
     const rel = relPath(abs);
     if (rel.includes("/src/generated") || rel.startsWith("packages/schema/streams")) continue;
@@ -22,21 +24,13 @@ export function walk(dir: string, accept: (rel: string) => boolean, out: string[
   return out;
 }
 
-export function markdownFiles(options: { readonly skipPoc: boolean }): string[] {
-  return walk(repoRoot, (rel) => {
-    if (!/\.mdx?$/.test(rel)) return false;
-    if (options.skipPoc && (rel.startsWith("poc/") || rel.includes("/poc/"))) return false;
-    return true;
-  });
+export function markdownFiles(): string[] {
+  return walk(repoRoot, (rel) => /\.mdx?$/.test(rel));
 }
 
-/** Brief amendment rows, checkpoints, completed work, and PoC reports. */
+/** Completed work is kept as it was written. */
 export function isHistoricalFile(rel: string): boolean {
-  return (
-    rel.startsWith("poc/") ||
-    rel.startsWith("docs/checkpoints/") ||
-    rel === "docs/completed-work.md"
-  );
+  return rel === "docs/completed-work.md";
 }
 
 export function splitTableRow(line: string): string[] {

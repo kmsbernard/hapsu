@@ -7,9 +7,9 @@
  */
 
 import { writeFileSync } from "node:fs";
-import golden from "../../../../poc/1/golden/tools/get_schema.json" with { type: "json" };
 import { toolContextFromEnv } from "../../src/mcp/context.ts";
 import { createToolRegistry } from "../../src/tools/index.ts";
+import golden from "../golden/tools/get_schema.json" with { type: "json" };
 
 const ctx = {
   ...toolContextFromEnv({

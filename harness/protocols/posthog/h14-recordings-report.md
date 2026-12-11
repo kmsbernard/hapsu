@@ -1,12 +1,12 @@
 # H14 · PostHog Capture v1 SDK recordings (Python & Node)
 
-Recorded on December 9, 2026 against the local manifest-driven stub proxy (`upstream: "stub"`, synthetic fixture keys, zero live vendor calls). React Native (`posthog-react-native` 5.1.0) senders are registered in the PostHog manifest and the reproducible 5.1.0 sample-app build config is prepared under `poc/5/rn-recorder/app/variants/posthog-v1/`; iOS Simulator and Android Emulator recording artifacts are captured on Mac in `#128`.
+Recorded on December 9, 2026 against the local manifest-driven stub proxy (`upstream: "stub"`, synthetic fixture keys, zero live vendor calls). React Native (`posthog-react-native` 5.1.0) senders are registered in the PostHog manifest and the reproducible 5.1.0 sample-app build config is prepared under `harness/recorders/rn/app/variants/posthog-v1/`; iOS Simulator and Android Emulator recording artifacts are captured on Mac in `#128`.
 
 | Sender | Package & Version | Environment | Fixtures | Results |
 |---|---|---|---|---|
 | `python-v1` | `posthog==8.15.2` | Python via `uv run --script` against local stub | [Fixtures](../../../fixtures/posthog/python-v1/8.15.2/recorded) (5 Format 2 + 1 `.calls.json`) | [Python 8.15.2 results](../../../apps/ingest/contract/results/posthog-8.15.2.md) |
 | `node-v1` | `posthog-node@6.8.3` | Node 24 (`@posthog/core@1.72.0`) against local stub | [Fixtures](../../../fixtures/posthog/node-v1/6.8.3/recorded) (5 Format 2 + 1 `.calls.json`) | [Node 6.8.3 results](../../../apps/ingest/contract/results/posthog-node-6.8.3.md) |
-| `rn-android-v1`, `rn-ios-v1` | `posthog-react-native@5.1.0` | Registered in manifest; build config verified (`tsc --noEmit`), Mac recording pending `#128` | Pending `#128` | [RN 5.1.0 build config](../../../poc/5/rn-recorder/app/variants/posthog-v1/README.md) |
+| `rn-android-v1`, `rn-ios-v1` | `posthog-react-native@5.1.0` | Registered in manifest; build config verified (`tsc --noEmit`), Mac recording pending `#128` | Pending `#128` | [RN 5.1.0 build config](../../../harness/recorders/rn/app/variants/posthog-v1/README.md) |
 
 Level 1 checks decode, `body_text` integrity, and fake-keys-only on Capture v1 routes and reports them as `unadapted` until `POST /i/v1/analytics/events` (and `/i/v1/ai/events`) land in task I15 (`#64`).
 

@@ -360,14 +360,14 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
 
   it("preserves RN 4.87.3 config, provides reproducible 5.1.0 build config, and resolves SDK versions dynamically", () => {
     const appPkg = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "poc/5/rn-recorder/app/package.json"), "utf8"),
+      fs.readFileSync(path.join(REPO_ROOT, "harness/recorders/rn/app/package.json"), "utf8"),
     ) as { dependencies: Record<string, string>; overrides: Record<string, string> };
     expect(appPkg.dependencies["posthog-react-native"]).toBe("4.87.3");
     expect(appPkg.overrides["@posthog/core"]).toBe("1.69.2");
 
     const v1Pkg = JSON.parse(
       fs.readFileSync(
-        path.join(REPO_ROOT, "poc/5/rn-recorder/app/variants/posthog-v1/package.json"),
+        path.join(REPO_ROOT, "harness/recorders/rn/app/variants/posthog-v1/package.json"),
         "utf8",
       ),
     ) as { dependencies: Record<string, string>; overrides: Record<string, string> };
@@ -376,7 +376,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
 
     const v1Lock = JSON.parse(
       fs.readFileSync(
-        path.join(REPO_ROOT, "poc/5/rn-recorder/app/variants/posthog-v1/package-lock.json"),
+        path.join(REPO_ROOT, "harness/recorders/rn/app/variants/posthog-v1/package-lock.json"),
         "utf8",
       ),
     ) as { packages: Record<string, { version?: string }> };
@@ -384,7 +384,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     expect(v1Lock.packages["node_modules/@posthog/core"]?.version).toBe("1.72.0");
 
     const configTs = fs.readFileSync(
-      path.join(REPO_ROOT, "poc/5/rn-recorder/app/src/config.ts"),
+      path.join(REPO_ROOT, "harness/recorders/rn/app/src/config.ts"),
       "utf8",
     );
     expect(configTs).not.toContain("4.87.3");

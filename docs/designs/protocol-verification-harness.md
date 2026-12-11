@@ -78,19 +78,19 @@ The differences in this table are differences of state, not of structure. Segmen
 | Adapter contract on the Worker side | `apps/ingest/src/adapters/types.ts` (`ProtocolAdapter`, `IngestRoute`, `AuxRoute`) |
 | Stand-in for the stream bindings that makes rows observable locally | `apps/ingest/contract/capture/worker.ts` (43 lines) |
 | Fault scenarios and SDK driver abstraction for Python | `apps/ingest/contract/sdk/harness.py` (`FaultCase`, `SdkDriver`, `run_fault`) |
-| Scenarios as data | `poc/5/rn-recorder/scenarios/scenarios.json` |
+| Scenarios as data | `harness/recorders/rn/scenarios/scenarios.json` |
 | TS stager → Python loader parity for the import, offline | `packages/cli/test/import-posthog.test.ts` (skipped without a word when the PyIceberg environment is absent: `describe.skipIf(!hasPyIceberg)`) |
 
 **Duplicated, hard-coded or missing**
 
 | What | Where |
 |---|---|
-| Three recorders. Two can answer a planned status; the web one cannot, so there is no retry table for any web SDK | `apps/ingest/contract/run.ts` (499 lines); `poc/5/rn-recorder/recorder/` (1,353); `poc/5/web-recorder/record.mjs` (361) |
+| Three recorders. Two can answer a planned status; the web one cannot, so there is no retry table for any web SDK | `apps/ingest/contract/run.ts` (499 lines); `harness/recorders/rn/recorder/` (1,353); `harness/recorders/web/record.mjs` (361) |
 | Four fixture shapes (below) | `fixtures/`; web recordings now live under `fixtures/segment/web/` and `fixtures/posthog/web/` |
 | Five replay test files with per-protocol expectations written by hand | `apps/ingest/test/adapters/{segment,posthog}/fixtures.test.ts`, `apps/ingest/test/shell/{fixtures-e2e,recorded-rn,recorded-web}.test.ts` (1,965 lines) |
 | Protocol names in harness code | `SDK_SCRIPTS`, `WRITE_KEYS` in `contract/run.ts`; `Sdk`, `classifyPath`, `rewriteKeys`, `FAKE_KEYS` in `rn-recorder/recorder/lib.ts`; `sdks` in `scenarios.json`; both batches in `e2e/src/fixture.ts`, `stage-ingest.ts`, `stage-mcp.ts`, `stage-cleanup.ts` |
 | Three maps from fake key to project ID that do not agree | `apps/ingest/test/write-keys.json` (`proj_segment_py`, …), `contract/run.ts` (`contract_segment`, …), `rn-recorder/recorder/upstream.ts` (`rn_segment`, …) |
-| Fixed ports in the web recorder | `poc/5/web-recorder/record.mjs` (18765, 18766). Two agents cannot record at once |
+| Fixed ports in the web recorder | `harness/recorders/web/record.mjs` (18765, 18766). Two agents cannot record at once |
 | Fixtures no test replays | `fixtures/{segment,posthog}/python/*-contract/` |
 
 The four fixture shapes:
@@ -361,7 +361,7 @@ With three protocols a thin manifest is noticed. With ten it is not, and every c
 
 ### 7.1 Format 2
 
-`fixtures/<protocol>/<sender>/<version>/<origin>/`, where `<origin>` is `recorded`, `recorded-<platform>` or `constructed`. One file per request, a sibling rows file once an adapter exists, one calls file per scenario, and — for browser recordings driven by `poc/5/web-recorder/record.mjs` — one sibling `<scenario>.meta.json` holding the independently observed browser DOM locations (`pages`) and per-sequence checkpoint names (`checkpoints`) consumed by `apps/ingest/test/shell/recorded-web.test.ts` (ignored as auxiliary metadata by the generic replay, inventory, and drift loaders).
+`fixtures/<protocol>/<sender>/<version>/<origin>/`, where `<origin>` is `recorded`, `recorded-<platform>` or `constructed`. One file per request, a sibling rows file once an adapter exists, one calls file per scenario, and — for browser recordings driven by `harness/recorders/web/record.mjs` — one sibling `<scenario>.meta.json` holding the independently observed browser DOM locations (`pages`) and per-sequence checkpoint names (`checkpoints`) consumed by `apps/ingest/test/shell/recorded-web.test.ts` (ignored as auxiliary metadata by the generic replay, inventory, and drift loaders).
 
 ```jsonc
 // identity-journey-03.json
@@ -653,7 +653,7 @@ The check is the same for every service:
   | `sample` | Nothing | One bounded export, fetched when its inventory is built and deleted afterwards (§9.6) | Nothing |
 
   Runs therefore do not wait for each other, except on a vendor's request limit (below). A check never needs an empty project. Check D reads the shared seeded days into its own temporary Cloudflare instance, so several can run at once on the Hapsu side; whether PostHog allows several exports of one project at once is not verified (§16).
-- **Where state and credentials live on a machine.** One directory outside the repository, the same for every worktree: `$XDG_STATE_HOME/hapsu-harness/`, which is `~/.local/state/hapsu-harness/` when that variable is unset. `HAPSU_HARNESS_STATE_DIR` overrides it. `poc/.state/` cannot serve: it is git-ignored and therefore empty in every new worktree. The CLI's own local auth follows the same convention and keeps secrets out of `~/.config`, which tends to be synced with dotfiles.
+- **Where state and credentials live on a machine.** One directory outside the repository, the same for every worktree: `$XDG_STATE_HOME/hapsu-harness/`, which is `~/.local/state/hapsu-harness/` when that variable is unset. `HAPSU_HARNESS_STATE_DIR` overrides it. `.state/` cannot serve: it is git-ignored and therefore empty in every new worktree. The CLI's own local auth follows the same convention and keeps secrets out of `~/.config`, which tends to be synced with dotfiles.
 
   | File | Holds | Secret |
   |---|---|---|
@@ -770,7 +770,7 @@ Before the harness, the first row meant a branch in each of three recorders, edi
 
 What does not get cheaper: deciding the mapping (the brief's table), writing its row-by-row tests, and the hours a person spends on a device, an emulator or a vendor dashboard.
 
-**A known limit.** The RN recorder app holds every SDK in one build (`poc/5/rn-recorder/app/src/sdks.ts`). Each SDK added raises the chance that one native dependency conflict stops every recording. Nothing is changed for it now; if the Mixpanel build check of H3 or a later SDK hits it, the app is split into one build per SDK.
+**A known limit.** The RN recorder app holds every SDK in one build (`harness/recorders/rn/app/src/sdks.ts`). Each SDK added raises the chance that one native dependency conflict stops every recording. Nothing is changed for it now; if the Mixpanel build check of H3 or a later SDK hits it, the app is split into one build per SDK.
 
 ---
 
@@ -806,7 +806,7 @@ Check D runs on the staging Cloudflare account. It needs a cost estimate from a 
 
 ### Decision 4 — Shared state outside the repository
 
-`AGENTS.md` puts instance names and credentials in `poc/.state/`. The project lists, the request ledger and the approval record need a place every worktree on a machine can see. **Decided:** one directory outside the repository, `~/.local/state/hapsu-harness/` by default and overridable through `HAPSU_HARNESS_STATE_DIR`, with `AGENTS.md` amended to say so. Decided later the same day: vendor credentials may be kept there in a plaintext file of mode `0600`, and a raw sample export is deleted once its inventory is built (§9.5, §9.6).
+`AGENTS.md` puts instance names and credentials in `.state/`. The project lists, the request ledger and the approval record need a place every worktree on a machine can see. **Decided:** one directory outside the repository, `~/.local/state/hapsu-harness/` by default and overridable through `HAPSU_HARNESS_STATE_DIR`, with `AGENTS.md` amended to say so. Decided later the same day: vendor credentials may be kept there in a plaintext file of mode `0600`, and a raw sample export is deleted once its inventory is built (§9.5, §9.6).
 
 ### Decision 5 — What the drift job may do
 
