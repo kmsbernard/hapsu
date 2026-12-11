@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { isHistoricalFile, markdownFiles, repoRoot } from "./repo.ts";
+import { markdownFiles, repoRoot } from "./repo.ts";
 
 const PATH_RE =
   /^(?:\.\/|\.\.\/)*(?:apps|packages|docs|harness|fixtures|e2e|poc|\.github)(?:\/[A-Za-z0-9_.@+-]+)+\/?$/;
@@ -41,11 +41,7 @@ describe("backtick repo paths in docs", () => {
     const hits: string[] = [];
     const used = new Set<string>();
     for (const rel of markdownFiles()) {
-      if (
-        isHistoricalFile(rel) ||
-        (rel.startsWith("docs/reviews/") && rel !== "docs/reviews/README.md")
-      )
-        continue;
+      if (rel.startsWith("docs/reviews/") && rel !== "docs/reviews/README.md") continue;
       const lines = readFileSync(path.join(repoRoot, rel), "utf8").split("\n");
       let fence = false;
       for (const [index, line] of lines.entries()) {

@@ -139,7 +139,7 @@ With only the setup above, Access answers a client that has no credentials with 
     }
   }
   ```
-  **Tested live on 2026-12-10** with the API method and the Claude Desktop app on macOS: the login worked and all four MCP Apps tools showed interactive views ([details](../completed-work.md#9-mcp-apps-over-access-managed-oauth-2026-12-10)). **NOT OBSERVED**: renewing the login after the access token expires.
+  **Tested live on 2026-12-10** with the API method and the Claude Desktop app on macOS: the login worked and all four MCP Apps tools showed interactive views ([details](../evidence/mcp-apps-managed-oauth.md)). **NOT OBSERVED**: renewing the login after the access token expires.
 
   > **Fixed ([#192](https://github.com/kmsbernard/hapsu/issues/192), [PR #195](https://github.com/kmsbernard/hapsu/pull/195)):** With Managed OAuth on, Access answers requests without credentials with HTTP `401` instead of `302`. `hapsu init`, `hapsu status` and `hapsu upgrade` now recognize that `401` when its `WWW-Authenticate` header has a `Bearer` challenge whose `resource_metadata` URL is Access's own and on the probed hostname. `hapsu status` then shows `HTTP 401 (Access-protected)`. CLI builds without this fix show a plain `/healthz HTTP 401` for `<instance>-mcp` even though the instance is healthy. The fix was tested offline only; it has **not** been re-run against a live instance with Managed OAuth.
 - **Option C — Cloudflare Zero Trust MCP Server Portal (NOT OBSERVED):**

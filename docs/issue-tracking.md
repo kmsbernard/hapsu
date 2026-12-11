@@ -5,7 +5,7 @@
 [GitHub issues](https://github.com/kmsbernard/hapsu/issues) are the single source of truth for open work, product decisions, and confirmed defects. There is no committed issue snapshot or work-plan mirror in Git.
 
 - **Product requirements**: [hapsu-project-brief.md](./hapsu-project-brief.md) and [`docs/spec/`](./spec/)
-- **Historical measurements**: [completed-work.md](./completed-work.md)
+- **Measurements**: [evidence](./evidence/README.md)
 - **Protected instances**: kept in each operator's local configuration ([operations guide](./guides/operations.md#6-tearing-down-an-instance))
 - **v0 source checklist**: [release-runbook.md](./release-runbook.md#5-production-release-procedure-m3)
 - **Gate decisions**: `docs/gates.json` (G2 authority; [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror)

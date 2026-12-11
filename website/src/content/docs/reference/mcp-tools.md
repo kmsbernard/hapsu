@@ -149,7 +149,7 @@ Computes a UTC time-series for active_users (approx_distinct, excluding distinct
 
 ## funnel
 
-Computes an ordered 2- or 3-step conversion funnel using PoC 1's verified 2-scan Basin SQL template with optional identity_edges merging (default true), excluding synthetic group actors (distinct_id_kind <> 'group'). Exact without conversion_window_hours; when conversion_window_hours is set, the window is anchored to each person's first step-1 event in the range. Steps must be distinct. Returns per-step users, conversion rates, and drop-off counts, and renders an interactive horizontal funnel view in MCP Apps hosts.
+Computes an ordered 2- or 3-step conversion funnel using a verified 2-scan Basin SQL template with optional identity_edges merging (default true), excluding synthetic group actors (distinct_id_kind <> 'group'). Exact without conversion_window_hours; when conversion_window_hours is set, the window is anchored to each person's first step-1 event in the range. Steps must be distinct. Returns per-step users, conversion rates, and drop-off counts, and renders an interactive horizontal funnel view in MCP Apps hosts.
 
 **Cache:** 10 minutes · **MCP Apps view:** `funnel`
 
