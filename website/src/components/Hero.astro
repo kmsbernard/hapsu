@@ -14,8 +14,21 @@ import { INSTALL_COMMAND } from "../../scripts/pages.ts";
 const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, actions = [] } = data.hero || {};
 
+// The frontmatter title stays plain text, because llms.txt and the Markdown copies read it.
+// The accent on the phrase below is added here.
+const ACCENT = "AI agent";
+const accentAt = title.indexOf(ACCENT);
+const titleParts =
+  accentAt < 0
+    ? { before: title, accent: "", after: "" }
+    : {
+        before: title.slice(0, accentAt),
+        accent: ACCENT,
+        after: title.slice(accentAt + ACCENT.length),
+      };
+
 const FLOW = [
-  { label: "Your SDKs", note: "Segment, PostHog, Mixpanel, RevenueCat" },
+  { label: "SDKs & webhooks", note: "Segment, PostHog, Mixpanel, RevenueCat" },
   { label: "Ingest Worker", note: "validates every event" },
   { label: "Pipelines", note: "batches to Iceberg" },
   { label: "R2", note: "Iceberg tables you own" },
@@ -39,15 +52,18 @@ const maxBar = Math.max(...BARS.map((bar) => bar.value));
         <span class="hp-dot" aria-hidden="true"></span>
         Open source · MIT · Runs in your Cloudflare account
       </p>
-      <h1 id="_top" data-page-title set:html={title} />
+      <h1 id="_top" data-page-title data-hp-hero>
+        {titleParts.before}{titleParts.accent && <span class="hp-accent">{titleParts.accent}</span>}{titleParts.after}
+      </h1>
       {tagline && <p class="hp-tagline" set:html={tagline} />}
       {
         actions.length > 0 && (
           <div class="hp-actions">
-            {actions.map(({ link, text, variant, icon }) => (
+            {actions.map(({ link, text, variant, icon, attrs }) => (
               <a
                 class:list={["hp-btn", variant === "minimal" ? "hp-btn-ghost" : variant === "secondary" ? "hp-btn-soft" : "hp-btn-primary"]}
                 href={link}
+                {...attrs}
               >
                 {text}
                 {icon?.type === "icon" && <Icon name={icon.name} size="1.1em" class="hp-btn-icon" />}
@@ -62,8 +78,8 @@ const maxBar = Math.max(...BARS.map((bar) => bar.value));
         <code>{INSTALL_COMMAND}</code>
         <button type="button" class="hp-copy-btn" data-copy={INSTALL_COMMAND} aria-label="Copy the install command">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
-          <span class="hp-copied" aria-live="polite"></span>
         </button>
+        <span class="hp-copied" role="status" aria-live="polite"></span>
       </div>
     </div>
 
@@ -73,7 +89,7 @@ const maxBar = Math.max(...BARS.map((bar) => bar.value));
         <span class="hp-badge">example</span>
       </div>
       <div class="hp-session-body">
-        <p class="hp-ask">Which platform brought the most sign-ups this week?</p>
+        <p class="hp-ask">Which platform brought the most sign-ups in the last 7 days?</p>
         <div class="hp-tool">
           <div class="hp-tool-head">
             <span class="hp-tool-mark" aria-hidden="true"></span>
@@ -124,7 +140,7 @@ const maxBar = Math.max(...BARS.map((bar) => bar.value));
 <script>
   for (const button of document.querySelectorAll<HTMLButtonElement>(".hp-copy-btn")) {
     button.addEventListener("click", async () => {
-      const status = button.querySelector(".hp-copied");
+      const status = button.nextElementSibling;
       try {
         await navigator.clipboard.writeText(button.dataset.copy ?? "");
         if (status) status.textContent = "Copied";
@@ -278,6 +294,7 @@ const maxBar = Math.max(...BARS.map((bar) => bar.value));
   }
 
   .hp-install {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 0.6rem;
@@ -296,6 +313,7 @@ const maxBar = Math.max(...BARS.map((bar) => bar.value));
   }
 
   .hp-install code {
+    min-width: 0;
     color: var(--sl-color-white);
     background: none;
     padding: 0;

@@ -213,7 +213,7 @@ starlight-toc a[aria-current="true"]:hover {
   border-top-color: transparent;
 }
 
-h1#_top {
+h1#_top:not([data-hp-hero]) {
   font-weight: 700;
   letter-spacing: -0.025em;
 }
@@ -244,7 +244,7 @@ h1#_top {
 }
 
 /* ---------- Links ---------- */
-.sl-markdown-content a:not(:where(.not-content *)) {
+.sl-markdown-content a:not(:where(.not-content *, .sl-link-card a, .sl-anchor-link)) {
   color: var(--sl-color-text-accent);
   text-decoration-line: underline;
   text-decoration-thickness: 1px;
@@ -253,7 +253,7 @@ h1#_top {
   transition: text-decoration-color 120ms ease;
 }
 
-.sl-markdown-content a:not(:where(.not-content *)):hover {
+.sl-markdown-content a:not(:where(.not-content *, .sl-link-card a, .sl-anchor-link)):hover {
   text-decoration-color: currentColor;
 }
 
