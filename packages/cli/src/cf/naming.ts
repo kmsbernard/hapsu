@@ -9,8 +9,8 @@
  * the reserved Worker config names (`ingest`, `mcp`, `jobs`). Disposable instances put a random
  * string in their label (`hapsu init --disposable [--label <tag>]`).
  *
- * Teardown refuses any name outside the scheme and any protected account resources name
- * (`assertTeardownAllowed`). Init and upgrade use the same decision
+ * Teardown refuses any name outside the scheme and any instance the operator protects
+ * (`assertTeardownAllowed`, instance-guard.ts). Init and upgrade use the same decision
  * (`assertInstanceOperationAllowed`) for a flag, a generated name, a config preselect, and an
  * interactive answer. Ownership is checked by exact derived name or `<instance>-<app>` generated
  * name (never prefix matching), backed by explicit bucket and Worker ownership markers.
@@ -22,6 +22,7 @@ import {
   DISPOSABLE_TAG_RE,
   INSTANCE_RE,
   LABEL_RE,
+  type ProtectionContext,
   RESERVED_LABELS,
   teardownNameDecision,
 } from "./instance-guard.ts";
@@ -33,7 +34,6 @@ export {
   IMPORT_FALLBACK_RE,
   INSTANCE_RE,
   LABEL_RE,
-  PROTECTED_INSTANCE_NAMES,
   RESERVED_LABELS,
   teardownNameDecision,
 } from "./instance-guard.ts";
@@ -80,32 +80,29 @@ export function checkInstanceName(name: string): string {
 }
 
 /**
- * The name `hapsu teardown` may delete. Refuses a protected account resources instance and any
- * name outside the instance pattern, before a request is made.
+ * The name `hapsu teardown` may delete. Refuses a protected instance and any name outside
+ * the instance pattern, before a request is made.
  */
-export function assertTeardownAllowed(name: string): string {
-  const decision = teardownNameDecision(name);
-  if (!decision.ok && decision.reason === "protected") {
-    throw new UsageError(
-      `refusing to tear down "${decision.name}": it is listed in protected account resources and must not be deleted`,
-    );
+export function assertTeardownAllowed(name: string, context: ProtectionContext): string {
+  const decision = teardownNameDecision(name, context);
+  if (!decision.ok && decision.reason !== "pattern") {
+    throw new UsageError(`refusing to tear down "${decision.name}": ${decision.detail}`);
   }
   return checkInstanceName(name);
 }
 
 /**
  * The name `hapsu init` or `hapsu upgrade` may target. Same decision as teardown:
- * a protected account resources name is refused even when it also fails the instance pattern.
+ * a protected name is refused even when it also fails the instance pattern.
  */
 export function assertInstanceOperationAllowed(
   name: string,
   operation: "init" | "upgrade",
+  context: ProtectionContext,
 ): string {
-  const decision = teardownNameDecision(name);
-  if (!decision.ok && decision.reason === "protected") {
-    throw new UsageError(
-      `refusing to ${operation} "${decision.name}": it is listed in protected account resources and must not be modified`,
-    );
+  const decision = teardownNameDecision(name, context);
+  if (!decision.ok && decision.reason !== "pattern") {
+    throw new UsageError(`refusing to ${operation} "${decision.name}": ${decision.detail}`);
   }
   return checkInstanceName(name);
 }

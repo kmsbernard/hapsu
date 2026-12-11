@@ -865,7 +865,7 @@ describe("belongsToInstance & listInstanceResources", () => {
     expect(belongsToInstance("hapsu_e2eabc123_events_stream", INSTANCE)).toBe(true);
     expect(belongsToInstance(`${INSTANCE}4`, INSTANCE)).toBe(false);
     expect(belongsToInstance("hapsu-ingest-staging", INSTANCE)).toBe(false);
-    expect(belongsToInstance("hapsu-p2-wejnc9", INSTANCE)).toBe(false);
+    expect(belongsToInstance("hapsu-p2-abc123", INSTANCE)).toBe(false);
   });
 
   it("lists matching resources across all Cloudflare resource types while ignoring foreign ones", async () => {

@@ -79,7 +79,7 @@ describe("N1 §3.1: name grammar, reserved labels, old form refused, no default 
     ["hapsu-mcp", false],
     ["hapsu-jobs", false],
     ["hapsu-d1-k3x9qa", false], // old form
-    ["hapsu-p6-q1upzm", false], // old form / protected
+    ["hapsu-p6-abc123", false], // old form
     ["hapsu-prod_1", false],
     ["hapsu-Prod", false],
     ["hapsu-", false],
@@ -136,7 +136,7 @@ describe("N1 §3.1: name grammar, reserved labels, old form refused, no default 
 });
 
 describe("N1 §3.2: ownership by exact name (never captures sibling or old-form instances)", () => {
-  // Account listing holds hapsu-p6, hapsu-p6-q1upzm, hapsu-ingest-staging, hapsu-p6x (§5 table).
+  // Account listing holds hapsu-p6, hapsu-p6-abc123, hapsu-ingest-staging, hapsu-p6x (§5 table).
   const cases: readonly [string, "hapsu-p6" | "hapsu-p6x" | null][] = [
     ["hapsu-p6", "hapsu-p6"],
     ["hapsu_p6_events_stream", "hapsu-p6"],
@@ -151,11 +151,11 @@ describe("N1 §3.2: ownership by exact name (never captures sibling or old-form 
     ["hapsu-p6-ingest_WriteKeyQuota", "hapsu-p6"],
     ["hapsu-p6-ingest_QuarantineCounters", "hapsu-p6"],
     ["hapsu-p6-jobs-jobscontainer", "hapsu-p6"],
-    ["hapsu-p6-q1upzm", null],
-    ["hapsu-p6-q1upzm-ingest", null],
-    ["hapsu-p6-q1upzm-ingest_WriteKeyQuota", null],
-    ["hapsu-p6-q1upzm-jobs-jobscontainer", null],
-    ["hapsu_p6_q1upzm_events_stream", null],
+    ["hapsu-p6-abc123", null],
+    ["hapsu-p6-abc123-ingest", null],
+    ["hapsu-p6-abc123-ingest_WriteKeyQuota", null],
+    ["hapsu-p6-abc123-jobs-jobscontainer", null],
+    ["hapsu_p6_abc123_events_stream", null],
     ["hapsu-ingest-staging", null],
     ["hapsu-ingest-staging_WriteKeyQuota", null],
     ["hapsu-jobs-staging-jobscontainer", null],
@@ -170,31 +170,31 @@ describe("N1 §3.2: ownership by exact name (never captures sibling or old-form 
     expect(belongsTo(resource, "hapsu-p6x")).toBe(owner === "hapsu-p6x");
   });
 
-  it("belongsToWorkerResource rejects non-app suffixes like -q1upzm", () => {
+  it("belongsToWorkerResource rejects non-app suffixes like -abc123", () => {
     expect(belongsToWorkerResource("hapsu-p6-ingest_WriteKeyQuota", "hapsu-p6")).toBe(true);
     expect(belongsToWorkerResource("hapsu-p6-jobs-jobscontainer", "hapsu-p6")).toBe(true);
-    expect(belongsToWorkerResource("hapsu-p6-q1upzm-ingest_WriteKeyQuota", "hapsu-p6")).toBe(false);
+    expect(belongsToWorkerResource("hapsu-p6-abc123-ingest_WriteKeyQuota", "hapsu-p6")).toBe(false);
     expect(belongsToWorkerResource("hapsu-p6-custom", "hapsu-p6")).toBe(false);
   });
 
-  it("teardown of hapsu-p6 never touches hapsu-p6-q1upzm, hapsu-ingest-staging, or hapsu-p6x", async () => {
+  it("teardown of hapsu-p6 never touches hapsu-p6-abc123, hapsu-ingest-staging, or hapsu-p6x", async () => {
     const fake = new FakeCloudflare();
     fake.seedForeign();
-    // Seed hapsu-p6-q1upzm resources (protected old-form) + hapsu-p6x (sibling new-form).
-    fake.buckets.set("hapsu-p6-q1upzm", new Set(["data/a.parquet"]));
-    fake.workers.set("hapsu-p6-q1upzm-ingest", { secrets: {}, config: {}, workersDev: true });
+    // Seed hapsu-p6-abc123 resources (old form) + hapsu-p6x (sibling new-form).
+    fake.buckets.set("hapsu-p6-abc123", new Set(["data/a.parquet"]));
+    fake.workers.set("hapsu-p6-abc123-ingest", { secrets: {}, config: {}, workersDev: true });
     fake.namespaces.push({
       id: "ns-q1",
-      script: "hapsu-p6-q1upzm-ingest",
+      script: "hapsu-p6-abc123-ingest",
       class: "WriteKeyQuota",
-      name: "hapsu-p6-q1upzm-ingest_WriteKeyQuota",
+      name: "hapsu-p6-abc123-ingest_WriteKeyQuota",
     });
     fake.containerApps.push({
       id: "ca-q1",
-      name: "hapsu-p6-q1upzm-jobs-jobscontainer",
+      name: "hapsu-p6-abc123-jobs-jobscontainer",
       durable_objects: { namespace_id: "ns-q1" },
     });
-    fake.images.set("hapsu-p6-q1upzm-jobs-jobscontainer", ["v1"]);
+    fake.images.set("hapsu-p6-abc123-jobs-jobscontainer", ["v1"]);
     expect((await cf(fake, ["init", "--label", "p6x"])).code).toBe(0);
     const keepInventory = fake.inventory();
 

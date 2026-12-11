@@ -32,6 +32,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -56,35 +57,73 @@ TASK_RE = re.compile(r"^[a-z0-9]{1,12}$")
 BUCKET_MARKER_KEY = "_hapsu/instance.json"
 
 
+PROTECTED_INSTANCES_ENV = "HAPSU_PROTECTED_INSTANCES"
+PROTECTED_ENTRY_RE = re.compile(r"hapsu(?:-[a-z0-9]+)+")
+
+
+def _protected_instances_file() -> Path:
+    """Same directory as resolveConfigPaths in packages/cli/src/cf/config-store.ts (POSIX)."""
+    pinned = os.getenv("HAPSU_CONFIG_DIR", "").strip()
+    if pinned:
+        return Path(pinned).absolute() / "protected-instances.json"
+    xdg = os.getenv("XDG_CONFIG_HOME", "").strip()
+    home = os.getenv("HOME", "").strip() or str(Path.home())
+    base = Path(xdg) if os.path.isabs(xdg) else Path(home) / ".config"
+    return base / "hapsu" / "protected-instances.json"
+
+
+def _read_protected_file(file: Path) -> list[Any]:
+    try:
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return []
+    with os.fdopen(fd, encoding="utf-8") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("must be a regular file owned by you with mode 0600")
+        data = json.load(handle)
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"protectedInstances"}
+        or not isinstance(data["protectedInstances"], list)
+    ):
+        raise ValueError('must be exactly {"protectedInstances": ["hapsu-<label>", ...]}')
+    return data["protectedInstances"]
+
+
 def protected_instance_names() -> frozenset[str]:
-    """Work-plan section 7, the same list as PROTECTED_INSTANCE_NAMES in instance-guard.ts."""
-    text = (REPO_ROOT / "packages/cli/src/cf/instance-guard.ts").read_text(encoding="utf-8")
-    match = re.search(
-        r"export const PROTECTED_INSTANCE_NAMES: readonly string\[\] = \[(.*?)\];",
-        text,
-        re.DOTALL,
-    )
-    if match is None:
-        raise SystemExit("protected instance list is missing from instance-guard.ts")
-    names = tuple(re.findall(r'"([^"]+)"', match.group(1)))
-    if not names:
-        raise SystemExit("protected instance list is empty")
+    """The operator's protected names, from the same two sources as the CLI's instance-guard.ts.
+
+    Exits when a configured source cannot be read: protection must never silently disappear.
+    """
+    file = _protected_instances_file()
+    env = [token for token in os.getenv(PROTECTED_INSTANCES_ENV, "").split(",") if token.strip()]
+    try:
+        in_file = _read_protected_file(file)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"protected instances could not be checked ({file}: {exc})") from exc
+    names = set()
+    for source, entries in ((PROTECTED_INSTANCES_ENV, env), (file, in_file)):
+        for entry in entries:
+            name = entry.strip().lower() if isinstance(entry, str) else ""
+            if not PROTECTED_ENTRY_RE.fullmatch(name):
+                raise SystemExit(
+                    f"protected instances could not be checked ({source}: invalid entry {entry!r})"
+                )
+            names.add(name)
     return frozenset(names)
-
-
-PROTECTED_INSTANCE_NAMES = protected_instance_names()
 
 
 def _is_legacy_state_backed(prefix: str) -> bool:
     return bool(
-        prefix not in PROTECTED_INSTANCE_NAMES
+        prefix.lower() not in protected_instance_names()
         and OLD_PREFIX_RE.fullmatch(prefix)
         and (STATE_DIR / f"{prefix}.json").is_file()
     )
 
 
 def is_allowed_prefix(prefix: str) -> bool:
-    if prefix in PROTECTED_INSTANCE_NAMES:
+    if prefix.lower() in protected_instance_names():
         return False
     if PREFIX_RE.fullmatch(prefix):
         return True
@@ -104,9 +143,10 @@ class Stack:
     account_id: str
 
     def __post_init__(self) -> None:
-        if self.prefix in PROTECTED_INSTANCE_NAMES:
+        if self.prefix.lower() in protected_instance_names():
             raise SystemExit(
-                f"refusing prefix {self.prefix!r}: listed in protected account resources and must not be deleted"
+                f"refusing prefix {self.prefix!r}: it is a protected instance, listed in "
+                f"{PROTECTED_INSTANCES_ENV} or {_protected_instances_file()}"
             )
         if not is_allowed_prefix(self.prefix):
             raise SystemExit(

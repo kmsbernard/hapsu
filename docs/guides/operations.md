@@ -410,6 +410,21 @@ hapsu teardown --name <disposable-instance> --yes
 
 Non-interactive teardown (`--yes` or non-TTY without `--dry-run`) never uses stored keychain credentials, always requires `CLOUDFLARE_API_TOKEN` in the environment plus `--name <instance>`, and refuses instances not marked `"disposable": true` unless `--allow-non-disposable` is also passed.
 
+### Protecting an Instance from Teardown
+
+List the instances you never want to lose by full name. Either source works, and both apply when both are set:
+
+- **Environment variable:** `HAPSU_PROTECTED_INSTANCES="hapsu-prod,hapsu-eu"`
+- **Local file:** `protected-instances.json` in the Hapsu config directory: `~/.config/hapsu/` on macOS and Linux (or `$XDG_CONFIG_HOME/hapsu/`), `%APPDATA%\hapsu\` on Windows, or `$HAPSU_CONFIG_DIR` when set.
+
+```bash
+mkdir -p ~/.config/hapsu
+echo '{ "protectedInstances": ["hapsu-prod"] }' > ~/.config/hapsu/protected-instances.json
+chmod 600 ~/.config/hapsu/protected-instances.json
+```
+
+`hapsu teardown`, `hapsu init`, and `hapsu upgrade` refuse a protected instance, including with `--dry-run`, and say which source lists it. Take the name off the list while you upgrade or reconfigure that instance, then put it back. If the list is malformed, a symbolic link, or readable by other users, these commands refuse every instance until you fix it. A missing file protects nothing. Protection is local to the computer or CI job that has the setting.
+
 ---
 
 **Next:** Review [Costs, Spend Bounds & Scaling](./costs-and-quotas.md) and [Privacy, Security, TTL & GDPR](./privacy-security-gdpr.md) before launching to production.

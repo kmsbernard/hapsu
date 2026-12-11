@@ -541,6 +541,9 @@ describe("Step 4: blockers, workflow statuses, API endpoints, upgrade guard & st
           CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
           HAPSU_DATA_TOKEN: DATA_TOKEN,
           HAPSU_SQL_TOKEN: SQL_TOKEN,
+          // Never read or write the developer's own ~/.config/hapsu.
+          HAPSU_NO_STORED_AUTH: "1",
+          HAPSU_CONFIG_DIR: "/nonexistent/hapsu-test-config",
         },
         interactive: false,
         fetch: fetchOverride ?? fake.fetch,

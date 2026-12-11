@@ -229,30 +229,15 @@ export function streamHttpProblems(initSource: string, provisionSource: string):
   return problems;
 }
 
-/** Instance names an account-resource bullet says not to modify, delete, or purge. */
-export function protectedNamesFromDocument(markdown: string): string[] {
-  const names = new Set<string>();
-  for (const bullet of markdown.split(/\n(?=- )/)) {
-    if (!/do not (?:modify|upgrade|delete|purge)/i.test(bullet)) continue;
-    for (const hit of bullet.matchAll(/`(hapsu-[a-z0-9]+(?:-[a-z0-9]+)+)`/g)) {
-      const name = hit[1];
-      if (name !== undefined) names.add(name);
-    }
-  }
-  return [...names].sort();
-}
-
-export function protectedListProblems(
-  resources: string | readonly string[],
-  codeNames: readonly string[],
-): string[] {
-  const documented =
-    typeof resources === "string" ? protectedNamesFromDocument(resources) : [...resources].sort();
-  const code = [...codeNames].sort();
-  if (documented.join("\n") === code.join("\n")) return [];
-  return [
-    `protected account resources (${documented.join(", ") || "none"}) does not match the code list (${code.join(", ") || "none"})`,
-  ];
+/**
+ * Literals shaped like one deployed instance or Worker: `hapsu-<part>-<6 chars>` (or the
+ * underscore form) whose 6-character suffix mixes letters and digits. No such name belongs in
+ * the published CLI; protected names are the operator's configuration.
+ */
+export function hardcodedInstanceNames(source: string): string[] {
+  const shaped =
+    /\bhapsu(?:[-_][a-z0-9]+)*[-_](?=[a-z0-9]*[0-9])(?=[a-z0-9]*[a-z])[a-z0-9]{6}(?![a-z0-9])/gi;
+  return [...new Set(source.match(shaped) ?? [])].sort();
 }
 
 /** Drop line and block comments so a commented-out call is not treated as a live guard. */
@@ -287,27 +272,27 @@ export const INSTANCE_GUARD_SITES: readonly {
 }[] = [
   {
     file: "command",
-    snippet: 'assertInstanceOperationAllowed(flags.name, "init")',
+    snippet: 'assertInstanceOperationAllowed(flags.name, "init", io)',
     label: "init flag",
   },
   {
     file: "command",
-    snippet: 'assertInstanceOperationAllowed(generated, "init")',
+    snippet: 'assertInstanceOperationAllowed(generated, "init", io)',
     label: "init generated name",
   },
   {
     file: "wizard",
-    snippet: 'assertInstanceOperationAllowed(promptedName, "init")',
+    snippet: 'assertInstanceOperationAllowed(promptedName, "init", rawIo)',
     label: "init prompt",
   },
   {
     file: "command",
-    snippet: 'assertInstanceOperationAllowed(flags.name, "upgrade")',
+    snippet: 'assertInstanceOperationAllowed(flags.name, "upgrade", io)',
     label: "upgrade flag",
   },
   {
     file: "command",
-    snippet: 'assertInstanceOperationAllowed(candidate, "upgrade")',
+    snippet: 'assertInstanceOperationAllowed(candidate, "upgrade", io)',
     label: "upgrade resolved name",
   },
 ];
