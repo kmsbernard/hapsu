@@ -8,6 +8,7 @@ import {
 import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "./env.ts";
 import {
+  addStageDetails,
   batchTag,
   exportStartStepName,
   exportStatusStepName,
@@ -22,6 +23,8 @@ import {
   importReleaseCommand,
   leaseWaitStepName,
   loadStepName,
+  MAX_RATE_LIMIT_WAITS,
+  mixpanelStageStepName,
   type ParsedStageReport,
   type PreparedBatch,
   parseExportIds,
@@ -29,7 +32,10 @@ import {
   parsePreparedBatches,
   parseStageReport,
   planStepName,
+  rateLimitSleepSeconds,
+  rateLimitWaitStepName,
   refreshLockStepName,
+  type StageDetails,
   stageAdvanceWatermarkCommand,
   stageBatchCommand,
   stageCleanupRunCommand,
@@ -65,6 +71,7 @@ export {
   importPlanCommand,
   importReleaseCommand,
   MAX_BATCH_PLAN_DAYS,
+  MAX_RATE_LIMIT_WAITS,
   type ParsedStageReport,
   type PreparedBatch,
   parseImportPlan,
@@ -97,6 +104,8 @@ export interface ImportRunSummary {
   skippedChunks: number;
   hasRevenueCatEvents: boolean;
   watermark: Json | null;
+  /** What a Mixpanel import left out, per reason. Absent for PostHog. */
+  details?: StageDetails;
 }
 
 export interface ImportVerifySummary {
@@ -258,7 +267,7 @@ async function rollbackImportRun(
       const clean = await runJobAttempt(
         runner,
         "rollback-cleanup",
-        stageCleanupRunCommand(params.runId, instanceId, { lockOnly }),
+        stageCleanupRunCommand(params.runId, instanceId, { lockOnly, source: params.source }),
         ROLLBACK_TIMEOUT_MS,
         1,
         { freshContainer: !containerWarm },
@@ -306,16 +315,18 @@ async function rollbackImportRun(
 }
 
 /**
- * Remote PostHog history import & verification Workflow (brief 6.9, Amendment 6).
+ * Remote history import & verification Workflow (brief 6.9, Amendments 6 and 17).
  *
- * Pure orchestrator (no PostHog/R2 code, no `nodejs_compat`, no R2 binding):
- * - Preflight: validate params & confirm `POSTHOG_API_KEY` secret is bound before starting a container.
+ * Pure orchestrator (no vendor or R2 code, no `nodejs_compat`, no R2 binding):
+ * - Preflight: validate params & confirm the source's secret is bound before starting a container.
  * - Step 0: `prepare-run` with ONE guard saga rollback (never per-batch, never in `catch`).
  * - `action === "verify"`: `prepare-run --mode verify` → `verify` → `cleanup-run`.
  * - `action === "import"`: `prepare-run` → per-batch (`export-start` → `export-status` with
  *   `step.sleep` backoff & `export_restart_required` recovery → `stage` → empty-batch branch or
  *   `plan` with `lease_busy` 5m backoff cap 90m → `load <day>` with per-day lock heartbeat →
  *   `finalize` → `advance-watermark`) → best-effort `cleanup-run`.
+ * - `source: "mixpanel"`: one `stage` per batch does export and staging together, with a 15-minute
+ *   sleep on `rate_limited`. Everything before and after it is the same.
  * - Always stops `IMPORT_CONTAINER` (`standard-2`) in `finally`.
  */
 export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
@@ -332,9 +343,9 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       throw new NonRetryableError(message);
     }
 
-    if (!this.env.POSTHOG_API_KEY?.trim()) {
-      const message =
-        "preflight: [config_error] POSTHOG_API_KEY secret is not configured on hapsu-jobs";
+    const missingSecret = this.missingSecret(params);
+    if (missingSecret) {
+      const message = `preflight: [config_error] ${missingSecret} secret is not configured on hapsu-jobs`;
       log("jobs.workflow.failed", {
         instanceId: event.instanceId,
         job: "import",
@@ -375,7 +386,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
           IMPORT_VERIFY_POLICY,
           { acceptFailure: (report) => report.error_code === "verify_failed" },
         );
-        await this.bestEffortCleanup(step, runner, params.runId, event.instanceId);
+        await this.bestEffortCleanup(step, runner, params, event.instanceId);
         const ok = verifyStep.report.ok === true;
         const status = ok ? "verified" : "verify_failed";
         log("jobs.workflow.done", {
@@ -438,22 +449,20 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       let exportedEdges = 0;
       let skippedChunks = 0;
       let hasRevenueCatEvents = false;
+      let details: StageDetails | undefined;
       let lastWatermark: Json | null = prepared.watermark;
 
       for (const batch of prepared.batches) {
         const tag = batchTag(batch.index);
-        const staged = await this.exportAndStageBatch(
-          step,
-          runner,
-          params,
-          batch,
-          tag,
-          event.instanceId,
-        );
+        const staged =
+          params.source === "mixpanel"
+            ? await this.stageMixpanelBatch(step, runner, params, batch, tag, event.instanceId)
+            : await this.exportAndStageBatch(step, runner, params, batch, tag, event.instanceId);
 
         totalInputRows += staged.totalInputRows;
         exportedEdges += staged.acceptedEdges;
         if (staged.hasRevenueCatEvents) hasRevenueCatEvents = true;
+        if (staged.details) details = addStageDetails(details, staged.details);
 
         // Empty batch (0 chunks, no manifest.json) skips plan/load/finalize cleanly.
         if (staged.status === "staged") {
@@ -493,7 +502,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
                   step,
                   runner,
                   refreshLockStepName(tag, `d${dayIdx}`),
-                  stageRefreshLockCommand(event.instanceId),
+                  stageRefreshLockCommand(event.instanceId, params.source),
                   IMPORT_SHORT_STEP_POLICY,
                 );
               }
@@ -535,7 +544,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         completedBatches++;
       }
 
-      await this.bestEffortCleanup(step, runner, params.runId, event.instanceId);
+      await this.bestEffortCleanup(step, runner, params, event.instanceId);
 
       const finalStatus: ImportRunSummary["status"] = totalInputRows === 0 ? "empty" : "loaded";
       log("jobs.workflow.done", {
@@ -552,6 +561,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         exportedEdges,
         skippedChunks,
         hasRevenueCatEvents,
+        ...(details ? { details } : {}),
       });
 
       return {
@@ -569,6 +579,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         skippedChunks,
         hasRevenueCatEvents,
         watermark: lastWatermark,
+        ...(details ? { details } : {}),
       };
     } catch (error) {
       log("jobs.workflow.failed", {
@@ -584,6 +595,16 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
     }
   }
 
+  /** The secret this run needs but does not have. Checking a Mixpanel import needs none. */
+  private missingSecret(params: ValidatedImportParams): string | null {
+    if (params.source === "mixpanel") {
+      return params.action === "verify" || this.env.MIXPANEL_SERVICE_ACCOUNT?.trim()
+        ? null
+        : "MIXPANEL_SERVICE_ACCOUNT";
+    }
+    return this.env.POSTHOG_API_KEY?.trim() ? null : "POSTHOG_API_KEY";
+  }
+
   /**
    * Releases the R2 run lock and sweeps any remaining staging objects at the end of a completed
    * run. A failure here is logged rather than turning an already-loaded, watermarked run into
@@ -592,7 +613,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
   private async bestEffortCleanup(
     step: WorkflowStep,
     runner: JobRunner,
-    runId: string,
+    { runId, source }: ValidatedImportParams,
     instanceId: string,
   ): Promise<void> {
     try {
@@ -600,7 +621,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         step,
         runner,
         IMPORT_STEP_NAMES.cleanupRun,
-        stageCleanupRunCommand(runId, instanceId),
+        stageCleanupRunCommand(runId, instanceId, { source }),
         IMPORT_SHORT_STEP_POLICY,
       );
     } catch (error) {
@@ -609,6 +630,54 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         runId,
         error: String(error),
       });
+    }
+  }
+
+  /**
+   * Streams and stages one Mixpanel batch. On HTTP 429 the Workflow sleeps rather than the
+   * container, so no container is billed for the wait, and the run lock is extended first.
+   */
+  private async stageMixpanelBatch(
+    step: WorkflowStep,
+    runner: JobRunner,
+    params: ValidatedImportParams,
+    batch: PreparedBatch,
+    tag: string,
+    owner: string,
+  ): Promise<ParsedStageReport> {
+    for (let wait = 0; ; wait++) {
+      const stepName = mixpanelStageStepName(tag, wait);
+      const stageStep = await runJobStep(
+        step,
+        runner,
+        stepName,
+        stageBatchCommand(params, batch, [], owner),
+        IMPORT_STAGE_POLICY,
+        { acceptFailure: (report) => report.error_code === "rate_limited" },
+      );
+      if (stageStep.report.ok !== false) {
+        try {
+          return parseStageReport(stageStep);
+        } catch (error) {
+          throw new NonRetryableError(`${stepName}: ${(error as Error).message}`);
+        }
+      }
+      if (wait >= MAX_RATE_LIMIT_WAITS) {
+        throw new NonRetryableError(
+          `${stepName}: [rate_limited] ${String(stageStep.report.error ?? "rate limited")} (gave up after ${MAX_RATE_LIMIT_WAITS} waits)`,
+        );
+      }
+      await runJobStep(
+        step,
+        runner,
+        refreshLockStepName(tag, `rl${wait + 1}`),
+        stageRefreshLockCommand(owner, params.source),
+        IMPORT_SHORT_STEP_POLICY,
+      );
+      await step.sleep(
+        rateLimitWaitStepName(tag, wait + 1),
+        `${rateLimitSleepSeconds(stageStep.report)} seconds`,
+      );
     }
   }
 
@@ -745,7 +814,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         step,
         runner,
         refreshLockStepName(tag, `w${wait + 1}`),
-        stageRefreshLockCommand(owner),
+        stageRefreshLockCommand(owner, params.source),
         IMPORT_SHORT_STEP_POLICY,
       );
       await step.sleep(leaseWaitStepName(tag, wait + 1), LEASE_BUSY_RETRY_DELAY);

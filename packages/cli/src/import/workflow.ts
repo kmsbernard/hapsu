@@ -322,7 +322,7 @@ export function formatWorkflowProgress(info: WorkflowInstanceInfo): string {
   }
 
   const batchVerb =
-    /^(export-start|export-status|export-wait|stage|plan|refresh-lock|lease-wait|load|finalize|watermark) b(\d{3})(?:\s+(.*))?$/.exec(
+    /^(export-start|export-status|export-wait|stage|plan|refresh-lock|lease-wait|rate-limit-wait|load|finalize|watermark) b(\d{3})(?:\s+(.*))?$/.exec(
       name,
     );
   if (batchVerb) {
@@ -374,6 +374,10 @@ export function formatWorkflowProgress(info: WorkflowInstanceInfo): string {
         return `${prefix} · advancing watermark`;
       case "refresh-lock":
         return `${prefix} · renewing run lock`;
+      case "rate-limit-wait": {
+        const wait = /^w(\d+)$/.exec(tail);
+        return `${prefix} · waiting for the Mixpanel rate limit${wait ? ` (wait ${wait[1]})` : ""}`;
+      }
       case "lease-wait": {
         const wait = /^w(\d+)$/.exec(tail);
         return wait

@@ -1,6 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env.ts";
-import { type JobRun, type JobRunnerKind, type JobRunRequest, redact, redactions } from "./jobs.ts";
+import {
+  type ImportSource,
+  type JobRun,
+  type JobRunnerKind,
+  type JobRunRequest,
+  redact,
+  redactions,
+} from "./jobs.ts";
 import { log } from "./log.ts";
 
 /**
@@ -24,7 +31,7 @@ export type ContainerLike = Pick<
 export const IDLE_ENTRYPOINT = ["sleep", "infinity"];
 /** Absolute, so the command does not depend on the exec'd process's PATH. */
 export const CLI_PATH = "/app/.venv/bin/hapsu-jobs";
-/** Bundled Node binary and standalone stager script for remote PostHog imports. */
+/** Bundled Node binary and standalone stager script for remote history imports. */
 export const NODE_PATH = "/usr/local/bin/node";
 export const STAGE_SCRIPT_PATH = "/app/stage/stage.mjs";
 /**
@@ -76,7 +83,7 @@ export function restoreInactivityTimeout(ctx: RestoreState): void {
 }
 
 export class JobsContainer extends DurableObject<Env> {
-  /** Only `ImportContainer` is permitted to execute `node-stage` or receive `POSTHOG_API_KEY`. */
+  /** Only `ImportContainer` is permitted to execute `node-stage` or receive a vendor credential. */
   protected readonly allowNodeStage: boolean = false;
   /** Test seam: when set, used instead of `ctx.container`. */
   containerForTesting: ContainerLike | undefined;
@@ -114,7 +121,7 @@ export class JobsContainer extends DurableObject<Env> {
         ? [NODE_PATH, STAGE_SCRIPT_PATH, ...request.argv]
         : [CLI_PATH, ...request.argv];
     const process = await container.exec(cmd, {
-      env: this.jobEnv(runnerKind),
+      env: this.jobEnv(runnerKind, request.source ?? "posthog"),
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -177,17 +184,19 @@ export class JobsContainer extends DurableObject<Env> {
     }
   }
 
-  private jobEnv(runnerKind: JobRunnerKind): Record<string, string> {
+  private jobEnv(runnerKind: JobRunnerKind, source: ImportSource): Record<string, string> {
     // Set TMPDIR and HOME explicitly so non-home uid 10001 works even if exec() omits image ENV.
     const env: Record<string, string> = { TMPDIR: "/tmp", HOME: "/tmp" };
     for (const name of JOB_ENV_NAMES) {
       const value = this.env[name];
       if (value) env[name] = value;
     }
-    // Least privilege: inject POSTHOG_API_KEY ONLY into node-stage exec() on ImportContainer,
-    // never into start(), TTL, GDPR, or Python PyIceberg jobs.
-    if (runnerKind === "node-stage" && this.allowNodeStage && this.env.POSTHOG_API_KEY) {
-      env.POSTHOG_API_KEY = this.env.POSTHOG_API_KEY;
+    // Least privilege: a vendor credential goes ONLY into node-stage exec() on ImportContainer,
+    // and only the one of the import's own source. Never into start(), TTL, GDPR, or Python jobs.
+    if (runnerKind === "node-stage" && this.allowNodeStage) {
+      const name = source === "mixpanel" ? "MIXPANEL_SERVICE_ACCOUNT" : "POSTHOG_API_KEY";
+      const credential = this.env[name];
+      if (credential) env[name] = credential;
     }
     return env;
   }
@@ -203,7 +212,7 @@ export class JobsContainer extends DurableObject<Env> {
 export class GdprContainer extends JobsContainer {}
 
 /**
- * Dedicated container owner for the remote PostHog history import Workflow (brief 6.9).
+ * Dedicated container owner for the remote history import Workflow (brief 6.9).
  * Separate class so `instance_type` (`standard-2`: 1 vCPU, 6 GiB RAM, 12 GB disk),
  * `max_instances`, `node-stage` access, and container metrics stay isolated from TTL
  * (`JobsContainer`, `basic`) and GDPR (`GdprContainer`, `standard-1`).

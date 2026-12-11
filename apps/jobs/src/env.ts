@@ -23,8 +23,18 @@ export interface Env {
   HAPSU_CATALOG_URI?: string;
   /** Secret: `<account>_<bucket>`. */
   HAPSU_CATALOG_WAREHOUSE?: string;
-  /** Optional secret: PostHog Personal API Key. Passed ONLY to node-stage exec() calls; never logged. */
+  /** Optional secret: PostHog Personal API Key. Passed ONLY to node-stage exec() calls of a PostHog import; never logged. */
   POSTHOG_API_KEY?: string;
+  /**
+   * Optional secret: Mixpanel service account, `username:secret`. Passed ONLY to node-stage exec()
+   * calls of a Mixpanel import; never logged.
+   */
+  MIXPANEL_SERVICE_ACCOUNT?: string;
+  /**
+   * Var: import sources this Worker supports, comma-separated. `hapsu import` reads it before it
+   * stores a credential, so an outdated Worker never receives one it cannot use.
+   */
+  HAPSU_IMPORT_SOURCES?: string;
   /** Var: Iceberg namespace (default `hapsu`). */
   HAPSU_NAMESPACE?: string;
 }

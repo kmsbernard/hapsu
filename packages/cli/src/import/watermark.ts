@@ -1,34 +1,51 @@
 /**
  * Import watermark stored under `<import-prefix>watermarks/` in the data bucket.
  *
- * Tracks the latest completed closed UTC day for a `(posthog_host, posthog_project_id,
- * hapsu_project_id)` tuple so repeat runs during cutover import only newly closed days.
+ * Tracks the latest completed closed UTC day of one import scope (source project plus Hapsu
+ * project) so repeat runs during cutover import only newly closed days.
  *
  * Safety rules:
- * - Unambiguous hashed key scoped by host + PostHog project ID + Hapsu project ID.
- * - Validated on read against the requested tuple.
+ * - Unambiguous hashed key per scope (`scopeHash`).
+ * - Validated on read against the requested scope.
  * - Advanced monotonically and contiguously: only moves forward when the run covers
  *   `fromDay <= existing.last_completed_day + 1` (never jumps over an unimported gap!).
  */
 
 import { type ObjectStore, PreconditionFailed, StoreError } from "../gdpr/store.ts";
-import { type ImportScope, scopeHash } from "./scope.ts";
+import {
+  type ImportScope,
+  MIXPANEL_REGIONS,
+  type MixpanelRegion,
+  scopeHash,
+  sourceKeyPrefix,
+} from "./scope.ts";
 import { addUtcDays } from "./window.ts";
 
 export const WATERMARK_FORMAT = "hapsu-import-watermark";
 export const WATERMARK_VERSION = 1;
 
-export interface ImportWatermark {
+interface WatermarkBase {
   readonly format: typeof WATERMARK_FORMAT;
   readonly version: typeof WATERMARK_VERSION;
-  readonly source: "posthog";
-  readonly posthog_project_id: string;
-  readonly posthog_host: string;
   readonly project_id: string;
   readonly last_completed_day: string;
   readonly last_run_id: string;
   readonly updated_at: string;
 }
+
+export interface PostHogImportWatermark extends WatermarkBase {
+  readonly source: "posthog";
+  readonly posthog_project_id: string;
+  readonly posthog_host: string;
+}
+
+export interface MixpanelImportWatermark extends WatermarkBase {
+  readonly source: "mixpanel";
+  readonly mixpanel_project_id: string;
+  readonly mixpanel_region: MixpanelRegion;
+}
+
+export type ImportWatermark = PostHogImportWatermark | MixpanelImportWatermark;
 
 export interface WatermarkSnapshot {
   readonly watermark: ImportWatermark;
@@ -37,12 +54,14 @@ export interface WatermarkSnapshot {
 
 export type WatermarkScope = ImportScope;
 
-/** Collision-free watermark key scoped to `(host, posthogProjectId, hapsuProjectId)`. */
+/** Collision-free watermark key for one scope. */
 export function watermarkKey(scope: WatermarkScope): string {
   const digest = scopeHash(scope);
-  const safePh = scope.posthogProjectId.replace(/[^A-Za-z0-9]/g, "_").slice(0, 24);
+  const source = scope.source ?? "posthog";
+  const project = scope.source === "mixpanel" ? scope.mixpanelProjectId : scope.posthogProjectId;
+  const safeProject = project.replace(/[^A-Za-z0-9]/g, "_").slice(0, 24);
   const safeHapsu = scope.hapsuProjectId.replace(/[^A-Za-z0-9]/g, "_").slice(0, 24);
-  return `watermarks/posthog-${safePh}-${safeHapsu}-${digest}.json`;
+  return `${sourceKeyPrefix(source)}watermarks/${source}-${safeProject}-${safeHapsu}-${digest}.json`;
 }
 
 export function parseWatermark(
@@ -73,29 +92,82 @@ export function parseWatermark(
   ) {
     throw new StoreError(`${where}: watermark missing valid last_completed_day`);
   }
-  const wm: ImportWatermark = {
-    format: WATERMARK_FORMAT,
-    version: WATERMARK_VERSION,
-    source: "posthog",
-    posthog_project_id: String(obj.posthog_project_id ?? ""),
-    posthog_host: String(obj.posthog_host ?? ""),
+  const base = {
     project_id: String(obj.project_id ?? ""),
     last_completed_day: obj.last_completed_day,
     last_run_id: String(obj.last_run_id ?? ""),
     updated_at: String(obj.updated_at ?? ""),
   };
-  if (expected) {
-    if (
-      wm.posthog_host !== expected.posthogHost ||
-      wm.posthog_project_id !== expected.posthogProjectId ||
-      wm.project_id !== expected.hapsuProjectId
-    ) {
+  let wm: ImportWatermark;
+  if (obj.source === "mixpanel") {
+    const region = MIXPANEL_REGIONS.find((r) => r === obj.mixpanel_region);
+    if (!region) {
       throw new StoreError(
-        `${where}: watermark scope (${wm.posthog_host}, ${wm.posthog_project_id}, ${wm.project_id}) does not match requested target`,
+        `${where}: unknown mixpanel_region ${JSON.stringify(obj.mixpanel_region)}`,
       );
     }
+    wm = {
+      format: WATERMARK_FORMAT,
+      version: WATERMARK_VERSION,
+      source: "mixpanel",
+      mixpanel_project_id: String(obj.mixpanel_project_id ?? ""),
+      mixpanel_region: region,
+      ...base,
+    };
+  } else {
+    wm = {
+      format: WATERMARK_FORMAT,
+      version: WATERMARK_VERSION,
+      source: "posthog",
+      posthog_project_id: String(obj.posthog_project_id ?? ""),
+      posthog_host: String(obj.posthog_host ?? ""),
+      ...base,
+    };
+  }
+  if (expected && !matchesScope(wm, expected)) {
+    const origin =
+      wm.source === "mixpanel"
+        ? `${wm.mixpanel_region}, ${wm.mixpanel_project_id}`
+        : `${wm.posthog_host}, ${wm.posthog_project_id}`;
+    throw new StoreError(
+      `${where}: watermark scope (${origin}, ${wm.project_id}) does not match requested target`,
+    );
   }
   return wm;
+}
+
+function matchesScope(wm: ImportWatermark, scope: WatermarkScope): boolean {
+  if (wm.project_id !== scope.hapsuProjectId) return false;
+  if (wm.source === "mixpanel") {
+    return (
+      scope.source === "mixpanel" &&
+      wm.mixpanel_region === scope.mixpanelRegion &&
+      wm.mixpanel_project_id === scope.mixpanelProjectId
+    );
+  }
+  return (
+    scope.source !== "mixpanel" &&
+    wm.posthog_host === scope.posthogHost &&
+    wm.posthog_project_id === scope.posthogProjectId
+  );
+}
+
+function sourceFields(
+  scope: WatermarkScope,
+):
+  | Pick<MixpanelImportWatermark, "source" | "mixpanel_project_id" | "mixpanel_region">
+  | Pick<PostHogImportWatermark, "source" | "posthog_project_id" | "posthog_host"> {
+  return scope.source === "mixpanel"
+    ? {
+        source: "mixpanel",
+        mixpanel_project_id: scope.mixpanelProjectId,
+        mixpanel_region: scope.mixpanelRegion,
+      }
+    : {
+        source: "posthog",
+        posthog_project_id: scope.posthogProjectId,
+        posthog_host: scope.posthogHost,
+      };
 }
 
 export async function readWatermark(
@@ -111,14 +183,14 @@ export async function readWatermark(
   };
 }
 
-export interface AdvanceWatermarkInput extends WatermarkScope {
+export type AdvanceWatermarkInput = WatermarkScope & {
   /** Inclusive start UTC day covered by this run (used to prevent jumping over gaps). */
   readonly coveredFromDay: string;
   /** Inclusive end UTC day covered by this run. */
   readonly completedThroughDay: string;
   readonly runId: string;
   readonly now: Date;
-}
+};
 
 export interface AdvanceWatermarkResult {
   readonly watermark: ImportWatermark | null;
@@ -137,14 +209,9 @@ export async function advanceWatermark(
   store: ObjectStore,
   input: AdvanceWatermarkInput,
 ): Promise<AdvanceWatermarkResult> {
-  const scope: WatermarkScope = {
-    posthogHost: input.posthogHost,
-    posthogProjectId: input.posthogProjectId,
-    hapsuProjectId: input.hapsuProjectId,
-  };
-  const key = watermarkKey(scope);
+  const key = watermarkKey(input);
   for (let attempt = 1; attempt <= 4; attempt++) {
-    const existing = await readWatermark(store, scope);
+    const existing = await readWatermark(store, input);
     if (existing) {
       if (existing.watermark.last_completed_day >= input.completedThroughDay) {
         return {
@@ -165,9 +232,7 @@ export async function advanceWatermark(
     const next: ImportWatermark = {
       format: WATERMARK_FORMAT,
       version: WATERMARK_VERSION,
-      source: "posthog",
-      posthog_project_id: input.posthogProjectId,
-      posthog_host: input.posthogHost,
+      ...sourceFields(input),
       project_id: input.hapsuProjectId,
       last_completed_day: input.completedThroughDay,
       last_run_id: input.runId,
