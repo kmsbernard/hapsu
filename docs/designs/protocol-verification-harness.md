@@ -2,7 +2,7 @@
 
 > **Architecture design record (implemented):** For day-to-day harness commands and current coverage, see [`harness/README.md`](../../harness/README.md).
 
-- **Status:** Draft 7, approved in principle (2026-12-05). The five decisions of §14 were confirmed by human decision on 2026-12-05 and are reflected in `docs/hapsu-project-brief.md` (amendment 2 of that date), the GitHub issues for track H and `AGENTS.md`. Built and merged in PR #11 (2026-12-07): the tasks of §15 are done except H12, H6a, H9 and H7, whose remaining work is tracked in [GitHub issues](https://github.com/kmsbernard/hapsu/issues) using [the issue workflow](../issue-tracking.md); results are in `docs/completed-work.md` (track H). The text below is the design as approved and still speaks of the tasks as pending; §16 lists what was unverified at that time.
+- **Status:** Draft 7, approved in principle (2026-12-05). The five decisions of §14 were confirmed by human decision on 2026-12-05 and are reflected in `docs/hapsu-project-brief.md` (amendment 2 of that date), the GitHub issues for track H and `AGENTS.md`. Built and merged in PR #11 (2026-12-07): the tasks of §15 are done except H12, H6a, H9 and H7, whose remaining work is tracked in [GitHub issues](https://github.com/kmsbernard/hapsu/issues) using [the issue workflow](../issue-tracking.md). The text below is the design as approved and still speaks of the tasks as pending; §16 lists what was unverified at that time.
 - **Goal:** An agent working unattended on a protocol adapter or on the import tool produces better work because of this harness. Concretely, the agent:
   1. finds out early, and by itself, when its change is wrong;
   2. can tell a wrong change from an unavailable environment;

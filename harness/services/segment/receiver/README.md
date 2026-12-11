@@ -2,23 +2,24 @@
 
 Standing lightweight Cloudflare Worker that receives forwarded Segment **Webhooks (Actions)** events from `segment/scratch` and exposes a Bearer-authenticated read-back endpoint for `pnpm harness verify segment ingest --level 3` (Check A).
 
-- **Approved standing instance:** `hapsu-seg-rx-f62435` (pinned in `wrangler.jsonc`). Do **not** deploy a second standing Worker unless retiring and replacing `hapsu-seg-rx-f62435`.
+- **One standing instance per operator:** named `hapsu-seg-rx-<6chars>`. Do **not** deploy a second one unless you are retiring and replacing the first.
 - **Why standing?** Segment Free has no Export API and no Public API, so the destination URL must be registered once in the Segment UI.
 - **Cost & privacy:** Pure serverless (0 requests when idle = $0), SQLite Durable Object with alarm-driven 24-hour idle TTL expiry and a 5,000-row post-insert cap. Only the minimal allowlisted Check A fields (`type`, `event`, `messageId`, `userId`, `anonymousId`, `timestamp`, `originalTimestamp`, `receivedAt`) of synthetic events carrying `hapsu_harness_run_id` are stored.
-- **Pinned approved name:** `wrangler.jsonc` pins `"name": "hapsu-seg-rx-f62435"` so running `wrangler deploy` without `--name` can never create an unapproved Worker name.
+- **The live name is not in the repository:** `wrangler.jsonc` has the placeholder `hapsu-seg-rx-example`, so always pass `--name`. Keep the real name in your harness state directory (`export_host` in `projects.json`) and in your local protected list (`protected-instances.json` or `HAPSU_PROTECTED_INSTANCES`).
 
-## Updating the Existing Approved Instance (`hapsu-seg-rx-f62435`)
+## Updating an Existing Instance
 
-To deploy code updates without changing existing secrets or the Segment UI configuration:
+To deploy code updates without changing existing secrets or the Segment UI configuration, use the name of your existing Worker:
 
 ```bash
+WORKER_NAME="hapsu-seg-rx-<6chars>"
 pnpm exec wrangler deploy \
   --config harness/services/segment/receiver/wrangler.jsonc \
-  --name hapsu-seg-rx-f62435 \
+  --name "$WORKER_NAME" \
   --keep-vars
 ```
 
-## Fresh Provisioning (Only If Retiring & Replacing `hapsu-seg-rx-f62435`)
+## Fresh Provisioning (First Setup, or Replacing a Retired Instance)
 
 ### 1. Generate Secrets & Deploy Worker
 
@@ -43,7 +44,7 @@ pnpm exec wrangler deploy \
 rm -f "$SECRETS_TMP"
 ```
 
-Update the pinned name in `wrangler.jsonc` and your local protected list (`protected-instances.json` or `HAPSU_PROTECTED_INSTANCES`), then verify health:
+Add the name to your local protected list (`protected-instances.json` or `HAPSU_PROTECTED_INSTANCES`), leave `wrangler.jsonc` unchanged, then verify health:
 
 ```bash
 curl -fsS "https://${WORKER_NAME}.<your-subdomain>.workers.dev/healthz"
@@ -89,5 +90,6 @@ In Twilio Segment UI for the **`segment/scratch`** source (never `seeded`):
 1. Disable/delete the Webhooks (Actions) destination in Segment UI.
 2. Delete the Worker (automatically removes its embedded SQLite Durable Object):
    ```bash
-   pnpm exec wrangler delete --name hapsu-seg-rx-f62435
+   WORKER_NAME="hapsu-seg-rx-<6chars>"
+   pnpm exec wrangler delete --name "$WORKER_NAME"
    ```

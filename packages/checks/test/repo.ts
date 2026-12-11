@@ -28,11 +28,6 @@ export function markdownFiles(): string[] {
   return walk(repoRoot, (rel) => /\.mdx?$/.test(rel));
 }
 
-/** Completed work is kept as it was written. */
-export function isHistoricalFile(rel: string): boolean {
-  return rel === "docs/completed-work.md";
-}
-
 export function splitTableRow(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
   const cells: string[] = [];

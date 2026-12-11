@@ -6,7 +6,7 @@ Protocol-agnostic verification harness for Hapsu's ingest adapters (SDK protocol
 
 - **Design & guarantees:** [docs/designs/protocol-verification-harness.md](../docs/designs/protocol-verification-harness.md)
 - **Agent invariants & safety rules:** [AGENTS.md](../AGENTS.md)
-- **Task status:** [GitHub issues](https://github.com/kmsbernard/hapsu/issues) ([issue workflow](../docs/issue-tracking.md)) · [docs/completed-work.md](../docs/completed-work.md)
+- **Task status:** [GitHub issues](https://github.com/kmsbernard/hapsu/issues) ([issue workflow](../docs/issue-tracking.md))
 
 ---
 

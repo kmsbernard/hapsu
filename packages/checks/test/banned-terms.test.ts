@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { isHistoricalFile, repoRoot, walk } from "./repo.ts";
+import { repoRoot, walk } from "./repo.ts";
 
 const TERMS: readonly { readonly label: string; readonly pattern: RegExp }[] = [
   { label: "hapsu-cleanup", pattern: /hapsu-cleanup/ },
@@ -18,7 +18,6 @@ const LINE_WAIVERS: readonly {
 
 function scannedFiles(): string[] {
   return walk(repoRoot, (rel) => {
-    if (isHistoricalFile(rel)) return false;
     if (
       rel.startsWith("fixtures/") ||
       rel.startsWith("packages/checks/") ||
@@ -40,7 +39,7 @@ describe("banned and renamed terms", () => {
     expect(files.filter((rel) => rel.startsWith("website/src/content/docs/synced/"))).toEqual([]);
   });
 
-  it("allows the old names only in historical records and listed waivers", () => {
+  it("allows the old names only in the brief's amendment log and listed waivers", () => {
     const hits: string[] = [];
     for (const rel of scannedFiles()) {
       const lines = readFileSync(path.join(repoRoot, rel), "utf8").split("\n");

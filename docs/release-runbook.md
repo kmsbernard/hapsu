@@ -139,7 +139,7 @@ The package is scoped because the npm registry rejected the unscoped name `hapsu
 - [x] **GitHub repository switched to Public** (prerequisite for `npm --provenance`; verified 2026-12-10)
 - [x] **D7–D10 complete**: guided `hapsu init` (questions, browser-guided token creation, custom-domain and Access steps)
 - [x] **D5 complete**: Resolve all remaining `TODO(G2)` / `TODO(M3)` markers in `docs/guides/` and `README.md` (no `TODO(G1)`, `TODO(G2)`, or `TODO(M3)` markers remain as of 2026-12-10)
-- [x] **Review Cloudflare Terraform Provider changelog** (`docs/completed-work.md` decision 14 — re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
+- [x] **Review Cloudflare Terraform Provider changelog** (re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
 - [x] **Apply production resource naming policy**: Single-form `hapsu-<label>` naming, ownership markers (`_hapsu/instance.json` + `HAPSU_INSTANCE`), `--disposable`, and `--allow-non-disposable` landed in N1 (`#57`)
 - [ ] **Update publish metadata in `packages/cli/package.json`**:
   - [x] Remove `"private": true`
