@@ -12,7 +12,7 @@ import type {
 } from "./check-types.ts";
 
 const DAY_MS = 86_400_000;
-/** A snapshot row's `occurred_at` lies in `[S - 30 days, S]` (spec `6.9.mixpanel-profiles`). */
+/** A snapshot row's `occurred_at` lies in `[S - 30 days, S]` (spec 6.9 profile snapshot rows). */
 const SNAPSHOT_LOOKBACK_MS = 30 * DAY_MS;
 
 export interface ProfileSnapshotReport {

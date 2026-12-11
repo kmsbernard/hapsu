@@ -1074,7 +1074,7 @@ export async function runMeasurements(
   }
   if (state.credentialsModeError)
     return blockedAll("BLOCKED_CREDENTIALS", "credentials.env mode wider than 0600");
-  if (!project || project.role !== "scratch") {
+  if (project?.role !== "scratch") {
     return blockedAll("BLOCKED_ENV", 'no mixpanel project with role "scratch"');
   }
   if (!token || !user || !secret) {

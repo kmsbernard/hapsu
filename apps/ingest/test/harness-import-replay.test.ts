@@ -418,6 +418,20 @@ describe("Import Level 1 profile snapshot fixtures (Check C, spec 6.9 profiles)"
       return !filterService || meta?.service === filterService;
     });
 
+  // Always present, so a run filtered to a service without profiles still has a test here.
+  it("has a profile fixture for every import spec that declares a profile snapshot", () => {
+    const withProfiles = PURE_IMPORT_SPECS.filter(
+      (s) => s.profiles && (!filterService || s.service === filterService),
+    ).map((s) => s.service);
+    const covered = new Set(
+      entries.map(
+        ([enginePath]) =>
+          EXPORT_SEED_FILES[enginePath.replace(/\.engage\.json$/, ".seed.json")]?.service,
+      ),
+    );
+    expect(withProfiles.filter((service) => !covered.has(service))).toEqual([]);
+  });
+
   async function normalizeSnapshot(
     spec: CheckableImportSpec,
     records: readonly unknown[],
