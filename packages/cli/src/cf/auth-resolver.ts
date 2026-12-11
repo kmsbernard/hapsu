@@ -36,7 +36,7 @@ import {
   type Tokens,
   verifyTokenDetailed,
 } from "./context.ts";
-import { KeychainError, StoredAuthManager } from "./credentials.ts";
+import { KeychainError, type LogoutFailure, StoredAuthManager } from "./credentials.ts";
 import {
   deployTokenTemplateUrl,
   formatAccountOption,
@@ -80,6 +80,19 @@ export function shouldSkipConfigWrite(env: Env): boolean {
 export function formatShortAccountId(accountId: string): string {
   if (accountId.length <= 12) return `${accountId.slice(0, 4)}...`;
   return `${accountId.slice(0, 6)}...${accountId.slice(-4)}`;
+}
+
+/** Says which stored credentials `logout` could not remove, where they are, and what to do. */
+export function formatLogoutFailures(failures: readonly LogoutFailure[]): string {
+  const lines = failures.map(
+    (f) =>
+      `  ${f.location}${f.accountId ? ` (account ${formatShortAccountId(f.accountId)})` : ""}: ${f.detail}`,
+  );
+  return (
+    "Could not remove every stored deploy credential. A token is, or may still be, stored in:\n" +
+    `${lines.join("\n")}\n` +
+    "Unlock the keychain and allow access, or delete the file yourself, then run `hapsu auth logout` again."
+  );
 }
 
 export function createStoredAuthManager(io: Io): StoredAuthManager {
@@ -325,8 +338,9 @@ async function verifyAndRecoverStoredToken(opts: {
 
   if (action === "cancel") throw new CancelledError();
   if (action === "logout") {
-    await opts.manager.logout(opts.accountId);
-    ui.info(`Removed stored deploy token for ${acctDisplay}.`);
+    const { failures } = await opts.manager.logout(opts.accountId);
+    if (failures.length > 0) ui.error(formatLogoutFailures(failures));
+    else ui.info(`Removed stored deploy token for ${acctDisplay}.`);
     throw new CancelledError();
   }
   if (action === "create") {

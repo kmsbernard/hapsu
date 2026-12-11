@@ -47,9 +47,15 @@ export async function deployWorker(
   config: Record<string, unknown>,
   io: Io,
   secrets?: Record<string, string>,
+  /** `keepVars` (default: when no secrets are given) keeps remote vars the config does not name. */
+  options: { readonly keepVars?: boolean } = {},
 ): Promise<void> {
   source.prepareApp?.(app);
   const dir = mkdtempSync(join(tmpdir(), "hapsu-deploy-"));
+  // `init` ends with process.exit() on Ctrl+C, SIGTERM and SIGHUP, which skips `finally`. The
+  // secrets file must not outlive the process, so remove it on exit too (exit handlers are sync).
+  const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  process.once("exit", cleanup);
   try {
     const configPath = join(dir, `${app}.wrangler.json`);
     const secretsPath = join(dir, `${app}.secrets.json`);
@@ -61,7 +67,8 @@ export async function deployWorker(
         "deploy",
         "-c",
         configPath,
-        ...(secrets ? ["--secrets-file", secretsPath] : ["--keep-vars"]),
+        ...(secrets ? ["--secrets-file", secretsPath] : []),
+        ...((options.keepVars ?? !secrets) ? ["--keep-vars"] : []),
         ...(app === "jobs" ? ["--containers-rollout", "immediate"] : []),
       ],
       { cwd: source.appDir(app), timeoutMs: 900_000, sleep: io.sleep },
@@ -79,7 +86,8 @@ export async function deployWorker(
       );
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    process.removeListener("exit", cleanup);
+    cleanup();
   }
 }
 

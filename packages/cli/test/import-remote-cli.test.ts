@@ -811,7 +811,7 @@ describe("hapsu import posthog remote-only CLI", () => {
     const out403 = JSON.parse(r403.stdout());
     expect(out403.remediation.code).toBe("cf_token_missing_workers_edit");
     expect(out403.remediation.fix).toContain(
-      `wrangler secret put POSTHOG_API_KEY --name ${INSTANCE}-jobs`,
+      `npx wrangler secret put POSTHOG_API_KEY --name ${INSTANCE}-jobs`,
     );
   });
 

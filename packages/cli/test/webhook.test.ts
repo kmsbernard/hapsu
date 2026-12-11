@@ -214,6 +214,34 @@ describe("hapsu webhook add revenuecat (D11)", () => {
     expect(dryText.stdout).not.toContain("Propagation");
   });
 
+  it("prints the real URL of an ingest Custom Domain, with workers.dev off or on (UX-6)", async () => {
+    const cf = new FakeCloudflare();
+    await initInstance(cf);
+    const domain = { zone_id: "z", zone_name: "example.com", environment: "production" };
+    cf.domains.push(
+      { ...domain, id: "d1", hostname: "mcp.example.com", service: `${INSTANCE}-mcp` },
+      { ...domain, id: "d2", hostname: "events.example.com", service: `${INSTANCE}-ingest` },
+    );
+    const url = "https://events.example.com/webhooks/revenuecat";
+    const add = ["webhook", "add", "revenuecat", "--name", INSTANCE, "--yes"];
+    const worker = cf.workers.get(`${INSTANCE}-ingest`);
+    if (!worker) throw new Error("missing ingest Worker");
+
+    for (const workersDev of [true, false]) {
+      worker.workersDev = workersDev;
+      const dry = await runCf(cf, [...add, "--dry-run", "--json"]);
+      expect(JSON.parse(dry.stdout).webhook_url).toBe(url);
+      const json = await runCf(cf, [...add, "--json"]);
+      expect(json.code, json.stderr).toBe(0);
+      expect(JSON.parse(json.stdout).webhook_url).toBe(url);
+      const text = await runCf(cf, add);
+      expect(text.stdout).toContain(`Webhook URL    ${url}`);
+      expect(text.stdout).not.toContain("<your-ingest-host>");
+      expect(text.stdout).not.toContain("workers.dev is disabled");
+      expect(text.stdout).toContain("npx wrangler secret put INGEST_WEBHOOK_REVENUECAT");
+    }
+  });
+
   it("requires confirmation interactively and --yes non-interactively before replacing an existing secret", async () => {
     const cf = new FakeCloudflare();
     await initInstance(cf);
