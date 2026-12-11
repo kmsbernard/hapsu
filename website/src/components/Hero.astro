@@ -39,13 +39,62 @@ const FLOW = [
   { label: "Your agent", note: "Claude Code, Cursor, any client" },
 ];
 
-const BARS = [
-  { label: "iOS", value: 1284 },
-  { label: "Android", value: 1032 },
-  { label: "Web", value: 611 },
+// Daily RevenueCat revenue in USD as metric_timeseries returns it for days: 14, interval: "day".
+// The last UTC day is still in progress, so the viewer draws it dashed with a hollow point.
+const REVENUE = [
+  { day: "Nov 28", value: 1042.18 },
+  { day: "Nov 29", value: 978.4 },
+  { day: "Nov 30", value: 1121.65 },
+  { day: "Dec 1", value: 1258.9 },
+  { day: "Dec 2", value: 1187.35 },
+  { day: "Dec 3", value: 1306.12 },
+  { day: "Dec 4", value: 1243.77 },
+  { day: "Dec 5", value: 1151.2 },
+  { day: "Dec 6", value: 1079.84 },
+  { day: "Dec 7", value: 1228.46 },
+  { day: "Dec 8", value: 1389.53 },
+  { day: "Dec 9", value: 1341.06 },
+  { day: "Dec 10", value: 1462.91 },
+  { day: "Dec 11", value: 618.25 },
 ];
 const AXIS = [0, 500, 1000, 1500];
 const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
+
+// The viewer's currency format: whole thousands above $10K, otherwise dollars and cents.
+const usd = (value: number) =>
+  value >= 10_000
+    ? `$${(value / 1000).toFixed(1).replace(/\.0$/, "")}K`
+    : value === 0
+      ? "$0"
+      : `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// The stat strip as the viewer computes it: total over every bucket, the last completed day
+// against the one before it, and the average of the completed days.
+const completed = REVENUE.slice(0, -1);
+const total = REVENUE.reduce((sum, point) => sum + point.value, 0);
+const lastDay = completed[completed.length - 1] ?? REVENUE[0];
+const dayBefore = completed[completed.length - 2] ?? lastDay;
+const deltaPct = (((lastDay.value - dayBefore.value) / dayBefore.value) * 100).toFixed(1);
+const average = Number((completed.reduce((sum, point) => sum + point.value, 0) / completed.length).toFixed(1));
+const best = completed.reduce((top, point) => (point.value > top.value ? point : top));
+const today = REVENUE[REVENUE.length - 1] ?? lastDay;
+
+// Plot coordinates in a 100 by 100 box. Every other day carries an axis label, as Chart.js
+// skips labels with its 7-tick limit.
+const points = REVENUE.map((point, index) => ({
+  ...point,
+  x: (index / (REVENUE.length - 1)) * 100,
+  y: 100 - (point.value / AXIS_MAX) * 100,
+}));
+const solid = points.slice(0, -1);
+const lastSolid = solid[solid.length - 1] ?? points[0];
+const partial = points[points.length - 1] ?? lastSolid;
+const linePath = solid.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
+const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
+
+// How the agent writes amounts in its answer: exact cents, or whole dollars when rounding.
+const dollars = (value: number, cents = true) =>
+  `$${value.toLocaleString("en-US", cents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`;
 ---
 
 <section class="hp-hero not-content" aria-labelledby="_top">
@@ -89,45 +138,84 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
       </div>
     </div>
 
-    <figure class="hp-session" aria-label="Example: Hapsu's render_chart view inline in an MCP Apps client">
+    <figure class="hp-session" aria-label="Example: Hapsu's metric_timeseries view inline in an MCP Apps client">
       <div class="hp-session-bar">
         <span class="hp-session-title">In an MCP Apps client</span>
         <span class="hp-badge">example</span>
       </div>
       <div class="hp-session-body">
-        <p class="hp-ask">Which platform brought the most sign-ups in the last 7 days?</p>
-        <p class="hp-say">I'll chart sign-ups by platform from your Hapsu events.</p>
+        <p class="hp-ask">How has revenue looked over the last 14 days?</p>
+        <p class="hp-say">I'll plot daily revenue from your RevenueCat events.</p>
         <div class="hp-toolcall">
           <svg class="hp-chev" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
-          <span class="hp-toolname">render_chart</span>
+          <span class="hp-toolname">metric_timeseries</span>
           <span class="hp-toolserver">hapsu</span>
         </div>
-        <div class="hp-app" role="img" aria-label={`Bar chart, sign-ups by platform in the last 7 days: ${BARS.map((bar) => `${bar.label} ${bar.value.toLocaleString("en-US")}`).join(", ")}`}>
-          <div class="hp-app-title">Sign-ups by platform</div>
-          <div class="hp-app-subtitle">Last 7 days</div>
+        <div
+          class="hp-app"
+          role="img"
+          aria-label={`Area chart of daily revenue in US dollars over the last 14 days, between ${usd(Math.min(...completed.map((point) => point.value)))} and ${usd(best.value)} a day, ${usd(total)} in total. Today so far: ${usd(today.value)}.`}
+        >
+          <div class="hp-app-header">
+            <div>
+              <div class="hp-app-title">Revenue (USD)</div>
+              <div class="hp-app-subtitle">daily (UTC)</div>
+            </div>
+            <div class="hp-app-toolbar">
+              <span class="hp-seg">{["7d", "14d", "30d", "90d"].map((range) => <span class:list={[{ "hp-seg-on": range === "14d" }]}>{range}</span>)}</span>
+              <span class="hp-seg"><span class="hp-seg-on">Day</span><span>Week</span></span>
+            </div>
+          </div>
+          <div class="hp-stats">
+            <div>
+              <div class="hp-stat">{usd(total)}</div>
+              <div class="hp-stat-label">total (14d)</div>
+            </div>
+            <div>
+              <div class="hp-stat">{usd(lastDay.value)} <span class="hp-stat-up">▲{deltaPct}%</span></div>
+              <div class="hp-stat-label">last day</div>
+            </div>
+            <div>
+              <div class="hp-stat">{usd(average)}</div>
+              <div class="hp-stat-label">avg / day</div>
+            </div>
+          </div>
           <div class="hp-chart" aria-hidden="true">
             <div class="hp-axis">
-              {AXIS.slice().reverse().map((tick) => <span>{tick.toLocaleString("en-US")}</span>)}
+              {AXIS.slice().reverse().map((tick) => <span>{usd(tick)}</span>)}
             </div>
             <div class="hp-plot">
               {AXIS.map((tick) => <span class="hp-grid" style={`bottom: ${(tick / AXIS_MAX) * 100}%`} />)}
-              {
-                BARS.map((bar) => (
-                  <div class="hp-col">
-                    <span class="hp-col-bar" style={`height: ${(bar.value / AXIS_MAX) * 100}%`} />
-                    <span class="hp-col-label">{bar.label}</span>
-                  </div>
-                ))
-              }
+              <div class="hp-series">
+                <svg class="hp-lines" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <path class="hp-area" d={areaPath} />
+                  <path class="hp-line" d={linePath} vector-effect="non-scaling-stroke" />
+                  <path class="hp-line hp-line-partial" d={`M${lastSolid.x},${lastSolid.y} L${partial.x},${partial.y}`} vector-effect="non-scaling-stroke" />
+                </svg>
+                {points.map((point, index) => (
+                  <span
+                    class:list={["hp-point", { "hp-point-partial": index === points.length - 1 }]}
+                    style={`left: ${point.x}%; top: ${point.y}%`}
+                  />
+                ))}
+                {points.map((point, index) =>
+                  index % 2 === 0 ? (
+                    <span class:list={["hp-tick", { "hp-tick-wide": index % 4 !== 0 }]} style={`left: ${point.x}%`}>
+                      {point.day}
+                    </span>
+                  ) : null,
+                )}
+              </div>
             </div>
           </div>
           <div class="hp-app-footer">
-            <span>Basin SQL · 3.8 MB · &lt;$0.0001 · 920 ms</span>
-            <span class="hp-app-links"><span>Data (3)</span><span>SQL</span></span>
+            <span>Basin SQL · 2.6 MB · &lt;$0.0001 · 1.1 s</span>
+            <span class="hp-app-links"><span>Data</span><span>SQL</span></span>
           </div>
         </div>
         <p class="hp-say">
-          iOS led with <b>1,284</b> sign-ups, ahead of Android (1,032) and web (611).
+          Revenue over the last 14 days came to <b>{dollars(total)}</b>, about {dollars(average, false)} a day.
+          The best day was {best.day} at {dollars(best.value)}, and today is still filling in.
         </p>
       </div>
     </figure>
@@ -475,9 +563,76 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
     color: var(--sl-color-white);
   }
 
+  .hp-app-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.6rem;
+  }
+
   .hp-app-subtitle {
-    margin-top: -0.5rem;
+    margin-top: 0.1rem;
     font-size: 0.75rem;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-app-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .hp-seg {
+    display: inline-flex;
+    gap: 1px;
+    padding: 2px;
+    border: 1px solid var(--hp-border);
+    border-radius: 7px;
+    background-color: var(--hp-surface);
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-seg > span {
+    padding: 0.15rem 0.45rem;
+    border-radius: 5px;
+  }
+
+  .hp-seg > .hp-seg-on {
+    background-color: var(--hp-border);
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+
+  .hp-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1.5rem;
+  }
+
+  .hp-stat {
+    font-size: 1.15rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: var(--sl-color-white);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hp-stat-up {
+    font-size: 0.7rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: #16a34a;
+  }
+
+  :global([data-theme="dark"]) .hp-stat-up {
+    color: #4ade80;
+  }
+
+  .hp-stat-label {
+    font-size: 0.6875rem;
     color: var(--sl-color-gray-3);
   }
 
@@ -485,8 +640,8 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
     display: grid;
     grid-template-columns: auto 1fr;
     gap: 0.5rem;
-    height: 8.5rem;
-    padding-bottom: 1.2rem;
+    height: 9rem;
+    padding-bottom: 1.3rem;
   }
 
   .hp-axis {
@@ -502,11 +657,6 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
 
   .hp-plot {
     position: relative;
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-around;
-    gap: 1.5rem;
-    padding: 0 1rem;
   }
 
   .hp-grid {
@@ -516,31 +666,69 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
     background-color: var(--hp-border);
   }
 
-  .hp-col {
-    position: relative;
-    display: flex;
-    flex: 1;
-    max-width: 4.5rem;
-    height: 100%;
-    flex-direction: column;
-    justify-content: flex-end;
-  }
-
-  .hp-col-bar {
-    position: relative;
-    display: block;
-    border-radius: 3px 3px 0 0;
-    /* The viewer draws bars at 85% opacity. */
-    background-color: color-mix(in srgb, var(--hp-app-series) 85%, transparent);
-  }
-
-  .hp-col-label {
+  /* Chart.js keeps the first and last points a few pixels inside the plot. */
+  .hp-series {
     position: absolute;
-    inset-inline: -1rem;
-    bottom: -1.2rem;
+    inset: 0 0.4rem;
+  }
+
+  .hp-lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  /* The viewer fills a single series at 16% opacity under a 2px line. */
+  .hp-area {
+    fill: color-mix(in srgb, var(--hp-app-series) 16%, transparent);
+  }
+
+  .hp-line {
+    fill: none;
+    stroke: var(--hp-app-series);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .hp-line-partial {
+    stroke-dasharray: 4 4;
+    stroke-linecap: butt;
+  }
+
+  .hp-point {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    margin: -2.5px 0 0 -2.5px;
+    border-radius: 50%;
+    background-color: var(--hp-app-series);
+  }
+
+  .hp-point-partial {
+    width: 7px;
+    height: 7px;
+    margin: -3.5px 0 0 -3.5px;
+    border: 2px solid var(--hp-app-series);
+    background-color: var(--sl-color-black);
+  }
+
+  .hp-tick {
+    position: absolute;
+    bottom: -1.3rem;
+    transform: translateX(-50%);
     font-size: 0.6875rem;
-    text-align: center;
+    white-space: nowrap;
     color: var(--sl-color-gray-3);
+  }
+
+  /* On a narrow plot Chart.js skips more labels; keep every fourth day. */
+  @media (max-width: 30rem) {
+    .hp-tick-wide {
+      display: none;
+    }
   }
 
   .hp-app-footer {
