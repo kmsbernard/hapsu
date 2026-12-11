@@ -35,6 +35,10 @@ jobs:
   import-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      # One seed observation log per service: posthog keeps the original artifact name, every
+      # other service gets its own suffix, so no service's horizon reads another's observations.
+      SEED_OBS_ARTIFACT: ${{ (inputs.service || 'posthog') == 'posthog' && 'seed-age-observations' || format('seed-age-observations-{0}', inputs.service) }}
     steps:
       - name: Check staging & harness configuration
         id: creds
@@ -151,25 +155,28 @@ jobs:
           restore="$RUNNER_TEMP/seed-observation-restore"
           mkdir -p "$restore"
           gh run list --workflow import-verify.yml --limit 30 --json databaseId,status > "$runs"
-          run_id=$(node -e '
+          run_ids=$(node -e '
             const fs = require("node:fs");
             let runs = [];
             try { runs = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { runs = []; }
             if (!Array.isArray(runs)) process.exit(0);
             const self = process.env.GITHUB_RUN_ID;
-            const prior = runs.find((run) => run && String(run.databaseId) !== self && run.status === "completed");
-            if (prior) process.stdout.write(String(prior.databaseId));
+            const prior = runs.filter((run) => run && String(run.databaseId) !== self && run.status === "completed");
+            process.stdout.write(prior.map((run) => String(run.databaseId)).join(" "));
           ' "$runs")
-          if [ -n "$run_id" ]; then
-            gh run download "$run_id" --name seed-age-observations --dir "$restore"
-            if [ -f "$restore/seed-age-observations.jsonl" ]; then
-              cp "$restore/seed-age-observations.jsonl" "$dest"
-            else
-              echo "seed-observation: previous log not restored"
-            fi
-          else
+          if [ -z "$run_ids" ]; then
             echo "seed-observation: no previous completed run"
+            exit 0
           fi
+          # The newest completed run that uploaded this service's log. A run of another service
+          # uploads a different artifact, so it is skipped instead of resetting this log.
+          for run_id in $run_ids; do
+            if gh run download "$run_id" --name "$SEED_OBS_ARTIFACT" --dir "$restore" && [ -f "$restore/seed-age-observations.jsonl" ]; then
+              cp "$restore/seed-age-observations.jsonl" "$dest"
+              exit 0
+            fi
+          done
+          echo "seed-observation: previous log not restored"
           exit 0
 
       - name: Run Check D seeded import verification
@@ -197,8 +204,10 @@ jobs:
         if: always() && steps.creds.outputs.configured == 'true' && steps.checkd.outcome != 'skipped'
         env:
           HAPSU_NO_STORED_AUTH: "1"
+          IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
         run: |
           pnpm harness seed-age observe \
+            --service "$IMPORT_SERVICE" \
             --seed-age-json "$RUNNER_TEMP/seed-age.json" \
             --report "$RUNNER_TEMP/hapsu-import-report.json" \
             --log "$RUNNER_TEMP/seed-age-observations.jsonl"
@@ -239,7 +248,7 @@ jobs:
         if: always() && steps.creds.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: seed-age-observations
+          name: ${{ env.SEED_OBS_ARTIFACT }}
           path: ${{ runner.temp }}/seed-age-observations.jsonl
           if-no-files-found: ignore
           retention-days: 90

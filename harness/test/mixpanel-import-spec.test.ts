@@ -144,6 +144,10 @@ describe("Mixpanel ImportSpec (Node wrapper, issue #233)", () => {
       true,
     );
     expect(JSON.parse(calls[1]?.body ?? "[]")[0].$ip).toBe("0");
+    // `/track` carries ip=0 too, so Mixpanel records no location from the seeding machine.
+    const track = new URL(calls[0]?.url ?? "https://invalid.test");
+    expect(track.searchParams.get("ip")).toBe("0");
+    expect(track.searchParams.get("verbose")).toBe("1");
   });
 
   it("refuses a batch Mixpanel answers with verbose status 0", async () => {

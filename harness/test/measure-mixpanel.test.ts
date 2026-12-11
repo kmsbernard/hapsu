@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  credentialForms,
   distinctIdShape,
   distribution,
   formatMeasureMarkdown,
@@ -10,8 +11,14 @@ import {
   lagEvidence,
   MEASURE_STEPS,
   type MeasureDeps,
+  numberOrNull,
+  PROFILE_DEPENDENT_STEPS,
+  PROFILE_INDEX_WAITS_SECONDS,
   parseMeasureArgs,
+  reportResults,
   runMeasurements,
+  STEP_RESULT_FIELDS,
+  sanitizeValue,
   scrubText,
   timestampFormat,
 } from "../cli/measure-mixpanel.ts";
@@ -61,6 +68,121 @@ function stateDir(withConsumer: boolean): string {
   return tmp;
 }
 
+interface FakeOptions {
+  /** /engage query status for the scratch account (the Consumer account always gets 403). */
+  readonly engageStatus?: number;
+  /** Readiness polls that see total 0 before the seeded profiles show up. */
+  readonly indexedAfterPolls?: number;
+  /** A malformed `total` on the filtered ($last_seen) query. */
+  readonly weirdFilterTotal?: unknown;
+}
+
+function makeFake(options: FakeOptions = {}) {
+  const sentProfiles: Record<string, unknown>[] = [];
+  const sentEvents: Record<string, unknown>[] = [];
+  const urls: string[] = [];
+  const engageForms: URLSearchParams[] = [];
+  let unpagedQueries = 0;
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    urls.push(url);
+    const body = typeof init?.body === "string" ? init.body : "";
+    if (url.includes("/track") || url.includes("/import")) {
+      sentEvents.push(...(JSON.parse(body) as Record<string, unknown>[]));
+      return new Response(JSON.stringify({ status: 1, error: null }));
+    }
+    if (url.includes("/engage?verbose")) {
+      sentProfiles.push(...(JSON.parse(body) as Record<string, unknown>[]));
+      return new Response(JSON.stringify({ status: 1, error: null }));
+    }
+    if (url.includes("/api/2.0/export")) {
+      const lines = sentEvents
+        .filter((e) => e.event !== "$identify")
+        .map((e) => {
+          const { token: _t, ...props } = e.properties as Record<string, unknown>;
+          const time = Number(props.time) * 1000;
+          return JSON.stringify({
+            event: e.event,
+            properties: {
+              ...props,
+              time,
+              distinct_id: props.distinct_id ?? `$device:${String(props.$device_id)}`,
+              $mp_api_timestamp_ms: time + 1500,
+              mp_processing_time_ms: time + 1800,
+            },
+          });
+        });
+      return new Response(lines.join("\n"), { headers: { "x-ratelimit-remaining": "54" } });
+    }
+    if (url.includes("/api/query/engage")) {
+      const form = new URLSearchParams(body);
+      engageForms.push(form);
+      if (
+        init?.headers &&
+        JSON.stringify(init.headers).includes(
+          Buffer.from("consumer-sa.fake").toString("base64").slice(0, 8),
+        )
+      ) {
+        return new Response(JSON.stringify({ error: `denied for ${CONSUMER_SECRET}` }), {
+          status: 403,
+        });
+      }
+      if (options.engageStatus && options.engageStatus !== 200) {
+        return new Response(JSON.stringify({ error: `denied ${SECRET}` }), {
+          status: options.engageStatus,
+        });
+      }
+      const profiles = sentProfiles
+        .filter((p) => p.$set !== undefined)
+        .map((p) => ({
+          $distinct_id: p.$distinct_id,
+          $properties: { ...(p.$set as object), $last_seen: "2026-12-12T00:00:00" },
+        }));
+      const filtered = form.get("where")?.includes("$last_seen") ?? false;
+      if (filtered && options.weirdFilterTotal !== undefined) {
+        return new Response(
+          JSON.stringify({ page: 0, total: options.weirdFilterTotal, results: profiles }),
+        );
+      }
+      if (!form.get("session_id") && !filtered) unpagedQueries++;
+      const indexed = unpagedQueries > (options.indexedAfterPolls ?? 0);
+      const visible = indexed ? profiles : [];
+      const results = form.get("page") === "1" ? [] : visible;
+      return new Response(
+        JSON.stringify({
+          page: 0,
+          page_size: 1000,
+          session_id: "sess-123",
+          total: visible.length,
+          results,
+        }),
+      );
+    }
+    return new Response("{}", { status: 404 });
+  }) as typeof globalThis.fetch;
+  return { fetch, sentProfiles, sentEvents, urls, engageForms };
+}
+
+function deps(dir: string, fake: ReturnType<typeof makeFake>): MeasureDeps {
+  return {
+    fetch: fake.fetch,
+    now: () => new Date("2026-12-12T01:00:00Z"),
+    sleep: async () => {},
+    env: { HAPSU_HARNESS_STATE_DIR: dir },
+    rawGet: async () => ({
+      status: 200,
+      headers: { "content-encoding": "gzip", "content-length": "0" },
+      body: Buffer.alloc(0),
+    }),
+  };
+}
+
+function args(extra: readonly string[]) {
+  const parsed = parseMeasureArgs(["mixpanel-import", "--confirm-live", ...extra]);
+  if ("error" in parsed) throw new Error(parsed.error);
+  return parsed;
+}
+
 describe("measure mixpanel-import sanitizers", () => {
   it("classifies distinct_id shapes without returning the ID", () => {
     expect(distinctIdShape("dev-1", "dev-1")).toBe("bare_device_id");
@@ -91,6 +213,33 @@ describe("measure mixpanel-import sanitizers", () => {
     expect(scrubbed).not.toContain(SECRET);
     expect(scrubbed).not.toContain("a@example.com");
     expect(scrubbed).not.toContain("3141592");
+  });
+
+  it("redacts before it truncates, so no secret prefix survives the 300-character cut", () => {
+    // The secret starts 9 characters before the 300-character cut.
+    const text = `${"ab ".repeat(96)}xy ${SECRET} tail`;
+    const scrubbed = scrubText(text, [SECRET]);
+    // A cut first left the 9-character prefix "measure-s".
+    expect(scrubbed).not.toContain(SECRET.slice(0, 8));
+    expect(scrubbed.length).toBeLessThanOrEqual(300);
+  });
+
+  it("redacts every service-account form, IPv4 addresses, and narrows numbers", () => {
+    const forms = credentialForms(USER, SECRET);
+    const basicToken = Buffer.from(`${USER}:${SECRET}`).toString("base64");
+    expect(forms).toContain(basicToken);
+    const text = `denied Basic ${basicToken} pair ${USER}:${SECRET} from 203.0.113.42`;
+    const scrubbed = scrubText(text, forms);
+    for (const leak of [basicToken, USER, SECRET, "203.0.113.42", basicToken.slice(0, 12)]) {
+      expect(scrubbed).not.toContain(leak);
+    }
+    expect(numberOrNull(3)).toBe(3);
+    expect(numberOrNull("3")).toBeNull();
+    expect(numberOrNull({ total: 3 })).toBeNull();
+    expect(numberOrNull(Number.NaN)).toBeNull();
+    expect(sanitizeValue({ [SECRET]: [SECRET, 1, true, "$last_seen"] }, [SECRET])).toEqual({
+      "<redacted>": ["<redacted>", 1, true, "$last_seen"],
+    });
   });
 
   it("reports guard floor evidence and lag from exported records", () => {
@@ -173,88 +322,11 @@ describe("measure mixpanel-import runner", () => {
 
   it("keeps secrets, project IDs, emails and distinct IDs out of a faked live report", async () => {
     const dir = stateDir(true);
-    const sentProfiles: Record<string, unknown>[] = [];
-    const sentEvents: Record<string, unknown>[] = [];
-    const urls: string[] = [];
-    const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      urls.push(url);
-      const body = typeof init?.body === "string" ? init.body : "";
-      if (url.includes("/track") || url.includes("/import")) {
-        sentEvents.push(...(JSON.parse(body) as Record<string, unknown>[]));
-        return new Response(JSON.stringify({ status: 1, error: null }));
-      }
-      if (url.includes("/engage?verbose")) {
-        sentProfiles.push(...(JSON.parse(body) as Record<string, unknown>[]));
-        return new Response(JSON.stringify({ status: 1, error: null }));
-      }
-      if (url.includes("/api/2.0/export")) {
-        const lines = sentEvents
-          .filter((e) => e.event !== "$identify")
-          .map((e) => {
-            const { token: _t, ...props } = e.properties as Record<string, unknown>;
-            const time = Number(props.time) * 1000;
-            return JSON.stringify({
-              event: e.event,
-              properties: {
-                ...props,
-                time,
-                distinct_id: props.distinct_id ?? `$device:${String(props.$device_id)}`,
-                $mp_api_timestamp_ms: time + 1500,
-                mp_processing_time_ms: time + 1800,
-              },
-            });
-          });
-        return new Response(lines.join("\n"), { headers: { "x-ratelimit-remaining": "54" } });
-      }
-      if (url.includes("/api/query/engage")) {
-        const form = new URLSearchParams(body);
-        const results =
-          form.get("page") === "1"
-            ? []
-            : sentProfiles.slice(0, 3).map((p) => ({
-                $distinct_id: p.$distinct_id,
-                $properties: { ...(p.$set as object), $last_seen: "2026-12-12T00:00:00" },
-              }));
-        if (
-          init?.headers &&
-          JSON.stringify(init.headers).includes(
-            Buffer.from("consumer-sa.fake").toString("base64").slice(0, 8),
-          )
-        ) {
-          return new Response(JSON.stringify({ error: `denied for ${CONSUMER_SECRET}` }), {
-            status: 403,
-          });
-        }
-        return new Response(
-          JSON.stringify({ page: 0, page_size: 1000, session_id: "sess-123", total: 3, results }),
-        );
-      }
-      return new Response("{}", { status: 404 });
-    }) as typeof fetch;
-    const deps: MeasureDeps = {
-      fetch: fakeFetch,
-      now: () => new Date("2026-12-12T01:00:00Z"),
-      sleep: async () => {},
-      env: { HAPSU_HARNESS_STATE_DIR: dir },
-      rawGet: async () => ({
-        status: 200,
-        headers: { "content-encoding": "gzip", "content-length": "0" },
-        body: Buffer.alloc(0),
-      }),
-    };
-    const args = parseMeasureArgs([
-      "mixpanel-import",
-      "--confirm-live",
-      "--profiles",
-      "3",
-      "--memory-profiles",
-      "50",
-      "--session-waits",
-      "0",
-    ]);
-    if ("error" in args) throw new Error(args.error);
-    const report = await runMeasurements(args, deps);
+    const fake = makeFake();
+    const report = await runMeasurements(
+      args(["--profiles", "3", "--memory-profiles", "50", "--session-waits", "0"]),
+      deps(dir, fake),
+    );
 
     expect(report.live).toBe(true);
     expect(report.steps.map((s) => `${s.id}:${s.status}`)).toEqual([
@@ -272,13 +344,13 @@ describe("measure mixpanel-import runner", () => {
     expect(send.item3_server_added_keys).toEqual(["$mp_api_timestamp_ms", "mp_processing_time_ms"]);
     expect(report.steps[2]?.results?.gunzip_result).toBe("throws:Z_BUF_ERROR");
     // Every outgoing synthetic email uses example.com and every profile carries $ip: "0".
-    for (const p of sentProfiles) {
+    for (const p of fake.sentProfiles) {
       expect(p.$ip).toBe("0");
       const email = (p.$set as Record<string, unknown> | undefined)?.$email;
       if (email !== undefined) expect(String(email)).toMatch(/@example\.com$/);
     }
     // Only the scratch project is addressed.
-    expect(urls.every((u) => !u.includes("seeded"))).toBe(true);
+    expect(fake.urls.every((u) => !u.includes("seeded"))).toBe(true);
 
     const serialized = JSON.stringify(report) + formatMeasureMarkdown(report);
     for (const secret of [
@@ -293,5 +365,129 @@ describe("measure mixpanel-import runner", () => {
       expect(serialized).not.toContain(secret);
     }
     expect(serialized).not.toMatch(/hapsu-measure-mm/);
+  });
+
+  it("sends /track with ip=0 and plain {event, properties} records (no local labels)", async () => {
+    const fake = makeFake();
+    await runMeasurements(args(["--only", "send-events"]), deps(stateDir(false), fake));
+    const track = fake.urls.find((u) => new URL(u).pathname === "/track");
+    expect(track).toBeDefined();
+    expect(new URL(track ?? "https://x.test").searchParams.get("ip")).toBe("0");
+    const tracked = fake.sentEvents.filter(
+      (e) => e.properties && "token" in (e.properties as object),
+    );
+    expect(tracked.length).toBe(5);
+    for (const e of tracked) expect(Object.keys(e).sort()).toEqual(["event", "properties"]);
+  });
+
+  it("stops the run on a 429 or a 401/403 from the empty-day export", async () => {
+    for (const [status, verdict] of [
+      [429, "BLOCKED_RATE_LIMIT"],
+      [403, "BLOCKED_CREDENTIALS"],
+      [401, "BLOCKED_CREDENTIALS"],
+    ] as const) {
+      const fake = makeFake();
+      const report = await runMeasurements(
+        args(["--only", "empty-gzip,profiles-seed,profiles-query", "--profiles", "3"]),
+        {
+          ...deps(stateDir(false), fake),
+          rawGet: async () => ({ status, headers: {}, body: Buffer.alloc(0) }),
+        },
+      );
+      expect(report.steps.map((s) => `${s.id}:${s.status}`)).toEqual([`empty-gzip:${verdict}`]);
+      expect(fake.sentProfiles).toHaveLength(0);
+    }
+  });
+
+  it("stops on a 401/403 to the scratch account's /engage query and sends no filtered query", async () => {
+    const fake = makeFake({ engageStatus: 403 });
+    const report = await runMeasurements(
+      args(["--only", "profiles-seed,profiles-query,session-expiry", "--profiles", "3"]),
+      deps(stateDir(false), fake),
+    );
+    expect(report.steps.map((s) => `${s.id}:${s.status}`)).toEqual([
+      "profiles-seed:OBSERVED",
+      "profiles-query:BLOCKED_CREDENTIALS",
+    ]);
+    expect(fake.engageForms).toHaveLength(1);
+    expect(fake.engageForms.some((f) => f.get("where")?.includes("$last_seen"))).toBe(false);
+  });
+
+  it("waits until the seeded profiles are indexed before reading them", async () => {
+    const fake = makeFake({ indexedAfterPolls: 2 });
+    const sleeps: number[] = [];
+    const report = await runMeasurements(
+      args(["--only", "profiles-seed,profiles-query", "--profiles", "3"]),
+      { ...deps(stateDir(false), fake), sleep: async (ms) => void sleeps.push(ms) },
+    );
+    const query = report.steps.find((s) => s.id === "profiles-query");
+    expect(query?.status).toBe("OBSERVED");
+    expect(query?.results?.index_wait).toMatchObject({
+      polls: 3,
+      ready: true,
+      expected_profiles: 5,
+      last_total: 5,
+    });
+    expect(sleeps.slice(0, 3)).toEqual([30_000, 60_000, 120_000]);
+    expect(query?.results?.profiles_read).toBe(5);
+  });
+
+  it("blocks profile reads, without measuring, when the seeded profiles never show up", async () => {
+    const fake = makeFake({ indexedAfterPolls: 99 });
+    const report = await runMeasurements(
+      args([
+        "--only",
+        "profiles-seed,profiles-query,session-expiry,consumer-role",
+        "--profiles",
+        "3",
+        "--session-waits",
+        "0",
+      ]),
+      deps(stateDir(true), fake),
+    );
+    expect(report.steps.map((s) => `${s.id}:${s.status}`)).toEqual([
+      "profiles-seed:OBSERVED",
+      "profiles-query:BLOCKED_ENV",
+      "session-expiry:BLOCKED_ENV",
+      "consumer-role:BLOCKED_ENV",
+    ]);
+    // Only the readiness polls were sent: no pages, no filtered query, no session reads.
+    expect(fake.engageForms).toHaveLength(PROFILE_INDEX_WAITS_SECONDS.length);
+  });
+
+  it("refuses profile-reading steps without profiles-seed and profiles-query in the same run", () => {
+    expect(parseMeasureArgs(["mixpanel-import", "--only", "session-expiry"])).toHaveProperty(
+      "error",
+    );
+    expect(parseMeasureArgs(["mixpanel-import", "--only", "profiles-query"])).toHaveProperty(
+      "error",
+    );
+    expect(
+      parseMeasureArgs(["mixpanel-import", "--only", "profiles-seed,consumer-role"]),
+    ).toHaveProperty("error");
+    expect(
+      parseMeasureArgs([
+        "mixpanel-import",
+        "--only",
+        "profiles-seed,profiles-query,session-expiry",
+      ]),
+    ).not.toHaveProperty("error");
+    expect(PROFILE_DEPENDENT_STEPS).toEqual(["profiles-query", "session-expiry", "consumer-role"]);
+  });
+
+  it("narrows vendor numbers and drops fields outside the step's allow-list", async () => {
+    const fake = makeFake({ weirdFilterTotal: { leak: SECRET, ip: "203.0.113.42" } });
+    const report = await runMeasurements(
+      args(["--only", "profiles-seed,profiles-query", "--profiles", "3"]),
+      deps(stateDir(false), fake),
+    );
+    const query = report.steps.find((s) => s.id === "profiles-query")?.results ?? {};
+    expect(query.item9_filter_total).toBeNull();
+    expect(JSON.stringify(report)).not.toContain(SECRET);
+    expect(JSON.stringify(report)).not.toContain("203.0.113.42");
+    expect(
+      reportResults("empty-gzip", { status: 200, raw_body: SECRET, gunzip_result: "ok" }, []),
+    ).toEqual({ status: 200, gunzip_result: "ok" });
+    expect(Object.keys(STEP_RESULT_FIELDS).sort()).toEqual(MEASURE_STEPS.map((s) => s.id).sort());
   });
 });

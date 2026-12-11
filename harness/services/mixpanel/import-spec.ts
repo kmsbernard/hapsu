@@ -184,9 +184,20 @@ function buildV1Slice(options: {
     expectedEventIds: eventIds,
     calls,
     sender,
-    liveRequests: [track],
+    liveRequests: [withoutRequestGeo(track)],
     snapshotRequests: profiles.liveRequests,
   };
+}
+
+/**
+ * `ip=0` on `/track`: Mixpanel then adds no location from the seeding machine's address
+ * (`mp_country_code`, `$region`, `$city`), so a seeded day carries no operator location and
+ * matches a live replay that has no request geo either.
+ */
+function withoutRequestGeo(req: RawRequest): RawRequest {
+  const query = new URLSearchParams(req.query ?? "");
+  query.set("ip", "0");
+  return { ...req, query: query.toString() };
 }
 
 function buildV1Profiles(options: {

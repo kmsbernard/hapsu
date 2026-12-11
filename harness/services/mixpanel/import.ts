@@ -23,7 +23,11 @@ import {
   type SeedReceipt,
 } from "../../core/index.ts";
 import type { CheckableImportSpec } from "../../import/check-types.ts";
-import { loadSeedAge, type SeedHorizonAssumption } from "../../import/seed-age.ts";
+import {
+  loadSeedAge,
+  type SeedAgeProfile,
+  type SeedHorizonAssumption,
+} from "../../import/seed-age.ts";
 import { mixpanelManifest } from "../../protocols/index.ts";
 import {
   buildSyntheticMixpanelEngageRecords,
@@ -52,6 +56,16 @@ export const MIXPANEL_SEED_HORIZON_ASSUMPTION: SeedHorizonAssumption = {
   measured: false,
   source:
     "No Mixpanel seeded day has been imported yet (issue #233 phase 2). Raw Data Export reads any day inside the project's data retention, so 365 is an assumption, not a measured window.",
+};
+
+/**
+ * Mixpanel's own seed-age inputs. No Mixpanel seeded day has been read, so there are no measured
+ * reads: PostHog's age-3 read is PostHog evidence and never counts here.
+ */
+export const MIXPANEL_SEED_AGE_PROFILE: SeedAgeProfile = {
+  horizon: MIXPANEL_SEED_HORIZON_ASSUMPTION,
+  measuredReads: [],
+  closedWindowHours: MIXPANEL_SEED_CLOSED_WINDOW_HOURS,
 };
 
 /** Requests per hour the harness allows itself on the seeded project (Mixpanel allows 60). */
@@ -214,9 +228,10 @@ export function createMixpanelImportSpec(): CheckableImportSpec {
       const age = loadSeedAge({
         service: "mixpanel",
         now,
-        horizon: MIXPANEL_SEED_HORIZON_ASSUMPTION,
+        horizon: MIXPANEL_SEED_AGE_PROFILE.horizon,
+        measuredReads: MIXPANEL_SEED_AGE_PROFILE.measuredReads,
         observations: [],
-        closedWindowHours: MIXPANEL_SEED_CLOSED_WINDOW_HOURS,
+        closedWindowHours: MIXPANEL_SEED_AGE_PROFILE.closedWindowHours,
       });
       if (!age.ok) return { ok: false, verdict: "BLOCKED_STALE_SEED", detail: age.detail };
       return { ok: true, verdict: "PASS", detail: age.detail };

@@ -137,7 +137,16 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(age).toBeGreaterThanOrEqual(0);
     expect(checkD).toBeGreaterThan(age);
     expect(observe).toBeGreaterThan(checkD);
-    expect(workflow("import-verify.yml").raw).toContain("name: seed-age-observations");
+    // One observation log per service; PostHog keeps the original artifact name.
+    const raw = workflow("import-verify.yml").raw;
+    expect(raw).toContain(
+      "SEED_OBS_ARTIFACT: \u0024{{ (inputs.service || 'posthog') == 'posthog' && 'seed-age-observations' || format('seed-age-observations-{0}', inputs.service) }}",
+    );
+    expect(raw).toContain("name: \u0024{{ env.SEED_OBS_ARTIFACT }}");
+    expect(raw).toContain('--name "$SEED_OBS_ARTIFACT"');
+    expect(raw).not.toContain("--name seed-age-observations");
+    expect(steps[observe]?.run).toContain('--service "$IMPORT_SERVICE"');
+    expect(steps[observe]?.env).toHaveProperty("IMPORT_SERVICE");
     expect(workflow("import-verify.yml").raw).not.toContain("contents: write");
   });
 
@@ -321,7 +330,12 @@ describe("workflow fail-closed secrets and drift issues", () => {
 
   it("classifies every uploaded artifact as an ops-alert report or not", () => {
     // ops-alert never downloads these, so a BLOCKED_* verdict inside one would go unseen.
-    const notReports = ["hapsu-jobs-stage-bundle", "hapsu-npm-tarball", "seed-age-observations"];
+    const notReports = [
+      "hapsu-jobs-stage-bundle",
+      "hapsu-npm-tarball",
+      // seed-age-observations (posthog) or seed-age-observations-<service>
+      "\u0024{{ env.SEED_OBS_ARTIFACT }}",
+    ];
     const workflowDir = path.join(repoRoot, ".github/workflows");
     const uploaded = new Set<string>();
     for (const file of readdirSync(workflowDir)) {

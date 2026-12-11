@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { runSeedCommand } from "../import/seed.ts";
 import { runSeedAge } from "../import/seed-age.ts";
+import { seedAgeProfileFor } from "../services/seed-age-profiles.ts";
 import { runCiSummary } from "./ci-summary.ts";
 import { runDrift } from "./drift.ts";
 import { runInventory } from "./inventory.ts";
@@ -73,7 +74,7 @@ function printUsage(): void {
       "      Deliver one deterministic UTC day slice to the seeded project (§9.2)",
       "  seed-age [--service NAME] [--json] [--out PATH]",
       "      Print seed age. An unverified horizon prints 'horizon unverified'. Exit: 0=PASS, 2=BLOCKED_STALE_SEED",
-      "  seed-age observe --seed-age-json PATH --report PATH --log PATH",
+      "  seed-age observe [--service NAME] --seed-age-json PATH --report PATH --log PATH",
       "      Append one Check D observation (seed day, age, PASS|FAIL) to the log",
       ...MEASURE_USAGE,
       "  drift [--protocol P] [--sender S] [--candidate-dir DIR] [--baseline-dir DIR]",
@@ -107,7 +108,7 @@ async function main(): Promise<number> {
   if (cmd === "inventory") return await runInventory(subAndRest);
   if (cmd === "record") return await runRecordCommand(subAndRest);
   if (cmd === "seed") return await runSeedCommand(subAndRest);
-  if (cmd === "seed-age") return runSeedAge(subAndRest);
+  if (cmd === "seed-age") return runSeedAge(subAndRest, seedAgeProfileFor);
   if (cmd === "measure") return await runMeasure(subAndRest);
   if (cmd === "drift") return await runDrift(subAndRest);
   if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);

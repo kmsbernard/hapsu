@@ -4,10 +4,10 @@
  * #231 and #232, against the `mixpanel/scratch` project only (issue #233 phase 2).
  *
  * Without `--confirm-live` it prints the plan and makes no request. With it, each selected step
- * writes synthetic data to `scratch` (run-tagged IDs, `example.com` emails, `$ip: 0`), reads it
- * back, and records only sanitized facts: counts, key names, shape classes, status codes, header
- * names and timings. No ID, email, token, secret, project ID or property value is ever written to
- * stdout or to the report.
+ * writes synthetic data to `scratch` (run-tagged IDs, `example.com` emails, `$ip: 0` on profiles,
+ * `ip=0` on `/track`), reads it back, and records only sanitized facts: counts, key names, shape
+ * classes, status codes, header names and timings. No ID, email, token, secret, project ID or
+ * property value is ever written to stdout or to the report.
  *
  * Credentials come only from the harness state directory (`credentials.env`, or the environment
  * through `inspectStateDir`): `HAPSU_HARNESS_MIXPANEL_SCRATCH_TOKEN`,
@@ -105,15 +105,17 @@ export const MEASURE_STEPS: readonly MeasureStepPlan[] = [
       "#231 $ios_devices / $android_devices key names",
     ],
     writes: "nothing",
-    reads: "scratch: /api/query/engage pages for this run's profiles, plus 2 filtered queries",
-    quotaRequests: 4,
+    reads:
+      "scratch: /api/query/engage readiness polls until this run's profiles are indexed (up to 5), then up to 3 pages, plus 1 filtered query",
+    quotaRequests: 9,
     cost: "free; no Cloudflare",
   },
   {
     id: "session-expiry",
     answers: ["§3.8 #6 session_id lifetime, expired-session answer, frozen result set"],
     writes: "nothing",
-    reads: "scratch: page 1 of one /engage session after each --session-waits delay",
+    reads:
+      "scratch: page 1 of one /engage session after each --session-waits delay (needs profiles-seed and profiles-query in the same invocation)",
     quotaRequests: 4,
     cost: "free; waits up to the sum of --session-waits (default 60+300+900 s)",
   },
@@ -121,7 +123,8 @@ export const MEASURE_STEPS: readonly MeasureStepPlan[] = [
     id: "consumer-role",
     answers: ["§3.8 #11 Consumer role can call /engage"],
     writes: "nothing",
-    reads: "scratch: /api/query/engage page 0 with the Consumer-role service account",
+    reads:
+      "scratch: /api/query/engage page 0 with the Consumer-role service account (needs profiles-seed and profiles-query in the same invocation)",
     quotaRequests: 1,
     cost: "free; skipped without a Consumer-role credential",
   },
@@ -196,16 +199,67 @@ export function distribution(values: readonly number[]): Distribution {
   };
 }
 
-/** Removes every known secret or identifier from a free-text vendor message. */
+/** Longest first, so `user:secret` and its Base64 form go before `user` alone. */
+function bySecretLength(secrets: readonly string[]): string[] {
+  return [...new Set(secrets)].filter((v) => v.length >= 4).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Removes every known secret or identifier from a free-text vendor message. Redaction runs on
+ * the whole text before it is cut to 300 characters: a cut first could leave a secret's prefix
+ * too short for either the literal match or the opaque-token pattern.
+ */
 export function scrubText(text: string, secrets: readonly string[]): string {
-  let out = text.slice(0, 300);
-  for (const secret of secrets) {
-    if (secret.length >= 4) out = out.split(secret).join("<redacted>");
-  }
-  return out
+  let out = text;
+  for (const secret of bySecretLength(secrets)) out = out.split(secret).join("<redacted>");
+  out = out
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "<email>")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "<ip>")
     .replace(/\b\d{5,}\b/g, "<number>")
     .replace(/[A-Za-z0-9+/=_-]{24,}/g, "<opaque>");
+  return out.slice(0, 300);
+}
+
+/** Every form a service account can take on the wire: the parts, the pair, the Basic token. */
+export function credentialForms(user: string, secret: string): string[] {
+  const pair = `${user}:${secret}`;
+  return [user, secret, pair, Buffer.from(pair).toString("base64"), basic(user, secret)];
+}
+
+/** A finite number, else `null`: vendor fields that should be numbers never pass through raw. */
+export function numberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Identifier-like text we keep as is: key names, enum values, error codes. */
+const SAFE_TOKEN = /^\$?[A-Za-z_][A-Za-z0-9_$:.-]{0,79}$/;
+
+/**
+ * Sanitizes a result value for the report: numbers, booleans and null pass; strings are kept
+ * only when they are short identifiers with no known secret and no long digit run, and are
+ * scrubbed otherwise; arrays and objects are walked (object keys too); anything else is null.
+ */
+export function sanitizeValue(value: unknown, secrets: readonly string[], depth = 0): unknown {
+  if (value === null || typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string") return sanitizeString(value, secrets);
+  if (depth > 6) return null;
+  if (Array.isArray(value))
+    return value.slice(0, 200).map((v) => sanitizeValue(v, secrets, depth + 1));
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 200)) {
+      out[sanitizeString(k, secrets)] = sanitizeValue(v, secrets, depth + 1);
+    }
+    return out;
+  }
+  return null;
+}
+
+function sanitizeString(value: string, secrets: readonly string[]): string {
+  const known = bySecretLength(secrets).some((secret) => value.includes(secret));
+  if (!known && SAFE_TOKEN.test(value) && !/\d{5,}/.test(value)) return value;
+  return scrubText(value, secrets);
 }
 
 /**
@@ -300,6 +354,13 @@ export interface MeasureArgs {
   readonly emptyDay: string | null;
 }
 
+/** Steps that read the profiles profiles-seed wrote in this invocation. */
+export const PROFILE_DEPENDENT_STEPS: readonly MeasureStepId[] = [
+  "profiles-query",
+  "session-expiry",
+  "consumer-role",
+];
+
 export function parseMeasureArgs(argv: readonly string[]): MeasureArgs | { error: string } {
   const [target, ...rest] = argv;
   if (target !== "mixpanel-import") {
@@ -361,6 +422,20 @@ export function parseMeasureArgs(argv: readonly string[]): MeasureArgs | { error
     }
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
+  }
+  // These steps read the profiles that profiles-seed wrote under this invocation's run ID, after
+  // profiles-query saw them indexed. A run ID is never reused across invocations.
+  const needsSeed = steps.filter((id) => PROFILE_DEPENDENT_STEPS.includes(id));
+  if (needsSeed.length > 0 && !steps.includes("profiles-seed")) {
+    return {
+      error: `${needsSeed.join(", ")} need profiles-seed in the same invocation (they read the profiles it writes under this run's ID)`,
+    };
+  }
+  if (needsSeed.some((id) => id !== "profiles-query") && !steps.includes("profiles-query")) {
+    return {
+      error:
+        "session-expiry and consumer-role need profiles-query in the same invocation (it waits until the seeded profiles are indexed)",
+    };
   }
   return {
     confirmLive,
@@ -456,6 +531,33 @@ interface Ctx {
   readonly region: string;
   readonly stateDir: string;
   readonly secrets: readonly string[];
+  /** What earlier steps of this invocation established; later steps check it. */
+  readonly run: { seededProfiles: number | null; profilesIndexed: boolean };
+  /** Credentials a step loads itself (Consumer role); redacted from the whole report. */
+  readonly extraSecrets: string[];
+}
+
+/** Polls before profiles-query reads the seeded profiles: /engage indexing is asynchronous. */
+export const PROFILE_INDEX_WAITS_SECONDS: readonly number[] = [30, 60, 120, 240, 480];
+
+function requireSeeded(ctx: Ctx): number {
+  if (ctx.run.seededProfiles === null) {
+    throw new StepBlocked(
+      "BLOCKED_ENV",
+      "profiles-seed did not complete in this invocation; its profiles are what this step reads",
+    );
+  }
+  return ctx.run.seededProfiles;
+}
+
+function requireIndexed(ctx: Ctx): void {
+  requireSeeded(ctx);
+  if (!ctx.run.profilesIndexed) {
+    throw new StepBlocked(
+      "BLOCKED_ENV",
+      "profiles-query did not see this run's profiles indexed; this step would read none",
+    );
+  }
 }
 
 function spend(ctx: Ctx, op: string): void {
@@ -522,12 +624,15 @@ async function postIngest(
   ctx: Ctx,
   path: "/track" | "/engage" | "/import",
   records: readonly unknown[],
-): Promise<{ status: number; verboseStatus: unknown; error: string | null }> {
+): Promise<{ status: number; verboseStatus: number | null; error: string | null }> {
   const host = ctx.project.host.replace(/\/$/, "");
   const isImport = path === "/import";
+  // `ip=0` on /track: Mixpanel adds no location from this machine's address.
   const query = isImport
     ? `strict=1&project_id=${encodeURIComponent(ctx.project.project_id)}`
-    : "verbose=1";
+    : path === "/track"
+      ? "verbose=1&ip=0"
+      : "verbose=1";
   const res = await ctx.deps.fetch(`${host}${path}?${query}`, {
     method: "POST",
     headers: {
@@ -539,6 +644,9 @@ async function postIngest(
   });
   const text = await res.text();
   if (res.status === 429) throw new StepBlocked("BLOCKED_RATE_LIMIT", `${path} returned 429`);
+  if (res.status === 401 || res.status === 403) {
+    throw new StepBlocked("BLOCKED_CREDENTIALS", `${path} returned ${res.status}`);
+  }
   let parsed: { status?: unknown; error?: unknown } = {};
   try {
     parsed = JSON.parse(text) as typeof parsed;
@@ -547,7 +655,7 @@ async function postIngest(
   }
   return {
     status: res.status,
-    verboseStatus: parsed.status,
+    verboseStatus: numberOrNull(parsed.status),
     error: typeof parsed.error === "string" ? scrubText(parsed.error, ctx.secrets) : null,
   };
 }
@@ -575,6 +683,11 @@ async function engageQuery(
   const text = await res.text();
   const ms = Date.now() - t0;
   if (res.status === 429) throw new StepBlocked("BLOCKED_RATE_LIMIT", "/engage returned 429");
+  // A refusal of the scratch account stops the run. The Consumer-role probe passes its own
+  // account and records 401/403 as its answer instead.
+  if (!auth && (res.status === 401 || res.status === 403)) {
+    throw new StepBlocked("BLOCKED_CREDENTIALS", `/engage returned ${res.status}`);
+  }
   let body: Record<string, unknown> = {};
   try {
     body = JSON.parse(text) as Record<string, unknown>;
@@ -647,8 +760,13 @@ async function stepSendEvents(ctx: Ctx): Promise<Record<string, unknown>> {
       properties: { ...base, time: nowSec, distinct_id: userId, $insert_id: `${runId}a5` },
     },
   ];
-  const sendMs = Date.now();
-  const track = await postIngest(ctx, "/track", sent);
+  const sendMs = ctx.deps.now().getTime();
+  // `label` names a case for this file only; Mixpanel receives plain {event, properties}.
+  const track = await postIngest(
+    ctx,
+    "/track",
+    sent.map(({ event, properties }) => ({ event, properties })),
+  );
   const { token: _t, ...importBase } = base;
   const imported = [
     {
@@ -755,6 +873,11 @@ async function stepEmptyGzip(ctx: Ctx, emptyDay: string | null): Promise<Record<
     Authorization: basic(ctx.user, ctx.secret),
     "Accept-Encoding": "gzip",
   });
+  if (res.status === 429)
+    throw new StepBlocked("BLOCKED_RATE_LIMIT", "empty-day export returned 429");
+  if (res.status === 401 || res.status === 403) {
+    throw new StepBlocked("BLOCKED_CREDENTIALS", `empty-day export returned ${res.status}`);
+  }
   let gunzip: string;
   try {
     gunzip = `ok:${zlib.gunzipSync(res.body).length}_bytes`;
@@ -818,6 +941,7 @@ async function stepProfilesSeed(ctx: Ctx, count: number): Promise<Record<string,
     if (res.verboseStatus !== 1) refused++;
   }
   const union = await postIngest(ctx, "/engage", unions);
+  if (refused === 0) ctx.run.seededProfiles = records.length;
   return {
     profiles_sent: records.length,
     batches: statuses.length,
@@ -831,9 +955,10 @@ async function stepProfilesSeed(ctx: Ctx, count: number): Promise<Record<string,
 interface EnginePage {
   readonly status: number;
   readonly ms: number;
-  readonly page: unknown;
-  readonly pageSize: unknown;
-  readonly total: unknown;
+  readonly page: number | null;
+  readonly pageSize: number | null;
+  readonly total: number | null;
+  readonly totalPresent: boolean;
   readonly hasSession: boolean;
   readonly results: number;
   readonly rateHeaders: readonly string[];
@@ -845,9 +970,10 @@ function pageSummary(ctx: Ctx, res: Awaited<ReturnType<typeof engageQuery>>): En
   return {
     status: res.status,
     ms: res.ms,
-    page: res.body.page,
-    pageSize: res.body.page_size,
-    total: res.body.total,
+    page: numberOrNull(res.body.page),
+    pageSize: numberOrNull(res.body.page_size),
+    total: numberOrNull(res.body.total),
+    totalPresent: res.body.total !== undefined,
     hasSession: typeof res.body.session_id === "string",
     results,
     rateHeaders: res.rateHeaders,
@@ -855,7 +981,37 @@ function pageSummary(ctx: Ctx, res: Awaited<ReturnType<typeof engageQuery>>): En
   };
 }
 
+async function waitForIndexedProfiles(
+  ctx: Ctx,
+  expected: number,
+): Promise<{ polls: number; waited_seconds: number; last_total: number | null; ready: boolean }> {
+  const where = filterRun(ctx.runId);
+  let waited = 0;
+  let lastTotal: number | null = null;
+  let polls = 0;
+  for (const waitSec of PROFILE_INDEX_WAITS_SECONDS) {
+    await ctx.deps.sleep(waitSec * 1000);
+    waited += waitSec;
+    polls++;
+    const res = await engageQuery(ctx, { where });
+    lastTotal = numberOrNull(res.body.total);
+    if (res.status === 200 && lastTotal !== null && lastTotal >= expected) {
+      return { polls, waited_seconds: waited, last_total: lastTotal, ready: true };
+    }
+  }
+  return { polls, waited_seconds: waited, last_total: lastTotal, ready: false };
+}
+
 async function stepProfilesQuery(ctx: Ctx): Promise<Record<string, unknown>> {
+  const expected = requireSeeded(ctx);
+  const indexWait = await waitForIndexedProfiles(ctx, expected);
+  if (!indexWait.ready) {
+    throw new StepBlocked(
+      "BLOCKED_ENV",
+      `seeded profiles not indexed after ${indexWait.waited_seconds} s (${indexWait.polls} polls, last total ${indexWait.last_total ?? "none"} of ${expected}); nothing measured`,
+    );
+  }
+  ctx.run.profilesIndexed = true;
   const where = filterRun(ctx.runId);
   const pages: EnginePage[] = [];
   const profiles: Record<string, unknown>[] = [];
@@ -901,25 +1057,26 @@ async function stepProfilesQuery(ctx: Ctx): Promise<Record<string, unknown>> {
   }).length;
   const firstTotals = pages.map((p) => p.total);
   return {
+    index_wait: { ...indexWait, expected_profiles: expected },
     pages: pages.map((p) => ({
       status: p.status,
       ms: p.ms,
       page: p.page,
       page_size: p.pageSize,
-      total_present: p.total !== undefined,
+      total_present: p.totalPresent,
       results: p.results,
       session_id_present: p.hasSession,
       rate_limit_header_names: p.rateHeaders,
       error: p.error,
     })),
-    item8_total_on_every_page: pages.every((p) => p.total !== undefined),
+    item8_total_on_every_page: pages.every((p) => p.totalPresent),
     item8_total_constant: new Set(firstTotals.map(String)).size === 1,
     item8_total_equals_rows: firstTotals[0] === profiles.length,
     profiles_read: profiles.length,
     item9_last_seen_formats: Object.fromEntries(lastSeenFormats),
     item9_filter_cutoff_kind: "utc_wall_clock_no_offset",
     item9_filter_status: filtered.status,
-    item9_filter_total: filtered.body.total ?? null,
+    item9_filter_total: numberOrNull(filtered.body.total),
     item9_filter_results: Array.isArray(filtered.body.results)
       ? filtered.body.results.length
       : null,
@@ -936,10 +1093,11 @@ async function stepSessionExpiry(
   ctx: Ctx,
   waits: readonly number[],
 ): Promise<Record<string, unknown>> {
+  requireIndexed(ctx);
   const where = filterRun(ctx.runId);
   const first = await engageQuery(ctx, { where });
   const session = typeof first.body.session_id === "string" ? first.body.session_id : null;
-  const firstTotal = first.body.total;
+  const firstTotal = numberOrNull(first.body.total);
   const observations: Record<string, unknown>[] = [];
   if (session) {
     for (const waitSec of waits) {
@@ -967,8 +1125,11 @@ async function stepConsumerRole(ctx: Ctx): Promise<Record<string, unknown> | nul
   const user = credentials.HAPSU_HARNESS_MIXPANEL_SCRATCH_CONSUMER_USER;
   const secret = credentials.HAPSU_HARNESS_MIXPANEL_SCRATCH_CONSUMER_SECRET;
   if (!user || !secret) return null;
+  requireIndexed(ctx);
+  // The Consumer account's own forms join the redaction list for this step's output.
+  ctx.extraSecrets.push(...credentialForms(user, secret));
   const res = await engageQuery(ctx, { where: filterRun(ctx.runId) }, { user, secret });
-  const s = pageSummary({ ...ctx, secrets: [...ctx.secrets, user, secret] }, res);
+  const s = pageSummary({ ...ctx, secrets: [...ctx.secrets, ...ctx.extraSecrets] }, res);
   return { status: s.status, results: s.results, error: s.error };
 }
 
@@ -1091,7 +1252,9 @@ export async function runMeasurements(
     runId,
     region,
     stateDir: state.stateDir,
-    secrets: [token, user, secret, project.project_id],
+    secrets: [token, ...credentialForms(user, secret), project.project_id, runId],
+    run: { seededProfiles: null, profilesIndexed: false },
+    extraSecrets: [],
   };
 
   for (const s of plan) {
@@ -1129,11 +1292,21 @@ export async function runMeasurements(
               s,
               "no Consumer-role credential (HAPSU_HARNESS_MIXPANEL_SCRATCH_CONSUMER_USER/_SECRET)",
             )
-          : { id: s.id, status: "OBSERVED", answers: s.answers, results },
+          : {
+              id: s.id,
+              status: "OBSERVED",
+              answers: s.answers,
+              results: reportResults(s.id, results, [...ctx.secrets, ...ctx.extraSecrets]),
+            },
       );
     } catch (err) {
       if (err instanceof StepBlocked) {
-        steps.push({ id: s.id, status: err.status, answers: s.answers, detail: err.message });
+        steps.push({
+          id: s.id,
+          status: err.status,
+          answers: s.answers,
+          detail: scrubText(err.message, [...ctx.secrets, ...ctx.extraSecrets]),
+        });
         // A rate limit or credential refusal stops the run; never retry in a loop.
         if (err.status === "BLOCKED_RATE_LIMIT" || err.status === "BLOCKED_CREDENTIALS") break;
       } else {
@@ -1153,6 +1326,100 @@ export async function runMeasurements(
     live: true,
     steps,
   };
+}
+
+/**
+ * The only result fields that may reach stdout, `--out` or `--markdown`, per step. A field a
+ * step returns that is not listed here is dropped; every listed value is sanitized.
+ */
+export const STEP_RESULT_FIELDS: Readonly<Record<MeasureStepId, readonly string[]>> = {
+  "send-events": [
+    "track",
+    "import",
+    "export_polls",
+    "exported_event_names",
+    "item1_create_alias_exported",
+    "item1_merge_exported",
+    "identify_exported",
+    "item2_anonymous_distinct_id_shape",
+    "item3_server_added_keys",
+    "item3_import_row_keys",
+    "item3_track_row_keys",
+    "deferred_230_identity_keys_present",
+    "item4_api_stamp_minus_send_seconds",
+    "deferred_232_delivery_lag",
+  ],
+  "export-scan": [
+    "days",
+    "status",
+    "rows",
+    "bytes",
+    "ms",
+    "item5_rows_per_second",
+    "item5_bytes_per_second",
+    "rate_limit_header_names",
+    "item4_and_232_lag",
+    "deferred_230_guard_floor",
+  ],
+  "empty-gzip": [
+    "day_kind",
+    "status",
+    "content_encoding",
+    "content_length_header",
+    "raw_body_bytes",
+    "gunzip_result",
+  ],
+  "profiles-seed": [
+    "profiles_sent",
+    "batches",
+    "batch_statuses",
+    "batches_refused",
+    "push_token_union_status",
+    "push_token_union_verbose_status",
+  ],
+  "profiles-query": [
+    "index_wait",
+    "pages",
+    "item8_total_on_every_page",
+    "item8_total_constant",
+    "item8_total_equals_rows",
+    "profiles_read",
+    "item9_last_seen_formats",
+    "item9_filter_cutoff_kind",
+    "item9_filter_status",
+    "item9_filter_total",
+    "item9_filter_results",
+    "item9_client_side_count",
+    "item10_distinct_id_shapes",
+    "item10_server_added_trait_keys",
+    "item10_ip_keys_present",
+    "item10_push_profile_keys",
+    "deferred_231_push_token_keys",
+  ],
+  "session-expiry": ["page0_status", "page0_session_id_present", "observations"],
+  "consumer-role": ["status", "results", "error"],
+  "profiles-memory": [
+    "scope",
+    "profiles",
+    "rows",
+    "ms",
+    "heap_used_delta_mib",
+    "rss_delta_mib",
+    "rows_kept",
+  ],
+};
+
+/** Keeps only the step's allow-listed fields and sanitizes each value. */
+export function reportResults(
+  id: MeasureStepId,
+  results: Record<string, unknown>,
+  secrets: readonly string[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of STEP_RESULT_FIELDS[id]) {
+    if (Object.hasOwn(results, field)) out[field] = sanitizeValue(results[field], secrets);
+  }
+  return out;
 }
 
 /** Markdown for docs/designs/remote-mixpanel-import.md §3.8: one row per step. */
