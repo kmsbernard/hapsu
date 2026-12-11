@@ -100,8 +100,19 @@ body {
   background-color: color-mix(in srgb, var(--hp-brand) 28%, transparent);
 }
 
+/* Code reads as typed: no programming ligatures (>= stays two characters). */
+code,
+kbd,
+pre,
+samp,
+.expressive-code {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
 /* ---------- Header ---------- */
-.header {
+/* Starlight nests a div.header inside header.header; style only the outer bar. */
+header.header {
   backdrop-filter: saturate(160%) blur(12px);
   -webkit-backdrop-filter: saturate(160%) blur(12px);
   border-bottom: 1px solid var(--sl-color-hairline);
@@ -398,6 +409,11 @@ h1#_top {
 }
 
 /* ---------- Splash (home) page ---------- */
+/* The hero glow bleeds past the content column; clip it so the page never scrolls sideways. */
+[data-has-hero] .main-frame {
+  overflow-x: clip;
+}
+
 [data-has-hero] .main-pane {
   --sl-content-width: 72rem;
 }

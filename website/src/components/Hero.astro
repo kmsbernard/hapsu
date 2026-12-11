@@ -50,7 +50,8 @@ const maxBar = Math.max(...BARS.map((bar) => bar.value));
                 href={link}
               >
                 {text}
-                {icon?.html && <span class="hp-btn-icon" set:html={icon.html} />}
+                {icon?.type === "icon" && <Icon name={icon.name} size="1.1em" class="hp-btn-icon" />}
+                {icon?.type === "raw" && <span class="hp-btn-icon" set:html={icon.html} />}
               </a>
             ))}
           </div>
@@ -60,7 +61,7 @@ const maxBar = Math.max(...BARS.map((bar) => bar.value));
         <span class="hp-prompt" aria-hidden="true">$</span>
         <code>{INSTALL_COMMAND}</code>
         <button type="button" class="hp-copy-btn" data-copy={INSTALL_COMMAND} aria-label="Copy the install command">
-          <Icon name="copy" size="1rem" />
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
           <span class="hp-copied" aria-live="polite"></span>
         </button>
       </div>
