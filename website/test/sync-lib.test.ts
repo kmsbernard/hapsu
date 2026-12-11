@@ -1,0 +1,315 @@
+import { describe, expect, it } from "vitest";
+import type { SyncedPage } from "../scripts/pages.ts";
+import { SYNCED_PAGES } from "../scripts/pages.ts";
+import { buildIndexes, renderAll } from "../scripts/sync-guides.ts";
+import {
+  convertAlerts,
+  indexSource,
+  type LinkContext,
+  plainHeading,
+  renderPage,
+  rewriteDestination,
+  rewriteLinks,
+  type SourceIndex,
+  siteHeading,
+} from "../scripts/sync-lib.ts";
+
+const GUIDE = [
+  "# Guide",
+  "",
+  "Intro.",
+  "",
+  "## 1. Install `hapsu`",
+  "",
+  "```bash",
+  "## not a heading",
+  "```",
+  "",
+  "## 2. Connect",
+  "",
+  "### Details",
+  "",
+  "## Intro",
+].join("\n");
+
+const OTHER = ["# Other", "", "## Topic", "", "Text."].join("\n");
+
+const guidePages: SyncedPage[] = [
+  {
+    slug: "start/install",
+    title: "Install",
+    description: "d",
+    source: "docs/guides/guide.md",
+    until: "## 2. Connect",
+  },
+  {
+    slug: "start/connect",
+    title: "Connect",
+    description: "d",
+    source: "docs/guides/guide.md",
+    from: "## 2. Connect",
+  },
+];
+const otherPages: SyncedPage[] = [
+  { slug: "other", title: "Other", description: "d", source: "docs/guides/other.md" },
+];
+
+function setup(): Map<string, SourceIndex> {
+  return new Map([
+    ["docs/guides/guide.md", indexSource(GUIDE, guidePages)],
+    ["docs/guides/other.md", indexSource(OTHER, otherPages)],
+  ]);
+}
+
+const files = new Set([
+  "docs/guides/guide.md",
+  "docs/guides/other.md",
+  "docs/spec",
+  "assets/brand/mark.svg",
+  "README.md",
+]);
+
+function ctx(page = "start/install", source = "docs/guides/guide.md"): LinkContext {
+  return {
+    source,
+    page,
+    indexes: setup(),
+    exists: (p) => files.has(p),
+    isDirectory: (p) => p === "docs/spec",
+  };
+}
+
+describe("plainHeading", () => {
+  it("drops inline markup the way GitHub's anchors do", () => {
+    expect(plainHeading("1. Install `hapsu` **now** [here](x.md)<!-- c -->")).toBe(
+      "1. Install hapsu now here",
+    );
+  });
+});
+
+describe("indexSource", () => {
+  const index = setup().get("docs/guides/guide.md") as SourceIndex;
+
+  it("starts the first page after the H1 and splits at the named heading", () => {
+    expect(index.ranges.map((r) => [r.page.slug, r.start, r.end])).toEqual([
+      ["start/install", 1, 10],
+      ["start/connect", 10, 15],
+    ]);
+  });
+
+  it("ignores headings inside code fences", () => {
+    expect(index.headings.map((h) => h.text)).not.toContain("not a heading");
+  });
+
+  it("maps each source anchor to its page, slugged per page", () => {
+    expect(index.anchors.get("1-install-hapsu")).toEqual({
+      page: "start/install",
+      anchor: "1-install-hapsu",
+    });
+    expect(index.anchors.get("details")).toEqual({ page: "start/connect", anchor: "details" });
+    // GitHub names the second "Intro"-like slug in the whole file; on its own page it has no suffix.
+    expect(index.anchors.get("intro")).toEqual({ page: "start/connect", anchor: "intro" });
+  });
+
+  it("fails when a split heading is missing or not unique", () => {
+    expect(() =>
+      indexSource(GUIDE, [{ ...guidePages[0], until: "## Missing" } as SyncedPage]),
+    ).toThrow(/exactly one line/);
+    expect(() => indexSource(`${GUIDE}\n## 2. Connect`, guidePages)).toThrow(/found 2/);
+  });
+
+  it("fails when until comes before from", () => {
+    expect(() =>
+      indexSource(GUIDE, [
+        { ...guidePages[0], from: "## 2. Connect", until: "## 1. Install `hapsu`" } as SyncedPage,
+      ]),
+    ).toThrow(/comes before/);
+  });
+});
+
+describe("rewriteDestination", () => {
+  const rows: [string, string, string, string][] = [
+    // [link written in source, page being written, source file, expected]
+    ["https://example.com/x", "start/install", "docs/guides/guide.md", "https://example.com/x"],
+    ["/absolute/", "start/install", "docs/guides/guide.md", "/absolute/"],
+    ["mailto:a@example.com", "start/install", "docs/guides/guide.md", "mailto:a@example.com"],
+    ["#details", "start/install", "docs/guides/guide.md", "/start/connect/#details"],
+    ["#details", "start/connect", "docs/guides/guide.md", "#details"],
+    ["guide.md", "other", "docs/guides/other.md", "/start/install/"],
+    ["guide.md", "start/install", "docs/guides/guide.md", "#_top"],
+    ["./guide.md#2-connect", "other", "docs/guides/other.md", "/start/connect/#2-connect"],
+    ["other.md#topic", "start/install", "docs/guides/guide.md", "/other/#topic"],
+    [
+      "../spec/",
+      "start/install",
+      "docs/guides/guide.md",
+      "https://github.com/kmsbernard/hapsu/tree/main/docs/spec",
+    ],
+    [
+      "../../README.md#x",
+      "start/install",
+      "docs/guides/guide.md",
+      "https://github.com/kmsbernard/hapsu/blob/main/README.md#x",
+    ],
+    [
+      "../../assets/brand/mark.svg",
+      "start/install",
+      "docs/guides/guide.md",
+      "https://raw.githubusercontent.com/kmsbernard/hapsu/main/assets/brand/mark.svg",
+    ],
+  ];
+  it.each(rows)("%s on %s from %s -> %s", (dest, page, source, expected) => {
+    expect(rewriteDestination(dest, ctx(page, source))).toBe(expected);
+  });
+
+  it("links an image of a synced file to the raw file", () => {
+    expect(rewriteDestination("other.md", ctx(), true)).toBe(
+      "https://raw.githubusercontent.com/kmsbernard/hapsu/main/docs/guides/other.md",
+    );
+  });
+
+  it("fails on an anchor that names no heading", () => {
+    expect(() => rewriteDestination("other.md#nope", ctx())).toThrow(/no heading/);
+  });
+
+  it("fails on a target that does not exist", () => {
+    expect(() => rewriteDestination("../missing.md", ctx())).toThrow(/does not exist/);
+  });
+
+  it("fails on a link that leaves the repository", () => {
+    expect(() => rewriteDestination("../../../x.md", ctx())).toThrow(/leaves the repository/);
+  });
+});
+
+describe("rewriteLinks", () => {
+  it("rewrites links and images but not code", () => {
+    const lines = [
+      'See [other](other.md) and ![mark](../../assets/brand/mark.svg "t") or `[x](missing.md)`.',
+      "```",
+      "[y](missing.md)",
+      "```",
+    ];
+    expect(rewriteLinks(lines, ctx())).toEqual([
+      'See [other](/other/) and ![mark](https://raw.githubusercontent.com/kmsbernard/hapsu/main/assets/brand/mark.svg "t") or `[x](missing.md)`.',
+      "```",
+      "[y](missing.md)",
+      "```",
+    ]);
+  });
+
+  it("refuses relative URLs in raw HTML, which it cannot rewrite", () => {
+    expect(() => rewriteLinks(['<img src="mark.svg">'], ctx())).toThrow(/raw HTML/);
+    expect(rewriteLinks(['<a href="https://example.com">x</a>'], ctx())).toHaveLength(1);
+  });
+});
+
+describe("convertAlerts", () => {
+  const rows: [string, string][] = [
+    ["NOTE", ":::note"],
+    ["TIP", ":::tip"],
+    ["IMPORTANT", ":::caution[Important]"],
+    ["WARNING", ":::caution"],
+    ["CAUTION", ":::danger"],
+  ];
+  it.each(rows)("[!%s] -> %s", (kind, open) => {
+    expect(convertAlerts([`> [!${kind}]`, "> Line one", ">", "> Line two", "", "after"])).toEqual([
+      open,
+      "Line one",
+      "",
+      "Line two",
+      ":::",
+      "",
+      "after",
+    ]);
+  });
+
+  it("leaves plain quotes and fenced text alone", () => {
+    expect(convertAlerts(["> quote", "```", "> [!NOTE]", "```"])).toEqual([
+      "> quote",
+      "```",
+      "> [!NOTE]",
+      "```",
+    ]);
+  });
+
+  it("fails on an unknown alert type", () => {
+    expect(() => convertAlerts(["> [!BOGUS]"])).toThrow(/unknown/);
+  });
+});
+
+describe("renderPage", () => {
+  it("writes frontmatter, the source notice and the page body", () => {
+    const indexes = setup();
+    const index = indexes.get("docs/guides/guide.md") as SourceIndex;
+    const page = renderPage(
+      index.ranges[1] as SourceIndex["ranges"][number],
+      index,
+      ctx("start/connect"),
+    );
+    expect(page).toBe(
+      [
+        "---",
+        'title: "Connect"',
+        'description: "d"',
+        'slug: "start/connect"',
+        'editUrl: "https://github.com/kmsbernard/hapsu/edit/main/docs/guides/guide.md"',
+        "---",
+        "",
+        "<!-- Generated from docs/guides/guide.md by website/scripts/sync-guides.ts. Edit the source, not this file. -->",
+        "",
+        "## 2. Connect",
+        "",
+        "### Details",
+        "",
+        "## Intro",
+        "",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("the real guides", () => {
+  it("split and link cleanly with the configured pages", () => {
+    const pages = renderAll();
+    expect(pages.size).toBe(SYNCED_PAGES.length);
+    for (const content of pages.values()) {
+      expect(content).not.toMatch(/\]\((?!https?:|\/|#|mailto:)[^)]+\)/);
+      expect(content).not.toMatch(/^> \[!/m);
+    }
+  });
+
+  it("puts every split page's headings on that page only", () => {
+    const indexes = buildIndexes(
+      (p) => (p === "docs/guides/guide.md" ? GUIDE : OTHER),
+      [...guidePages, ...otherPages],
+    );
+    expect([...(indexes.get("docs/guides/guide.md")?.anchors.keys() ?? [])]).toEqual([
+      "1-install-hapsu",
+      "2-connect",
+      "details",
+      "intro",
+    ]);
+  });
+});
+
+describe("rewriteLinks with code in link text", () => {
+  it("rewrites a link whose text is inline code", () => {
+    expect(rewriteLinks(["See [`other.md`](other.md)."], ctx())).toEqual([
+      "See [`other.md`](/other/).",
+    ]);
+  });
+});
+
+describe("siteHeading", () => {
+  const rows: [string, string][] = [
+    [
+      "Rule 1: Always bound `__ingest_ts` on `events`",
+      "Rule 1: Always bound __ingest_ts on events",
+    ],
+    ["**Bold** and _em_ and snake_case", "Bold and em and snake_case"],
+    ["[Link](x.md) ![alt](i.png) <b>t</b><!-- c -->", "Link alt t"],
+  ];
+  it.each(rows)("%s -> %s", (raw, expected) => {
+    expect(siteHeading(raw)).toBe(expected);
+  });
+});

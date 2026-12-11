@@ -3,6 +3,7 @@ packages:
   - packages/*
   - harness
   - e2e
+  - website
 
 onlyBuiltDependencies:
   - esbuild

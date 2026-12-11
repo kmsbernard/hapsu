@@ -14,6 +14,8 @@ export function walk(dir: string, accept: (rel: string) => boolean, out: string[
     const abs = path.join(dir, name);
     const rel = relPath(abs);
     if (rel.includes("/src/generated") || rel.startsWith("packages/schema/streams")) continue;
+    // Docs site build output and its gitignored copies of docs/guides (website/scripts/sync-guides.ts).
+    if (rel === "website/.astro" || rel === "website/src/content/docs/synced") continue;
     if (statSync(abs).isDirectory()) walk(abs, accept, out);
     else if (accept(rel)) out.push(rel);
   }

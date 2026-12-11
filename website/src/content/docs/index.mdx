@@ -1,0 +1,84 @@
+---
+title: Hapsu
+description: Serverless, self-hosted product analytics on Cloudflare, built for AI agents.
+template: splash
+editUrl: false
+hero:
+  tagline: Serverless, self-hosted product analytics built for AI agents. Keep your Segment, PostHog and Mixpanel SDKs, store events as Apache Iceberg in your own Cloudflare account, and ask questions from Claude Code, Cursor or any MCP client.
+  image:
+    file: ../../../../assets/brand/hapsu-mark.svg
+    alt: Hapsu logo
+  actions:
+    - text: Quick start
+      link: /start/quick-start/
+      icon: right-arrow
+    - text: How it works
+      link: /start/how-it-works/
+      variant: minimal
+    - text: GitHub
+      link: https://github.com/kmsbernard/hapsu
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+## Why Hapsu
+
+<CardGrid>
+  <Card title="Built for agents, no dashboard to host" icon="comment">
+    Ask questions from your AI agent over Remote MCP instead of maintaining a BI frontend. In
+    clients that support MCP Apps, Hapsu [draws charts, funnels and user timelines in the
+    chat](/analyze/visualizations/).
+  </Card>
+  <Card title="No stateful infrastructure" icon="rocket">
+    No Kafka, ClickHouse, Postgres or backups to run. One command deploys Workers, R2, Basin
+    Pipelines and the Iceberg catalog into your own Cloudflare account.
+  </Card>
+  <Card title="Keep the SDKs you have" icon="puzzle">
+    Point existing Segment, PostHog or Mixpanel SDKs (React Native, Web, Python, Node) and
+    RevenueCat webhooks at your ingest URL. [See the supported sources](/send/sdks/).
+  </Card>
+  <Card title="No data lock-in" icon="open-book">
+    Events are standard Apache Iceberg v2 tables on R2 with no egress fees, ready for DuckDB,
+    Trino or Spark whenever you need them.
+  </Card>
+</CardGrid>
+
+## Try it
+
+You need Node.js 22.12 or later and a Cloudflare Workers Paid account with R2 enabled. The guided
+setup opens pre-filled token links and provisions everything in about five minutes:
+
+```sh
+npx @hapsu/cli@next init
+```
+
+<CardGrid>
+  <LinkCard
+    title="Quick start"
+    description="Create tokens, run hapsu init and send a test event."
+    href="/start/quick-start/"
+  />
+  <LinkCard
+    title="Connect your agent"
+    description="Add Hapsu to Claude Code, Cursor or another MCP client and run a first query."
+    href="/start/connect-agent/"
+  />
+  <LinkCard
+    title="Agent & SQL guide"
+    description="Query rules, recipes for DAU, funnels, retention and revenue, and cost tips."
+    href="/analyze/sql-guide/"
+  />
+  <LinkCard
+    title="Costs & quotas"
+    description="What Hapsu costs on Cloudflare and how spend is bounded."
+    href="/operate/costs-and-quotas/"
+  />
+</CardGrid>
+
+## For agents
+
+This site is published for AI agents too. [`/llms.txt`](/llms.txt) lists every page, and every
+page is available as Markdown by adding `.md` to its path, for example
+[`/start/quick-start.md`](/start/quick-start.md).

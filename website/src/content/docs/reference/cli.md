@@ -1,0 +1,495 @@
+---
+title: "CLI"
+description: "Every hapsu command and option, exactly as `hapsu help <command>` prints it."
+editUrl: false
+---
+
+<!-- Generated from packages/cli/src by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->
+
+Run the CLI without installing it as `npx @hapsu/cli@next <command>`, or install it globally with `npm install -g @hapsu/cli@next` and run `hapsu <command>`. This page is the output of `hapsu help <command>` for the current source.
+
+```text
+hapsu: command-line tool for self-hosted Hapsu on Cloudflare
+
+Usage:
+  hapsu <command> [options]
+  hapsu help <command>
+
+Commands:
+  auth               Manage local Cloudflare deploy-token authentication (login, status, logout)
+  init               Create or resume a Hapsu deployment in your Cloudflare account
+  upgrade            Redeploy Workers of an existing Hapsu deployment
+  status             Inspect health, domains, Access, webhooks, and drop metrics
+  webhook            Connect a third-party webhook source (e.g. webhook add revenuecat)
+  teardown           Permanently remove all Cloudflare resources for an instance
+  import             Import historical events (e.g. from PostHog) into an existing Hapsu instance
+  queue-delete-user  Queue, list or cancel a GDPR user deletion for the weekly cleanup
+  tool               List or call the MCP tools against your data (same registry as hapsu-mcp)
+
+Options:
+  -h, --help     Show help (also after a command).
+  -v, --version  Print the version.
+```
+
+## hapsu auth
+
+```text
+Usage:
+  hapsu auth login [--account-id <id>] [--with-token] [--insecure-storage]
+  hapsu auth status [--json]
+  hapsu auth logout [--account-id <id> | --all] [--yes]
+
+Manage the local Cloudflare Deploy token used by hapsu CLI commands.
+
+By default, `hapsu auth login` verifies the full Deploy token permissions and stores it in your
+OS keychain (macOS Keychain, Windows Credential Manager, or Linux Secret Service). Non-secret
+account metadata is stored separately in ~/.config/hapsu/config.json.
+
+Environment variables (CLOUDFLARE_API_TOKEN / CF_API_TOKEN) ALWAYS take precedence over stored
+credentials. Irreversible commands (`hapsu teardown` without --dry-run) never execute
+non-interactively from stored credentials.
+
+Subcommands:
+  login    Verify and save a Cloudflare Deploy token to your OS keychain.
+  status   Show active authentication source, account, token validity, and storage health.
+           Exits 0 when an active token is available, 1 when missing or invalid.
+  logout   Remove stored deploy token(s) from your OS keychain and plaintext store.
+           Does NOT revoke the token at Cloudflare.
+
+Options:
+  --account-id <id>      Target Cloudflare account ID.
+  --with-token           Read the Cloudflare Deploy token from stdin (for scripts/pipes).
+  --insecure-storage     (POSIX only) Store token in plaintext at
+                         $XDG_STATE_HOME/hapsu/credentials.json (mode 0600) instead of OS keychain.
+  --all                  (logout) Remove all stored accounts and sweep orphaned keychain entries.
+  -y, --yes              (logout) Do not prompt for confirmation.
+  --json                 (status) Print machine-readable JSON on stdout (no raw tokens or full IDs).
+  -h, --help             Show this help.
+
+Environment controls:
+  HAPSU_NO_STORED_AUTH=1   Disable reading and writing stored credentials completely.
+  HAPSU_USE_STORED_AUTH=1  Allow reading stored credentials when CI=true.
+  HAPSU_CONFIG_DIR         Override both config and state directory paths.
+```
+
+## hapsu init
+
+```text
+Usage:
+  hapsu init [--name <instance> | --label <label> | --disposable] [options]
+
+Creates or resumes one complete Hapsu deployment in your Cloudflare account:
+an R2 bucket with an ownership marker (_hapsu/instance.json) and Basin Catalog (compaction
+on, snapshot expiration 1 day), two streams, sinks and pipelines (events, identity_edges),
+and the Workers <instance>-ingest (with its per-write-key byte quota Durable Object, the
+spend bound), <instance>-mcp and <instance>-jobs (with its Workflows and containers), each
+carrying HAPSU_INSTANCE=<instance>.
+
+In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), guides
+missing token creation via pre-filled Cloudflare dashboard links (hidden paste, verified
+immediately), runs read-only preflight first, asks for any unspecified options (label,
+project, spend-bound quotas), confirms before creating anything, and after verification
+optionally attaches Custom Domains and disables workers.dev. Without a terminal on stdin
+and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE is set, it never
+prompts and requires --label, --name, or --disposable (there is no default label).
+
+Creates what is missing, deploys the three Workers with the real stream IDs and their
+secrets, and verifies them (health, one event through ingest with the new write key, an
+authenticated MCP tools/list). It prints the ingest and MCP URLs and, once, the new write
+key and MCP token with client snippets. Re-running with --name resumes a marked instance
+after a failure or attaches Custom Domains on an existing complete instance. One track
+event (hapsu_init_check) and one $identify event (initializing identity_edges) are written
+by verification.
+
+Options:
+  --name <instance>        Instance to create or resume (hapsu-<label>).
+  --label <label>          Create hapsu-<label> (1-18 lowercase letters or digits; no default;
+                           refuses if the instance already exists). With --disposable, a 1-12
+                           char tag generating hapsu-<tag><6 random chars>.
+  --disposable             Generate a disposable instance with a random label and mark
+                           _hapsu/instance.json disposable: true (for CI / automated runs).
+  --project <id>           project_id the first write key maps to (default: default).
+  --single-token           Reuse the deploy token as data and SQL token (stored in the
+                           sinks, MCP and jobs Workers). Without it HAPSU_DATA_TOKEN is
+                           required (or created interactively in a terminal).
+  --ingest-domain <host>   Attach a Worker Custom Domain to <instance>-ingest (e.g.
+                           events.example.com). Verifies /healthz then disables workers.dev
+                           unless --keep-workers-dev is set.
+  --mcp-domain <host>      Attach a Worker Custom Domain to <instance>-mcp (e.g.
+                           mcp.example.com). Must differ from --ingest-domain.
+  --keep-workers-dev       Keep workers.dev enabled after Custom Domains verify.
+  --access                 Protect the MCP Custom Domain with a Self-hosted Cloudflare Access
+                           application (Service Token policy) and set ACCESS_AUD on the MCP
+                           Worker. Requires Zero Trust enabled and an MCP Custom Domain, and
+                           disables workers.dev on the MCP Worker.
+  --access-allow <rules>   Comma-separated emails or email domains for the Access Allow policy
+                           (e.g. @example.com,alice@example.com). Implies --access.
+  --teardown-on-failure    If a step fails, delete the whole instance (for CI).
+  --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
+  --quota-daily <size>     Per-write-key byte budget per UTC day, decompressed (default
+                           100GB, at most ~$6/day per key at the Pipelines sink price).
+  --quota-hourly <size>    Per-write-key byte budget per UTC hour (default 12GB). Sizes are
+                           bytes or decimal KB/MB/GB/TB, e.g. 50MB. Over budget, ingest
+                           answers 429 quota_exceeded.
+  -y, --yes                Do not prompt; use defaults for omitted options and proceed
+                           immediately (for scripts and AI agents in a TTY).
+  --dry-run                Print the plan (what exists, what would be created); change nothing.
+  --json                   Print one JSON object on stdout (progress stays on stderr); never prompts.
+  --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO).
+  --source package|repo    Select deployment assets. Default: checkout when found, else
+                           Worker bundles shipped in the npm package. HAPSU_JOBS_IMAGE
+                           overrides the packaged jobs image (registry URL with tag/digest).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID;
+                           default: the only account the token sees; interactive picker when
+                           multiple accounts are visible in a terminal).
+
+Instance names:
+  Every instance uses a single form:
+    hapsu-<label>: <label> is 1-18 lowercase letters or digits (no hyphen or underscore, not ingest, mcp, or jobs; for example hapsu-prod)
+  init --label <label> creates hapsu-<label> (refusing if that instance already exists).
+  init --disposable [--label <tag>] creates a disposable instance with a random label and
+  writes "disposable": true into its _hapsu/instance.json bucket marker.
+  Every Worker also carries HAPSU_INSTANCE=<instance>. Commands refuse to modify or delete
+  any resource whose ownership marker is missing or belongs to another instance, and refuse
+  protected account resources names before any account call.
+
+Tokens (environment variables, OS keychain via `hapsu auth login`, or guided paste; never flags):
+  CLOUDFLARE_API_TOKEN / CF_API_TOKEN
+      Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
+      permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
+      (Basin Catalog) Edit, Pipelines Edit, Containers Edit (plus optional Zone Read for
+      interactive Custom Domain zone listing, optional Access: Apps and Policies Edit for
+      Cloudflare Access, and optional Account Analytics Read).
+      Environment variables always override stored credentials; set HAPSU_NO_STORED_AUTH=1
+      to disable stored credentials completely.
+  HAPSU_DATA_TOKEN
+      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
+      Stored in the sinks, the catalog maintenance settings and the jobs Worker. Never stored locally.
+  HAPSU_SQL_TOKEN (optional, recommended)
+      Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
+      Default: HAPSU_DATA_TOKEN. Never stored locally.
+  HAPSU_ANALYTICS_TOKEN (optional)
+      Token with Account Analytics Read for Pipelines drop metrics in `hapsu status`.
+      Default: CLOUDFLARE_API_TOKEN. Never stored in a Worker.
+  The ingest Worker never receives a token: only its write keys.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu upgrade
+
+```text
+Usage:
+  hapsu upgrade [--name <instance>] [--only ingest|mcp|jobs] [options]
+
+Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
+When --name is omitted in a terminal, auto-discovers eligible instances in your account
+(non-interactive mutations require --name).
+Preserves existing secrets, plain variables (including quotas, namespace and Access config),
+and each Worker's remote workers.dev setting (fails closed if unreadable).
+Before any deploy, both stream schemas must match the selected repo/package assets.
+Schema lookup failures or differences also block --dry-run, --only and --skip-verify.
+New release defaults for variables must be applied explicitly in the dashboard.
+Checks the active deployment and probes /healthz on each public Worker's Custom Domain or workers.dev URL.
+
+Options:
+  --name <instance>        Instance to upgrade (hapsu-<label>; optional in TTY).
+  --only <app>             Redeploy only one Worker: ingest, mcp, or jobs.
+  --verify-timeout <s>     Seconds to wait per check (default 120).
+  --skip-verify            Skip post-deploy checks (e.g. Cloudflare Access or private ingress).
+  --dry-run                Inspect the instance and print the plan.
+  --json                   Print one JSON object on stdout (progress stays on stderr).
+  --source package|repo    Select deployment assets (default: checkout when found, else package).
+  --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Tokens (environment variables, OS keychain via `hapsu auth login`, or guided paste; never flags):
+  CLOUDFLARE_API_TOKEN / CF_API_TOKEN
+      Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
+      permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
+      (Basin Catalog) Edit, Pipelines Edit, Containers Edit (plus optional Zone Read for
+      interactive Custom Domain zone listing, optional Access: Apps and Policies Edit for
+      Cloudflare Access, and optional Account Analytics Read).
+      Environment variables always override stored credentials; set HAPSU_NO_STORED_AUTH=1
+      to disable stored credentials completely.
+  HAPSU_DATA_TOKEN
+      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
+      Stored in the sinks, the catalog maintenance settings and the jobs Worker. Never stored locally.
+  HAPSU_SQL_TOKEN (optional, recommended)
+      Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
+      Default: HAPSU_DATA_TOKEN. Never stored locally.
+  HAPSU_ANALYTICS_TOKEN (optional)
+      Token with Account Analytics Read for Pipelines drop metrics in `hapsu status`.
+      Default: CLOUDFLARE_API_TOKEN. Never stored in a Worker.
+  The ingest Worker never receives a token: only its write keys.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu status
+
+```text
+Usage:
+  hapsu status [--name <instance>] [--hours <n>] [--json] [--account-id <id>]
+
+Inspects an existing Hapsu deployment: bucket, catalog, streams/sinks/pipelines, Workers,
+Custom Domains, Cloudflare Access, configured webhook sources, and Pipelines drop metrics.
+When --name is omitted, auto-discovers Hapsu instances in your account.
+
+Options:
+  --name <instance>        Instance to inspect (hapsu-<label>; optional when unambiguous).
+  --hours <n>              Lookback window in hours for Pipelines drop metrics
+                           (1-720, default 24).
+  --json                   Print one JSON object on stdout.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Tokens (environment variables, OS keychain via `hapsu auth login`, or guided paste; never flags):
+  CLOUDFLARE_API_TOKEN / CF_API_TOKEN
+      Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
+      permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
+      (Basin Catalog) Edit, Pipelines Edit, Containers Edit (plus optional Zone Read for
+      interactive Custom Domain zone listing, optional Access: Apps and Policies Edit for
+      Cloudflare Access, and optional Account Analytics Read).
+      Environment variables always override stored credentials; set HAPSU_NO_STORED_AUTH=1
+      to disable stored credentials completely.
+  HAPSU_DATA_TOKEN
+      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
+      Stored in the sinks, the catalog maintenance settings and the jobs Worker. Never stored locally.
+  HAPSU_SQL_TOKEN (optional, recommended)
+      Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
+      Default: HAPSU_DATA_TOKEN. Never stored locally.
+  HAPSU_ANALYTICS_TOKEN (optional)
+      Token with Account Analytics Read for Pipelines drop metrics in `hapsu status`.
+      Default: CLOUDFLARE_API_TOKEN. Never stored in a Worker.
+  The ingest Worker never receives a token: only its write keys.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu webhook
+
+```text
+Usage:
+  hapsu webhook add <source> [--name <instance>] [--project <id>] [--yes] [--dry-run] [--json]
+
+Connects a webhook source (revenuecat) to <instance>-ingest.
+Generates a fresh webhook token, prints the endpoint URL and Authorization header to paste
+into the service dashboard, optionally asks for the HMAC signing secret (hidden prompt or
+HAPSU_WEBHOOK_SIGNING_SECRET, never a flag), and writes INGEST_WEBHOOK_<SOURCE> in one step.
+Worker secrets cannot be read back, so running this command again replaces the whole secret.
+
+Options:
+  --name <instance>        Instance to configure (hapsu-<label>; optional in TTY).
+  --project <id>           project_id events from this webhook map to (default: default).
+  -y, --yes                Do not prompt (uses HAPSU_WEBHOOK_SIGNING_SECRET if set, else skips HMAC);
+                           required in non-interactive runs to replace an existing secret.
+  --dry-run                Inspect the instance and print the plan without writing or generating a token.
+  --json                   Print one JSON object on stdout; never prompts.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu teardown
+
+```text
+Usage:
+  hapsu teardown [--name <instance>] [--yes] [--allow-non-disposable] [--dry-run] [--json] [--account-id <id>]
+
+Lists everything of the instance, verifies its ownership markers (_hapsu/instance.json and
+HAPSU_INSTANCE), asks you to confirm (typing the instance name for non-disposable instances),
+then deletes container applications, Cloudflare Access applications, Custom Domains, Workers
+(with their Durable Object namespaces), the Workflow, registry images, pipelines, sinks,
+streams, the tables and every object in the bucket (deleting _hapsu/instance.json last), and
+the bucket, and lists the account again to show nothing is left. (Cloudflare does not
+auto-delete Advanced Certificates on your zone.) This deletes all collected events and
+cannot be undone.
+
+Safety: names outside hapsu-<label>, protected account resources, and resources without valid
+Hapsu ownership markers are always refused. Non-interactive teardown (--yes / non-TTY, without
+--dry-run) requires an explicit --name <instance>, CLOUDFLARE_API_TOKEN in the environment
+(stored credentials cannot be used), and --allow-non-disposable when the instance is not marked
+disposable.
+
+Options:
+  --name <instance>        Instance to remove (hapsu-<label>; required with --yes).
+  -y, --yes                Do not ask (required without a terminal).
+  --allow-non-disposable   Allow non-interactive teardown of an instance not marked disposable.
+  --dry-run                List what would be removed; delete nothing.
+  --json                   Print one JSON object on stdout.
+  --repo <path>            Hapsu checkout to use for Wrangler (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or interactive `hapsu auth login`); see `hapsu init --help`.
+
+Instance names:
+  Every instance uses a single form:
+    hapsu-<label>: <label> is 1-18 lowercase letters or digits (no hyphen or underscore, not ingest, mcp, or jobs; for example hapsu-prod)
+  init --label <label> creates hapsu-<label> (refusing if that instance already exists).
+  init --disposable [--label <tag>] creates a disposable instance with a random label and
+  writes "disposable": true into its _hapsu/instance.json bucket marker.
+  Every Worker also carries HAPSU_INSTANCE=<instance>. Commands refuse to modify or delete
+  any resource whose ownership marker is missing or belongs to another instance, and refuse
+  protected account resources names before any account call.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu import
+
+```text
+Usage:
+  hapsu import posthog [options]
+  hapsu import posthog --name <instance> --attach [instance-id]
+  hapsu import posthog --name <instance> --verify [options]
+  hapsu import posthog --name <instance> --cancel [instance-id]
+  hapsu import posthog --name <instance> --cleanup-secret
+
+Copies stored PostHog events into an existing Hapsu instance remotely on Cloudflare
+(hapsu-jobs ImportWorkflow + ImportContainer, brief 6.9). Safe to detach or close your
+terminal after starting — Cloudflare continues running and advancing the watermark per batch.
+
+Only closed UTC day partitions within [today(UTC) - retention, eligible_through(now)]
+(UTC days that ended at least 48 hours ago) are imported; newer days wait for the next run.
+
+Target & Discovery:
+      --name <instance>        Hapsu instance name (or HAPSU_INSTANCE; auto-selected if only one
+                               exists in your Cloudflare account; --instance is an alias).
+      --account-id <id>        Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+  -p, --project <id>           Hapsu project_id for imported rows (default: saved profile or
+                               "default").
+
+PostHog Source:
+      --posthog-project <id>   PostHog project ID (or paste a PostHog project URL interactively;
+                               optional on repeat runs once a profile exists).
+      --posthog-host <url>     Public HTTPS PostHog host (or POSTHOG_HOST; default
+                               https://us.posthog.com).
+      --update-posthog-key     Prompt/read a new POSTHOG_API_KEY and update it on <instance>-jobs.
+
+Modes:
+      --attach [id]            Watch an active or latest ImportWorkflow (ID optional).
+      --verify                 Run remote count verification (PostHog HogQL vs Basin SQL) inside
+                               hapsu-jobs using stored credentials.
+      --cancel [id]            Terminate an active ImportWorkflow with rollback (releases locks
+                               and cleans up staging).
+      --dry-run                Validate settings & display the import plan without writing
+                               secrets or triggering a Workflow.
+      --cleanup-secret         Delete temporary POSTHOG_API_KEY from <instance>-jobs after cutover.
+
+Window, Batching & Execution:
+      --from <YYYY-MM-DD>      Inclusive UTC start day (default: day after watermark, else
+                               retention cutoff — resolved on Cloudflare).
+      --to <YYYY-MM-DD>        Inclusive UTC end day (default: latest closed UTC day).
+      --batch-days <n>         Target UTC days per remote batch, 1-30 (default 5).
+      --export-lookback-days <n>
+                               Extra days before each batch included in PostHog exports for
+                               late-delivered events, 0-30 (default 1).
+      --retention-days <n>     Retention window in days (default 365; forwarded
+                               to ImportWorkflow only when explicitly passed).
+      --no-watermark           Ignore and do not advance the R2 import watermark.
+      --run-id <id>            Explicit run ID for staging & Workflow instance ID.
+      --now <iso>              Fix the reference clock (UTC ISO 8601; cannot be in the future).
+      --wait                   Block until ImportWorkflow finishes (default in interactive TTY;
+                               non-TTY detaches unless --wait is passed).
+      --detach                 Return immediately after triggering ImportWorkflow (exit 0).
+      --workflow-timeout-minutes <n>
+                               Max minutes to wait when tailing (0 = unlimited; default 1440).
+
+Privacy Overrides (auto-read from <instance>-ingest by default):
+      --collect-ip             Keep client SDK $ip in context.ip (PRIVACY_COLLECT_IP=true).
+      --no-user-agent          Drop User-Agent headers (PRIVACY_COLLECT_USER_AGENT=false).
+      --strip-query-string     Strip URL query strings (PRIVACY_STRIP_URL_QUERY=true).
+
+Output & Prompts:
+  -y, --yes                    Skip interactive prompts and confirmation (for scripts/CI).
+      --json                   Print one JSON report to stdout.
+  -h, --help                   Show this help.
+
+Credentials (environment or guided TTY prompt — never pass tokens as flags):
+  CLOUDFLARE_API_TOKEN / CF_API_TOKEN
+                               Cloudflare token with Account > Workers Scripts > Edit.
+  POSTHOG_API_KEY              PostHog Personal API Key (scopes: batch_export:read, batch_export:write, query:read;
+                               only needed once — stored as a Worker secret on <instance>-jobs).
+
+Exit status: 0 done or detached, 1 failed or verification mismatch, 2 usage error.
+```
+
+## hapsu queue-delete-user
+
+```text
+Usage:
+  hapsu queue-delete-user <user-id> --project <project-id> [--yes] [--dry-run]
+  hapsu queue-delete-user --list [--project <project-id>]
+  hapsu queue-delete-user --cancel <request-id> [--dry-run]
+
+Queues a GDPR deletion of one user's events and identity edges. The weekly hapsu-jobs run
+deletes every queued user in one batch. Deletion cannot be undone.
+
+The request goes to hapsu-jobs/gdpr/queue.json in your data bucket (the queue the job
+reads), written with conditional PUTs so concurrent writers never lose a request.
+
+Arguments:
+  <user-id>              The user ID exactly as your app sent it (events.user_id). Case,
+                         leading zeros and characters matter. Put -- before an ID that
+                         starts with "-".
+
+Options:
+  -p, --project <id>     Project the user's events carry (required to queue).
+  -y, --yes              Do not ask for confirmation (for scripts).
+      --dry-run          Show the queue file that would be written; write nothing.
+      --list             Show queued requests and the batch the job is running.
+      --cancel <id>      Remove a queued request that the job has not claimed yet.
+      --json             Print one JSON object instead of text.
+      --account-id <id>  Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+      --bucket <name>    R2 data bucket (or HAPSU_BUCKET).
+      --prefix <prefix>  Queue location in the bucket (or HAPSU_GDPR_PREFIX;
+                         default hapsu-jobs/gdpr/).
+  -h, --help             Show this help.
+
+Credentials (environment only):
+  CLOUDFLARE_API_TOKEN / CF_API_TOKEN       API token with R2 read and write on the bucket;
+                                            S3 credentials are derived from it.
+  HAPSU_R2_ACCESS_KEY_ID + HAPSU_R2_SECRET_ACCESS_KEY
+                                            R2 S3 keys, used instead of the token if set.
+
+Exit status: 0 done, 1 refused or failed (duplicate, claimed, invalid queue), 2 usage or
+configuration error.
+```
+
+## hapsu tool
+
+```text
+Usage:
+  hapsu tool list [--pretty]
+  hapsu tool call <tool> [<json-args> | -] [options]
+
+Runs the hapsu-mcp tools (get_schema, get_status, list_events, list_property_keys,
+resolve_identity, run_sql) against your data with the Worker's registry, SQL guard and
+scan-byte limit. Prints the tool's result envelope as JSON; --pretty prints it as text.
+
+Arguments:
+  <tool>                 Tool name (see: hapsu tool list).
+  <json-args>            Tool input as a JSON object, e.g. '{"days": 7}'. "-" reads it from
+                         stdin. Default {}.
+
+Options:
+      --pretty           Readable text instead of JSON.
+      --project <id>     Default project_id for convenience tools (Worker: defaultProjectId).
+      --namespace <ns>   Catalog namespace (or HAPSU_NAMESPACE; default hapsu).
+      --max-scan-bytes <n>
+                         EXPLAIN scan-byte ceiling (or MAX_SCAN_BYTES; default 200 GB, as the
+                         Worker).
+      --now <iso>        Fix the clock for time windows (reproducible output).
+      --account-id <id>  Cloudflare account ID (or BASIN_ACCOUNT_ID / CLOUDFLARE_ACCOUNT_ID /
+                         CF_ACCOUNT_ID).
+      --bucket <name>    R2 bucket with the catalog (or BASIN_BUCKET / HAPSU_BUCKET).
+  -h, --help             Show this help.
+
+Credentials (environment only): BASIN_SQL_TOKEN / CLOUDFLARE_API_TOKEN / CF_API_TOKEN, a
+token with R2 SQL read access. get_schema and tool list need none.
+
+Exit status: 0 the tool succeeded, 1 the tool returned an error envelope, 2 usage or
+configuration error.
+```
