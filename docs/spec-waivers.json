@@ -4,5 +4,20 @@
     "reason": "not yet traced",
     "issue": 73,
     "expires_when": { "kind": "issue_closed", "issue": 73 }
+  },
+  {
+    "id": "6.9.mixpanel",
+    "reason": "Mixpanel history import event normalizer and row-by-row tests land in PR 2 (#230)",
+    "issue": 230,
+    "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel/stored.ts" }
+  },
+  {
+    "id": "6.9.mixpanel-profiles",
+    "reason": "Mixpanel /engage profile snapshot normalizer and row-by-row tests land in PR 3 (#231)",
+    "issue": 231,
+    "expires_when": {
+      "kind": "file_exists",
+      "path": "apps/ingest/src/adapters/mixpanel/stored-profile.ts"
+    }
   }
 ]
