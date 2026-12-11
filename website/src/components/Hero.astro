@@ -1,0 +1,545 @@
+---
+// biome-ignore-all lint/correctness/noUnusedImports: Biome does not see the template below the frontmatter.
+// biome-ignore-all lint/correctness/noUnusedVariables: Biome does not see the template below the frontmatter.
+/**
+ * Home page hero (overrides Starlight's Hero, which only the splash page renders).
+ *
+ * Title, tagline and buttons come from the hero frontmatter of src/content/docs/index.mdx. The
+ * install command, the example agent session and the data-flow strip are written here: they are
+ * part of the picture, not documentation, so the Markdown copy of the page leaves them out.
+ */
+import { Icon } from "@astrojs/starlight/components";
+import { INSTALL_COMMAND } from "../../scripts/pages.ts";
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+
+const FLOW = [
+  { label: "Your SDKs", note: "Segment, PostHog, Mixpanel, RevenueCat" },
+  { label: "Ingest Worker", note: "validates every event" },
+  { label: "Pipelines", note: "batches to Iceberg" },
+  { label: "R2", note: "Iceberg tables you own" },
+  { label: "Remote MCP", note: "SQL, charts, timelines" },
+  { label: "Your agent", note: "Claude Code, Cursor, any client" },
+];
+
+const BARS = [
+  { label: "iOS", value: 1284 },
+  { label: "Android", value: 1032 },
+  { label: "Web", value: 611 },
+];
+const maxBar = Math.max(...BARS.map((bar) => bar.value));
+---
+
+<section class="hp-hero not-content" aria-labelledby="_top">
+  <div class="hp-glow" aria-hidden="true"></div>
+  <div class="hp-hero-grid">
+    <div class="hp-copy">
+      <p class="hp-eyebrow">
+        <span class="hp-dot" aria-hidden="true"></span>
+        Open source · MIT · Runs in your Cloudflare account
+      </p>
+      <h1 id="_top" data-page-title set:html={title} />
+      {tagline && <p class="hp-tagline" set:html={tagline} />}
+      {
+        actions.length > 0 && (
+          <div class="hp-actions">
+            {actions.map(({ link, text, variant, icon }) => (
+              <a
+                class:list={["hp-btn", variant === "minimal" ? "hp-btn-ghost" : variant === "secondary" ? "hp-btn-soft" : "hp-btn-primary"]}
+                href={link}
+              >
+                {text}
+                {icon?.html && <span class="hp-btn-icon" set:html={icon.html} />}
+              </a>
+            ))}
+          </div>
+        )
+      }
+      <div class="hp-install">
+        <span class="hp-prompt" aria-hidden="true">$</span>
+        <code>{INSTALL_COMMAND}</code>
+        <button type="button" class="hp-copy-btn" data-copy={INSTALL_COMMAND} aria-label="Copy the install command">
+          <Icon name="copy" size="1rem" />
+          <span class="hp-copied" aria-live="polite"></span>
+        </button>
+      </div>
+    </div>
+
+    <figure class="hp-session" aria-label="Example: an agent answering a product question with Hapsu">
+      <div class="hp-session-bar">
+        <span class="hp-session-title">Agent session</span>
+        <span class="hp-badge">example</span>
+      </div>
+      <div class="hp-session-body">
+        <p class="hp-ask">Which platform brought the most sign-ups this week?</p>
+        <div class="hp-tool">
+          <div class="hp-tool-head">
+            <span class="hp-tool-mark" aria-hidden="true"></span>
+            <span><b>hapsu</b> · run_sql</span>
+          </div>
+          <pre class="hp-sql"><code><span class="k">SELECT</span> platform, <span class="f">COUNT</span>(<span class="k">DISTINCT</span> distinct_id) <span class="k">AS</span> users
+<span class="k">FROM</span> hapsu.events
+<span class="k">WHERE</span> __ingest_ts &gt;= now() - <span class="k">INTERVAL</span> <span class="s">'7 days'</span>
+                         - <span class="k">INTERVAL</span> <span class="s">'5 minutes'</span>
+  <span class="k">AND</span> occurred_at &gt;= now() - <span class="k">INTERVAL</span> <span class="s">'7 days'</span>
+  <span class="k">AND</span> event_name = <span class="s">'Signed Up'</span>
+  <span class="k">AND</span> distinct_id_kind &lt;&gt; <span class="s">'group'</span>
+<span class="k">GROUP BY</span> platform</code></pre>
+        </div>
+        <div class="hp-answer">
+          <p>iOS led with <b>1,284</b> new users, ahead of Android and web.</p>
+          <ul class="hp-bars">
+            {
+              BARS.map((bar) => (
+                <li>
+                  <span class="hp-bar-label">{bar.label}</span>
+                  <span class="hp-bar-track">
+                    <span class="hp-bar-fill" style={`width: ${Math.round((bar.value / maxBar) * 100)}%`} />
+                  </span>
+                  <span class="hp-bar-value">{bar.value.toLocaleString("en-US")}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+      </div>
+    </figure>
+  </div>
+
+  <ol class="hp-flow" aria-label="How an event travels through Hapsu">
+    {
+      FLOW.map((step, index) => (
+        <li>
+          <span class="hp-flow-index">{String(index + 1).padStart(2, "0")}</span>
+          <span class="hp-flow-label">{step.label}</span>
+          <span class="hp-flow-note">{step.note}</span>
+        </li>
+      ))
+    }
+  </ol>
+</section>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".hp-copy-btn")) {
+    button.addEventListener("click", async () => {
+      const status = button.querySelector(".hp-copied");
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? "");
+        if (status) status.textContent = "Copied";
+      } catch {
+        if (status) status.textContent = "Copy failed";
+      }
+      setTimeout(() => {
+        if (status) status.textContent = "";
+      }, 1600);
+    });
+  }
+</script>
+
+<style>
+  .hp-hero {
+    position: relative;
+    padding-block: clamp(2.5rem, 2rem + 4vw, 5.5rem) 1rem;
+  }
+
+  .hp-glow {
+    position: absolute;
+    inset: -6rem -20vw auto;
+    height: 32rem;
+    background:
+      radial-gradient(40rem 18rem at 78% 30%, var(--hp-glow), transparent 70%),
+      radial-gradient(28rem 14rem at 12% 10%, var(--hp-glow), transparent 70%);
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  .hp-hero-grid {
+    display: grid;
+    gap: 3rem;
+    align-items: center;
+  }
+
+  @media (min-width: 60rem) {
+    .hp-hero-grid {
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+      gap: 3.5rem;
+    }
+  }
+
+  .hp-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1.5rem;
+  }
+
+  .hp-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.3rem 0.8rem 0.3rem 0.65rem;
+    border: 1px solid var(--hp-border);
+    border-radius: 999px;
+    background-color: var(--hp-surface);
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-xs);
+    font-weight: 500;
+  }
+
+  .hp-dot {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background-color: var(--hp-brand);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--hp-brand) 25%, transparent);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(2.5rem, 1.6rem + 3.6vw, 4.25rem);
+    line-height: 1.04;
+    font-weight: 750;
+    letter-spacing: -0.04em;
+    color: var(--sl-color-white);
+    text-wrap: balance;
+  }
+
+  h1 :global(.hp-accent) {
+    background: linear-gradient(100deg, var(--hp-brand) 10%, var(--hp-brand-strong) 90%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .hp-tagline {
+    margin: 0;
+    max-width: 34rem;
+    font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem);
+    line-height: 1.6;
+    color: var(--sl-color-gray-2);
+    text-wrap: pretty;
+  }
+
+  .hp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .hp-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.7rem 1.35rem;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .hp-btn-primary {
+    background-color: var(--hp-brand);
+    color: var(--hp-on-brand);
+  }
+
+  .hp-btn-primary:hover {
+    background-color: var(--hp-brand-strong);
+  }
+
+  :root:not([data-theme="light"]) .hp-btn-primary:hover {
+    background-color: color-mix(in srgb, var(--hp-brand) 85%, white);
+  }
+
+  .hp-btn-soft,
+  .hp-btn-ghost {
+    background-color: var(--hp-surface-2);
+    color: var(--sl-color-white);
+    border-color: var(--hp-border);
+  }
+
+  .hp-btn-soft:hover,
+  .hp-btn-ghost:hover {
+    border-color: color-mix(in srgb, var(--hp-brand) 45%, var(--hp-border));
+  }
+
+  .hp-btn-icon {
+    display: inline-flex;
+  }
+
+  .hp-btn-icon :global(svg) {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .hp-install {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.4rem 0.4rem 0.4rem 1rem;
+    border: 1px solid var(--hp-border);
+    border-radius: 0.75rem;
+    background-color: var(--sl-color-black);
+    font-family: var(--__sl-font-mono);
+    font-size: var(--sl-text-sm);
+    max-width: 100%;
+  }
+
+  .hp-prompt {
+    color: var(--hp-brand);
+    user-select: none;
+  }
+
+  .hp-install code {
+    color: var(--sl-color-white);
+    background: none;
+    padding: 0;
+    white-space: nowrap;
+    overflow-x: auto;
+  }
+
+  .hp-copy-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: transparent;
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+  }
+
+  .hp-copy-btn:hover {
+    background-color: var(--hp-surface-2);
+    color: var(--sl-color-white);
+  }
+
+  .hp-copied {
+    position: absolute;
+    left: calc(100% + 0.4rem);
+    font-family: var(--__sl-font);
+    font-size: var(--sl-text-xs);
+    color: var(--hp-brand);
+    white-space: nowrap;
+  }
+
+  /* Example agent session */
+  .hp-session {
+    margin: 0;
+    border: 1px solid var(--hp-border);
+    border-radius: var(--hp-radius-lg);
+    background-color: var(--sl-color-black);
+    box-shadow: var(--hp-shadow);
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  .hp-session-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.7rem 1.1rem;
+    border-bottom: 1px solid var(--hp-border);
+    background-color: var(--hp-surface);
+  }
+
+  .hp-session-title {
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    color: var(--sl-color-gray-2);
+  }
+
+  .hp-badge {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-session-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.25rem;
+  }
+
+  .hp-ask {
+    align-self: flex-end;
+    max-width: 85%;
+    margin: 0;
+    padding: 0.6rem 0.95rem;
+    border-radius: 1rem 1rem 0.25rem 1rem;
+    background-color: var(--sl-color-accent-low);
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-sm);
+    line-height: 1.5;
+  }
+
+  .hp-tool {
+    border: 1px solid var(--hp-border);
+    border-radius: var(--hp-radius);
+    overflow: hidden;
+  }
+
+  .hp-tool-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.8rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+    background-color: var(--hp-surface);
+    border-bottom: 1px solid var(--hp-border);
+  }
+
+  .hp-tool-head b {
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+
+  .hp-tool-mark {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 2px;
+    background-color: var(--hp-brand);
+  }
+
+  .hp-sql {
+    margin: 0;
+    padding: 0.8rem 0.9rem;
+    overflow-x: auto;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.75rem;
+    line-height: 1.7;
+    color: var(--sl-color-gray-2);
+    background: transparent;
+    border: none;
+  }
+
+  .hp-sql code {
+    font: inherit;
+    background: none;
+    padding: 0;
+  }
+
+  .hp-sql .k {
+    color: var(--hp-brand);
+    font-weight: 600;
+  }
+
+  .hp-sql .f {
+    color: var(--sl-color-white);
+  }
+
+  .hp-sql .s {
+    color: hsl(32, 85%, 62%);
+  }
+
+  :global([data-theme="light"]) .hp-sql .s {
+    color: hsl(24, 80%, 38%);
+  }
+
+  .hp-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-2);
+  }
+
+  .hp-answer p {
+    margin: 0;
+  }
+
+  .hp-answer b {
+    color: var(--sl-color-white);
+  }
+
+  .hp-bars {
+    display: grid;
+    gap: 0.45rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .hp-bars li {
+    display: grid;
+    grid-template-columns: 4.25rem 1fr 3rem;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0;
+    font-size: var(--sl-text-xs);
+  }
+
+  .hp-bar-track {
+    height: 0.6rem;
+    border-radius: 999px;
+    background-color: var(--hp-surface-2);
+    overflow: hidden;
+  }
+
+  .hp-bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--hp-brand-strong), var(--hp-brand));
+  }
+
+  .hp-bar-value {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-white);
+  }
+
+  /* Data flow */
+  .hp-flow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 1px;
+    margin: clamp(3rem, 2rem + 3vw, 4.5rem) 0 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--hp-border);
+    border-radius: var(--hp-radius-lg);
+    background-color: var(--hp-border);
+    overflow: hidden;
+  }
+
+  .hp-flow li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    margin: 0;
+    padding: 1rem 1.1rem 1.1rem;
+    background-color: var(--hp-surface);
+  }
+
+  .hp-flow-index {
+    font-family: var(--__sl-font-mono);
+    font-size: 0.6875rem;
+    color: var(--hp-brand);
+    font-weight: 600;
+  }
+
+  .hp-flow-label {
+    font-size: var(--sl-text-sm);
+    font-weight: 650;
+    color: var(--sl-color-white);
+  }
+
+  .hp-flow-note {
+    font-size: var(--sl-text-xs);
+    line-height: 1.45;
+    color: var(--sl-color-gray-3);
+  }
+
+</style>

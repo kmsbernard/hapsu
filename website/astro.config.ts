@@ -20,7 +20,34 @@ export default defineConfig({
     starlight({
       title: SITE_TITLE,
       description: SITE_DESCRIPTION,
-      logo: { src: "../assets/brand/hapsu-mark.svg", alt: "Hapsu" },
+      logo: {
+        light: "../assets/brand/hapsu-logo.svg",
+        dark: "../assets/brand/hapsu-logo-dark.svg",
+        alt: "Hapsu",
+        replacesTitle: true,
+      },
+      customCss: [
+        "@fontsource-variable/inter",
+        "@fontsource-variable/jetbrains-mono",
+        "./src/styles/theme.css",
+      ],
+      components: { Hero: "./src/components/Hero.astro" },
+      expressiveCode: {
+        themes: ["vitesse-dark", "vitesse-light"],
+        styleOverrides: {
+          borderRadius: "0.75rem",
+          borderColor: "var(--hp-border)",
+          codeFontFamily: "var(--__sl-font-mono)",
+          codeFontSize: "0.8125rem",
+          codeLineHeight: "1.7",
+          uiFontFamily: "var(--__sl-font)",
+          frames: {
+            frameBoxShadowCssValue: "none",
+            editorActiveTabIndicatorTopColor: "var(--hp-brand)",
+            terminalTitlebarDotsOpacity: "0.35",
+          },
+        },
+      },
       social: [{ icon: "github", label: "GitHub", href: REPO_URL }],
       sidebar: SIDEBAR.map((group) => ({ label: group.label, items: [...group.items] })),
       lastUpdated: false,
