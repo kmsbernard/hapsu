@@ -142,6 +142,7 @@ describe("published bundle", () => {
 
   it("package.json publishes only dist, README.md, and LICENSE with the bin", () => {
     expect(pkg.name).toBe("@hapsu/cli");
+    expect(pkg.homepage).toBe("https://kmsbernard.github.io/hapsu/");
     expect(pkg.publishConfig).toEqual({ access: "public" });
     expect(pkg.bin).toEqual({ hapsu: "dist/hapsu.js" });
     expect(pkg.files).toEqual(["dist", "README.md", "LICENSE"]);

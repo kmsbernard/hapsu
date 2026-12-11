@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import GithubSlugger from "github-slugger";
 import { describe, expect, it } from "vitest";
-import { BASE, REFERENCE_PAGES, SYNCED_PAGES } from "../../../website/scripts/pages.ts";
+import { BASE, REFERENCE_PAGES, SITE_URL, SYNCED_PAGES } from "../../../website/scripts/pages.ts";
 import { isHistoricalFile, markdownFiles, repoRoot } from "./repo.ts";
 
 function plainHeading(raw: string): string {
@@ -111,7 +111,17 @@ describe("internal markdown links", () => {
       const abs = path.join(repoRoot, rel);
       const markdown = readFileSync(abs, "utf8");
       for (const dest of destinations(markdown)) {
-        if (isExternal(dest)) continue;
+        if (isExternal(dest)) {
+          if (
+            dest === `${SITE_URL}${BASE}` ||
+            dest.startsWith(`${SITE_URL}${BASE}/`) ||
+            dest.startsWith(`${SITE_URL}${BASE}#`)
+          ) {
+            const sitePath = dest.slice(SITE_URL.length);
+            if (!isSitePath(sitePath)) broken.push(`${rel} -> ${dest}`);
+          }
+          continue;
+        }
         if (rel.startsWith(SITE_DOCS) && dest.startsWith("/")) {
           if (!isSitePath(dest)) broken.push(`${rel} -> ${dest}`);
           continue;

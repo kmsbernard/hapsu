@@ -4,8 +4,10 @@ CLI for deploying, upgrading, inspecting, and querying self-hosted **Hapsu** —
 
 Hapsu accepts events from existing **Segment**, **PostHog** (legacy and Capture v1), and **Mixpanel** SDKs (React Native, Web, Python, and Node), plus **RevenueCat** webhooks, and exposes them to AI agents over Remote MCP.
 
+**Documentation:** [kmsbernard.github.io/hapsu](https://kmsbernard.github.io/hapsu/) · [Quick Start](https://kmsbernard.github.io/hapsu/start/quick-start/) · [CLI Reference](https://kmsbernard.github.io/hapsu/reference/cli/) · [`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt)
+
 > **No dashboard to host or maintain.** In MCP Apps-capable clients such as Claude Desktop and `claude.ai`, Hapsu draws interactive charts, funnels, and user timelines directly in the chat (`metric_timeseries`, `funnel`, `get_user_timeline`, `render_chart`).
-> Other MCP clients and `hapsu tool call` get the results as structured JSON text. [Try the example prompts](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/getting-started.md).
+> Other MCP clients and `hapsu tool call` get the results as structured JSON text. [Try the example prompts](https://kmsbernard.github.io/hapsu/start/connect-agent/).
 
 ## Requirements
 
@@ -85,15 +87,16 @@ Run `npx @hapsu/cli@next --help` or `npx @hapsu/cli@next help <command>` (or `ha
 
 ## Documentation
 
-Full self-hosting guides live in the Hapsu repository:
+Read the full documentation at **[kmsbernard.github.io/hapsu](https://kmsbernard.github.io/hapsu/)** (also available for AI agents via [`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt)):
 
-- [Getting Started](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/getting-started.md)
-- [Connecting SDKs (Segment, PostHog, and Mixpanel) & RevenueCat Webhooks](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sdks.md)
-- [Agent & Analyst SQL Guide](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sql-guide.md)
-- [Production Operations](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md)
-- [Costs, Spend Bounds & Scaling](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/costs-and-quotas.md)
-- [Privacy, Security, TTL & GDPR](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/privacy-security-gdpr.md)
-- [Migrating from PostHog](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-posthog.md)
+- [Quick Start](https://kmsbernard.github.io/hapsu/start/quick-start/) & [Connect Your Agent](https://kmsbernard.github.io/hapsu/start/connect-agent/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/getting-started.md))
+- [Connecting SDKs (Segment, PostHog, and Mixpanel) & RevenueCat Webhooks](https://kmsbernard.github.io/hapsu/send/sdks/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sdks.md))
+- [Agent & Analyst SQL Guide](https://kmsbernard.github.io/hapsu/analyze/sql-guide/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sql-guide.md))
+- [Production Operations](https://kmsbernard.github.io/hapsu/operate/operations/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md))
+- [Costs, Spend Bounds & Scaling](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/costs-and-quotas.md))
+- [Privacy, Security, TTL & GDPR](https://kmsbernard.github.io/hapsu/operate/privacy-security-gdpr/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/privacy-security-gdpr.md))
+- [Migrating from PostHog](https://kmsbernard.github.io/hapsu/operate/migrating-from-posthog/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-posthog.md))
+- Reference: [CLI](https://kmsbernard.github.io/hapsu/reference/cli/) · [MCP Tools](https://kmsbernard.github.io/hapsu/reference/mcp-tools/) · [Tables](https://kmsbernard.github.io/hapsu/reference/schema/)
 
 ## Security & License
 
