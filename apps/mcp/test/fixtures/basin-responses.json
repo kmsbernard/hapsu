@@ -1,5 +1,5 @@
 {
-  "_comment": "Raw Basin SQL responses recorded 2026-11-29 on the PoC 1 stack (100M-row events). plans: EXPLAIN FORMAT JSON bodies of the M6 probes (one-day ranges 2026-10-15 / 2026-10-16), with the probed SQL. budget_422: the C7 and F9 rejection bodies exactly as poc/1/results/measurements.json recorded them.",
+  "_comment": "Raw Basin SQL responses recorded 2026-11-29 on the PoC 1 stack (100M-row events). plans: EXPLAIN FORMAT JSON bodies of the M6 probes (one-day ranges 2026-10-15 / 2026-10-16), with the probed SQL. budget_422: the C7 and F9 rejection bodies exactly as PoC 1 recorded them.",
   "plans": {
     "A_select_scalar": {
       "sql": "SELECT (SELECT COUNT(*) FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00') AS n",

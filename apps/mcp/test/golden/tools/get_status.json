@@ -1,0 +1,262 @@
+{
+  "tool": "get_status",
+  "recorded_against": "PoC 1 stack, namespace hapsu, project hapsu-poc, 100M-row events",
+  "now": "2026-11-01T00:00:00.000Z",
+  "context": {
+    "namespace": "hapsu",
+    "defaultProjectId": "hapsu-poc"
+  },
+  "cases": [
+    {
+      "name": "default project",
+      "input": {},
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "SELECT 'events' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'hapsu-poc'\nUNION ALL\nSELECT 'identity_edges' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'hapsu-poc'\nLIMIT 2",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 15140391032,
+              "scans": 2,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "SELECT 'events' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'hapsu-poc'\nUNION ALL\nSELECT 'identity_edges' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'hapsu-poc'\nLIMIT 2",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "table_name",
+                  "type": "string"
+                },
+                {
+                  "name": "approx_rows",
+                  "type": "int64"
+                },
+                {
+                  "name": "oldest_ingest_ts",
+                  "type": "timestamp"
+                },
+                {
+                  "name": "latest_ingest_ts",
+                  "type": "timestamp"
+                },
+                {
+                  "name": "latest_received_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [
+                [
+                  "events",
+                  101000000,
+                  "2026-05-01T00:00:00.066583Z",
+                  "2026-10-31T23:59:59.863728Z",
+                  "2026-10-31T23:59:55.897026Z"
+                ],
+                [
+                  "identity_edges",
+                  1708816,
+                  "2026-05-01T00:01:56.421302Z",
+                  "2026-10-31T23:59:26.895547Z",
+                  "2026-10-31T23:58:11.447050Z"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 916619891,
+                "filesScanned": 402,
+                "storageRequests": 939,
+                "cacheHits": 753
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "get_status",
+        "format": "rows",
+        "columns": [
+          "table_name",
+          "approx_rows",
+          "oldest_ingest_ts",
+          "latest_ingest_ts",
+          "latest_received_at"
+        ],
+        "rows": [
+          [
+            "events",
+            101000000,
+            "2026-05-01T00:00:00.066583Z",
+            "2026-10-31T23:59:59.863728Z",
+            "2026-10-31T23:59:55.897026Z"
+          ],
+          [
+            "identity_edges",
+            1708816,
+            "2026-05-01T00:01:56.421302Z",
+            "2026-10-31T23:59:26.895547Z",
+            "2026-10-31T23:58:11.447050Z"
+          ]
+        ],
+        "row_count": 2,
+        "truncated": false,
+        "data": {
+          "now": "2026-11-01T00:00:00.000Z",
+          "freshness": {
+            "events": {
+              "ingest_lag_seconds": 0
+            },
+            "identity_edges": {
+              "ingest_lag_seconds": 33
+            }
+          },
+          "retention": {
+            "ttl_days": 365,
+            "cutoff": "2025-11-01 00:00:00 UTC",
+            "note": "Partitions older than 365 days by __ingest_ts are dropped by a weekly job, so up to 7 more days may still be visible."
+          },
+          "expected_visibility_seconds": 120
+        },
+        "warnings": [],
+        "notes": [
+          "approx_rows counts rows, including at-least-once duplicates; count events with COUNT(DISTINCT event_id).",
+          "A NULL latest_ingest_ts means no rows in the retained range (for the selected project)."
+        ],
+        "query": {
+          "sql": "SELECT 'events' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'hapsu-poc'\nUNION ALL\nSELECT 'identity_edges' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'hapsu-poc'\nLIMIT 2",
+          "elapsed_ms": 0,
+          "bytes_scanned": 916619891,
+          "files_scanned": 402,
+          "estimated_bytes": 15140391032
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "ground_truth.json events.total_rows, identity_edges.total_rows",
+          "kind": "exact",
+          "expected": {
+            "events": 101000000,
+            "identity_edges": 1708816
+          },
+          "actual": {
+            "events": 101000000,
+            "identity_edges": 1708816
+          },
+          "match": true
+        }
+      ]
+    },
+    {
+      "name": "unknown project (no rows)",
+      "input": {
+        "project_id": "no-such-project"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "SELECT 'events' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'no-such-project'\nUNION ALL\nSELECT 'identity_edges' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'no-such-project'\nLIMIT 2",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 0,
+              "scans": 2,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "SELECT 'events' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'no-such-project'\nUNION ALL\nSELECT 'identity_edges' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'no-such-project'\nLIMIT 2",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "table_name",
+                  "type": "string"
+                },
+                {
+                  "name": "approx_rows",
+                  "type": "int64"
+                },
+                {
+                  "name": "oldest_ingest_ts",
+                  "type": "timestamp"
+                },
+                {
+                  "name": "latest_ingest_ts",
+                  "type": "timestamp"
+                },
+                {
+                  "name": "latest_received_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [["identity_edges", 0, null, null, null], ["events", 0, null, null, null]],
+              "metrics": {
+                "bytesScanned": 337638,
+                "filesScanned": 34,
+                "storageRequests": 18,
+                "cacheHits": 16
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "get_status",
+        "format": "rows",
+        "columns": [
+          "table_name",
+          "approx_rows",
+          "oldest_ingest_ts",
+          "latest_ingest_ts",
+          "latest_received_at"
+        ],
+        "rows": [["identity_edges", 0, null, null, null], ["events", 0, null, null, null]],
+        "row_count": 2,
+        "truncated": false,
+        "data": {
+          "now": "2026-11-01T00:00:00.000Z",
+          "freshness": {
+            "identity_edges": {
+              "ingest_lag_seconds": null
+            },
+            "events": {
+              "ingest_lag_seconds": null
+            }
+          },
+          "retention": {
+            "ttl_days": 365,
+            "cutoff": "2025-11-01 00:00:00 UTC",
+            "note": "Partitions older than 365 days by __ingest_ts are dropped by a weekly job, so up to 7 more days may still be visible."
+          },
+          "expected_visibility_seconds": 120
+        },
+        "warnings": [],
+        "notes": [
+          "approx_rows counts rows, including at-least-once duplicates; count events with COUNT(DISTINCT event_id).",
+          "A NULL latest_ingest_ts means no rows in the retained range (for the selected project)."
+        ],
+        "query": {
+          "sql": "SELECT 'events' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'no-such-project'\nUNION ALL\nSELECT 'identity_edges' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges\nWHERE __ingest_ts >= TIMESTAMP '2025-10-25 00:00:00'\n  AND project_id = 'no-such-project'\nLIMIT 2",
+          "elapsed_ms": 0,
+          "bytes_scanned": 337638,
+          "files_scanned": 34,
+          "estimated_bytes": 0
+        }
+      }
+    }
+  ]
+}

@@ -192,7 +192,7 @@ describe("row coverage fixtures", () => {
     ].join("\n");
     const result = auditRows({
       specs: [{ file: FILE, markdown: onlyRoute }],
-      sources: [{ file: "poc/lib/test_route.py", source: py }],
+      sources: [{ file: "harness/tools/test_route.py", source: py }],
       rowWaiversBody: [],
       exists: () => false,
     });

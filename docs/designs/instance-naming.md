@@ -15,7 +15,7 @@ The name form is `hapsu-<label>-<6 chars>`, with `<label>` 1–12 lowercase lett
 
 | # | Job | Where |
 |---|---|---|
-| 1 | **Shape guard.** A command refuses any name of another shape, so it cannot be pointed at a production name, a hand-deployed Worker or someone's own resource | `INSTANCE_RE` and `checkInstanceName` in `packages/cli/src/cf/naming.ts` (every command); `PREFIX_RE` in `poc/lib/provision/provision.py`; `E2E_INSTANCE_RE` and `IMPORT_INSTANCE_RE` in `e2e/src/`; the fallback teardown steps of `nightly-e2e.yml` and `import-verify.yml`; `poc/4/poc4.mjs`, `poc/6/poc6.mjs` |
+| 1 | **Shape guard.** A command refuses any name of another shape, so it cannot be pointed at a production name, a hand-deployed Worker or someone's own resource | `INSTANCE_RE` and `checkInstanceName` in `packages/cli/src/cf/naming.ts` (every command); `PREFIX_RE` in `harness/tools/provision/provision.py`; `E2E_INSTANCE_RE` and `IMPORT_INSTANCE_RE` in `e2e/src/`; the fallback teardown steps of `nightly-e2e.yml` and `import-verify.yml`; the PoC 4 and PoC 6 harnesses (removed) |
 | 2 | **Ownership by prefix.** A resource whose name Cloudflare or Wrangler generates (Durable Object namespaces, container applications, registry images) belongs to an instance when its name starts with `<instance>-` or `<instance with _>_` | `belongsTo` in `naming.ts`, used by `teardown.ts`, `instance.ts` and the leftover check of `e2e/src/clients.ts`; `leftovers()` in `provision.py` uses `startswith` for buckets, streams, sinks and pipelines |
 | 3 | **Discovery.** Every bucket whose name matches the shape, and every Worker `<shape>-ingest\|mcp\|jobs`, is listed as an instance. `teardown` accepts any of them, a bucket with no Workers included, except the section 7 names, which it refuses (G-13) | `discovery.ts`; eligibility `any` for `teardown` in `commands/cf.ts`; `assertTeardownAllowed` in `packages/cli/src/cf/naming.ts` |
 | 4 | **Uniqueness.** `init --label x` always makes a new name, so it never lands on an existing instance. `init --name <instance>` is the way to resume one | `newInstanceName`; `init.ts` skips every step whose resource already exists |
@@ -96,7 +96,7 @@ Rules that follow:
 
 - **`hapsu init --disposable --label <tag>`** names the instance `hapsu-<tag><6 random characters>` (tag 1–12, so the label stays within 18) and writes `"disposable": true` into the marker. `e2e` becomes `hapsu-e2ek3x9qa`.
 - **`hapsu teardown` without a terminal refuses an instance whose marker is not disposable**, unless `--allow-non-disposable` is passed. In a terminal it asks the person to type the instance name, for a non-disposable instance only. This restores, with a recorded fact instead of a name shape, the property that an automated run cannot remove a production instance by mistake.
-- **An automated run tears down only the instance named in its own state file**, which is what `e2e/`, the two workflows, `poc/5` and `poc/6` already do. Their shape checks narrow to their own tag (`^hapsu-e2e[a-z0-9]{6}$`), which stays a useful second check on a state file's content.
+- **An automated run tears down only the instance named in its own state file**, which is what `e2e/`, the two workflows, and the PoC 5 and PoC 6 harnesses (removed) already do. Their shape checks narrow to their own tag (`^hapsu-e2e[a-z0-9]{6}$`), which stays a useful second check on a state file's content.
 - **`provision.py`** creates new stacks in the new form with a disposable marker. It keeps accepting an old-form name only when its own state file for exactly that name exists, so the PoC 1 stack can still be taken down by the tool that made it.
 
 Proposed replacement for the first bullet of "Cloudflare Account Safety" in `AGENTS.md`:
@@ -111,8 +111,8 @@ Proposed replacement for the first bullet of "Cloudflare Account Safety" in `AGE
 | `packages/cli/src/cf/init.ts`, `init-args.ts`, `init-wizard.ts` | Bucket-marker step after `bucket`; the taken-label check; `--disposable`; `HAPSU_INSTANCE` in every deploy |
 | `packages/cli/src/cf/teardown.ts`, `instance.ts`, `discovery.ts`, `upgrade.ts`, `webhook.ts`, `commands/import.ts`, `commands/cf.ts` | Marker checks before any change; the non-disposable guard; marker object deleted last; help texts |
 | `apps/*/wrangler.jsonc` | `HAPSU_INSTANCE` var (empty in the checked-in config, set at deploy) |
-| `poc/lib/provision/provision.py` | New form, exact-name `leftovers()`, the state-file rule for old names |
-| `e2e/src/`, `.github/workflows/nightly-e2e.yml`, `import-verify.yml`, `poc/6/poc6.mjs`, PoC 5 harness | `--disposable`, narrowed shape checks |
+| `harness/tools/provision/provision.py` | New form, exact-name `leftovers()`, the state-file rule for old names |
+| `e2e/src/`, `.github/workflows/nightly-e2e.yml`, `import-verify.yml`, PoC 5 and PoC 6 harnesses | `--disposable`, narrowed shape checks |
 | Docs | `AGENTS.md` (the bullet above and "Production resource names exist only after G2"), spec 6.6, `docs/guides/getting-started.md`, `docs/release-runbook.md`, GitHub issues and `docs/account-resources.md` |
 
 No stream schema, table file or public interface of `packages/core` changes. Stream *names* are part of what G2 freezes for a production instance, so N1 has to land before the first production `init`.
@@ -153,7 +153,7 @@ Every rule above gets a test (`AGENTS.md`). By rule:
 - The name limits Cloudflare enforces for each resource kind. The design avoids the question by not exceeding today's longest name.
 - Whether `wrangler deploy` keeps Worker tags set through the API; the design does not use tags.
 - The API reference pages for Workflows and Durable Object namespaces could not be loaded, so "no tags there" is unverified.
-- The PoC 5 harness on its branch (`task/P6-poc5-harness`) and `poc/4` were read only for how they name instances.
+- The PoC 5 harness on its branch (`task/P6-poc5-harness`) and the PoC 4 harness were read only for how they name instances.
 
 ## 9. Live Check of §6 Step 2 (2026-12-09)
 

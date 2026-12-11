@@ -13,7 +13,7 @@ Record the review in the PR or in a Markdown note under this directory. Include:
 
 The reviewer writes their own verdict. The implementer must not invent approval. Blocking findings are fixed and reviewed before merge. Substantive changes after approval need follow-up review; adding the review note or correcting documentation does not require a fresh approval solely because the commit SHA changes.
 
-A numbered file, YAML front matter, exact head SHA, approval label or commit trailer is not required. Existing numbered records remain historical evidence and their original front matter does not impose a new workflow.
+A numbered file, YAML front matter, exact head SHA, approval label or commit trailer is not required. The numbered records of earlier pull requests were removed (#219) and remain in git history.
 
 ## Decisions that still require approval
 
@@ -27,4 +27,4 @@ The CI workflow, skip guard, specification and row-coverage checks, live waiver/
 
 ## Retired gate
 
-On 2026-12-09 the user requested removal of the automated merge gate and its approval-label procedure while retaining CI and independent review. The workflow, gate-only parser, approval-alias configuration and dedicated tests were retired. Old review records and migration evidence describe the process used at the time; they are not current instructions.
+On 2026-12-09 the user requested removal of the automated merge gate and its approval-label procedure while retaining CI and independent review. The workflow, gate-only parser, approval-alias configuration and dedicated tests were retired.

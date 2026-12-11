@@ -1,27 +1,19 @@
 // spec: 6.7.requirements
 /**
- * M6 golden tests: replays poc/1/golden/tools/<tool>.json, recorded on the real engine against
- * the PoC 1 dataset by poc/1/golden/record.ts, without network.
+ * M6 golden tests: replays apps/mcp/test/golden/tools/<tool>.json, recorded on the real engine against
+ * the PoC 1 dataset, without network.
  *
  * A fake engine answers only the exact (kind, SQL) pairs the recording saw, in order. So a
- * change to any tool's SQL fails here until the goldens are re-recorded on Basin SQL or the
+ * change to any tool's SQL fails here until the
  * change is written out in `revisedSql` below (which replays the old rows against the new SQL
  * text and is therefore no evidence that the new SQL ran on Basin), and a
  * change to how a tool turns the engine's answer into its envelope fails the output comparison.
  * Ground-truth checks the recorder stored (PoC 1 ground_truth.json / local_truth.json) must hold.
  *
- * Re-record (about 22 GB scanned, ~$0.06; credentials from CF_API_TOKEN / CF_ACCOUNT_ID or the
- * file HAPSU_ENV_FILE names, default ./.env), then `pnpm format`:
- *   HAPSU_ENV_FILE=/path/to/.env node --experimental-transform-types --no-warnings poc/1/golden/record.ts
+ * The goldens are a frozen recording: the PoC 1 recorder scripts were removed with `poc/` (#219).
  */
 
 import { describe, expect, it } from "vitest";
-import getSchema from "../../../../poc/1/golden/tools/get_schema.json";
-import getStatus from "../../../../poc/1/golden/tools/get_status.json";
-import listEvents from "../../../../poc/1/golden/tools/list_events.json";
-import listPropertyKeys from "../../../../poc/1/golden/tools/list_property_keys.json";
-import resolveIdentity from "../../../../poc/1/golden/tools/resolve_identity.json";
-import runSql from "../../../../poc/1/golden/tools/run_sql.json";
 import { toolContextFromEnv } from "../../src/mcp/context.ts";
 import { unavailableQuarantineStatus } from "../../src/quarantine/index.ts";
 import type {
@@ -41,6 +33,12 @@ import { createToolRegistry, V0_TOOLS } from "../../src/tools/index.ts";
 import { sqlTimestamp } from "../../src/tools/sql-text.ts";
 import type { ToolContext } from "../../src/tools/types.ts";
 import getSchemaResponse from "../fixtures/get-schema-response.json";
+import getSchema from "../golden/tools/get_schema.json";
+import getStatus from "../golden/tools/get_status.json";
+import listEvents from "../golden/tools/list_events.json";
+import listPropertyKeys from "../golden/tools/list_property_keys.json";
+import resolveIdentity from "../golden/tools/resolve_identity.json";
+import runSql from "../golden/tools/run_sql.json";
 
 interface RecordedCall {
   readonly kind: "explain" | "query";

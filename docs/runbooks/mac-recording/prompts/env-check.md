@@ -7,14 +7,14 @@ Read these and follow them. If this prompt and a runbook disagree, the runbook w
 - [../README.md](../README.md)
 - [../environment.md](../environment.md)
 - [../approvals.md](../approvals.md)
-- [../../../../poc/5/rn-recorder/agent/README.md](../../../../poc/5/rn-recorder/agent/README.md)
+- [../../../../harness/recorders/rn/agent/README.md](../../../../harness/recorders/rn/agent/README.md)
 
 ## Job
 
 Check the Mac. Do not record, do not boot a simulator, and do not install anything.
 
-1. Run [../../../../poc/5/rn-recorder/agent/env-check.sh](../../../../poc/5/rn-recorder/agent/env-check.sh) with no flags. The process is read-only. Do not pass `--self-test` as the readiness result. `--self-test` is a CI check of the script.
-2. If Node or pnpm is not `ok`, run [../../../../poc/5/rn-recorder/agent/bootstrap.sh](../../../../poc/5/rn-recorder/agent/bootstrap.sh) with no flags so the report includes the dry-run. Do not pass `--apply`.
+1. Run [../../../../harness/recorders/rn/agent/env-check.sh](../../../../harness/recorders/rn/agent/env-check.sh) with no flags. The process is read-only. Do not pass `--self-test` as the readiness result. `--self-test` is a CI check of the script.
+2. If Node or pnpm is not `ok`, run [../../../../harness/recorders/rn/agent/bootstrap.sh](../../../../harness/recorders/rn/agent/bootstrap.sh) with no flags so the report includes the dry-run. Do not pass `--apply`.
 3. Write the run report from [../approvals.md](../approvals.md).
 
 If every required item is `ok` and `console_user` shows a logged-in GUI user, status `PASS`. The report quotes `required_ok` and lists any optional item that is `missing` (Maestro, cloudflared, `gh` login). Do not install the optional tools.

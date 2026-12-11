@@ -450,7 +450,7 @@ function assertCostSpecMatchesReport(markdown: string, report: Poc5Report): void
 
   const totalDriver = byItem.get(totalItem)?.[4] ?? "";
   const [t10, t50, t100] = costModel.tiers;
-  if (!t10 || !t50 || !t100) throw new Error("expected 3 cost tiers in poc/5/report.json");
+  if (!t10 || !t50 || !t100) throw new Error("expected 3 cost tiers in docs/evidence/poc-5.json");
   expect(totalDriver).toContain(`${formatUsd(t10.total_low_usd)}/mo at 10M`);
   expect(totalDriver).toContain(
     `${formatUsd(t50.total_low_usd)}–${formatUsd(t50.total_high_usd)}/mo at 50M`,
@@ -799,7 +799,7 @@ function assertPocsSpecMatchesReports(markdown: string, reports: PocReportsBundl
 
   const p1ById = new Map(poc1.criteria.map((entry) => [entry.id, entry]));
   const funnelLatency = p1ById.get("funnel_6m_latency");
-  if (!funnelLatency) throw new Error("missing funnel_6m_latency in poc/1/report.json");
+  if (!funnelLatency) throw new Error("missing funnel_6m_latency in docs/evidence/poc-1.json");
   const twoScan = (
     funnelLatency.measured.forms as {
       two_scan: { cold_s_600m: number; usd_600m: number };
@@ -1056,18 +1056,18 @@ function assertPocsSpecMatchesReports(markdown: string, reports: PocReportsBundl
 
 const SPEC_REL = "docs/spec/6.8-cost-and-gates.md";
 const specMarkdown = readRepoFile(SPEC_REL);
-const poc5 = readJson<Poc5Report>("poc/5/report.json");
+const poc5 = readJson<Poc5Report>("docs/evidence/poc-5.json");
 const day0 = readJson<Day0Report>("docs/day0-smoke-report.json");
 const pocBundle: PocReportsBundle = {
-  poc1: readJson<Poc1Report>("poc/1/report.json"),
-  poc2: readJson<Poc2Report>("poc/2/report.json"),
-  poc3: readJson<Poc3Report>("poc/3/report.json"),
-  poc4: readJson<Poc4Report>("poc/4/report.json"),
+  poc1: readJson<Poc1Report>("docs/evidence/poc-1.json"),
+  poc2: readJson<Poc2Report>("docs/evidence/poc-2.json"),
+  poc3: readJson<Poc3Report>("docs/evidence/poc-3.json"),
+  poc4: readJson<Poc4Report>("docs/evidence/poc-4.json"),
   poc5,
   g2State: parseGates(readRepoFile(GATES_REL)).G2,
 };
 
-describe("spec 6.8.cost regression against poc/5/report.json", () => {
+describe("spec 6.8.cost regression against docs/evidence/poc-5.json", () => {
   it("rejects approximate or placeholder cells in parseDollarRange", () => {
     expect(() => parseDollarRange("~$6 / mo")).toThrow();
     expect(() => parseDollarRange("TBD (measure)")).toThrow();
@@ -1076,7 +1076,7 @@ describe("spec 6.8.cost regression against poc/5/report.json", () => {
     expect(parseDollarRange("**$8.07 – $14.71**")).toEqual([8.07, 14.71]);
   });
 
-  it("matches all tier column headers, component dollar rows, and totals to poc/5/report.json", () => {
+  it("matches all tier column headers, component dollar rows, and totals to docs/evidence/poc-5.json", () => {
     assertCostSpecMatchesReport(specMarkdown, poc5);
   });
 
@@ -1136,7 +1136,7 @@ describe("spec 6.8.day0 regression against docs/day0-smoke-report.json", () => {
   });
 });
 
-describe("spec 6.8.pocs regression against poc/5/report.json and poc/1..4/report.json", () => {
+describe("spec 6.8.pocs regression against docs/evidence/poc-5.json and poc-1..4.json", () => {
   it("matches all five mandatory PoC rows against committed reports", () => {
     assertPocsSpecMatchesReports(specMarkdown, pocBundle);
   });

@@ -31,14 +31,14 @@ import {
   writeOwnershipMarker,
   writePrivateCredentials,
   writeScratchProject,
-} from "../../poc/5/rn-recorder/agent/revenuecat/lib.ts";
+} from "../../harness/recorders/rn/agent/revenuecat/lib.ts";
 import {
   callBuy,
   loadChromium,
   playwrightSearchDirs,
   runPurchase,
-} from "../../poc/5/rn-recorder/agent/revenuecat/purchase.ts";
-import { runWebhook, type WebhookIo } from "../../poc/5/rn-recorder/agent/revenuecat/webhook.ts";
+} from "../../harness/recorders/rn/agent/revenuecat/purchase.ts";
+import { runWebhook, type WebhookIo } from "../../harness/recorders/rn/agent/revenuecat/webhook.ts";
 import credentials from "../credentials.json" with { type: "json" };
 import { signRevenueCatPayload } from "../protocols/revenuecat/render.ts";
 
@@ -423,7 +423,13 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
   it("refuses state directories inside the repo and missing approvals with zero network calls", async () => {
     const net = neverFetch();
     const insideRepo = await runWebhook(
-      ["check-approval", "--state-dir", path.join(repoRoot(), "poc/5"), "--action", "tunnel"],
+      [
+        "check-approval",
+        "--state-dir",
+        path.join(repoRoot(), "harness/recorders/rn"),
+        "--action",
+        "tunnel",
+      ],
       webhookIo(net.fetch),
     );
     expect(insideRepo.exitCode).toBe(2);

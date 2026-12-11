@@ -35,9 +35,9 @@ Options:
   --service <name>             Service for \`--only import\` (defaults to first service with an
                                available ImportSpec)
   --report <path>              JSON report output path (default: $RUNNER_TEMP/hapsu-e2e-report.json
-                               or poc/.state/hapsu-e2e-report.json)
+                               or .state/hapsu-e2e-report.json)
   --state-file <path>          Temporary instance state file for crash-safe teardown
-                               (default: $RUNNER_TEMP/hapsu-e2e-state.json or poc/.state/hapsu-e2e-state.json)
+                               (default: $RUNNER_TEMP/hapsu-e2e-state.json or .state/hapsu-e2e-state.json)
   --project <id>               project_id for test events (default: e2e, or import for --only import)
   --visibility-timeout <sec>   Seconds to wait for Pipelines flush / tables (default: 240)
   --poll-interval <sec>        Seconds between visibility polls (default: 15)
@@ -98,7 +98,7 @@ async function main(): Promise<number> {
 
   const apiToken = resolveEnv(["CF_API_TOKEN", "CLOUDFLARE_API_TOKEN"]);
   const accountId = resolveEnv(["CF_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"]);
-  const defaultDir = process.env.RUNNER_TEMP?.trim() || join(REPO_ROOT, "poc", ".state");
+  const defaultDir = process.env.RUNNER_TEMP?.trim() || join(REPO_ROOT, ".state");
 
   if (onlyMode === "import") {
     const isAvailableImport = (v: unknown): v is CheckableImportSpec =>

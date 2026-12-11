@@ -13,7 +13,7 @@
  * query: ..."}]} with HTTP 400. EXPLAIN FORMAT JSON returns one row whose "plan" column is a
  * JSON string of the physical plan; scan nodes carry "table", "files" and "bytes".
  *
- * Error statuses observed so far (Day 0, PoC 1 poc/1/report.md):
+ * Error statuses observed so far (Day 0, PoC 1 docs/evidence/poc-1.json):
  *   400 code 40004 "invalid query: ..."          unsupported or invalid SQL (MIN_BY)
  *   404 code 40010 "iceberg table not found"     wrong table or namespace
  *   422 code 40015 "scan budget exceeded: ..."   pre-execution budget rejection, about 1 s, no

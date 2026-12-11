@@ -2,8 +2,8 @@
  * Error response policy (brief 6.2 rule 2).
  *
  * The Python contracts are in apps/ingest/contract/results/. RN measurements are from the
- * Android emulator (13/13 scenarios, poc/5/rn-recorder/results/) and iOS simulator
- * (12/12 required, retry continuation in results/ios-retry-20261129/). iOS confirms the
+ * Android emulator (13/13 scenarios) and iOS simulator (12/12 required),
+ * summarized in docs/completed-work.md (task I8). iOS confirms the
  * RN 400/401/413/429/503 behavior below; its optional long 401 run was not performed.
  *
  * | Status | Segment RN 2.24.2              | segment-analytics-python 2.4.0           | posthog-react-native 4.87.3 (@posthog/core 1.69) | posthog (Python) 7.91          |

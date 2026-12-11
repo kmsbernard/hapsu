@@ -44,7 +44,7 @@ Be explicit about what OS keychains protect against — and what they do **not**
 - **How Hapsu mitigates same-user / local coding-agent risk:**
   1. **Irreversible operations gate (B4):** `hapsu teardown` (without `--dry-run`) and `hapsu queue-delete-user` add **cannot run non-interactively using stored credentials**. They require either an interactive TTY with typed confirmation OR an explicit `CLOUDFLARE_API_TOKEN` in the environment.
   2. **No token export command:** There is no `hapsu auth token` command to dump stored secrets.
-  3. **Agent & harness isolation:** `AGENTS.md`, `e2e/`, `poc/`, and `packages/cli/live/` set `HAPSU_NO_STORED_AUTH=1` so automated runs never accidentally touch a developer's personal stored account.
+  3. **Agent & harness isolation:** `AGENTS.md`, `e2e/`, and `packages/cli/live/` set `HAPSU_NO_STORED_AUTH=1` so automated runs never accidentally touch a developer's personal stored account.
 
 ### 2.2 What Is Stored Where
 
@@ -195,7 +195,7 @@ Unit/integration tests inject an in-memory `KeychainBackend` + temp `HAPSU_CONFI
 | Variable | Effect |
 |---|---|
 | `CLOUDFLARE_API_TOKEN` / `CF_API_TOKEN` | Always highest priority; bypasses stored credentials without modifying them. |
-| `HAPSU_NO_STORED_AUTH=1` | Hard-disables reading AND writing both OS keychain and `credentials.json` (and skips writing `config.json`). Set in `AGENTS.md`, `e2e/`, `poc/`, and `packages/cli/live/`. |
+| `HAPSU_NO_STORED_AUTH=1` | Hard-disables reading AND writing both OS keychain and `credentials.json` (and skips writing `config.json`). Set in `AGENTS.md`, `e2e/`, and `packages/cli/live/`. |
 | `HAPSU_USE_STORED_AUTH=1` | Explicitly permits reading stored credentials even when `CI=true`. |
 | `CI=true` / `CI=1` | Disables prompts AND skips stored credentials by default (unless `HAPSU_USE_STORED_AUTH=1`). If a stored credential was skipped, error output states why and names `CLOUDFLARE_API_TOKEN` / `HAPSU_USE_STORED_AUTH=1`. |
 | `HAPSU_NON_INTERACTIVE=1` | Disables interactive prompts ONLY; still allows reading stored credentials on a local developer machine (for local scripts/piping like `hapsu status --json \| jq`) unless `CI=true` or `HAPSU_NO_STORED_AUTH=1`, **subject to the B4 irreversible-command gate**. |
@@ -264,7 +264,7 @@ export interface DiscoveredInstance {
 }
 ```
 
-Because `poc/lib/provision/provision.py` creates bucket+Pipelines stacks matching `INSTANCE_RE` with zero Workers, **each command declares its eligibility filter**:
+Because `harness/tools/provision/provision.py` creates bucket+Pipelines stacks matching `INSTANCE_RE` with zero Workers, **each command declares its eligibility filter**:
 
 | Command | Eligible Candidates | Non-Interactive Auto-Select (when 1 eligible)? |
 |---|---|---|

@@ -24,7 +24,7 @@ import {
   validateOutJsonPath,
   validateScratchDirIsolation,
   verifyInstalledSdkVersion,
-} from "../../poc/5/rn-recorder/agent/rn-drift-candidate.ts";
+} from "../../harness/recorders/rn/agent/rn-drift-candidate.ts";
 import { runDrift } from "../cli/drift.ts";
 
 const tempDirs: string[] = [];
@@ -48,7 +48,7 @@ afterEach(() => {
  */
 function makeFakeRepo(): string {
   const fakeRepo = makeTempDir("hapsu-fake-repo-");
-  const appDir = path.join(fakeRepo, "poc/5/rn-recorder/app");
+  const appDir = path.join(fakeRepo, "harness/recorders/rn/app");
   fs.mkdirSync(path.join(appDir, "src"), { recursive: true });
   fs.mkdirSync(path.join(appDir, "node_modules/some-dep"), { recursive: true });
   fs.mkdirSync(path.join(appDir, "ios"), { recursive: true });
@@ -61,19 +61,19 @@ function makeFakeRepo(): string {
   fs.mkdirSync(path.join(fakeRepo, "harness"), { recursive: true });
 
   fs.copyFileSync(
-    path.join(REPO_ROOT, "poc/5/rn-recorder/app/package.json"),
+    path.join(REPO_ROOT, "harness/recorders/rn/app/package.json"),
     path.join(appDir, "package.json"),
   );
   fs.copyFileSync(
-    path.join(REPO_ROOT, "poc/5/rn-recorder/app/package-lock.json"),
+    path.join(REPO_ROOT, "harness/recorders/rn/app/package-lock.json"),
     path.join(appDir, "package-lock.json"),
   );
   fs.copyFileSync(
-    path.join(REPO_ROOT, "poc/5/rn-recorder/app/variants/posthog-v1/package.json"),
+    path.join(REPO_ROOT, "harness/recorders/rn/app/variants/posthog-v1/package.json"),
     path.join(appDir, "variants/posthog-v1/package.json"),
   );
   fs.copyFileSync(
-    path.join(REPO_ROOT, "poc/5/rn-recorder/app/variants/posthog-v1/package-lock.json"),
+    path.join(REPO_ROOT, "harness/recorders/rn/app/variants/posthog-v1/package-lock.json"),
     path.join(appDir, "variants/posthog-v1/package-lock.json"),
   );
   fs.writeFileSync(
@@ -504,7 +504,7 @@ describe("scratch isolation and protected-path immutability guards", () => {
       validateOutJsonPath(path.join(fakeRepo, "harness/reencoded-wire.json"), fakeRepo).ok,
     ).toBe(false);
     expect(
-      validateOutJsonPath(path.join(fakeRepo, "poc/5/rn-recorder/app/drift.json"), fakeRepo).ok,
+      validateOutJsonPath(path.join(fakeRepo, "harness/recorders/rn/app/drift.json"), fakeRepo).ok,
     ).toBe(false);
     expect(
       validateOutJsonPath(path.join(fakeRepo, "packages/schema/drift.json"), fakeRepo).ok,
@@ -525,7 +525,7 @@ describe("scratch isolation and protected-path immutability guards", () => {
     // F1: `..`-prefixed filenames under every protected prefix MUST be rejected.
     for (const rel of [
       "fixtures/..report.json",
-      "poc/5/rn-recorder/app/..report.json",
+      "harness/recorders/rn/app/..report.json",
       "packages/schema/..report.json",
       "packages/core/src/..report.json",
       "harness/core/..report.json",
@@ -590,12 +590,12 @@ describe("scratch isolation and protected-path immutability guards", () => {
     // Modify harness/reencoded-wire.json and app/package.json
     fs.writeFileSync(path.join(fakeRepo, "harness/reencoded-wire.json"), '{"entries":["x"]}\n');
     fs.writeFileSync(
-      path.join(fakeRepo, "poc/5/rn-recorder/app/package.json"),
+      path.join(fakeRepo, "harness/recorders/rn/app/package.json"),
       '{"modified":true}\n',
     );
     const diffMod = diffProtectedPathSnapshots(before, snapshotProtectedPaths(fakeRepo));
     expect(diffMod.modified).toContain("harness/reencoded-wire.json");
-    expect(diffMod.modified).toContain("poc/5/rn-recorder/app/package.json");
+    expect(diffMod.modified).toContain("harness/recorders/rn/app/package.json");
   });
 });
 
@@ -1604,13 +1604,13 @@ describe("F2: authoritative local stub URL precedence in unattended scratch runs
     readonly remainingSaved: string | null;
   } {
     const configUrl = pathToFileURL(
-      path.join(REPO_ROOT, "poc/5/rn-recorder/app/src/config.ts"),
+      path.join(REPO_ROOT, "harness/recorders/rn/app/src/config.ts"),
     ).href;
     const recorderUrlHref = pathToFileURL(
-      path.join(REPO_ROOT, "poc/5/rn-recorder/app/src/recorder-url.ts"),
+      path.join(REPO_ROOT, "harness/recorders/rn/app/src/recorder-url.ts"),
     ).href;
     const appPkgUrl = pathToFileURL(
-      path.join(REPO_ROOT, "poc/5/rn-recorder/app/package.json"),
+      path.join(REPO_ROOT, "harness/recorders/rn/app/package.json"),
     ).href;
 
     const probeScript = `
