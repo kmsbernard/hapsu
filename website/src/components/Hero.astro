@@ -27,6 +27,9 @@ const titleParts =
         after: title.slice(accentAt + ACCENT.length),
       };
 
+// Keep hyphenated words such as "self-hosted" on one line instead of breaking at the hyphen.
+const unbroken = (text: string) => text.split(/(\S+-\S+)/);
+
 const FLOW = [
   { label: "SDKs & webhooks", note: "Segment, PostHog, Mixpanel, RevenueCat" },
   { label: "Ingest Worker", note: "validates every event" },
@@ -54,7 +57,9 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
         Open source · MIT · Runs in your Cloudflare account
       </p>
       <h1 id="_top" data-page-title data-hp-hero>
-        {titleParts.before}{titleParts.accent && <span class="hp-accent">{titleParts.accent}</span>}{titleParts.after}
+        {unbroken(titleParts.before).map((part, i) => (i % 2 ? <span class="hp-nowrap">{part}</span> : part))}
+        {titleParts.accent && <span class="hp-accent">{titleParts.accent}</span>}
+        {unbroken(titleParts.after).map((part, i) => (i % 2 ? <span class="hp-nowrap">{part}</span> : part))}
       </h1>
       {tagline && <p class="hp-tagline" set:html={tagline} />}
       {
@@ -207,6 +212,10 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
     color: var(--sl-color-gray-2);
     font-size: var(--sl-text-xs);
     font-weight: 500;
+  }
+
+  .hp-nowrap {
+    white-space: nowrap;
   }
 
   .hp-dot {
