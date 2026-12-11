@@ -45,6 +45,8 @@ export const EXPORT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const ERROR_BODY_MAX_BYTES = 4_096;
 const ERROR_DETAIL_MAX_CHARS = 300;
 
+/** Mixpanel's documented page size, for an estimate without a usable one. */
+const DEFAULT_PROFILE_PAGE_SIZE = 1_000;
 /** Profile results up to this many pages are read without pacing. */
 export const UNPACED_PROFILE_PAGES = 50;
 /** Pause before each request of a longer result: just under Mixpanel's 60 queries per hour. */
@@ -57,10 +59,9 @@ export function isProfileFetchPaced(total: number | null, pageSize: number | nul
 
 /** Rough duration of a full profile fetch, for the plan shown before an import starts. */
 export function estimateProfileFetchSeconds(total: number, pageSize: number): number {
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  const secondsPerPage = isProfileFetchPaced(total, pageSize)
-    ? PROFILE_REQUEST_INTERVAL_MS / 1_000
-    : 2;
+  const size = pageSize > 0 ? pageSize : DEFAULT_PROFILE_PAGE_SIZE;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const secondsPerPage = isProfileFetchPaced(total, size) ? PROFILE_REQUEST_INTERVAL_MS / 1_000 : 2;
   return pages * secondsPerPage;
 }
 

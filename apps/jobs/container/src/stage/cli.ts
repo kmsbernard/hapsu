@@ -1915,10 +1915,17 @@ export async function runStageCli(
           toDay,
         });
         // Imported profiles have their own baselines. Their rows, and live `$identify` rows of the
-        // same day, stay out of the event comparison.
+        // same day, stay out of the event comparison. Without `--to`, snapshots newer than the event
+        // watermark count too: it stands still once Mixpanel receives no more events. `toDay` itself
+        // must not move, because the days in between need not have event baselines.
         const profileDays =
           scope.source === "mixpanel"
-            ? await listProfileBaselineDays(stores.root, scope, fromDay, toDay)
+            ? await listProfileBaselineDays(
+                stores.root,
+                scope,
+                fromDay,
+                flags.to ? toDay : window.latestClosedDay,
+              )
             : [];
         const expectedProfiles = new Map<string, number>();
         for (const day of profileDays) {
@@ -1986,6 +1993,7 @@ export async function runStageCli(
                 profiles: {
                   ok: profiles.ok,
                   days_checked: profiles.days.length,
+                  latest_day: profileDays.at(-1) ?? null,
                   total_expected: profiles.totalExpected,
                   total_hapsu: profiles.totalHapsu,
                   missing_sample: profiles.missing.slice(0, 20),

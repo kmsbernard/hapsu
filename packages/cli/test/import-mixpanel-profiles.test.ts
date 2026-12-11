@@ -228,6 +228,11 @@ describe("MixpanelClient.fetchProfilePage", () => {
     const api = fakeMixpanel(many(5));
     expect(await client(api.fetch).countProfiles()).toEqual({ total: 5, pageSize: 2 });
     expect(api.requests).toHaveLength(1);
+    for (const pageSize of [0, -1, Number.NaN]) {
+      expect(estimateProfileFetchSeconds(100_000, pageSize)).toBe(
+        estimateProfileFetchSeconds(100_000, 1_000),
+      );
+    }
     expect(estimateProfileFetchSeconds(50_000, 1_000)).toBeLessThan(5 * 60);
     expect(estimateProfileFetchSeconds(100_000, 1_000) / 3_600).toBeCloseTo(1.7, 1);
     expect(estimateProfileFetchSeconds(1_000_000, 1_000) / 3_600).toBeCloseTo(17, 0);
@@ -317,6 +322,14 @@ describe("fetchProfilePages", () => {
     expect(slow.result).toMatchObject({ done: false, position: { page: 25 + slow.asked.length } });
     expect(slow.clock).toBeLessThanOrEqual(PROFILE_STEP_BUDGET_MS + PROFILE_IDLE_TIMEOUT_MS);
     expect(PROFILE_STEP_BUDGET_MS + PROFILE_IDLE_TIMEOUT_MS).toBeLessThan(29.5 * 60_000);
+  });
+
+  it("stops an unpaced result too when its pages are slow", async () => {
+    const slow = await step(250, { requestMs: 110_000 });
+    expect(slow.sleeps).toEqual([]);
+    expect(slow.asked.length).toBeLessThan(25);
+    expect(slow.clock).toBeLessThanOrEqual(PROFILE_STEP_BUDGET_MS + 110_000);
+    expect(slow.result).toMatchObject({ done: false, position: { page: slow.asked.length } });
   });
 
   it("waits out a 429 on the same session, three times at most", async () => {
@@ -626,6 +639,9 @@ const ROW_TESTS: Record<(typeof COVERED_ROWS)[number], () => Promise<void>> = {
     expect(sql).toContain("source_protocol = 'mixpanel'");
     expect(sql).toContain("event_name = '$identify'");
     expect(sql).toContain(`__ingest_ts IN (TIMESTAMP '${S} 00:00:00')`);
+    // Both bounds, so that only these partitions are read.
+    expect(sql).toContain(`__ingest_ts >= TIMESTAMP '${S} 00:00:00'`);
+    expect(sql).toContain(`__ingest_ts <= TIMESTAMP '${S} 00:00:00'`);
 
     expect((await verify(live, [[S, 2]])).json).toMatchObject({
       ok: false,
@@ -644,6 +660,34 @@ describe("Mixpanel profiles through the Workflow's own commands", () => {
   it.each(COVERED_ROWS)("%s", async (id) => {
     expect(ROW_TESTS[id]).toBeTypeOf("function");
     await ROW_TESTS[id]();
+  });
+
+  it("verifies a snapshot newer than the event watermark by default", async () => {
+    const { params, profiles } = await prepareProfiles({ fromDay: "2026-06-10" });
+    // Events stop on 2026-06-11: later days have no baseline and never moved the watermark.
+    const batch = { batchRunId: "mp-1-b001", fromDay: "2026-06-10", toDay: "2026-06-11" };
+    await run(stageBatchCommand(params, batch, [], OWNER), {
+      fetch: async () => new Response("", { headers: { "content-length": "0" } }),
+    });
+    await eventsThrough(params, "2026-06-11");
+    await fetchAndStage(params, profiles, fakeMixpanel(many(3)));
+
+    const verify = (extra: Partial<MixpanelImportParams>, loaded: number) =>
+      run(
+        stageVerifyCommand(validated({ action: "verify", ...extra }), OWNER),
+        engineWith([], [[S, loaded]]),
+      );
+    const events = { from_day: "2026-06-10", to_day: "2026-06-11" };
+    expect((await verify({}, 3)).json).toMatchObject({
+      ok: true,
+      ...events,
+      profiles: { days_checked: 1, latest_day: S, total_expected: 3 },
+    });
+    expect((await verify({}, 2)).json).toMatchObject({ ok: false, error_code: "verify_failed" });
+    // A range the operator asked for stays as asked.
+    const asked = await verify({ toDay: "2026-06-11" }, 0);
+    expect(asked.json).toMatchObject({ ok: true, ...events });
+    expect(asked.json).not.toHaveProperty("profiles");
   });
 
   it("stores finished rows only, and continues with a session ID that starts with a dash", async () => {

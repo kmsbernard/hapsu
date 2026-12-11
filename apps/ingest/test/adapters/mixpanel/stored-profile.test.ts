@@ -244,5 +244,13 @@ describe("Mixpanel profile rows", () => {
         reason: EMPTY_PROFILE,
       });
     }
+    // Nothing is left once the query string is stripped.
+    const search = { $distinct_id: "user-1", $properties: { current_url_search: "?q=1" } };
+    const privacy = { collectIp: false, collectUserAgent: true, stripUrlQuery: true };
+    expect((await normalize(search)).kind).toBe("row");
+    expect(await normalize(search, { privacy })).toEqual({
+      kind: "discarded",
+      reason: EMPTY_PROFILE,
+    });
   });
 });

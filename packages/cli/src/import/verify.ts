@@ -191,7 +191,9 @@ export async function queryHapsuProfileCounts(
       `WHERE project_id = ${sqlString(options.projectId)}`,
       "  AND source_protocol = 'mixpanel'",
       "  AND event_name = '$identify'",
+      // The bounds repeat what `IN` says, for partition pruning.
       `  AND __ingest_ts >= TIMESTAMP '${days[0]} 00:00:00'`,
+      `  AND __ingest_ts <= TIMESTAMP '${days.at(-1)} 00:00:00'`,
       `  AND __ingest_ts IN (${days.map((day) => `TIMESTAMP '${day} 00:00:00'`).join(", ")})`,
       "GROUP BY 1",
     ].join("\n");

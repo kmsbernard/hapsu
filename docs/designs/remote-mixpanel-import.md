@@ -101,7 +101,7 @@ Unchanged from PostHog: `--name`, `--account-id`, `--project`, `--from`, `--to`,
 5. Secret writes keep the existing guard: refused while any TTL, GDPR or import Workflow is running.
 6. Requests use `redirect: "error"` so the header cannot follow a redirect. Error bodies are truncated and redacted.
 
-**Version skew.** An older `hapsu-jobs` rejects the unknown `source` param, but only *after* the CLI has stored the secret. Add a plain var `HAPSU_IMPORT_SOURCES="posthog,mixpanel"` to both environments in `apps/jobs/wrangler.jsonc`. The CLI checks it before asking for credentials and reuses the `jobs_worker_outdated` blocker.
+**Version skew.** An older `hapsu-jobs` rejects the unknown `source` param, but only *after* the CLI has stored the secret. Add a plain var `HAPSU_IMPORT_SOURCES="posthog,mixpanel,mixpanel-profiles"` (`mixpanel-profiles` signals profile import support) to both environments in `apps/jobs/wrangler.jsonc`. The CLI checks it before asking for credentials and reuses the `jobs_worker_outdated` blocker.
 
 ### 2.4 What `--verify` proves
 

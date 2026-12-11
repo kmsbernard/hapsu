@@ -94,7 +94,10 @@ export async function normalizeStoredMixpanelProfile(
     { hashTimestamp: lastSeenHashInput(lastSeen) },
   );
   if (!outcome.ok) return { kind: "rejected", reason: outcome.reason };
-  if (Object.keys(traits).length === 0) return { kind: "discarded", reason: EMPTY_PROFILE };
+  // On the finished row, because the privacy settings can remove the last trait too.
+  if (Object.keys(outcome.row.traits ?? {}).length === 0) {
+    return { kind: "discarded", reason: EMPTY_PROFILE };
+  }
 
   const limits = options.limits ? resolveLimits(options.limits) : DEFAULT_LIMITS;
   const check = checkRow("events", outcome.row, limits);

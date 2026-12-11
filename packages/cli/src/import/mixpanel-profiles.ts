@@ -15,7 +15,7 @@ export const MAX_PROFILE_PAGES_PER_STEP = 25;
 export const PROFILE_RATE_LIMIT_WAIT_MS = 60_000;
 export const MAX_PROFILE_RATE_LIMIT_WAITS = 3;
 /**
- * A step starts no wait that would end later than this. The Workflow kills the step after 29.5
+ * A step starts no page after this, and no wait that would end later. The Workflow kills the step after 29.5
  * minutes, which would lose its pages; stopping early only costs another step.
  */
 export const PROFILE_STEP_BUDGET_MS = 27 * 60_000;
@@ -70,6 +70,7 @@ export async function fetchProfilePages(options: {
   let pausedAlready = false;
 
   for (let read = 0; read < MAX_PROFILE_PAGES_PER_STEP; ) {
+    if (read > 0 && !fits(0)) break;
     if (!pausedAlready && isProfileFetchPaced(position.total, position.pageSize)) {
       if (!fits(PROFILE_REQUEST_INTERVAL_MS)) break;
       await sleep(PROFILE_REQUEST_INTERVAL_MS);
