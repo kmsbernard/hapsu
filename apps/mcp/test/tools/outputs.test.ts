@@ -265,7 +265,9 @@ describe("get_status", () => {
       },
     ]);
     expect(res.warnings[0]?.message).toContain("hapsu import posthog");
-    expect(res.warnings[0]?.message).toContain("Segment has no historical importer in v0");
+    expect(res.warnings[0]?.message).toContain(
+      "(Segment and Mixpanel have no historical importer in v0)",
+    );
     expect(res.warnings[1]?.message).toContain("context.hapsu.sender_inferred = true");
     expect(res.warnings[2]?.message).toContain("unlisted sdk_name");
   });

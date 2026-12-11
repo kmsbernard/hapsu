@@ -29,6 +29,11 @@ export const MAX_DEPTH = 5;
 export const MAX_KEYS = 300;
 export const MAX_EXAMPLES = 3;
 export const MAX_EXAMPLE_CHARS = 40;
+/**
+ * Only this much of a string is checked for URLs and PII. The regexes are quadratic on long
+ * unbroken strings, and only the first MAX_EXAMPLE_CHARS characters are ever shown.
+ */
+const MAX_INSPECTED_CHARS = 1024;
 
 const GETTERS: Partial<Record<JsonType, string>> = {
   string: "json_get_str",
@@ -259,13 +264,16 @@ const SENSITIVE_SEGMENTS = new Set([
 
 /** Lowercase words of a key segment: "$userEmail" -> ["user", "email"]. */
 export function keyWords(segment: string): string[] {
-  return segment
-    .replace(/^\$+/, "")
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length > 0);
+  return (
+    segment
+      .replace(/^\$+/, "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      // One capital, not [A-Z]+: the split is the same, and a long all-caps key stays linear.
+      .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length > 0)
+  );
 }
 
 export function isSensitiveKey(segment: string): boolean {
@@ -323,7 +331,7 @@ function exampleValue(value: unknown, type: JsonType, column: JsonColumn): unkno
       return Math.abs(value as number) >= 1e8 ? "<redacted:number>" : value;
     case "string": {
       if (column === "traits") return "<redacted:traits>";
-      let s = value as string;
+      let s = (value as string).slice(0, MAX_INSPECTED_CHARS);
       const url = /^([a-z][a-z0-9+.-]*:\/\/[^/?#\s]*[^?#\s]*)[?#]/i.exec(s);
       if (url?.[1]) s = `${url[1]}?…`;
       const kind = sensitiveValueKind(s);

@@ -142,6 +142,7 @@ describe("PII protection for examples", () => {
 
   it("splits key names into words", () => {
     expect(keyWords("$userEmailAddress")).toEqual(["user", "email", "address"]);
+    expect(keyWords("HTTPServerIPAddress")).toEqual(["http", "server", "ip", "address"]);
     expect(keyWords("HTTPReferrer")).toEqual(["http", "referrer"]);
     expect(keyWords("os-version_2")).toEqual(["os", "version", "2"]);
   });
@@ -254,6 +255,31 @@ describe("PII protection for examples", () => {
   it("cuts long strings", () => {
     const k = byKey([{ text: "a b ".repeat(30) }]).text;
     expect(k?.examples[0]).toBe(`${"a b ".repeat(10)}…`);
+  });
+
+  it("stays fast on a 250,000-character unbroken value and key", async () => {
+    const started = Date.now();
+    const keys = inferKeys(
+      [{ blob: "a".repeat(250_000), jwt: "-eyJ".repeat(62_500), ["A".repeat(250_000)]: 1 }],
+      "properties",
+    ).keys;
+    // The Workers clock only advances across I/O.
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(keys.find((k) => k.key === "blob")?.examples).toEqual([`${"a".repeat(40)}…`]);
+  });
+
+  it("inspects only the start of a long value", () => {
+    // workerd runs the email regex fast even when it sees the whole string, so this is the check
+    // that the cut happens. Nothing past the first 40 characters is ever shown.
+    const keys = byKey([
+      {
+        late: `${"a".repeat(250_000)} kim@example.com`,
+        early: `kim@example.com ${"a".repeat(250_000)}`,
+      },
+    ]);
+    expect(keys.late?.examples).toEqual([`${"a".repeat(40)}…`]);
+    expect(keys.early?.examples).toEqual(["<redacted:email>"]);
   });
 });
 
