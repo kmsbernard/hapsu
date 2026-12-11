@@ -20,6 +20,7 @@ import {
   prepareDomHeatmap,
   safeParseJsonValue,
   type TimelineEvent,
+  timeseriesIntervalOptions,
   truncateMiddle,
 } from "../../src/ui/transforms.ts";
 
@@ -77,12 +78,113 @@ describe("UI pure transforms", () => {
         { x: "D1", y: "W1", v: 50 },
         { x: "D7", y: "W1", v: 20 },
       ],
-      min: 20,
-      max: 50,
     });
     expect(dm.scale).toBe("linear");
     expect(dm.hasMissing).toBe(false);
     expect(heatmapIntensity(35, dm)).toBeCloseTo(0.5, 5);
+  });
+
+  it("scales a heatmap from the shown cells when duplicate (x, y) rows replace earlier ones", () => {
+    const heatmap = (rows: readonly (readonly unknown[])[]) => {
+      const prepared = prepareChartData(
+        { title: "Dup", chart_type: "heatmap", x: "x", series: "y", y: ["n"] },
+        ["x", "y", "n"],
+        rows,
+      );
+      if (prepared.kind !== "heatmap") throw new Error("expected a heatmap");
+      return prepareDomHeatmap(prepared);
+    };
+    // Replaced 9,000 and 0.001 would have set the max, the min and a log scale.
+    const dm = heatmap([
+      ["a", "r", 9_000],
+      ["b", "r", 0.001],
+      ["a", "r", 10],
+      ["b", "r", 20],
+    ]);
+    expect([...(dm.grid.get("r") ?? [])]).toEqual([
+      ["a", 10],
+      ["b", 20],
+    ]);
+    expect(dm).toMatchObject({ min: 10, max: 20, scale: "linear" });
+    expect(heatmapIntensity(20, dm)).toBe(1);
+
+    expect(heatmap([["a", "r", null]])).toMatchObject({ min: 0, max: 0, scale: "linear" });
+  });
+
+  function chartLabels(labels: readonly string[], interval?: "hour" | "day" | "week") {
+    const cfg = buildChartJsConfig({
+      model: {
+        kind: "cartesian",
+        labels,
+        datasets: [{ label: "n", values: labels.map(() => 1), color: "#2563eb" }],
+        stacked: false,
+        fill: false,
+        horizontal: false,
+      },
+      chartType: "line",
+      yFormat: "number",
+      colors: { text: "#000", muted: "#666", border: "#eee", bg: "#fff" },
+      animate: false,
+      interval,
+    }) as unknown as {
+      data: { labels: string[] };
+      options: {
+        plugins: {
+          tooltip: { callbacks: { title: (items: { dataIndex: number }[]) => string } };
+        };
+      };
+    };
+    return {
+      ticks: cfg.data.labels,
+      titles: labels.map((_, i) => cfg.options.plugins.tooltip.callbacks.title([{ dataIndex: i }])),
+    };
+  }
+
+  it("shows the time of sub-day SQL timestamps when no interval is given", () => {
+    expect(
+      chartLabels(["2026-12-10 00:00:00", "2026-12-10 01:00:00", "2026-12-10T02:30:00.000000Z"]),
+    ).toEqual({
+      ticks: ["Dec 10 00:00", "Dec 10 01:00", "Dec 10 02:30"],
+      titles: ["Dec 10, 00:00 UTC", "Dec 10, 01:00 UTC", "Dec 10, 02:30 UTC"],
+    });
+    // A written offset is never relabelled as UTC.
+    expect(chartLabels(["2026-12-10T01:00:00+09:00"]).titles).toEqual(["Dec 10, 01:00 +09:00"]);
+    // Across years the year stays visible.
+    expect(chartLabels(["2025-12-10 01:00:00", "2026-12-10 01:00:00"])).toEqual({
+      ticks: ["Dec 10, 2025 01:00", "Dec 10, 2026 01:00"],
+      titles: ["Dec 10, 2025, 01:00 UTC", "Dec 10, 2026, 01:00 UTC"],
+    });
+  });
+
+  it("keeps day labels for midnight-only timestamps and explicit intervals", () => {
+    expect(chartLabels(["2026-12-10 00:00:00", "2026-12-11 00:00:00"])).toEqual({
+      ticks: ["Dec 10", "Dec 11"],
+      titles: ["Dec 10, 2026", "Dec 11, 2026"],
+    });
+    expect(chartLabels(["2026-12-10 01:00:00"], "day").ticks).toEqual(["Dec 10"]);
+    expect(chartLabels(["2026-12-10 00:00", "2026-12-10 01:00"], "hour")).toEqual({
+      ticks: ["Dec 10 00:00", "Dec 10 01:00"],
+      titles: ["Dec 10, 00:00 UTC", "Dec 10, 01:00 UTC"],
+    });
+  });
+
+  it("leaves category labels that start with a date untouched", () => {
+    const labels = [
+      "2026-12-10_control",
+      "2026-12-10_variant",
+      "2026-12-10 control",
+      "2026-12-10T01:00_b",
+      "2026-12-10-3",
+      "2026-12-10 99:00",
+    ];
+    expect(chartLabels(labels)).toEqual({ ticks: labels, titles: labels });
+  });
+
+  it("offers the hour interval on ranges of up to 7 days", () => {
+    expect(timeseriesIntervalOptions(7, "day")).toEqual(["hour", "day", "week"]);
+    expect(timeseriesIntervalOptions(1, "week")).toEqual(["hour", "day", "week"]);
+    expect(timeseriesIntervalOptions(8, "day")).toEqual(["day", "week"]);
+    expect(timeseriesIntervalOptions(14, "hour")).toEqual(["hour", "day", "week"]);
   });
 
   it("round-trips TSV escaping and NULL markers", () => {

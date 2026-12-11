@@ -85,7 +85,9 @@ export const renderChartInput = z.strictObject({
   y_format: z
     .enum(VALUE_FORMATS)
     .default("number")
-    .describe("Display format for numeric values: number, percent, or currency (USD)."),
+    .describe(
+      "Display format for numeric values: number, percent, or currency (USD). percent expects 0–100 values (e.g. 36.9 for 36.9%), not 0–1 fractions.",
+    ),
   kpis: z
     .array(kpiItemSchema)
     .min(1)
