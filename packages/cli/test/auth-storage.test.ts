@@ -457,6 +457,48 @@ describe("auth logout reports credentials it could not remove (SEC-2)", () => {
     }
   });
 
+  // The recorded backend does not prove that the token is absent from credentials.json.
+  it.each(["keychain", "unknown"] as const)(
+    "--all keeps an account with backend %s while credentials.json cannot be removed",
+    async (backend) => {
+      if (process.platform === "win32") return;
+      const { dir, kc, mgr, logout, accounts, file } = setup();
+      mgr.saveToInsecureFile(ACCOUNT, TOKEN);
+      const target = join(dir, "real.json");
+      writeFileSync(target, readFileSync(file), { mode: 0o600 });
+      rmSync(file);
+      symlinkSync(target, file);
+      if (backend === "keychain") {
+        // The migration stores the token in the keychain but cannot delete the old copy.
+        await mgr.saveToKeychain(ACCOUNT, TOKEN);
+      } else {
+        // Metadata written before the backend was recorded.
+        const path = join(dir, "config.json");
+        const config = JSON.parse(readFileSync(path, "utf8"));
+        delete config.accounts[ACCOUNT].credentialBackend;
+        writeFileSync(path, JSON.stringify(config), { mode: 0o600 });
+      }
+      expect(mgr.loadConfig().config.accounts[ACCOUNT]?.credentialBackend).toBe(
+        backend === "keychain" ? "keychain" : undefined,
+      );
+
+      const res = await logout("--all", "--yes");
+      expect(res.code).toBe(1);
+      expect(res.stderr).toContain(file);
+      expect(res.stderr).not.toContain(TOKEN);
+      expect(kc.entries.size).toBe(0);
+      expect(readFileSync(target, "utf8")).toContain(TOKEN);
+      expect(accounts()).toEqual([ACCOUNT]);
+
+      // Once the file can be removed, the same command finishes the job.
+      rmSync(file);
+      writeFileSync(file, readFileSync(target), { mode: 0o600 });
+      expect((await logout("--all", "--yes")).code).toBe(0);
+      expect(existsSync(file)).toBe(false);
+      expect(accounts()).toEqual([]);
+    },
+  );
+
   it("an account entry without a stored credential is not reported as a removed credential", async () => {
     const { mgr, logout, accounts } = setup();
     mgr.updateConfig((cfg, now) => upsertAccountInConfig(cfg, ACCOUNT, { now }));

@@ -191,6 +191,8 @@ interface Ctx {
   readonly creds: Credentials;
   /** The parts of `creds` this run uploaded and that are, or may be, live on a Worker. */
   readonly uploaded: Set<CredentialName>;
+  /** Credentials a Worker already held when this run was planned. */
+  readonly found: readonly CredentialName[];
   /** True ONLY after the `bucket` step (`r2 bucket create`) succeeds in this invocation. */
   createdBucketThisRun: boolean;
   snapshot: Snapshot;
@@ -204,6 +206,14 @@ function issuedCredentials(ctx: Ctx): IssuedCredentials | undefined {
   };
 }
 
+/** The credentials whose Worker exists in `s` and has the secret set. */
+function credentialsIn(s: Snapshot): CredentialName[] {
+  return CREDENTIAL_NAMES.filter(
+    (name) => !missingSecrets(s, CREDENTIAL[name].app).includes(CREDENTIAL[name].secret),
+  );
+}
+
+/** What a finished init kept. Only valid once every Worker exists; a failed run uses `found`. */
 function keptCredentials(issued: IssuedCredentials | undefined): CredentialName[] {
   return CREDENTIAL_NAMES.filter((name) => issued?.[name] === undefined);
 }
@@ -232,8 +242,7 @@ function keptCredentialsNote(names: InstanceNames, kept: readonly CredentialName
   );
 }
 
-function keptCredentialsJson(names: InstanceNames, issued: IssuedCredentials | undefined) {
-  const kept = keptCredentials(issued);
+function keptCredentialsJson(names: InstanceNames, kept: readonly CredentialName[]) {
   return kept.length > 0
     ? { credentials_preserved: kept, credentials_note: keptCredentialsNote(names, kept).trimEnd() }
     : {};
@@ -1084,6 +1093,8 @@ export type InitResult =
       readonly kind: "failed";
       readonly deployed: boolean;
       readonly credentials?: IssuedCredentials;
+      /** Existing credentials this run left in place; empty once a teardown was started. */
+      readonly preserved: readonly CredentialName[];
       readonly failedStepId: string;
       readonly error?: string;
       readonly remediation?: RemediationJson;
@@ -1820,6 +1831,9 @@ async function handleFailure(
     }
   }
 
+  // Held before this run, not replaced by it, and still there.
+  const stillThere = credentialsIn(snapshot);
+  let preserved = ctx.found.filter((name) => !ctx.uploaded.has(name) && stillThere.includes(name));
   let tornDown = false;
   if (have.length > 0) {
     // P0-1: In guided mode, never auto-teardown on Ctrl+C / implicit stop / Enter default.
@@ -1874,6 +1888,8 @@ async function handleFailure(
       allowNonDisposable = go;
     }
     if (go) {
+      // Even a teardown that fails may have deleted the Workers that held them.
+      preserved = [];
       reporter.tearingDown(o.names.instance);
       const code = await runTeardown(
         {
@@ -1899,6 +1915,7 @@ async function handleFailure(
     kind: "failed",
     deployed,
     ...(credentials ? { credentials } : {}),
+    preserved,
     failedStepId: step.id,
     error: message,
     ...(options.remediation ? { remediation: options.remediation } : {}),
@@ -1968,7 +1985,7 @@ function renderInitResult(
                   ? { custom_domains: result.customDomains }
                   : {}),
                 ...(result.access ? { access: result.access } : {}),
-                ...keptCredentialsJson(o.names, undefined),
+                ...keptCredentialsJson(o.names, CREDENTIAL_NAMES),
                 failed_step: fail.stepId,
                 error: fail.error,
                 ...(result.records ? { steps: result.records } : {}),
@@ -2022,7 +2039,7 @@ function renderInitResult(
                   ? { custom_domains: result.customDomains }
                   : {}),
                 ...(result.access ? { access: result.access } : {}),
-                ...keptCredentialsJson(o.names, undefined),
+                ...keptCredentialsJson(o.names, CREDENTIAL_NAMES),
                 ...(result.records ? { steps: result.records } : {}),
                 ...(result.totalSeconds !== undefined
                   ? { total_seconds: result.totalSeconds }
@@ -2067,7 +2084,7 @@ function renderInitResult(
       }
       if (o.json) {
         out.stdout(
-          `${JSON.stringify({ ok: true, instance: result.instance, status: "complete", ...keptCredentialsJson(o.names, undefined) }, null, 2)}\n`,
+          `${JSON.stringify({ ok: true, instance: result.instance, status: "complete", ...keptCredentialsJson(o.names, CREDENTIAL_NAMES) }, null, 2)}\n`,
         );
       }
       return EXIT_OK;
@@ -2113,6 +2130,7 @@ function renderInitResult(
               deployment_complete: result.deployed,
               verified: false,
               credentials: result.credentials,
+              ...keptCredentialsJson(o.names, result.preserved),
               instance: o.names.instance,
               failed_step: result.failedStepId,
               ...(result.error ? { error: result.error } : {}),
@@ -2125,6 +2143,10 @@ function renderInitResult(
             2,
           )}\n`,
         );
+      } else if (result.preserved.length > 0) {
+        const keptNote = keptCredentialsNote(o.names, result.preserved);
+        if (o.ui) o.ui.info(keptNote.trimEnd());
+        else io.stderr(keptNote);
       }
       return EXIT_FAILED;
 
@@ -2153,7 +2175,7 @@ function renderInitResult(
                 },
               }
             : {}),
-          ...keptCredentialsJson(o.names, result.credentials),
+          ...keptCredentialsJson(o.names, keptCredentials(result.credentials)),
           ...(fail
             ? {
                 failed_step: fail.stepId,
@@ -2308,6 +2330,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     rawIo,
     creds,
     uploaded: new Set(),
+    found: credentialsIn(plan.snapshot),
     createdBucketThisRun: false,
     snapshot: plan.snapshot,
   };

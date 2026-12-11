@@ -704,10 +704,9 @@ export class StoredAuthManager {
         location: insecure.filePath,
         detail: detailOf(err),
       });
-      // The file cannot be read here, so keep every account that may have its token in it.
-      for (const id of candidateIds) {
-        if (target !== "all" || accounts[id]?.credentialBackend === "insecure-file") keep.add(id);
-      }
+      // Any account may still have its token in the file. The recorded backend does not rule that
+      // out: `saveToKeychain()` records `keychain` even when it could not delete the old copy.
+      for (const id of candidateIds) keep.add(id);
     }
 
     if (keep.size === 0) {

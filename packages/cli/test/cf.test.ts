@@ -999,6 +999,84 @@ describe("cf init resume", () => {
     },
   );
 
+  const ROTATE = {
+    write_key: `npx wrangler secret put INGEST_WRITE_KEYS --name ${N.worker.ingest}`,
+    mcp_token: `npx wrangler secret put MCP_AUTH_TOKENS --name ${N.worker.mcp}`,
+  };
+  const failDeployOf = (fake: FakeCloudflare, worker: string) => {
+    fake.failWrangler = (args) =>
+      args[0] === "deploy" && verbs(fake).at(-1) === `deploy ${worker}` ? "boom" : undefined;
+  };
+
+  describe.each([false, true])("REL-2: a failed init (json: %s)", (json) => {
+    const argv = ["init", "--name", NAME, ...(json ? ["--json"] : [])];
+    /** Checks exactly which credentials a failed run reports as kept, and how to rotate them. */
+    const expectKept = (
+      res: { code: number; stdout: string; stderr: string },
+      step: string,
+      kept: readonly (keyof typeof ROTATE)[],
+    ) => {
+      expect(res.code).toBe(1);
+      const out = json ? JSON.parse(res.stdout) : undefined;
+      if (out) {
+        expect(out.failed_step).toBe(step);
+        expect(out.credentials_preserved).toEqual(kept.length > 0 ? kept : undefined);
+      } else {
+        expect(res.stderr).toContain("failed:");
+      }
+      const note = out ? (out.credentials_note ?? "") : res.stdout + res.stderr;
+      for (const name of ["write_key", "mcp_token"] as const) {
+        if (kept.includes(name)) expect(note).toContain(ROTATE[name]);
+        else expect(note).not.toContain(ROTATE[name]);
+      }
+      if (kept.length === 0) expect(note).not.toContain("cannot be shown again");
+    };
+
+    it("says both credentials were kept when a jobs repair fails", async () => {
+      const { fake, state } = await operated();
+      fake.containerApps.length = 0;
+      const before = [state(N.worker.ingest), state(N.worker.mcp)];
+      failDeployOf(fake, N.worker.jobs);
+      const res = await cf(fake, argv);
+      expectKept(res, "deploy_jobs", ["write_key", "mcp_token"]);
+      expect([state(N.worker.ingest), state(N.worker.mcp)]).toEqual(before);
+      expect(res.stdout + res.stderr).not.toContain("hk_prod_web");
+      expect(res.stdout + res.stderr).not.toContain("operator-token-1");
+    });
+
+    it("separates a kept credential from one it issued before failing", async () => {
+      const { fake } = await operated();
+      fake.workers.delete(N.worker.mcp);
+      fake.containerApps.length = 0;
+      failDeployOf(fake, N.worker.jobs);
+      const res = await cf(fake, argv);
+      expectKept(res, "deploy_jobs", ["write_key"]);
+      const token = fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS as string;
+      if (json) expect(JSON.parse(res.stdout).credentials).toEqual({ mcp_token: token });
+      else expect(res.stdout).toContain(`MCP token   ${token}`);
+    });
+
+    it.each([
+      ["deploy_ingest", N.worker.ingest],
+      ["deploy_mcp", N.worker.mcp],
+    ])("does not claim a credential was kept when a fresh %s fails", async (step, worker) => {
+      const fake = new FakeCloudflare();
+      failDeployOf(fake, worker);
+      expectKept(await cf(fake, argv), step, []);
+      expect(fake.workers.has(worker)).toBe(false);
+    });
+
+    it("claims nothing was kept after --teardown-on-failure removed the instance", async () => {
+      const fake = new FakeCloudflare();
+      const disposable = [...argv, "--disposable"];
+      expect((await cf(fake, disposable)).code).toBe(0);
+      fake.containerApps.length = 0;
+      failDeployOf(fake, N.worker.jobs);
+      expectKept(await cf(fake, [...disposable, "--teardown-on-failure"]), "deploy_jobs", []);
+      expect(fake.workers.size).toBe(0);
+    });
+  });
+
   it.each([true, false])(
     "REL-2: a deploy that fails shows its credential only if it landed (landed: %s)",
     async (landed) => {
