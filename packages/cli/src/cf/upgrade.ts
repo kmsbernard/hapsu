@@ -12,7 +12,7 @@ import {
 } from "./instance.ts";
 import { WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
-import { type DeploySource, workerConfig } from "./source.ts";
+import { type DeploySource, RELEASE_VERSION_VAR, workerConfig } from "./source.ts";
 import { requireMatchingStreamSchemas } from "./stream-schema.ts";
 
 interface UpgradeOptions {
@@ -101,9 +101,14 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     const plan = await Promise.all(
       apps.map(async (app) => {
         const config = workerConfig(app, o.source, o.names, { streamIds });
-        // --keep-vars retains unspecified remote vars. Only send the Worker ownership marker here
-        // so an upgrade never overwrites an operator's budgets, namespace, or Access configuration.
-        config.vars = { [WORKER_MARKER_VAR]: o.names.instance };
+        // --keep-vars retains unspecified remote vars. Only send the Worker ownership marker
+        // and the new release version here so an upgrade never overwrites an operator's budgets,
+        // namespace, or Access configuration.
+        const version = (config.vars as Record<string, unknown>)[RELEASE_VERSION_VAR];
+        config.vars = {
+          [WORKER_MARKER_VAR]: o.names.instance,
+          ...(version === undefined ? {} : { [RELEASE_VERSION_VAR]: version }),
+        };
         const workersDev =
           app === "jobs" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
         config.workers_dev = workersDev;

@@ -500,7 +500,7 @@ In addition to SDK protocols, `hapsu-ingest` accepts third-party service webhook
    - Choose **Production events only** (recommended), or create a second webhook mapped to a separate staging `project_id` if you want sandbox purchases too.
    - Enable HMAC webhook signing (recommended) and copy the signing secret shown once.
 3. Paste the signing secret into the CLI's hidden prompt (or press Enter to skip HMAC; in scripts/CI pass it via `HAPSU_WEBHOOK_SIGNING_SECRET`, never a flag). The CLI writes `INGEST_WEBHOOK_REVENUECAT` to `<instance>-ingest` in one step.
-4. Click **Send test event** in RevenueCat: Hapsu answers `200`, does not store the `TEST` event, and counts it as `discarded.revenuecat_test` in Workers Logs.
+4. Wait 5–15 seconds for the new secret to reach Cloudflare's edge (deliveries can get `401` until then), then click **Send test event** in RevenueCat: Hapsu answers `200`, does not store the `TEST` event, and counts it as `discarded.revenuecat_test` in Workers Logs.
 5. Verify configured webhook sources at any time with `hapsu status --name <instance>` (shows source names only, never values). `hapsu upgrade` preserves optional webhook secrets.
 
 ### Secret Format, Rotation & Multiple Projects

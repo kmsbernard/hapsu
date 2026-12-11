@@ -6,6 +6,7 @@ import {
   formatPipelineDrops,
   PIPELINE_DROPS_QUERY,
   pipelineDropsJson,
+  SAMPLED_COUNTS_NOTE,
 } from "../src/cf/metrics.ts";
 import { ANALYTICS_TOKEN, CF_ACCOUNT } from "./fake-cloudflare.ts";
 
@@ -214,8 +215,10 @@ describe("Basin Pipelines GraphQL drop metrics", () => {
 
     if (!metrics) throw new Error("expected metrics");
     expect(formatPipelineDrops(metrics)).toBe(
-      "Pipeline drops (24h): events 1478 (deserialization/missing_field=679, deserialization/type_mismatch=392, deserialization/parse_failure=363, deserialization/null_value=44; records_in 5000, decode_errors 1478); identity_edges 0 (records_in 12, decode_errors 0)",
+      "Pipeline drops (24h): events 1478 (deserialization/missing_field=679, deserialization/type_mismatch=392, deserialization/parse_failure=363, deserialization/null_value=44; records_in 5000, decode_errors 1478); identity_edges 0 (records_in 12, decode_errors 0)\n" +
+        SAMPLED_COUNTS_NOTE,
     );
+    expect(SAMPLED_COUNTS_NOTE).toMatch(/sampled estimates and may read 0 at low volume/);
     expect(pipelineDropsJson(metrics)).toMatchObject({
       window_hours: 24,
       available: true,

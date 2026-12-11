@@ -20,11 +20,18 @@ export interface DeploySource {
   schemaFile(table: Table): string;
   /** Directory Wrangler runs in for this app (resolves its node_modules when bundling). */
   appDir(app: App): string;
-  /** The app's committed wrangler.jsonc (top level, the production shape). */
+  /**
+   * The app's committed wrangler.jsonc (top level, the production shape). The mcp config also
+   * carries RELEASE_VERSION_VAR: the version of the release or checkout being deployed, which can
+   * differ from the running CLI's own version with `--repo`.
+   */
   baseConfig(app: App): Record<string, unknown>;
   /** Optional local pre-deploy build hook (e.g. bundling `stage.mjs` before Docker build). */
   prepareApp?(app: App): void;
 }
+
+/** mcp Worker var with the deployed Hapsu release, reported as MCP `serverInfo.version`. */
+export const RELEASE_VERSION_VAR = "HAPSU_VERSION";
 
 const REPO_MARKERS = [
   "apps/ingest/wrangler.jsonc",
@@ -65,6 +72,11 @@ export function repoSource(root: string): DeploySource {
       if (!config) {
         const path = join(root, "apps", app, "wrangler.jsonc");
         config = readObject(path);
+        if (app === "mcp") {
+          // Packaged configs get the same var from build.mjs.
+          const { version } = readObject(join(root, "packages", "cli", "package.json"));
+          config.vars = { ...(config.vars as object | undefined), [RELEASE_VERSION_VAR]: version };
+        }
         configs.set(app, config);
       }
       return structuredClone(config);

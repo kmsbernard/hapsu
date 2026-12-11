@@ -78,6 +78,9 @@ describe("hapsu webhook add revenuecat (D11)", () => {
     );
     expect(res.stdout).toContain("Authorization  Bearer hwh_");
     expect(res.stdout).toContain("HMAC signing   enabled");
+    expect(res.stdout).toMatch(
+      /^ {2}Propagation {4}wait ~5-15 seconds before sending a test event/m,
+    );
     expect(res.stdout).not.toContain(signingSecret);
     expect(res.stderr).not.toContain(signingSecret);
 
@@ -133,6 +136,21 @@ describe("hapsu webhook add revenuecat (D11)", () => {
     expect(res.stdout).not.toContain(signingSecret);
     expect(res.stderr).not.toContain(signingSecret);
     const report = JSON.parse(res.stdout);
+    expect(Object.keys(report).sort()).toEqual([
+      "auth_source",
+      "authorization_header",
+      "dry_run",
+      "hmac_enabled",
+      "instance",
+      "ok",
+      "project",
+      "replaced_existing",
+      "secret_name",
+      "source",
+      "token",
+      "webhook_url",
+      "worker",
+    ]);
     expect(report).toMatchObject({
       ok: true,
       instance: INSTANCE,
@@ -193,6 +211,7 @@ describe("hapsu webhook add revenuecat (D11)", () => {
     expect(dryText.code, dryText.stderr).toBe(0);
     expect(dryText.stdout).toContain("workers.dev is disabled");
     expect(dryText.stdout).not.toContain("hwh_");
+    expect(dryText.stdout).not.toContain("Propagation");
   });
 
   it("requires confirmation interactively and --yes non-interactively before replacing an existing secret", async () => {

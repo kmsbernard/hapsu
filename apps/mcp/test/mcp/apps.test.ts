@@ -114,7 +114,7 @@ describe("MCP Apps protocol integration", () => {
       capabilities: {},
       clientInfo: { name: "legacy-2025", version: "1.0" },
     });
-    expect(init.result?.serverInfo).toMatchObject({ name: "hapsu-mcp" });
+    expect(init.result?.serverInfo).toEqual({ name: "hapsu-mcp", version: "0.0.0" });
 
     const listed = await rpc(2, "tools/list");
     const listedTools = (listed.result?.tools ?? []) as {

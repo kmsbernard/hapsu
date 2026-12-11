@@ -59,6 +59,8 @@ if (process.argv.includes("--with-workers")) {
       });
       delete config.env;
       delete config.$schema;
+      // Reported as MCP serverInfo.version (RELEASE_VERSION_VAR in src/cf/source.ts).
+      if (app === "mcp") config.vars = { ...config.vars, HAPSU_VERSION: pkg.version };
       if (app === "jobs") {
         for (const container of config.containers) {
           container.image = jobsImage;

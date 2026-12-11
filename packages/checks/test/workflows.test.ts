@@ -3,7 +3,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { OPS_ALERT_WORKFLOW_NAME } from "../src/main-health.ts";
-import { CI_FAILURE_LABEL, MAIN_BRANCH, RELEASE_WORKFLOW_NAME } from "../src/ops-alert.ts";
+import {
+  CI_FAILURE_LABEL,
+  MAIN_BRANCH,
+  RELEASE_WORKFLOW_NAME,
+  REPORT_ARTIFACTS,
+} from "../src/ops-alert.ts";
 import { workflowOverrideHits } from "../src/overrides.ts";
 import { repoRoot } from "./repo.ts";
 
@@ -278,6 +283,23 @@ describe("workflow fail-closed secrets and drift issues", () => {
     const uses = [...opsRaw.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1] ?? "");
     expect(uses.length).toBeGreaterThan(0);
     for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
+  });
+
+  it("classifies every uploaded artifact as an ops-alert report or not", () => {
+    // ops-alert never downloads these, so a BLOCKED_* verdict inside one would go unseen.
+    const notReports = ["hapsu-jobs-stage-bundle", "hapsu-npm-tarball", "seed-age-observations"];
+    const workflowDir = path.join(repoRoot, ".github/workflows");
+    const uploaded = new Set<string>();
+    for (const file of readdirSync(workflowDir)) {
+      const doc = parse(readFileSync(path.join(workflowDir, file), "utf8")) as {
+        jobs: Record<string, { steps?: { uses?: string; with?: { name?: string } }[] }>;
+      };
+      for (const step of Object.values(doc.jobs).flatMap((job) => job.steps ?? [])) {
+        if (!step.uses?.startsWith("actions/upload-artifact@")) continue;
+        uploaded.add(step.with?.name ?? `${file}: unnamed`);
+      }
+    }
+    expect([...uploaded].sort()).toEqual([...REPORT_ARTIFACTS, ...notReports].sort());
   });
 
   it("does not cancel an in-progress CI run for a push, and keeps the check job name", () => {

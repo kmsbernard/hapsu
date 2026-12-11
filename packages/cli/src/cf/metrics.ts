@@ -294,7 +294,11 @@ export async function fetchPipelineDrops(options: {
   };
 }
 
-/** One-line summary for `hapsu status`. */
+/** The adaptive datasets are sampled: an instance that stored 27 rows has read `records_in 0`. */
+export const SAMPLED_COUNTS_NOTE =
+  "Note: Cloudflare Pipelines counts are sampled estimates and may read 0 at low volume; a 0 here does not mean events were lost.";
+
+/** Summary for `hapsu status`: one line, plus the sampling note when any count is shown. */
 export function formatPipelineDrops(metrics: InstanceDropMetrics): string {
   const prefix = `Pipeline drops (${metrics.windowHours}h):`;
   const parts: string[] = [];
@@ -322,9 +326,9 @@ export function formatPipelineDrops(metrics: InstanceDropMetrics): string {
     if (!anyAvailable) {
       return `${prefix} unavailable${detail}; set HAPSU_ANALYTICS_TOKEN or grant Account > Account Analytics > Read`;
     }
-    return `${prefix} ${parts.join("; ")}${detail}`;
+    return `${prefix} ${parts.join("; ")}${detail}\n${SAMPLED_COUNTS_NOTE}`;
   }
-  return `${prefix} ${parts.join("; ")}`;
+  return `${prefix} ${parts.join("; ")}\n${SAMPLED_COUNTS_NOTE}`;
 }
 
 /** JSON shape for `hapsu status --json` (snake_case, matching status.ts). */
