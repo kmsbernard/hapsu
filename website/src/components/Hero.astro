@@ -84,7 +84,7 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
       </div>
     </div>
 
-    <figure class="hp-session" aria-labelledby="hp-session-caption">
+    <figure class="hp-session" aria-label="Example: Hapsu's render_chart view inline in an MCP Apps client">
       <div class="hp-session-bar">
         <span class="hp-session-title">In an MCP Apps client</span>
         <span class="hp-badge">example</span>
@@ -125,9 +125,6 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
           iOS led with <b>1,284</b> sign-ups, ahead of Android (1,032) and web (611).
         </p>
       </div>
-      <figcaption id="hp-session-caption" class="hp-caption">
-        Example: the agent calls Hapsu's <code>render_chart</code> tool, and the client shows the chart inline as an MCP App.
-      </figcaption>
     </figure>
   </div>
 
@@ -553,17 +550,6 @@ const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
     color: var(--sl-color-gray-2);
   }
 
-  .hp-caption {
-    padding: 0.7rem 1.1rem;
-    border-top: 1px solid var(--hp-border);
-    font-size: var(--sl-text-xs);
-    line-height: 1.5;
-    color: var(--sl-color-gray-3);
-  }
-
-  .hp-caption code {
-    font-size: 0.95em;
-  }
 
   /* Data flow */
   .hp-flow {
