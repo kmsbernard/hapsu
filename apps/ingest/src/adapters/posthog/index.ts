@@ -116,7 +116,8 @@ function captureV1Route(path: string): IngestRoute<PostHogPayload> {
 /**
  * PostHog capture adapter:
  * - Legacy v0 (`posthog-react-native` 4.x, `posthog` 7.x in V0 mode, `posthog-js`):
- *   `/batch/`, `/i/v0/ai/batch/`, `/capture/`, and `/e/` (each with and without trailing slash).
+ *   `/batch/`, `/i/v0/ai/batch/`, `/capture/`, `/e/`, and `/i/v0/e/` (each with and without
+ *   trailing slash).
  * - Capture v1 (`posthog-react-native` 5.x, `posthog` 8.x, `posthog-node` 6.x):
  *   `/i/v1/analytics/events` and `/i/v1/ai/events` (each with and without trailing slash),
  *   using `Authorization: Bearer <write_key>` and returning `200 {"results": {}}`.
@@ -132,6 +133,8 @@ export const posthogAdapter: ProtocolAdapter = {
     ingestRoute("/capture", "capture"),
     ingestRoute("/e/", "capture"),
     ingestRoute("/e", "capture"),
+    ingestRoute("/i/v0/e/", "capture"),
+    ingestRoute("/i/v0/e", "capture"),
     captureV1Route("/i/v1/analytics/events"),
     captureV1Route("/i/v1/analytics/events/"),
     captureV1Route("/i/v1/ai/events"),

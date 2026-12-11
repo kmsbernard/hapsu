@@ -3,10 +3,12 @@ import {
   coerceJsonObject,
   deriveIdentityEdge,
   type EventKind,
+  JSON_MAX_BYTES,
   NORMALIZATION_VERSION,
   normalizeEventKind,
   normalizeId,
   normalizeOsName,
+  replaceInvalidCharacters,
   resolveEventId,
   resolveTime,
 } from "@hapsu/core";
@@ -88,14 +90,94 @@ function hasNonEmptyString(value: unknown): boolean {
   return cleaned !== null && cleaned.trim().length > 0;
 }
 
-function nested(object: Json, key: string, field: string): unknown {
-  const inner = object[key];
-  return isRecord(inner) ? inner[field] : undefined;
+function field(object: unknown, name: string): unknown {
+  return isRecord(object) ? object[name] : undefined;
+}
+
+function nested(object: Json, key: string, name: string): unknown {
+  return field(object[key], name);
 }
 
 export { countryCode } from "../hygiene.ts";
 
+const encoder = new TextEncoder();
+
+/**
+ * Context keys a client's value never reaches a row through: repeated `traits` are dropped,
+ * `hapsu` is Hapsu's own, and `ip` is validated and put back separately. They are taken out
+ * before a context is measured, so a large one never rejects an event.
+ */
+const UNSTORED_CONTEXT_KEYS = ["traits", "hapsu", "ip"] as const;
+
 const PAGE_FIELDS = ["url", "path", "search", "title", "referrer"] as const;
+
+/** Bytes of one member, `"key":value,`, of a cleaned object's JSON. */
+function memberBytes(key: string, value: unknown): number {
+  return encoder.encode(`${JSON.stringify(key)}:${JSON.stringify(value)},`).byteLength;
+}
+
+function membersBytes(object: Json): number {
+  let bytes = 0;
+  for (const [key, value] of Object.entries(object)) bytes += memberBytes(key, value);
+  return bytes;
+}
+
+/** A `context.page` split into what `resolvePage` reads and the rest, which it only keeps. */
+interface PageParts {
+  readonly fields: Json;
+  readonly rest: Json;
+  readonly restBytes: number;
+}
+
+function pageParts(page: unknown): PageParts {
+  const fields: Json = {};
+  const rest: Json = isRecord(page) ? { ...page } : {};
+  for (const field of PAGE_FIELDS) {
+    if (Object.hasOwn(rest, field)) fields[field] = rest[field];
+    delete rest[field];
+  }
+  return { fields, rest, restBytes: membersBytes(rest) };
+}
+
+/** The batch-level `context`, checked, cleaned and measured once for all messages. */
+export type SharedContext =
+  | {
+      readonly ok: true;
+      /** Cleaned, without `page`, `ip` and the keys that are never stored. */
+      readonly value: Readonly<Json>;
+      /** `memberBytes` of every key of `value`, and their sum. */
+      readonly sizes: ReadonlyMap<string, number>;
+      readonly bytes: number;
+      readonly page: PageParts;
+      readonly ip: unknown;
+    }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Checks the batch-level `context` once. Up to 1,000 messages share it, and a message that is
+ * rejected counts toward neither the output cap nor the quota, so no work proportional to the
+ * shared context may be done for a message before it is known to be accepted. A few KB of gzip
+ * would otherwise cost many seconds of CPU.
+ */
+export function prepareSharedContext(batchContext: SegmentPayload["batchContext"]): SharedContext {
+  const stored: Json = { ...batchContext };
+  dropKeys(stored, UNSTORED_CONTEXT_KEYS);
+  const checked = coerceJsonObject(stored);
+  if (checked.status === "quarantine") {
+    return { ok: false, reason: `segment.context_${checked.reason}` };
+  }
+  const value = checked.status === "ok" ? checked.value : {};
+  const page = pageParts(value.page);
+  delete value.page;
+  const sizes = new Map<string, number>();
+  let bytes = 0;
+  for (const [key, item] of Object.entries(value)) {
+    const size = memberBytes(key, item);
+    sizes.set(key, size);
+    bytes += size;
+  }
+  return { ok: true, value, sizes, bytes, page, ip: batchContext?.ip };
+}
 
 /**
  * The one page an event is on, from `context.page` and, on a page call, the call's own
@@ -131,7 +213,8 @@ function resolvePage(kind: EventKind, properties: unknown, contextPage: unknown)
     const own: Partial<Record<(typeof PAGE_FIELDS)[number], string>> = {};
     for (const field of PAGE_FIELDS) {
       const value = properties[field];
-      if (typeof value === "string") own[field] = value;
+      // Cleaned here: the context this is compared with and written into already is.
+      if (typeof value === "string") own[field] = replaceInvalidCharacters(value);
     }
     if (own.url === "") delete own.url;
     if (own.path !== undefined) {
@@ -227,11 +310,13 @@ function reject(reason: string): EventOutcome {
 /**
  * Normalizes one Segment message into an `events` row (and its identity edge, if any),
  * following the Segment column of the brief's 6.3 mapping table. Never throws on client input.
+ * A caller with several messages passes the same `shared` for all of them.
  */
 export async function normalizeSegmentMessage(
   message: unknown,
   payload: SegmentPayload,
   context: NormalizeContext,
+  shared: SharedContext = prepareSharedContext(payload.batchContext),
 ): Promise<EventOutcome> {
   if (!isRecord(message)) return reject(SEGMENT_REJECT_REASONS.notAnObject);
 
@@ -286,36 +371,42 @@ export async function normalizeSegmentMessage(
   if (!isAbsent(message.category)) moved.category = message.category;
 
   // context: batch context under the event's own, repeated `traits` dropped, moved fields added.
+  // A batch context that fails on its own rejects the message without being touched again.
+  if (!shared.ok) return reject(shared.reason);
   const rawContext = message.context;
   const eventContext: Json = isRecord(rawContext)
     ? { ...rawContext }
     : isAbsent(rawContext)
       ? {}
       : { value: rawContext };
-  const merged: Json = { ...payload.batchContext, ...eventContext, ...moved };
-  delete merged.traits;
-  const privacy = context.privacy ?? DEFAULT_PRIVACY;
   // Removed here; put back below only when the deployment collects IP addresses.
-  const payloadIp = ipAddress(merged.ip);
-  delete merged.ip;
-  // `hapsu` holds only what Hapsu itself writes: a client cannot supply its own enrichment.
-  delete merged.hapsu;
+  const payloadIp = ipAddress(Object.hasOwn(eventContext, "ip") ? eventContext.ip : shared.ip);
+  dropKeys(eventContext, UNSTORED_CONTEXT_KEYS);
+  // Cleaned and checked for depth alone; the size limit is on the merged context below.
+  const ownJson = coerceJsonObject({ ...eventContext, ...moved }, { maxBytes: Infinity });
+  if (ownJson.status === "quarantine") return reject(`segment.context_${ownJson.reason}`);
+  const own = ownJson.status === "ok" ? ownJson.value : {};
+  const inherited = (key: string): unknown =>
+    Object.hasOwn(own, key) ? own[key] : shared.value[key];
+  const privacy = context.privacy ?? DEFAULT_PRIVACY;
   // One page per row: context.page, the page columns and the event ID all use this result.
-  const resolvedPage = resolvePage(kind, message.properties, merged.page);
-  if (resolvedPage === null) delete merged.page;
-  else merged.page = resolvedPage;
+  const contextPage = Object.hasOwn(own, "page") ? pageParts(own.page) : shared.page;
+  delete own.page;
+  const pageFields = resolvePage(kind, message.properties, contextPage.fields) ?? {};
 
-  const libraryName = text(nested(merged, "library", "name"));
-  const osName = normalizeOsName(text(nested(merged, "os", "name")));
+  const libraryName = text(field(inherited("library"), "name"));
+  const osName = normalizeOsName(text(field(inherited("os"), "name")));
+  const device = inherited("device");
   const hasDeviceIdentity =
-    hasNonEmptyString(nested(merged, "device", "model")) ||
-    hasNonEmptyString(nested(merged, "device", "id"));
+    hasNonEmptyString(field(device, "model")) || hasNonEmptyString(field(device, "id"));
   const sender = classifyLibrary(libraryName, { osName, hasDeviceIdentity });
-  // The IP the payload states (a server forwarding its user's address), else the request's own
-  // for client SDK events. A server SDK's request address is its data center's.
+  // What Hapsu adds. The IP the payload states (a server forwarding its user's address), else
+  // the request's own for client SDK events. A server SDK's request address is its data
+  // center's.
+  const added: Json = {};
   if (privacy.collectIp) {
     const ip = payloadIp ?? (sender.kind === "client" ? ipAddress(context.clientIp) : null);
-    if (ip !== null) merged.ip = ip;
+    if (ip !== null) added.ip = ip;
   }
   const hapsu: Json = {};
   let country: string | null = null;
@@ -325,11 +416,16 @@ export async function normalizeSegmentMessage(
     if (geo !== null) hapsu.geo = geo;
   }
   if (sender.inferred) hapsu.sender_inferred = true;
-  if (Object.keys(hapsu).length > 0) merged.hapsu = hapsu;
+  if (Object.keys(hapsu).length > 0) added.hapsu = hapsu;
 
-  const contextJson = coerceJsonObject(merged);
-  if (contextJson.status === "quarantine") return reject(`segment.context_${contextJson.reason}`);
-  const finalContext = contextJson.status === "ok" ? contextJson.value : {};
+  // The merged context's exact JSON size, from the sizes of its parts: what the shared context
+  // holds is not read again until the message is accepted. The last member has no comma, so
+  // the braces add 1 (an empty object is far from the limit).
+  let contextBytes = 1 + shared.bytes + membersBytes(own) + membersBytes(added);
+  for (const key of Object.keys(own)) contextBytes -= shared.sizes.get(key) ?? 0;
+  const pageBytes = contextPage.restBytes + membersBytes(pageFields);
+  if (pageBytes > 0) contextBytes += memberBytes("page", {}) - 1 + pageBytes;
+  if (contextBytes > JSON_MAX_BYTES) return reject("segment.context_too_large");
 
   const propertiesJson = coerceJsonObject(message.properties);
   if (propertiesJson.status === "quarantine") {
@@ -343,6 +439,13 @@ export async function normalizeSegmentMessage(
     if (traitsJson.status === "quarantine") return reject(`segment.traits_${traitsJson.reason}`);
     traits = traitsJson.status === "ok" ? traitsJson.value : null;
   }
+
+  // Accepted: build the context. Both sides are clean, so a shallow merge is enough. Nested
+  // values of the batch context are the same objects in every row, so only the top level and
+  // `page`, which are new objects, may be changed.
+  const finalContext: Json = { ...shared.value, ...own };
+  if (pageBytes > 0) finalContext.page = { ...contextPage.rest, ...pageFields };
+  Object.assign(finalContext, added);
 
   // Page columns, from the same page the row's context.page describes.
   const page = pageColumns({
@@ -437,8 +540,9 @@ export async function normalizeSegmentPayload(
   const identityEdges: IdentityEdgesRow[] = [];
   const identityEdgeEventIndices: number[] = [];
   const rejected: RejectedEvent[] = [];
+  const shared = prepareSharedContext(payload.batchContext);
   for (const [index, message] of payload.messages.entries()) {
-    const outcome = await normalizeSegmentMessage(message, payload, context);
+    const outcome = await normalizeSegmentMessage(message, payload, context, shared);
     if (!outcome.ok) {
       rejected.push({ index, reason: outcome.reason });
       continue;

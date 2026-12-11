@@ -330,6 +330,16 @@ describe("body limits", () => {
     expect(streams.events).toEqual([]);
   });
 
+  it.each(["gzip", "x-gzip"])("Segment body with Content-Encoding: %s", async (encoding) => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/v1/batch", await gzip(json(segmentBatch(2))), {
+      headers: { authorization: basic(SEGMENT_KEY), "content-encoding": encoding },
+    });
+    expect(res.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(2);
+  });
+
   it("unsupported PostHog compression query: 415", async () => {
     fakeStreams();
     const logs = captureLogs();
@@ -391,6 +401,100 @@ describe("browser SDK transport", () => {
     expect(streams.eventRows).toHaveLength(1);
   });
 
+  describe("posthog-js fallback transports", () => {
+    const base64 = (value: unknown) => {
+      const bytes = new TextEncoder().encode(json(value));
+      return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
+    };
+    const event = {
+      event: "signup",
+      uuid: "0192f0c0-0000-7000-8000-000000000001",
+      properties: { token: POSTHOG_KEY, distinct_id: "user-1", plan: "프로" },
+    };
+    const form = { "content-type": "application/x-www-form-urlencoded" };
+    const formBody = (data: string) => new URLSearchParams({ data }).toString();
+
+    it.each<[string, string, string, Record<string, string>]>([
+      ["JSON event on /i/v0/e/", "/i/v0/e/", json(event), {}],
+      ["JSON event on /i/v0/e", "/i/v0/e", json(event), {}],
+      ["JSON array", "/e/", json([event]), {}],
+      ["form, base64", "/e/?compression=base64", formBody(base64(event)), form],
+      ["form, base64, no query", "/e/", formBody(base64([event])), form],
+      ["form, plain JSON", "/capture/", formBody(json(event)), form],
+      ["form as text/plain", "/i/v0/e/", formBody(base64(event)), { "content-type": "text/plain" }],
+      ["raw base64", "/e/?compression=base64", base64(event), { "content-type": "text/plain" }],
+    ])("%s", async (_name, path, body, headers) => {
+      const streams = fakeStreams();
+      const logs = captureLogs();
+      const res = await post(path, body, { headers });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ status: 1 });
+      expect(streams.eventRows).toHaveLength(1);
+      expect(streams.eventRows[0]).toMatchObject({
+        event_name: "signup",
+        distinct_id: "user-1",
+        properties: { plan: "프로" },
+      });
+      expect(JSON.stringify(streams.eventRows)).not.toContain(POSTHOG_KEY);
+      expect(logs.text()).not.toContain(POSTHOG_KEY);
+    });
+
+    it("headerless gzip on /i/v0/e/", async () => {
+      const streams = fakeStreams();
+      captureLogs();
+      const res = await post("/i/v0/e/", await gzip(json(posthogBatch(2))));
+      expect(res.status).toBe(200);
+      expect(streams.eventRows).toHaveLength(2);
+    });
+
+    it("an unknown token is 401, like an unknown api_key", async () => {
+      fakeStreams();
+      captureLogs();
+      const body = json([{ event: "e", properties: { token: "phc_unknown", distinct_id: "d" } }]);
+      await expectError(await post("/e/", body), "unknown_write_key");
+    });
+
+    it("no key anywhere is 401, malformed base64 is 400", async () => {
+      const streams = fakeStreams();
+      captureLogs();
+      const path = "/i/v0/e/?compression=base64";
+      await expectError(await post(path, base64([{ event: "e" }])), "missing_write_key");
+      await expectError(await post(path, "data=%%%", { headers: form }), "malformed_body");
+      expect(streams.events).toEqual([]);
+    });
+
+    it("the body caps hold for base64 and form bodies, plain and gzipped", async () => {
+      fakeStreams();
+      captureLogs();
+      const big = formBody("A".repeat(DEFAULT_SHELL_LIMITS.maxBodyBytes));
+      const path = "/e/?compression=base64";
+      await expectError(await post(path, big, { headers: form }), "wire_too_large");
+      const gzipped = { ...form, "content-encoding": "gzip" };
+      await expectError(await post(path, await gzip(big), { headers: gzipped }), "body_too_large");
+    });
+
+    it("gzip inside base64 is not inflated", async () => {
+      fakeStreams();
+      captureLogs();
+      const bytes = await gzip(json(event));
+      const body = btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
+      await expectError(await post("/e/?compression=base64", body), "malformed_body");
+    });
+
+    it("Capture v1 takes none of it: no key in the body, no base64", async () => {
+      fakeStreams();
+      captureLogs();
+      const path = "/i/v1/analytics/events";
+      await expectError(await post(path, json([event])), "missing_write_key");
+      await expectError(
+        await post(`${path}?compression=base64`, base64({ batch: [event] }), {
+          headers: { authorization: `Bearer ${POSTHOG_KEY}` },
+        }),
+        "malformed_body",
+      );
+    });
+  });
+
   it.each([
     ["t", "track", { event: "Order Completed" }],
     ["i", "identify", {}],
@@ -412,7 +516,7 @@ describe("browser SDK transport", () => {
     expect(JSON.stringify(streams.eventRows)).not.toContain(SEGMENT_KEY);
   });
 
-  it.each(["/v1/t", "/e/", "/v1/projects/k/settings", "/flags/", "/nope"])(
+  it.each(["/v1/t", "/e/", "/i/v0/e/", "/v1/projects/k/settings", "/flags/", "/nope"])(
     "preflight on %s: 204, the origin echoed, the asked headers allowed, nothing logged",
     async (path) => {
       const logs = captureLogs();
@@ -685,6 +789,32 @@ describe("byte quota per key (src/quota/)", () => {
       expect(logs.requestLines()[0]?.quota_source).toBeUndefined();
     },
   );
+
+  it("1,000 messages under a shared context over 256 KB: rejected quickly, nothing billed", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const reserve = vi.fn();
+    const body = await gzip(
+      json({
+        writeKey: "output_key",
+        context: { a: Array(2_300_000).fill(1) },
+        batch: Array(1_000).fill({ type: "track", event: "e", userId: "u" }),
+      }),
+    );
+    const request = new Request(`${ORIGIN}/v1/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "content-encoding": "gzip" },
+      body,
+    });
+    const response = await app.fetch(request, outputEnv(reserve));
+    expect(response.status).toBe(200);
+    const line = logs.requestLines()[0];
+    expect(line?.rejected).toEqual({ "segment.context_too_large": 1_000 });
+    // 21.5 s when every message processed the shared context again.
+    expect(line?.timings_ms.normalize).toBeLessThan(1_000);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(streams.eventRows).toEqual([]);
+  });
 
   it("records each stream wait separately in the request timings", async () => {
     fakeStreams();

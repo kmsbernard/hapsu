@@ -61,3 +61,117 @@ describe("quarantine", () => {
     expect(result.rejected).toEqual([]);
   });
 });
+
+describe("batch-level context", () => {
+  // Many keys, the costly shape, filled up to 2,000 bytes below the limit.
+  const keys = Object.fromEntries(Array.from({ length: 18_000 }, (_, i) => [`key${i}`, 1]));
+  const pad = "x".repeat(JSON_MAX_BYTES - 2_000 - JSON.stringify(keys).length);
+  const nearLimit = { ...keys, pad };
+
+  it.each([
+    ["segment.context_too_large", large],
+    ["segment.context_too_large", { page: large }],
+    ["segment.context_too_deep", deep(JSON_MAX_DEPTH + 1)],
+  ])("%s: rejects each message that gets as far as its context", async (reason, shared) => {
+    const result = await normalize([ok, "not an object", { ...ok, context: { own: 1 } }], {
+      batchContext: shared as Record<string, unknown>,
+    });
+    expect(result.events).toEqual([]);
+    expect(result.rejected).toEqual([
+      { index: 0, reason },
+      { index: 1, reason: SEGMENT_REJECT_REASONS.notAnObject },
+      { index: 2, reason },
+    ]);
+  });
+
+  it.each(["traits", "hapsu", "ip"])(
+    "a large or deep %s is never stored, so never counted",
+    async (key) => {
+      for (const value of [large, deep(JSON_MAX_DEPTH + 1)]) {
+        const batch = await normalize([ok], { batchContext: { [key]: value, kept: 1 } });
+        const own = await normalize([{ ...ok, context: { [key]: value, kept: 1 } }]);
+        expect(batch.rejected).toEqual([]);
+        expect(batch.events[0]?.context).toEqual({ kept: 1 });
+        expect(own.events[0]?.context).toEqual({ kept: 1 });
+      }
+    },
+  );
+
+  it("the merged context is measured to the byte, whichever side its parts come from", async () => {
+    const messages = [
+      ok,
+      { ...ok, context: { own: "한" } },
+      { ...ok, context: { shared: "short" } },
+      { ...ok, context: { page: { title: "own" } } },
+      { ...ok, type: "page", properties: { path: "/moved", title: "T" } },
+    ];
+    const base = { page: { url: "https://h.example/a?q=1", referrer: "", extra: 1 }, other: 1 };
+    const size = (context: unknown) => new TextEncoder().encode(JSON.stringify(context)).length;
+    const options = { geo: { country: "KR", region: "Seoul", city: "서울" } };
+    for (const message of messages) {
+      const client = { library: { name: "analytics.js" } };
+      const withPad = (pad: number) =>
+        normalize([message], {
+          ...options,
+          batchContext: { ...base, ...client, shared: "s", pad: "x".repeat(pad) },
+        });
+      const empty = (await withPad(0)).events[0]?.context;
+      const room = JSON_MAX_BYTES - size(empty);
+      const fits = await withPad(room);
+      expect(fits.rejected).toEqual([]);
+      expect(size(fits.events[0]?.context)).toBe(JSON_MAX_BYTES);
+      expect((await withPad(room + 1)).rejected).toEqual([
+        { index: 0, reason: "segment.context_too_large" },
+      ]);
+    }
+  });
+
+  it("one message's privacy edits and page never show in another's row", async () => {
+    const batchContext = {
+      page: { url: "https://h.example/a?q=1", title: "Shared" },
+      nested: { a: "bad\u0000" },
+    };
+    const result = await normalize([{ ...ok, type: "page", properties: { title: "Own" } }, ok], {
+      batchContext,
+      privacy: { stripUrlQuery: true },
+    });
+    expect(result.events.map((r) => r.context)).toEqual([
+      { page: { url: "https://h.example/a", title: "Own" }, nested: { a: "bad\uFFFD" } },
+      { page: { url: "https://h.example/a", title: "Shared" }, nested: { a: "bad\uFFFD" } },
+    ]);
+    expect(batchContext.page.url).toBe("https://h.example/a?q=1");
+  });
+
+  // Rejected messages count toward neither the output cap nor the quota, so the shared context
+  // must not be processed for each one. These took 4 to 100 s when it was.
+  it.each<[string, string, Record<string, unknown>, Record<string, unknown>]>([
+    ["over the limit", "segment.context_too_large", { a: Array(2_300_000).fill(1) }, {}],
+    [
+      "under the limit, bad properties",
+      "segment.properties_too_deep",
+      nearLimit,
+      { properties: deep(JSON_MAX_DEPTH + 1) },
+    ],
+    [
+      "under the limit, pushed over by the message",
+      "segment.context_too_large",
+      nearLimit,
+      { context: { own: "x".repeat(4_000) } },
+    ],
+    [
+      "page under the limit, pushed over by a page call",
+      "segment.context_too_large",
+      { page: nearLimit },
+      { type: "page", properties: { title: "x".repeat(4_000) } },
+    ],
+  ])("1,000 rejected messages are cheap: context %s", async (_name, reason, shared, extra) => {
+    const started = performance.now();
+    const result = await normalize(Array(1_000).fill({ ...ok, ...extra }), {
+      batchContext: shared,
+    });
+    const elapsed = performance.now() - started;
+    expect(result.rejected).toHaveLength(1_000);
+    expect(new Set(result.rejected.map((r) => r.reason))).toEqual(new Set([reason]));
+    expect(elapsed).toBeLessThan(1_000);
+  });
+});
