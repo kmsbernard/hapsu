@@ -13,6 +13,12 @@
  *   so those jobs are red without a change here. The artifact scan still catches a green run
  *   whose report says `BLOCKED_*`. Drift verdicts such as `UPDATE_AVAILABLE` are not `BLOCKED_*`
  *   and keep their own `sdk-drift` issue.
+ * - Only the artifacts in `REPORT_ARTIFACTS` are downloaded. A run also holds tarballs, bundles, and
+ *   the `.dockerbuild` record `docker/build-push-action` uploads, which is not a zip and made
+ *   `gh run download` fail the whole alert. A successful run is still scanned, for `BLOCKED_*`.
+ * - A report that is not a readable zip is skipped with a warning. If the run was green, its verdict
+ *   is unknown, so the issue is neither opened nor closed. Any other download error on a green run
+ *   still fails this job, and `main-health` reports that.
  * - The failing stage is the report's `failed_stages`, else a stage whose status is `fail`,
  *   else the `BLOCKED_*` verdict. When the report does not name a stage, the failed job and
  *   step names from the Actions jobs API are used.
@@ -33,6 +39,16 @@ export const CI_FAILURE_LABEL = "ci-failure";
 export const DRILL_WORKFLOW_NAME = "Ops Alert Drill";
 export const MAIN_BRANCH = "main";
 export const RELEASE_WORKFLOW_NAME = "Release (M3 Draft)";
+
+/**
+ * Artifacts of the watched workflows that hold a report this file reads. `workflows.test.ts` fails
+ * when a workflow uploads an artifact that is neither here nor listed there as not a report.
+ */
+export const REPORT_ARTIFACTS: readonly string[] = [
+  "nightly-e2e-report",
+  "nightly-import-verify-report",
+  "harness-sdk-drift-report",
+];
 
 const VERSION_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
@@ -68,6 +84,8 @@ export interface ReportInspection {
   readonly blocked: readonly string[];
   readonly stage: string;
   readonly verdict: string;
+  /** Report artifacts that could not be unpacked, so a verdict may be missing. */
+  readonly unreadable?: readonly string[];
 }
 
 export type Disposition = "failure" | "success" | "ignore";
@@ -160,10 +178,31 @@ export function shouldHandle(invocation: Invocation): boolean {
 export function artifactDownloadOutcome(
   status: number | null,
   detail: string,
-): "ok" | "none" | "error" {
+): "ok" | "none" | "unreadable" | "error" {
   if (status === 0) return "ok";
+  if (/\bzip: (not a valid zip file|checksum error|unsupported compression)/i.test(detail)) {
+    return "unreadable";
+  }
   if (/no (valid )?artifacts/i.test(detail)) return "none";
   return "error";
+}
+
+/** Names of the unexpired report artifacts in a "list workflow run artifacts" API response. */
+export function reportArtifactNames(listed: unknown): string[] {
+  const artifacts =
+    typeof listed === "object" && listed !== null && "artifacts" in listed
+      ? (listed as { artifacts?: unknown }).artifacts
+      : undefined;
+  if (!Array.isArray(artifacts)) return [];
+  return unique(
+    artifacts.flatMap((item: unknown) => {
+      if (typeof item !== "object" || item === null) return [];
+      const { name, expired } = item as { name?: unknown; expired?: unknown };
+      return typeof name === "string" && REPORT_ARTIFACTS.includes(name) && expired !== true
+        ? [name]
+        : [];
+    }),
+  );
 }
 
 export function invocationFromEnv(env: Readonly<Record<string, string | undefined>>): Invocation {
@@ -249,7 +288,7 @@ export function stageFromJobs(jobs: readonly WorkflowJob[]): string {
 
 export function dispositionOf(conclusion: string, inspection: ReportInspection): Disposition {
   if (inspection.blocked.length > 0) return "failure";
-  if (conclusion === "success") return "success";
+  if (conclusion === "success") return inspection.unreadable?.length ? "ignore" : "success";
   if (FAILURE_CONCLUSIONS.has(conclusion)) return "failure";
   return "ignore";
 }
@@ -731,19 +770,61 @@ function artifactDir(env: Readonly<Record<string, string | undefined>>): string 
   return path.join(root, "ops-alert-artifacts");
 }
 
-function downloadArtifacts(runId: string, repository: string, dest: string): "ok" | "none" {
+async function listReportArtifacts(
+  env: Readonly<Record<string, string | undefined>>,
+  repository: string,
+  runId: string,
+): Promise<string[]> {
+  const names: string[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const listed = await github(
+      env,
+      "GET",
+      `/repos/${repositoryPath(repository)}/actions/runs/${encodeURIComponent(runId)}/artifacts?per_page=100&page=${String(page)}`,
+    );
+    names.push(...reportArtifactNames(listed));
+    const total = (listed as { total_count?: unknown } | undefined)?.total_count;
+    if (typeof total !== "number" || total <= page * 100) break;
+  }
+  return unique(names);
+}
+
+/** Downloads and reads a run's report artifacts. */
+async function inspectRun(
+  env: Readonly<Record<string, string | undefined>>,
+  repository: string,
+  runId: string,
+): Promise<ReportInspection> {
+  const root = artifactDir(env);
+  const unreadable: string[] = [];
+  for (const name of await listReportArtifacts(env, repository, runId)) {
+    if (downloadArtifact(runId, repository, name, path.join(root, name)) === "unreadable") {
+      unreadable.push(name);
+      console.error(`::warning::ops-alert: skipped artifact ${name}: not a readable zip archive`);
+    }
+  }
+  return { ...inspectReportFiles(readReportTree(root)), unreadable };
+}
+
+function downloadArtifact(
+  runId: string,
+  repository: string,
+  name: string,
+  dest: string,
+): "ok" | "none" | "unreadable" {
   mkdirSync(dest, { recursive: true });
-  const result = spawnSync("gh", ["run", "download", runId, "--repo", repository, "--dir", dest], {
-    encoding: "utf8",
-    env: process.env,
-  });
+  const result = spawnSync(
+    "gh",
+    ["run", "download", runId, "--repo", repository, "--name", name, "--dir", dest],
+    { encoding: "utf8", env: process.env },
+  );
   const detail = `${result.stderr ?? ""}${result.stdout ?? ""}`.trim();
   if (result.error) {
     throw new Error(`could not run gh (${result.error.message})`);
   }
   const outcome = artifactDownloadOutcome(result.status, detail);
-  if (outcome === "ok" || outcome === "none") return outcome;
-  throw new Error(`artifact download failed: ${detail.slice(0, 500)}`);
+  if (outcome !== "error") return outcome;
+  throw new Error(`artifact ${name} download failed: ${detail.slice(0, 500)}`);
 }
 
 async function ensureLabel(
@@ -834,10 +915,8 @@ async function main(env: Readonly<Record<string, string | undefined>>): Promise<
   let inspection = inspectReportFiles([]);
   let jobs: WorkflowJob[] = [];
   if (invocation.event === "workflow_run" && invocation.runId && shouldHandle(invocation)) {
-    const dest = artifactDir(env);
     try {
-      downloadArtifacts(invocation.runId, repository, dest);
-      inspection = inspectReportFiles(readReportTree(dest));
+      inspection = await inspectRun(env, repository, invocation.runId);
     } catch (err) {
       if (invocation.conclusion === "success") throw err;
       const message = err instanceof Error ? err.message : String(err);

@@ -278,6 +278,10 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
       if (replacedExisting) {
         lines.push(`  Replaced       previous ${secretName} value was overwritten.`);
       }
+      // Seen live (#211): signed deliveries got 401 unknown_webhook_token for about 6 seconds.
+      lines.push(
+        "  Propagation    wait ~5-15 seconds before sending a test event; until the new credentials reach Cloudflare's edge, deliveries can get 401.",
+      );
       lines.push(
         `  Rotation       save the token (and signing secret) in a secret manager; to keep multiple tokens or projects, write the full JSON array with: wrangler secret put ${secretName} --name ${ingestWorker}`,
       );

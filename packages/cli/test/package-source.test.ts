@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 import { APPS, instanceNames, TABLES } from "../src/cf/naming.ts";
-import { packageSource, resolveSource, workerConfig } from "../src/cf/source.ts";
+import { packageSource, repoSource, resolveSource, workerConfig } from "../src/cf/source.ts";
 import { runUpgrade } from "../src/cf/upgrade.ts";
 import { CF_ACCOUNT, DEPLOY_TOKEN, FakeCloudflare } from "./fake-cloudflare.ts";
 import recorded from "./fixtures/stream-schemas-20261130.json" with { type: "json" };
@@ -140,7 +140,14 @@ describe("packaged Workers", () => {
         expect(config.exports).toHaveProperty("WriteKeyQuota");
         expect(config.exports).toHaveProperty("QuarantineCounters");
       }
+      // MCP serverInfo.version, the same from a package and from a checkout.
+      const packed = JSON.parse(readFileSync(join(dist, "workers", app, "wrangler.jsonc"), "utf8"));
+      const fromRepo = workerConfig(app, repoSource(repo), names, { streamIds });
+      for (const vars of [packed.vars, config.vars, fromRepo.vars]) {
+        expect(vars?.HAPSU_VERSION).toBe(app === "mcp" ? pkg.version : undefined);
+      }
       if (app === "mcp") {
+        expect(readFileSync(String(config.main), "utf8")).toContain("HAPSU_VERSION");
         expect(config.exports).toHaveProperty("ToolResultCache");
         expect(config.durable_objects).toEqual({
           bindings: [

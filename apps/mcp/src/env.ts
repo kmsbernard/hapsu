@@ -32,6 +32,11 @@ export interface Env {
   readonly ACCESS_AUD?: string;
   /** Var. Iceberg namespace holding `events` and `identity_edges` (default `hapsu`). */
   readonly HAPSU_NAMESPACE?: string;
+  /**
+   * Var. Hapsu release this Worker was deployed from, reported as MCP `serverInfo.version`.
+   * The CLI sets it on every `hapsu init` and `hapsu upgrade`; unset under plain `wrangler`.
+   */
+  readonly HAPSU_VERSION?: string;
   /** Var. project_id the convenience tools filter on by default. Unset: every project. */
   readonly DEFAULT_PROJECT_ID?: string;
   /**

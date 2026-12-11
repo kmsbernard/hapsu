@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import pkg from "../package.json" with { type: "json" };
 import { formatBytes, quotaObjectName } from "../src/cf/init.ts";
 import { parseJsonc } from "../src/cf/jsonc.ts";
 import {
@@ -293,6 +294,7 @@ describe("deploy-time Wrangler config", () => {
     expect(c.exports).toBeDefined();
     expect(c.vars).toEqual({
       HAPSU_INSTANCE: N.instance,
+      HAPSU_VERSION: pkg.version,
       MAX_SCAN_BYTES: "200000000000",
       HAPSU_NAMESPACE: "hapsu",
     });
@@ -1081,12 +1083,26 @@ describe("cf status", () => {
     });
     expect(res.code).toBe(0);
     expect(res.stdout).toContain(
-      "Pipeline drops (6h): events 2 (deserialization/type_mismatch=2; records_in 50, decode_errors 2); identity_edges 0 (records_in 4, decode_errors 0)",
+      "Pipeline drops (6h): events 2 (deserialization/type_mismatch=2; records_in 50, decode_errors 2); identity_edges 0 (records_in 4, decode_errors 0)\nNote: Cloudflare Pipelines counts are sampled estimates and may read 0 at low volume",
     );
     expect(fake.graphqlCalls).toHaveLength(2);
     expect(fake.graphqlCalls.every((c) => c.token === ANALYTICS_TOKEN)).toBe(true);
     expect(res.stdout).not.toContain(ANALYTICS_TOKEN);
     expect(res.stderr).not.toContain(ANALYTICS_TOKEN);
+
+    const json = await cf(fake, ["status", "--name", NAME, "--hours", "6", "--json"], {
+      env: env({ HAPSU_ANALYTICS_TOKEN: ANALYTICS_TOKEN }),
+    });
+    expect(json.stdout).not.toContain("sampled");
+    expect(JSON.parse(json.stdout).pipeline_drops.pipelines.events).toEqual({
+      pipeline_id: eventsPipeId,
+      available: true,
+      dropped: 2,
+      decode_errors: 2,
+      records_in: 50,
+      truncated: false,
+      by_error: { "deserialization/type_mismatch": 2 },
+    });
   });
 
   it("keeps exit 0 on a complete instance when Account Analytics: Read is unavailable", async () => {
@@ -1097,6 +1113,7 @@ describe("cf status", () => {
     const res = await cf(fake, ["status", "--name", NAME]);
     expect(res.code).toBe(0);
     expect(res.stdout).toContain("Pipeline drops (24h): unavailable");
+    expect(res.stdout).not.toContain("sampled");
     expect(res.stdout).toContain("HAPSU_ANALYTICS_TOKEN");
     expect(res.stdout).toContain("Config: complete");
 
@@ -1403,6 +1420,10 @@ describe("cf upgrade", () => {
       worker.secrets.EXTRA = "operator-set-value";
       worker.config.vars = { ...(worker.config.vars as object), CUSTOM: "operator-set" };
     }
+    // An instance deployed by an older release: the upgrade moves the reported version forward.
+    const mcpVars = fake.workers.get(N.worker.mcp)?.config.vars as Record<string, string>;
+    expect(mcpVars.HAPSU_VERSION).toBe(pkg.version);
+    mcpVars.HAPSU_VERSION = "0.0.1";
     const before = [...fake.workers].map(([name, w]) => [
       name,
       structuredClone(w.secrets),
@@ -1419,15 +1440,26 @@ describe("cf upgrade", () => {
         (c) =>
           c.args.includes("--keep-vars") &&
           !c.args.includes("--secrets-file") &&
-          JSON.stringify(c.config?.vars) === JSON.stringify({ HAPSU_INSTANCE: NAME }) &&
           !existsSync(c.configPath as string),
       ),
     ).toBe(true);
+    expect(fake.calls.map((c) => c.config?.vars)).toEqual(
+      APPS.map((app) => ({
+        HAPSU_INSTANCE: NAME,
+        ...(app === "mcp" ? { HAPSU_VERSION: pkg.version } : {}),
+      })),
+    );
     expect(fake.calls[0]?.config?.pipelines).toEqual([
       { binding: "EVENTS_STREAM", stream: fake.streams.get(N.stream.events) },
       { binding: "IDENTITY_EDGES_STREAM", stream: fake.streams.get(N.stream.identity_edges) },
     ]);
-    expect([...fake.workers].map(([name, w]) => [name, w.secrets, w.config.vars])).toEqual(before);
+    expect([...fake.workers].map(([name, w]) => [name, w.secrets, w.config.vars])).toEqual(
+      before.map(([name, secrets, vars]) => [
+        name,
+        secrets,
+        name === N.worker.mcp ? { ...(vars as object), HAPSU_VERSION: pkg.version } : vars,
+      ]),
+    );
     expect(fake.inventory()).toEqual(inventory);
     expect(fake.api.every((c) => c.method === "GET")).toBe(true);
     expect(

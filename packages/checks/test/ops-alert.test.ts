@@ -573,6 +573,12 @@ describe("who is watched", () => {
     [1, "no artifacts found", "none"],
     [1, "no valid artifacts found to download", "none"],
     [1, "authentication required", "error"],
+    [
+      1,
+      "error downloading x: error extracting zip archive: zip: not a valid zip file",
+      "unreadable",
+    ],
+    [1, "error downloading x: error extracting zip archive: no space left on device", "error"],
   ] as const)("artifact download status %s %j -> %s", (status, detail, outcome) => {
     expect(artifactDownloadOutcome(status, detail)).toBe(outcome);
   });

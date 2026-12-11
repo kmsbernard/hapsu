@@ -352,7 +352,7 @@ hapsu status --name <instance> --json
 - R2 bucket, Basin Catalog, compaction & snapshot expiration (`1d`) settings.
 - Both streams, sinks, and pipelines (`events`, `identity_edges`).
 - All three Workers, attached Custom Domains, Cloudflare Access status, configured webhook source names, and all `hapsu-jobs` Workflows (TTL, GDPR, and `ImportWorkflow` — including live batch progress while a PostHog import is running, the latest watermark day when complete, and a reminder if temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`).
-- **Pipelines drop metrics** (`pipelinesOperatorAdaptiveGroups` + `pipelinesUserErrorsAdaptiveGroups`): `records_in`, `decode_errors`, `dropped`, and per-`errorFamily/errorType` breakdown.
+- **Pipelines drop metrics** (`pipelinesOperatorAdaptiveGroups` + `pipelinesUserErrorsAdaptiveGroups`): `records_in`, `decode_errors`, `dropped`, and per-`errorFamily/errorType` breakdown. Cloudflare samples these counts, so they are estimates and may read `0` at low volume even when every event was stored.
 
 ### Runtime Signals
 
@@ -361,6 +361,7 @@ hapsu status --name <instance> --json
 | `GET /healthz` | `<instance>-ingest`, `<instance>-mcp` | Unauthenticated liveness probe (`{"ok":true,"service":"..."}`). `<instance>-jobs` has no public URL. |
 | `ingest.quarantine_sample` | `<instance>-ingest` Workers Logs (`npx wrangler tail <instance>-ingest`) | Primary indicator for rejected/invalid events. Emitted on the first occurrence of every `(stage, stream, reason)` per isolate and at `QUARANTINE_SAMPLE_RATE` (default `0.1`, `0` disables, `1` logs every request) thereafter. Logs only stage, stream, reason, schema column/issue codes, counts, `project_id`, and non-secret `key_id` — **never** payload values, event names, user IDs, write keys, or IPs. |
 | `get_status` tool | `hapsu-mcp` / `hapsu tool call` | Data freshness (latest `__ingest_ts` / `received_at`), lag in seconds, 365-day TTL retention window, approximate row counts, quarantine counters, `reset_past` warnings, and unknown/inferred SDK counts. |
+| `serverInfo.version` | MCP `initialize` response | The Hapsu release `<instance>-mcp` was deployed from. `0.0.0` means it was deployed without the CLI, or by a CLI that did not set the version yet (`hapsu upgrade` sets it). |
 | Pipelines drop metrics | `hapsu status` | Should stay `0` because `hapsu-ingest` pre-validates every record before `send()`. Non-zero drops indicate schema drift or sink credential issues. |
 
 ### Monitoring Weekly TTL & GDPR Jobs (`hapsu-jobs`)

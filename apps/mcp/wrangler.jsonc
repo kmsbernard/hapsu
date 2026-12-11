@@ -42,7 +42,8 @@
   // pruning, once per scan): 200 GB, a worst case of $0.50 at $0.0025/GB. See src/sql/guarded.ts.
   // HAPSU_NAMESPACE: Iceberg namespace of events and identity_edges.
   // Optional vars (see src/env.ts): DEFAULT_PROJECT_ID, and ACCESS_AUD to accept Cloudflare
-  // Access-authenticated requests (off when unset).
+  // Access-authenticated requests (off when unset). HAPSU_VERSION, the release reported as MCP
+  // serverInfo.version, is added by the CLI; without it the Worker reports 0.0.0.
   "vars": { "HAPSU_INSTANCE": "", "MAX_SCAN_BYTES": "200000000000", "HAPSU_NAMESPACE": "hapsu" },
   // Secrets, set with `wrangler secret put <NAME>` (never written here):
   //   BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN

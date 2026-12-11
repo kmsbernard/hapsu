@@ -27,7 +27,12 @@ import { toolContextFromEnv } from "./context.ts";
 import { toMcpResult } from "./result.ts";
 
 export const MCP_ROUTE = "/mcp";
-export const SERVER_INFO = { name: "hapsu-mcp", version: "0.0.0" } as const;
+/** Reported when the Worker was not deployed by the CLI (`wrangler dev`, tests). */
+const DEV_VERSION = "0.0.0";
+
+function serverInfo(env: Env): { name: string; version: string } {
+  return { name: "hapsu-mcp", version: env.HAPSU_VERSION?.trim() || DEV_VERSION };
+}
 
 const INSTRUCTIONS =
   "Read-only product analytics over two Iceberg tables (events, identity_edges). Call get_schema " +
@@ -103,7 +108,7 @@ export async function handleMcpRequest(
   const toolCache = toolResultCache(ctx);
 
   const createServer = () => {
-    const server = new McpServer(SERVER_INFO, { instructions: INSTRUCTIONS });
+    const server = new McpServer(serverInfo(env), { instructions: INSTRUCTIONS });
 
     registerAppResource(
       server,
