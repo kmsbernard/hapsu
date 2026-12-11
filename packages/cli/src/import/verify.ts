@@ -1,7 +1,7 @@
 /**
  * `--verify` count comparison (brief 6.9):
- * Compares per-day, per-event-name counts in PostHog (HogQL API or local export files)
- * against `COUNT(DISTINCT event_id)` in Hapsu via Basin SQL, reconciling differences
+ * Compares per-day, per-event-name counts in PostHog (HogQL API or local export files), or the
+ * baselines written while staging a Mixpanel export, against `COUNT(DISTINCT event_id)` in Hapsu via Basin SQL, reconciling differences
  * against the run's counted discards and rejections.
  */
 
@@ -37,9 +37,16 @@ export interface VerifySurplus {
   readonly extra: number;
 }
 
+/**
+ * Where the source counts come from. `staged-export` has no second source to ask: the counts are
+ * the ones recorded while staging, so it proves that everything exported arrived, not that the
+ * vendor exported everything.
+ */
+export type VerifySourceKind = "posthog-hogql" | "local-files" | "staged-export";
+
 export interface VerifyReport {
   readonly ok: boolean;
-  readonly sourceKind: "posthog-hogql" | "local-files";
+  readonly sourceKind: VerifySourceKind;
   readonly fromDay: string;
   readonly toDay: string;
   readonly checkedPairs: number;
@@ -54,6 +61,17 @@ export interface VerifyReport {
   readonly exportOmissions: readonly VerifyMismatch[];
   readonly surpluses: readonly VerifySurplus[];
   readonly truncatedSlices: readonly string[];
+}
+
+/** A failed Basin SQL count query. `retryable` is the engine's own judgment. */
+export class VerifyQueryError extends Error {
+  override name = "VerifyQueryError";
+  constructor(
+    message: string,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+  }
 }
 
 export interface QueryHapsuCountsOptions {
@@ -98,8 +116,9 @@ export async function queryHapsuEventCountsByDay(
 
     const res = await options.engine.query(sql);
     if (!res.ok) {
-      throw new Error(
+      throw new VerifyQueryError(
         `Basin SQL verify query failed (${cursor}..${sliceEnd}): ${res.error.message}`,
+        res.error.retryable,
       );
     }
     const cols = res.value.columns.map((c) => c.name.toLowerCase());
@@ -130,7 +149,7 @@ export async function queryHapsuEventCountsByDay(
 }
 
 export interface ReconcileInput {
-  readonly sourceKind: "posthog-hogql" | "local-files";
+  readonly sourceKind: VerifySourceKind;
   readonly fromDay: string;
   readonly toDay: string;
   readonly sourceCounts: ReadonlyMap<string, number>;

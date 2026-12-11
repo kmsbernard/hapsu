@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { AwsClient } from "aws4fetch";
-import { fetchWithRetry, NetworkRetryError, type RetryDeps } from "../net.ts";
+import { describeNetworkError, fetchWithRetry, NetworkRetryError, type RetryDeps } from "../net.ts";
 
 export interface StoredObject {
   readonly data: Uint8Array;
@@ -175,8 +175,9 @@ export class R2Store implements ObjectStore {
       await res.body?.cancel();
       throw new StoreError(`R2 GET ${this.describe(key)}: HTTP ${res.status}${hint(res.status)}`);
     }
+    const body = await readBody(`R2 GET ${this.describe(key)}`, () => res.arrayBuffer());
     return {
-      data: new Uint8Array(await res.arrayBuffer()),
+      data: new Uint8Array(body),
       etag: strongEtag(res.headers.get("etag"), `R2 GET ${this.describe(key)}`),
     };
   }
@@ -247,7 +248,7 @@ export class R2Store implements ObjectStore {
           );
         }
       }
-      const xml = await res.text();
+      const xml = await readBody(`R2 LIST ${this.describe(subPrefix)}`, () => res.text());
       if (res.status !== 200) {
         throw new StoreError(
           `R2 LIST ${this.describe(subPrefix)}: HTTP ${res.status}${hint(res.status)}`,
@@ -265,6 +266,17 @@ export class R2Store implements ObjectStore {
       token = page.nextContinuationToken;
     }
     return keys;
+  }
+}
+
+/** A connection lost mid-body is a network failure like any other, not an unknown error. */
+async function readBody<T>(what: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (err) {
+    throw new StoreError(
+      `${what}: network error while reading the response: ${describeNetworkError(err)}`,
+    );
   }
 }
 

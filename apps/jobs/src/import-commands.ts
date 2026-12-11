@@ -1,12 +1,14 @@
 /**
  * Pure, runtime-independent param validation, command builders, and report parsers for
- * remote `ImportWorkflow` (brief 6.9, docs/designs/remote-posthog-import.md).
+ * remote `ImportWorkflow` (brief 6.9, docs/designs/remote-posthog-import.md and
+ * docs/designs/remote-mixpanel-import.md).
  *
  * Kept free of `cloudflare:workers` imports so both `apps/jobs` and `packages/cli` tests can
  * verify flag parity against `apps/jobs/container/src/stage/cli.ts` directly under Node.
  */
 
-import type { JobCommand, JobReport, JobStepResult, Json } from "./jobs.ts";
+import { parseMixpanelServiceAccount } from "../../../packages/cli/src/import/mixpanel-secret.ts";
+import type { ImportSource, JobCommand, JobReport, JobStepResult, Json } from "./jobs.ts";
 
 /**
  * Explicit privacy settings matching `<instance>-ingest` (brief 6.9).
@@ -18,20 +20,15 @@ export interface ImportPrivacyParams {
   stripUrlQuery: boolean;
 }
 
-/**
- * Instance params for remote `hapsu-jobs-import` (brief 6.9, docs/designs/remote-posthog-import.md).
- * Nothing secret goes here: Workflows persists params. `POSTHOG_API_KEY` is read from the Worker's
- * secret binding ONLY inside `ImportContainer` `node-stage` exec() calls.
- */
-export interface ImportParams {
+export const MIXPANEL_REGIONS = ["us", "eu", "in"] as const;
+export type MixpanelRegion = (typeof MIXPANEL_REGIONS)[number];
+
+/** Params both sources share. */
+interface CommonImportParams {
   /** Action: `"import"` (default) or `"verify"`. */
   action?: "import" | "verify";
   /** Run ID (1-100 safe chars). Used for staging sub-run prefixes, profile, and verify report. */
   runId: string;
-  /** Public HTTPS PostHog host URL (e.g. `"https://us.posthog.com"`). */
-  posthogHost: string;
-  /** PostHog project ID (1-64 safe chars). */
-  posthogProjectId: string;
   /** Hapsu target `project_id` (1-64 safe chars). */
   projectId: string;
   /** Explicit privacy snapshot matching `<instance>-ingest` (default: IP off, UA on, query kept). */
@@ -42,8 +39,6 @@ export interface ImportParams {
   toDay?: string;
   /** Target UTC days per stateless batch (1-30, default 5). */
   batchDays?: number;
-  /** Extra days before each batch's `fromDay` requested from PostHog (0-30, default 1). */
-  exportLookbackDays?: number;
   /** Ignore watermark when resolving range & skip watermark advancement. */
   noWatermark?: boolean;
   /** Override retention days (default: container's `HAPSU_TTL_RETENTION_DAYS`, 365). */
@@ -52,21 +47,63 @@ export interface ImportParams {
   now?: string;
 }
 
-export interface ValidatedImportParams {
+export interface PostHogImportParams extends CommonImportParams {
+  /** Absent means `"posthog"`. */
+  source?: "posthog";
+  /** Public HTTPS PostHog host URL (e.g. `"https://us.posthog.com"`). */
+  posthogHost: string;
+  /** PostHog project ID (1-64 safe chars). */
+  posthogProjectId: string;
+  /** Extra days before each batch's `fromDay` requested from PostHog (0-30, default 1). */
+  exportLookbackDays?: number;
+}
+
+export interface MixpanelImportParams extends CommonImportParams {
+  source: "mixpanel";
+  /** Data residency region, which fixes the export host. */
+  mixpanelRegion: MixpanelRegion;
+  /** Numeric Mixpanel project ID. */
+  mixpanelProjectId: string;
+  /** IANA timezone of a project created before 2023 (default `UTC`). */
+  mixpanelTimezone?: string;
+}
+
+/**
+ * Instance params for remote `hapsu-jobs-import` (brief 6.9). Nothing secret goes here: Workflows
+ * persists params. `POSTHOG_API_KEY` and `MIXPANEL_SERVICE_ACCOUNT` are read from the Worker's
+ * secret bindings ONLY inside `ImportContainer` `node-stage` exec() calls.
+ */
+export type ImportParams = PostHogImportParams | MixpanelImportParams;
+
+interface CommonValidatedParams {
   action: "import" | "verify";
   runId: string;
-  posthogHost: string;
-  posthogProjectId: string;
   projectId: string;
   privacy: ImportPrivacyParams;
   fromDay?: string;
   toDay?: string;
   batchDays: number;
-  exportLookbackDays: number;
   noWatermark: boolean;
   retentionDays?: number;
   now: string;
 }
+
+export interface ValidatedPostHogImportParams extends CommonValidatedParams {
+  /** Never set, so validated PostHog params look as they did before there was a second source. */
+  source?: undefined;
+  posthogHost: string;
+  posthogProjectId: string;
+  exportLookbackDays: number;
+}
+
+export interface ValidatedMixpanelImportParams extends CommonValidatedParams {
+  source: "mixpanel";
+  mixpanelRegion: MixpanelRegion;
+  mixpanelProjectId: string;
+  mixpanelTimezone: string;
+}
+
+export type ValidatedImportParams = ValidatedPostHogImportParams | ValidatedMixpanelImportParams;
 
 export interface PreparedBatch {
   index: number;
@@ -82,6 +119,16 @@ export interface ParsedStageReport {
   totalInputRows: number;
   acceptedEdges: number;
   hasRevenueCatEvents: boolean;
+  /** Per-reason counts of what did not become a row or an edge. Mixpanel reports carry them. */
+  details?: StageDetails;
+}
+
+export interface StageDetails {
+  discarded: Record<string, number>;
+  rejected: Record<string, number>;
+  droppedEdges: Record<string, number>;
+  deduplicatedEdges: number;
+  insertIdMissing: number;
 }
 
 export interface ImportPlan {
@@ -92,30 +139,51 @@ export interface ImportPlan {
   skippedChunks: number;
 }
 
-const PARAM_KEYS = new Set([
+const COMMON_PARAM_KEYS = [
   "action",
+  "source",
   "runId",
-  "posthogHost",
-  "posthogProjectId",
   "projectId",
   "privacy",
   "fromDay",
   "toDay",
   "batchDays",
-  "exportLookbackDays",
   "noWatermark",
   "retentionDays",
   "now",
-]);
+];
+/** A param of the other source is unknown, not ignored. */
+const PARAM_KEYS: Record<ImportSource, ReadonlySet<string>> = {
+  posthog: new Set([...COMMON_PARAM_KEYS, "posthogHost", "posthogProjectId", "exportLookbackDays"]),
+  mixpanel: new Set([
+    ...COMMON_PARAM_KEYS,
+    "mixpanelRegion",
+    "mixpanelProjectId",
+    "mixpanelTimezone",
+  ]),
+};
 const PRIVACY_KEYS = new Set(["collectIp", "collectUserAgent", "stripUrlQuery"]);
 const RUN_ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 const SCOPE_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
+const MIXPANEL_PROJECT_ID = /^\d{1,20}$/;
+/** Shape only. `prepare-run` checks the name against the container's timezone data. */
+const TIMEZONE = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,2}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A single batch spans at most 30 target UTC days. */
 export const MAX_BATCH_PLAN_DAYS = 31;
 export const DEFAULT_BATCH_DAYS = 5;
 export const DEFAULT_EXPORT_LOOKBACK_DAYS = 1;
+
+/**
+ * HTTP 429 from Mixpanel is a wait, not a failure: 60 exports per hour is less than a year of
+ * 5-day batches. The sleep is never shorter than this, however small `Retry-After` is.
+ */
+export const RATE_LIMIT_SLEEP_SECONDS = 15 * 60;
+/** Cap on `Retry-After`. Half the 2-hour run lock, which is refreshed before every sleep. */
+export const MAX_RATE_LIMIT_SLEEP_SECONDS = 60 * 60;
+/** Max rate-limit waits per batch. */
+export const MAX_RATE_LIMIT_WAITS = 8;
 
 /** Canonical step-name builders shared by `ImportWorkflow` and CLI progress parsing/tests. */
 export const IMPORT_STEP_NAMES = {
@@ -145,6 +213,14 @@ export function exportWaitStepName(tag: string, restart: number, poll: number): 
 
 export function stageStepName(tag: string, restart = 0): string {
   return restart === 0 ? `stage ${tag}` : `stage ${tag} r${restart}`;
+}
+
+export function mixpanelStageStepName(tag: string, wait = 0): string {
+  return wait === 0 ? `stage ${tag}` : `stage ${tag} w${wait}`;
+}
+
+export function rateLimitWaitStepName(tag: string, wait: number): string {
+  return `rate-limit-wait ${tag} w${wait}`;
 }
 
 export function planStepName(tag: string, wait = 0): string {
@@ -198,12 +274,64 @@ function validatePostHogHostParam(raw: unknown): string {
   return parsed.origin + (parsed.pathname === "/" ? "" : parsed.pathname);
 }
 
+function validatePostHogOrigin(
+  p: Record<string, unknown>,
+): Pick<ValidatedPostHogImportParams, "posthogHost" | "posthogProjectId" | "exportLookbackDays"> {
+  const posthogHost = validatePostHogHostParam(p.posthogHost);
+  if (typeof p.posthogProjectId !== "string" || !SCOPE_TOKEN.test(p.posthogProjectId)) {
+    throw new Error("posthogProjectId must be 1-64 safe characters");
+  }
+  const exportLookbackDays = p.exportLookbackDays ?? DEFAULT_EXPORT_LOOKBACK_DAYS;
+  if (
+    typeof exportLookbackDays !== "number" ||
+    !Number.isInteger(exportLookbackDays) ||
+    exportLookbackDays < 0 ||
+    exportLookbackDays > 30
+  ) {
+    throw new Error("exportLookbackDays must be an integer between 0 and 30");
+  }
+  return { posthogHost, posthogProjectId: p.posthogProjectId, exportLookbackDays };
+}
+
+function validateMixpanelOrigin(
+  p: Record<string, unknown>,
+): Pick<
+  ValidatedMixpanelImportParams,
+  "source" | "mixpanelRegion" | "mixpanelProjectId" | "mixpanelTimezone"
+> {
+  const mixpanelRegion = MIXPANEL_REGIONS.find((r) => r === p.mixpanelRegion);
+  if (!mixpanelRegion) {
+    throw new Error(`mixpanelRegion must be one of: ${MIXPANEL_REGIONS.join(", ")}`);
+  }
+  if (typeof p.mixpanelProjectId !== "string" || !MIXPANEL_PROJECT_ID.test(p.mixpanelProjectId)) {
+    throw new Error("mixpanelProjectId must be a string of digits");
+  }
+  const mixpanelTimezone = p.mixpanelTimezone ?? "UTC";
+  if (
+    typeof mixpanelTimezone !== "string" ||
+    mixpanelTimezone.length > 64 ||
+    !TIMEZONE.test(mixpanelTimezone)
+  ) {
+    throw new Error("mixpanelTimezone must be an IANA timezone name");
+  }
+  return {
+    source: "mixpanel",
+    mixpanelRegion,
+    mixpanelProjectId: p.mixpanelProjectId,
+    mixpanelTimezone,
+  };
+}
+
 export function validateImportParams(params: unknown, eventTimestamp: Date): ValidatedImportParams {
   if (typeof params !== "object" || params === null || Array.isArray(params)) {
     throw new Error("params must be an object");
   }
   const p = params as Record<string, unknown>;
-  const unknown = Object.keys(p).filter((k) => !PARAM_KEYS.has(k));
+  const source = p.source ?? "posthog";
+  if (source !== "posthog" && source !== "mixpanel") {
+    throw new Error('source must be "posthog" or "mixpanel"');
+  }
+  const unknown = Object.keys(p).filter((k) => !PARAM_KEYS[source].has(k));
   if (unknown.length > 0) throw new Error(`unknown params: ${unknown.join(", ")}`);
 
   const action = p.action ?? "import";
@@ -213,10 +341,7 @@ export function validateImportParams(params: unknown, eventTimestamp: Date): Val
   if (typeof p.runId !== "string" || !RUN_ID.test(p.runId) || p.runId.includes("..")) {
     throw new Error("runId must be 1-100 safe characters (letters, digits, '_', '.', '-')");
   }
-  const posthogHost = validatePostHogHostParam(p.posthogHost);
-  if (typeof p.posthogProjectId !== "string" || !SCOPE_TOKEN.test(p.posthogProjectId)) {
-    throw new Error("posthogProjectId must be 1-64 safe characters");
-  }
+  const origin = source === "mixpanel" ? validateMixpanelOrigin(p) : validatePostHogOrigin(p);
   if (typeof p.projectId !== "string" || !SCOPE_TOKEN.test(p.projectId)) {
     throw new Error("projectId must be 1-64 safe characters");
   }
@@ -259,14 +384,6 @@ export function validateImportParams(params: unknown, eventTimestamp: Date): Val
   if (!Number.isInteger(batchDays) || (batchDays as number) < 1 || (batchDays as number) > 30) {
     throw new Error("batchDays must be an integer between 1 and 30");
   }
-  const exportLookbackDays = p.exportLookbackDays ?? DEFAULT_EXPORT_LOOKBACK_DAYS;
-  if (
-    !Number.isInteger(exportLookbackDays) ||
-    (exportLookbackDays as number) < 0 ||
-    (exportLookbackDays as number) > 30
-  ) {
-    throw new Error("exportLookbackDays must be an integer between 0 and 30");
-  }
   if (p.noWatermark !== undefined && typeof p.noWatermark !== "boolean") {
     throw new Error("noWatermark must be a boolean");
   }
@@ -285,24 +402,73 @@ export function validateImportParams(params: unknown, eventTimestamp: Date): Val
   return {
     action,
     runId: p.runId,
-    posthogHost,
-    posthogProjectId: p.posthogProjectId,
+    ...origin,
     projectId: p.projectId,
     privacy,
     ...(typeof p.fromDay === "string" ? { fromDay: p.fromDay } : {}),
     ...(typeof p.toDay === "string" ? { toDay: p.toDay } : {}),
     batchDays: batchDays as number,
-    exportLookbackDays: exportLookbackDays as number,
     noWatermark: p.noWatermark === true,
     ...(p.retentionDays !== undefined ? { retentionDays: p.retentionDays as number } : {}),
     now,
   };
 }
 
+/**
+ * Why this run cannot start with the secrets the Worker has, or null. Never quotes a secret.
+ * Checking a Mixpanel import needs none.
+ */
+export function importSecretProblem(
+  params: ValidatedImportParams,
+  env: {
+    readonly POSTHOG_API_KEY?: string | undefined;
+    readonly MIXPANEL_SERVICE_ACCOUNT?: string | undefined;
+  },
+): string | null {
+  const missing = (name: string) => `${name} secret is not configured on hapsu-jobs`;
+  if (params.source !== "mixpanel") {
+    return env.POSTHOG_API_KEY?.trim() ? null : missing("POSTHOG_API_KEY");
+  }
+  if (params.action === "verify") return null;
+  const pair = env.MIXPANEL_SERVICE_ACCOUNT?.trim();
+  if (!pair) return missing("MIXPANEL_SERVICE_ACCOUNT");
+  try {
+    parseMixpanelServiceAccount(pair);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 function appendPrivacyFlags(args: string[], privacy: ImportPrivacyParams): void {
   if (privacy.collectIp) args.push("--collect-ip");
   if (!privacy.collectUserAgent) args.push("--no-user-agent");
   if (privacy.stripUrlQuery) args.push("--strip-query-string");
+}
+
+/** The flags that name the source project, as `stage/cli.ts` `parseScope` reads them. */
+function originFlags(params: ValidatedImportParams): string[] {
+  return params.source === "mixpanel"
+    ? [
+        "--source",
+        "mixpanel",
+        "--mixpanel-region",
+        params.mixpanelRegion,
+        "--mixpanel-project",
+        params.mixpanelProjectId,
+      ]
+    : ["--posthog-host", params.posthogHost, "--posthog-project", params.posthogProjectId];
+}
+
+/** Marks a command so the container passes it the credential of the import's own source. */
+function nodeStage(source: ImportSource | undefined, job: string, args: string[]): JobCommand {
+  return { runner: "node-stage", job, args, ...(source === "mixpanel" ? { source } : {}) };
+}
+
+/** PostHog exports run as a job on PostHog's side. Mixpanel streams its export inside `stage`. */
+function requirePostHog(params: ValidatedImportParams, job: string): ValidatedPostHogImportParams {
+  if (params.source === "mixpanel") throw new Error(`${job} does not apply to a Mixpanel import`);
+  return params;
 }
 
 export function stagePrepareRunCommand(params: ValidatedImportParams, owner: string): JobCommand {
@@ -313,10 +479,7 @@ export function stagePrepareRunCommand(params: ValidatedImportParams, owner: str
     params.runId,
     "--owner",
     owner,
-    "--posthog-host",
-    params.posthogHost,
-    "--posthog-project",
-    params.posthogProjectId,
+    ...originFlags(params),
     "--project",
     params.projectId,
     "--now",
@@ -327,49 +490,46 @@ export function stagePrepareRunCommand(params: ValidatedImportParams, owner: str
   if (params.retentionDays !== undefined) {
     args.push("--retention-days", String(params.retentionDays));
   }
+  if (params.source === "mixpanel") args.push("--mixpanel-timezone", params.mixpanelTimezone);
   if (params.action === "import") {
     args.push("--batch-days", String(params.batchDays));
-    args.push("--export-lookback-days", String(params.exportLookbackDays));
+    if (params.source !== "mixpanel") {
+      args.push("--export-lookback-days", String(params.exportLookbackDays));
+    }
     if (params.noWatermark) args.push("--no-watermark");
     appendPrivacyFlags(args, params.privacy);
   }
-  return { runner: "node-stage", job: "prepare-run", args };
+  return nodeStage(params.source, "prepare-run", args);
 }
 
-export function stageRefreshLockCommand(owner: string): JobCommand {
-  return { runner: "node-stage", job: "refresh-lock", args: ["--owner", owner] };
+export function stageRefreshLockCommand(owner: string, source?: ImportSource): JobCommand {
+  return nodeStage(source, "refresh-lock", ["--owner", owner]);
 }
 
 export function stageCleanupRunCommand(
   runId: string,
   owner: string,
-  options: { lockOnly?: boolean } = {},
+  options: { lockOnly?: boolean; source?: ImportSource | undefined } = {},
 ): JobCommand {
   const args = ["--run-id", runId, "--owner", owner];
   if (options.lockOnly) args.push("--lock-only");
-  return { runner: "node-stage", job: "cleanup-run", args };
+  return nodeStage(options.source, "cleanup-run", args);
 }
 
 export function stageExportStartCommand(
   params: ValidatedImportParams,
   batch: Pick<PreparedBatch, "fromDay" | "toDay">,
 ): JobCommand {
-  return {
-    runner: "node-stage",
-    job: "export-start",
-    args: [
-      "--posthog-host",
-      params.posthogHost,
-      "--posthog-project",
-      params.posthogProjectId,
-      "--from",
-      batch.fromDay,
-      "--to",
-      batch.toDay,
-      "--export-lookback-days",
-      String(params.exportLookbackDays),
-    ],
-  };
+  const posthog = requirePostHog(params, "export-start");
+  return nodeStage(undefined, "export-start", [
+    ...originFlags(posthog),
+    "--from",
+    batch.fromDay,
+    "--to",
+    batch.toDay,
+    "--export-lookback-days",
+    String(posthog.exportLookbackDays),
+  ]);
 }
 
 export function stageExportStatusCommand(
@@ -377,22 +537,16 @@ export function stageExportStatusCommand(
   exportIds: readonly string[],
   owner: string,
 ): JobCommand {
-  return {
-    runner: "node-stage",
-    job: "export-status",
-    args: [
-      "--posthog-host",
-      params.posthogHost,
-      "--posthog-project",
-      params.posthogProjectId,
-      "--export-ids",
-      exportIds.join(","),
-      "--owner",
-      owner,
-    ],
-  };
+  return nodeStage(undefined, "export-status", [
+    ...originFlags(requirePostHog(params, "export-status")),
+    "--export-ids",
+    exportIds.join(","),
+    "--owner",
+    owner,
+  ]);
 }
 
+/** Stages one batch. `exportIds` are the finished PostHog exports; Mixpanel has none. */
 export function stageBatchCommand(
   params: ValidatedImportParams,
   batch: Pick<PreparedBatch, "batchRunId" | "fromDay" | "toDay">,
@@ -404,18 +558,16 @@ export function stageBatchCommand(
     batch.batchRunId,
     "--owner",
     owner,
-    "--posthog-host",
-    params.posthogHost,
-    "--posthog-project",
-    params.posthogProjectId,
+    ...originFlags(params),
     "--project",
     params.projectId,
     "--from",
     batch.fromDay,
     "--to",
     batch.toDay,
-    "--export-ids",
-    exportIds.join(","),
+    ...(params.source === "mixpanel"
+      ? ["--mixpanel-timezone", params.mixpanelTimezone]
+      : ["--export-ids", exportIds.join(",")]),
     "--now",
     params.now,
   ];
@@ -423,7 +575,7 @@ export function stageBatchCommand(
     args.push("--retention-days", String(params.retentionDays));
   }
   appendPrivacyFlags(args, params.privacy);
-  return { runner: "node-stage", job: "stage", args };
+  return nodeStage(params.source, "stage", args);
 }
 
 export function stageAdvanceWatermarkCommand(
@@ -432,28 +584,21 @@ export function stageAdvanceWatermarkCommand(
   completedThroughDay: string,
   owner: string,
 ): JobCommand {
-  return {
-    runner: "node-stage",
-    job: "advance-watermark",
-    args: [
-      "--run-id",
-      params.runId,
-      "--owner",
-      owner,
-      "--posthog-host",
-      params.posthogHost,
-      "--posthog-project",
-      params.posthogProjectId,
-      "--project",
-      params.projectId,
-      "--covered-from",
-      coveredFromDay,
-      "--completed-through",
-      completedThroughDay,
-      "--now",
-      params.now,
-    ],
-  };
+  return nodeStage(params.source, "advance-watermark", [
+    "--run-id",
+    params.runId,
+    "--owner",
+    owner,
+    ...originFlags(params),
+    "--project",
+    params.projectId,
+    "--covered-from",
+    coveredFromDay,
+    "--completed-through",
+    completedThroughDay,
+    "--now",
+    params.now,
+  ]);
 }
 
 export function stageVerifyCommand(params: ValidatedImportParams, owner: string): JobCommand {
@@ -462,10 +607,7 @@ export function stageVerifyCommand(params: ValidatedImportParams, owner: string)
     params.runId,
     "--owner",
     owner,
-    "--posthog-host",
-    params.posthogHost,
-    "--posthog-project",
-    params.posthogProjectId,
+    ...originFlags(params),
     "--project",
     params.projectId,
     "--now",
@@ -476,7 +618,7 @@ export function stageVerifyCommand(params: ValidatedImportParams, owner: string)
   if (params.retentionDays !== undefined) {
     args.push("--retention-days", String(params.retentionDays));
   }
-  return { runner: "node-stage", job: "verify", args };
+  return nodeStage(params.source, "verify", args);
 }
 
 export function importPlanCommand(
@@ -641,7 +783,48 @@ export function parseStageReport(
     totalInputRows,
     acceptedEdges: typeof report.accepted_edges === "number" ? report.accepted_edges : 0,
     hasRevenueCatEvents: report.has_revenuecat_events === true,
+    ...(report.rejected !== undefined ? { details: parseStageDetails(report) } : {}),
   };
+}
+
+function parseStageDetails(report: JobReport): StageDetails {
+  const counts = (value: Json | undefined): Record<string, number> =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.entries(value).filter((e): e is [string, number] => typeof e[1] === "number"),
+        )
+      : {};
+  const count = (value: Json | undefined) => (typeof value === "number" ? value : 0);
+  return {
+    discarded: counts(report.discarded),
+    rejected: counts(report.rejected),
+    droppedEdges: counts(report.dropped_edges),
+    deduplicatedEdges: count(report.deduplicated_edges),
+    insertIdMissing: count(report.insert_id_missing),
+  };
+}
+
+/** Adds one batch's details to the run's totals. */
+export function addStageDetails(a: StageDetails | undefined, b: StageDetails): StageDetails {
+  if (!a) return b;
+  const sum = (x: Record<string, number>, y: Record<string, number>) => {
+    const out = { ...x };
+    for (const [key, n] of Object.entries(y)) out[key] = (out[key] ?? 0) + n;
+    return out;
+  };
+  return {
+    discarded: sum(a.discarded, b.discarded),
+    rejected: sum(a.rejected, b.rejected),
+    droppedEdges: sum(a.droppedEdges, b.droppedEdges),
+    deduplicatedEdges: a.deduplicatedEdges + b.deduplicatedEdges,
+    insertIdMissing: a.insertIdMissing + b.insertIdMissing,
+  };
+}
+
+/** Seconds to sleep after a `rate_limited` report: `Retry-After`, within the bounds above. */
+export function rateLimitSleepSeconds(report: JobReport): number {
+  const asked = typeof report.retry_after_seconds === "number" ? report.retry_after_seconds : 0;
+  return Math.min(Math.max(asked, RATE_LIMIT_SLEEP_SECONDS), MAX_RATE_LIMIT_SLEEP_SECONDS);
 }
 
 export function parseImportPlan(

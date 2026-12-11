@@ -1,9 +1,13 @@
 /**
  * Shared scope hashing, R2 key layout, import profiles, per-day verification baselines,
- * and server-side conditional-PUT run lock for remote PostHog history imports (brief 6.9).
+ * and server-side conditional-PUT run lock for remote history imports (brief 6.9).
  *
  * Single source of truth imported by both `packages/cli` and `apps/jobs/container` (`stage.mjs`)
  * so R2 object keys and JSON contracts can never drift between CLI and container.
+ *
+ * PostHog keeps the keys and JSON it had before a second source existed
+ * (`test/import-posthog-pins.test.ts`). Mixpanel objects live under `mixpanel/`, because a CLI
+ * released before that reads every file in `profiles/` as a PostHog profile.
  */
 
 import { createHash } from "node:crypto";
@@ -20,11 +24,29 @@ export const ACTIVE_RUN_LOCK_VERSION = 1;
 /** Default server-side run lock TTL (2 hours; refreshed on each batch step if needed). */
 export const DEFAULT_RUN_LOCK_TTL_MS = 2 * 60 * 60 * 1000;
 
-export interface ImportScope {
+export const IMPORT_SOURCES = ["posthog", "mixpanel"] as const;
+export type ImportSource = (typeof IMPORT_SOURCES)[number];
+
+export const MIXPANEL_REGIONS = ["us", "eu", "in"] as const;
+export type MixpanelRegion = (typeof MIXPANEL_REGIONS)[number];
+
+export interface PostHogImportScope {
+  /** Absent means PostHog. */
+  readonly source?: "posthog";
   readonly posthogHost: string;
   readonly posthogProjectId: string;
   readonly hapsuProjectId: string;
 }
+
+/** The project timezone is not part of the scope: correcting it must not orphan the watermark. */
+export interface MixpanelImportScope {
+  readonly source: "mixpanel";
+  readonly mixpanelRegion: MixpanelRegion;
+  readonly mixpanelProjectId: string;
+  readonly hapsuProjectId: string;
+}
+
+export type ImportScope = PostHogImportScope | MixpanelImportScope;
 
 export interface ImportPrivacySnapshot {
   readonly collectIp: boolean;
@@ -32,19 +54,43 @@ export interface ImportPrivacySnapshot {
   readonly stripUrlQuery: boolean;
 }
 
-export interface ImportProfile {
+interface ImportProfileBase {
   readonly format: typeof IMPORT_PROFILE_FORMAT;
   readonly version: typeof IMPORT_PROFILE_VERSION;
-  readonly source: "posthog";
-  readonly posthog_host: string;
-  readonly posthog_project_id: string;
   readonly project_id: string;
   readonly privacy: ImportPrivacySnapshot;
   readonly batch_days: number;
-  readonly export_lookback_days: number;
   readonly last_run_id: string;
   readonly updated_at: string;
 }
+
+export interface PostHogImportProfile extends ImportProfileBase {
+  readonly source: "posthog";
+  readonly posthog_host: string;
+  readonly posthog_project_id: string;
+  readonly export_lookback_days: number;
+}
+
+export interface MixpanelImportProfile extends ImportProfileBase {
+  readonly source: "mixpanel";
+  readonly mixpanel_region: MixpanelRegion;
+  readonly mixpanel_project_id: string;
+  readonly mixpanel_timezone: string;
+}
+
+export type ImportProfile = PostHogImportProfile | MixpanelImportProfile;
+
+type ProfileScopeFields =
+  | "format"
+  | "version"
+  | "source"
+  | "project_id"
+  | "posthog_host"
+  | "posthog_project_id"
+  | "mixpanel_region"
+  | "mixpanel_project_id";
+export type PostHogProfileInput = Omit<PostHogImportProfile, ProfileScopeFields>;
+export type MixpanelProfileInput = Omit<MixpanelImportProfile, ProfileScopeFields>;
 
 export interface VerifyDayBaseline {
   readonly format: typeof VERIFY_DAY_FORMAT;
@@ -68,22 +114,33 @@ export interface ActiveRunLock {
   readonly expires_at: string;
 }
 
-/** Deterministic 20-hex hash for `(posthogHost, posthogProjectId, hapsuProjectId)`. */
+/** Deterministic 20-hex hash of the source project and the Hapsu project it maps to. */
 export function scopeHash(scope: ImportScope): string {
-  return createHash("sha256")
-    .update(`${scope.posthogHost}\0${scope.posthogProjectId}\0${scope.hapsuProjectId}`, "utf-8")
-    .digest("hex")
-    .slice(0, 20);
+  const identity =
+    scope.source === "mixpanel"
+      ? `mixpanel\0${scope.mixpanelRegion}\0${scope.mixpanelProjectId}\0${scope.hapsuProjectId}`
+      : `${scope.posthogHost}\0${scope.posthogProjectId}\0${scope.hapsuProjectId}`;
+  return createHash("sha256").update(identity, "utf-8").digest("hex").slice(0, 20);
+}
+
+/** Prefix under `import/` for the durable objects of one source. PostHog's stays empty. */
+export function sourceKeyPrefix(source: ImportSource | undefined): string {
+  return source === "mixpanel" ? "mixpanel/" : "";
+}
+
+/** Prefix under `import/` of every per-day verification baseline of `scope`. */
+export function verifyDayPrefix(scope: ImportScope): string {
+  return `${sourceKeyPrefix(scope.source)}verify/${scopeHash(scope)}/`;
 }
 
 /** Per-day verification baseline key under `import/`. */
 export function verifyDayKey(scope: ImportScope, day: string): string {
-  return `verify/${scopeHash(scope)}/${day}.json`;
+  return `${verifyDayPrefix(scope)}${day}.json`;
 }
 
 /** Non-secret import profile key under `import/`. */
 export function profileKey(scope: ImportScope): string {
-  return `profiles/${scopeHash(scope)}.json`;
+  return `${sourceKeyPrefix(scope.source)}profiles/${scopeHash(scope)}.json`;
 }
 
 /** Server-side concurrency run-lock key under `import/`. */
@@ -123,12 +180,8 @@ export function parseImportProfile(raw: Uint8Array, where: string): ImportProfil
     typeof obj.privacy === "object" && obj.privacy !== null && !Array.isArray(obj.privacy)
       ? (obj.privacy as Record<string, unknown>)
       : {};
-  return {
-    format: IMPORT_PROFILE_FORMAT,
-    version: IMPORT_PROFILE_VERSION,
-    source: "posthog",
-    posthog_host: String(obj.posthog_host ?? ""),
-    posthog_project_id: String(obj.posthog_project_id ?? ""),
+  const source = obj.source ?? "posthog";
+  const shared = {
     project_id: String(obj.project_id ?? ""),
     privacy: {
       collectIp: priv.collectIp === true,
@@ -139,36 +192,81 @@ export function parseImportProfile(raw: Uint8Array, where: string): ImportProfil
       typeof obj.batch_days === "number" && Number.isInteger(obj.batch_days) && obj.batch_days >= 1
         ? obj.batch_days
         : 5,
+    last_run_id: String(obj.last_run_id ?? ""),
+    updated_at: String(obj.updated_at ?? ""),
+  };
+  if (source === "mixpanel") {
+    const region = MIXPANEL_REGIONS.find((r) => r === obj.mixpanel_region);
+    if (!region) {
+      throw new StoreError(
+        `${where}: unknown mixpanel_region ${JSON.stringify(obj.mixpanel_region)}`,
+      );
+    }
+    return {
+      format: IMPORT_PROFILE_FORMAT,
+      version: IMPORT_PROFILE_VERSION,
+      source: "mixpanel",
+      mixpanel_region: region,
+      mixpanel_project_id: String(obj.mixpanel_project_id ?? ""),
+      mixpanel_timezone: String(obj.mixpanel_timezone ?? "UTC"),
+      ...shared,
+    };
+  }
+  if (source !== "posthog") {
+    throw new StoreError(`${where}: unknown import source ${JSON.stringify(source)}`);
+  }
+  return {
+    format: IMPORT_PROFILE_FORMAT,
+    version: IMPORT_PROFILE_VERSION,
+    source: "posthog",
+    posthog_host: String(obj.posthog_host ?? ""),
+    posthog_project_id: String(obj.posthog_project_id ?? ""),
     export_lookback_days:
       typeof obj.export_lookback_days === "number" &&
       Number.isInteger(obj.export_lookback_days) &&
       obj.export_lookback_days >= 0
         ? obj.export_lookback_days
         : 1,
-    last_run_id: String(obj.last_run_id ?? ""),
-    updated_at: String(obj.updated_at ?? ""),
+    ...shared,
   };
 }
 
-export async function readImportProfile(
+/** The profile type that belongs to a scope type. */
+export type ProfileOf<S extends ImportScope> = S extends MixpanelImportScope
+  ? MixpanelImportProfile
+  : PostHogImportProfile;
+
+export async function readImportProfile<S extends ImportScope>(
   store: ObjectStore,
-  scope: ImportScope,
-): Promise<ImportProfile | null> {
+  scope: S,
+): Promise<ProfileOf<S> | null> {
   const key = profileKey(scope);
   const obj = await store.get(key);
   if (!obj) return null;
-  return parseImportProfile(obj.data, store.describe(key));
+  const profile = parseImportProfile(obj.data, store.describe(key));
+  if (profile.source !== (scope.source ?? "posthog")) {
+    throw new StoreError(`${store.describe(key)}: profile belongs to source "${profile.source}"`);
+  }
+  return profile as ProfileOf<S>;
+}
+
+async function putProfile<P extends ImportProfile>(
+  store: ObjectStore,
+  scope: ImportScope,
+  profile: P,
+): Promise<P> {
+  await store.put(profileKey(scope), `${JSON.stringify(profile, null, 2)}\n`, {
+    contentType: "application/json",
+  });
+  return profile;
 }
 
 export async function writeImportProfile(
   store: ObjectStore,
-  scope: ImportScope,
-  profile: Omit<
-    ImportProfile,
-    "format" | "version" | "source" | "posthog_host" | "posthog_project_id" | "project_id"
-  >,
-): Promise<ImportProfile> {
-  const full: ImportProfile = {
+  scope: PostHogImportScope,
+  profile: PostHogProfileInput,
+): Promise<PostHogImportProfile> {
+  return putProfile(store, scope, {
     format: IMPORT_PROFILE_FORMAT,
     version: IMPORT_PROFILE_VERSION,
     source: "posthog",
@@ -176,22 +274,42 @@ export async function writeImportProfile(
     posthog_project_id: scope.posthogProjectId,
     project_id: scope.hapsuProjectId,
     ...profile,
-  };
-  await store.put(profileKey(scope), `${JSON.stringify(full, null, 2)}\n`, {
-    contentType: "application/json",
   });
-  return full;
 }
 
-export async function listImportProfiles(store: ObjectStore): Promise<ImportProfile[]> {
+export async function writeMixpanelImportProfile(
+  store: ObjectStore,
+  scope: MixpanelImportScope,
+  profile: MixpanelProfileInput,
+): Promise<MixpanelImportProfile> {
+  return putProfile(store, scope, {
+    format: IMPORT_PROFILE_FORMAT,
+    version: IMPORT_PROFILE_VERSION,
+    source: "mixpanel",
+    mixpanel_region: scope.mixpanelRegion,
+    mixpanel_project_id: scope.mixpanelProjectId,
+    project_id: scope.hapsuProjectId,
+    ...profile,
+  });
+}
+
+/** Lists the saved profiles of one source (PostHog by default). */
+export async function listImportProfiles<T extends ImportSource = "posthog">(
+  store: ObjectStore,
+  source?: T,
+): Promise<Extract<ImportProfile, { source: T }>[]> {
   if (!store.list) return [];
-  const keys = (await store.list("profiles/")).filter((k) => k.endsWith(".json")).sort();
-  const out: ImportProfile[] = [];
+  const wanted: ImportSource = source ?? "posthog";
+  const keys = (await store.list(`${sourceKeyPrefix(wanted)}profiles/`))
+    .filter((k) => k.endsWith(".json"))
+    .sort();
+  const out: Extract<ImportProfile, { source: T }>[] = [];
   for (const key of keys) {
     const obj = await store.get(key);
     if (!obj) continue;
     try {
-      out.push(parseImportProfile(obj.data, store.describe(key)));
+      const profile = parseImportProfile(obj.data, store.describe(key));
+      if (profile.source === wanted) out.push(profile as Extract<ImportProfile, { source: T }>);
     } catch {
       // Ignore corrupt profile files during discovery
     }

@@ -95,6 +95,7 @@ export async function runJobAttempt(
     timeoutMs: Math.max(timeoutMs - KILL_MARGIN_MS, 1_000),
     freshContainer: attempt > 1 || options.freshContainer === true,
     ...(command.runner ? { runner: command.runner } : {}),
+    ...(command.source ? { source: command.source } : {}),
   });
   const outcome = classify(run);
   const fields = {

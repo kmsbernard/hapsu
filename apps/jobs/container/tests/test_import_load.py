@@ -76,6 +76,8 @@ def _stage_run(
     import_store: LocalStore,
     run_id: str,
     days_payload: dict[date, dict[str, list[tuple[str, list[dict[str, Any]], bool]]]],
+    *,
+    source: str = "posthog",
 ) -> None:
     manifest_days: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for day, per_table in sorted(days_payload.items()):
@@ -94,7 +96,7 @@ def _stage_run(
         "format": import_load.MANIFEST_FORMAT,
         "version": import_load.MANIFEST_VERSION,
         "run_id": run_id,
-        "source": "posthog",
+        "source": source,
         "project_id": "my-app",
         "days": manifest_days,
     }
@@ -208,6 +210,38 @@ class TestImportLoadEndToEnd:
         assert rerun["skipped_chunks"] == 2
         assert read_lease(lease_store).released is True
         assert ev_tbl.scan().to_arrow().num_rows == 3
+
+    def test_loads_a_mixpanel_run_with_the_unchanged_loader(self, catalog, tmp_path: Path):
+        """Spec 6.9.mixpanel: a Mixpanel manifest and an import-only `observed` edge load like PostHog's."""
+        _setup_tables(catalog)
+        ctx, import_store, lease_store, _ = _make_ctx(catalog, tmp_path)
+        event = {**_event_row(CLOSED_DAY_1, "mp-1", "user-1", user_id="user-1"), "source_protocol": "mixpanel"}
+        edge = {
+            **_edge_row(CLOSED_DAY_1, "mp-1", "$device:device-1", "user-1"),
+            "edge_type": "observed",
+            "source_protocol": "mixpanel",
+        }
+        payload = {
+            CLOSED_DAY_1: {"events": [("mp-ev", [event], True)], "identity_edges": [("mp-ed", [edge], True)]}
+        }
+        _stage_run(import_store, "mp-run-b001", payload, source="mixpanel")
+
+        assert import_load.plan(ctx, "mp-run-b001", now=NOW)["status"] == "planned"
+        assert import_load.load_day(ctx, "mp-run-b001", CLOSED_DAY_1, now=NOW)["rows"] == 2
+        assert import_load.finalize(ctx, "mp-run-b001")["deleted_manifest"] is True
+        assert read_lease(lease_store).released is True
+
+        events = catalog.load_table(("hapsu", "events")).scan().to_arrow().to_pylist()
+        edges = catalog.load_table(("hapsu", "identity_edges")).scan().to_arrow().to_pylist()
+        assert [(r["event_id"], r["source_protocol"]) for r in events] == [("mp-1", "mixpanel")]
+        assert [(r["from_id"], r["to_id"], r["edge_type"], r["source_protocol"]) for r in edges] == [
+            ("$device:device-1", "user-1", "observed", "mixpanel")
+        ]
+
+        # The same chunk IDs in a later run add nothing.
+        _stage_run(import_store, "mp-run-2-b001", payload, source="mixpanel")
+        rerun = import_load.plan(ctx, "mp-run-2-b001", now=NOW)
+        assert (rerun["status"], rerun["skipped_chunks"]) == ("noop", 2)
 
     def test_imported_files_pass_ttl_drop_and_gdpr_deletion(self, catalog, tmp_path: Path):
         """Brief 6.9 gate check 4: TTL accepts imported files (column stats present), and GDPR

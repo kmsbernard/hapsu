@@ -1,7 +1,7 @@
 # hapsu-jobs container
 
 PyIceberg jobs that the `hapsu-jobs` Worker runs in a Cloudflare Container (brief 6.4):
-the weekly TTL (`ttl`), weekly GDPR batch delete (`gdpr`), and PostHog history import (`import`). All share `config`,
+the weekly TTL (`ttl`), weekly GDPR batch delete (`gdpr`), and PostHog and Mixpanel history import (`import`). All share `config`,
 `catalog`, `retry`, and `report`, and are wired into Cloudflare Cron, Workflows, and Containers by `apps/jobs/`.
 
 ```bash
@@ -426,6 +426,10 @@ re-reading the queue; requests cancelled before that publication never enter res
 | `HAPSU_COMPACTION_POLL_SECONDS` | `15` | |
 | `HAPSU_GDPR_LEASE_SECONDS` | `900` | lease duration, at least 180; renewed every third of it |
 
+The bundled Node stager (`stage.mjs`) also reads the credential of the source it imports from:
+`POSTHOG_API_KEY`, or `MIXPANEL_SERVICE_ACCOUNT` (`username:secret`). The Worker passes it only to
+stager processes of that source, never to a Python job.
+
 ## History import (`hapsu-jobs import`)
 
 `hapsu-jobs import <plan|load|finalize|release>` reads normalized NDJSON chunks (plain `.jsonl`
@@ -452,6 +456,7 @@ column statistics, and fast-appends to closed day partitions of `events` and `id
 }
 ```
 
+- `source` is `posthog` or `mixpanel`; the loader treats both the same.
 - `source` and `project_id` must match `^[A-Za-z0-9_.-]{1,64}$`; every row's `project_id` must
   equal the manifest's `project_id`.
 - Every chunk `key` must start with `<run_id>/`.

@@ -1,5 +1,5 @@
 /**
- * Closed-partition retention window and PostHog export interval math (brief 6.9).
+ * Closed-partition retention window and export interval math (brief 6.9).
  *
  * Matches `apps/jobs/container/src/hapsu_jobs/import_load.py` and `gdpr_iceberg.py`
  * identically:
@@ -16,6 +16,15 @@ export const DEFAULT_IMPORT_PREFIX = "import/";
 export const MAX_EXPORT_WINDOW_DAYS = 7;
 export const DEFAULT_BATCH_DAYS = 5;
 export const DEFAULT_EXPORT_LOOKBACK_DAYS = 1;
+/**
+ * A Mixpanel batch `[F, T]` requests `[F - 6, T + 1]` (spec `6.9.mixpanel` `__ingest_ts`): the 5-day
+ * lateness the `received_at` rule accepts, plus one day each side for project-timezone day
+ * boundaries. Tied to that rule, so it is not an option.
+ */
+export const MIXPANEL_EXPORT_LOOKBACK_DAYS = 6;
+export const MIXPANEL_EXPORT_LOOKAHEAD_DAYS = 1;
+/** Maximum Mixpanel `rate_limited` waits per batch. Matches `apps/jobs/src/import-commands.ts`. */
+export const MAX_RATE_LIMIT_WAITS = 8;
 /** Maximum `export-status` poll steps per batch before timing out (~45 min at 15s→30s→60s backoff). */
 export const MAX_POLLS_PER_BATCH = 45;
 /** Conservative Workflows step budget cap (default limit 10,000; leave headroom for retries). */
@@ -288,13 +297,13 @@ export function validateImportRunId(raw: string, label = "--run-id"): string {
 }
 
 /** Generates a valid X2 `run_id` (`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$`). */
-export function newImportRunId(now: Date): string {
+export function newImportRunId(now: Date, source: "posthog" | "mixpanel" = "posthog"): string {
   const stamp = now
     .toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}Z$/, "Z");
   const suffix = randomBytes(4).toString("hex");
-  return `posthog-${stamp}-${suffix}`;
+  return `${source}-${stamp}-${suffix}`;
 }
 
 /**
