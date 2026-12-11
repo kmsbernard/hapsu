@@ -215,7 +215,7 @@ describe("expired-condition fixture", () => {
           file: "apps/ingest/test/sample.test.ts",
           source: "// spec: 6.2.adapters\n// spec: 6.2.missing\n",
         },
-        { file: "poc/lib/test_sample.py", source: "# spec: 6.2.missing\n" },
+        { file: "harness/tools/test_sample.py", source: "# spec: 6.2.missing\n" },
       ],
       waiversBody: [
         waiver,
@@ -242,8 +242,8 @@ describe("spec tag comments", () => {
     expect(tagsInSource("pkg/test/a.test.ts", "const x = 1;\n// spec: 6.3.time\n").tags).toEqual([
       { id: "6.3.time", file: "pkg/test/a.test.ts", line: 2 },
     ]);
-    expect(tagsInSource("poc/lib/test_a.py", "# spec: 6.3.time\n").tags).toEqual([
-      { id: "6.3.time", file: "poc/lib/test_a.py", line: 1 },
+    expect(tagsInSource("harness/tools/test_a.py", "# spec: 6.3.time\n").tags).toEqual([
+      { id: "6.3.time", file: "harness/tools/test_a.py", line: 1 },
     ]);
     expect(tagsInSource("pkg/test/a.test.ts", "# spec: 6.3.time\n").tags).toEqual([]);
   });

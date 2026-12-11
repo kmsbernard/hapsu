@@ -3,7 +3,7 @@
  * pipelines and deploys the three Workers. Wrangler is what Cloudflare documents for deploying
  * Workers (it bundles, uploads, builds and pushes the Container image, creates the Workflow
  * and Durable Object migrations), and the Pipelines and Basin Catalog commands are the
- * sequence poc/lib/provision/provision.py runs.
+ * sequence harness/tools/provision/provision.py runs.
  *
  * Credentials reach Wrangler only through its environment (CLOUDFLARE_API_TOKEN), except the
  * catalog token, which `sinks create --catalog-token` and `catalog compaction enable --token`

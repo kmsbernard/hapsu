@@ -489,9 +489,9 @@ Against a disposable stack only (creates and always deletes `hapsu-c1-*` / `haps
 resources):
 
 ```bash
-uv run --env-file .env --script poc/lib/provision/provision.py run --task c1 --http-ingest -- \
+uv run --env-file .env --script harness/tools/provision/provision.py run --task c1 --http-ingest -- \
   uv run --project apps/jobs/container --frozen python apps/jobs/container/live/verify_ttl.py
-uv run --env-file .env --script poc/lib/provision/provision.py run --task c2 --http-ingest -- \
+uv run --env-file .env --script harness/tools/provision/provision.py run --task c2 --http-ingest -- \
   uv run --project apps/jobs/container --frozen python apps/jobs/container/live/verify_gdpr.py
 ```
 
@@ -499,7 +499,7 @@ The lease, self-healing compaction and the dry run (`hapsu-c5-*`, about 8 minute
 it waiting for the 180 s test lease to expire on R2's clock):
 
 ```bash
-uv run --env-file .env --script poc/lib/provision/provision.py run --task c5 --http-ingest -- \
+uv run --env-file .env --script harness/tools/provision/provision.py run --task c5 --http-ingest -- \
   uv run --project apps/jobs/container --frozen python apps/jobs/container/live/verify_lease.py
 ```
 

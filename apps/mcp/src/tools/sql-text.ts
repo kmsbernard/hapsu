@@ -79,11 +79,18 @@ export function formatUtcMinute(date: Date): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)}:00`;
 }
 
-/** Exact UTC timestamp preserving milliseconds, for cursor pagination (`before`). */
-export function sqlTimestampExact(date: Date): string {
+/**
+ * Exact UTC timestamp with six fractional digits, for cursor pagination (`before`). A Date stops
+ * at milliseconds, so `subMillisMicros` (0-999) carries the microseconds below it.
+ */
+export function sqlTimestampMicros(date: Date, subMillisMicros = 0): string {
   if (Number.isNaN(date.getTime())) throw new SqlValueError("invalid date");
+  if (!Number.isInteger(subMillisMicros) || subMillisMicros < 0 || subMillisMicros > 999) {
+    throw new SqlValueError(`microseconds must be an integer from 0 to 999: ${subMillisMicros}`);
+  }
   const iso = date.toISOString(); // YYYY-MM-DDTHH:MM:SS.sssZ
-  return `TIMESTAMP '${iso.slice(0, 10)} ${iso.slice(11, 23)}'`;
+  const micros = String(subMillisMicros).padStart(3, "0");
+  return `TIMESTAMP '${iso.slice(0, 10)} ${iso.slice(11, 23)}${micros}'`;
 }
 
 export const MINUTE_MS = 60_000;

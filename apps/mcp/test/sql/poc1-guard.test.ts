@@ -1,15 +1,15 @@
 // spec: 6.7.requirements
 /**
- * The scan guard against PoC 1's own measurements (poc/1/golden/guard-cases.json, rebuilt by
- * poc/1/golden/record-guard-cases.ts). Each case carries the SQL PoC 1 ran, a fresh EXPLAIN of
+ * The scan guard against PoC 1's own measurements (apps/mcp/test/golden/guard-cases.json, a
+ * frozen recording). Each case carries the SQL PoC 1 ran, a fresh EXPLAIN of
  * it on the real engine (estimate and scan nodes; only for queries the static guard accepts) and
  * what PoC 1 measured when it ran it. The table below is the intended decision for every case.
  */
 
 import { describe, expect, it } from "vitest";
-import cases from "../../../../poc/1/golden/guard-cases.json";
 import type { QueryEngine } from "../../src/sql/engine.ts";
 import { DEFAULT_MAX_SCAN_BYTES, runGuardedQuery } from "../../src/sql/guarded.ts";
+import cases from "../golden/guard-cases.json";
 
 type Outcome =
   | "runs"

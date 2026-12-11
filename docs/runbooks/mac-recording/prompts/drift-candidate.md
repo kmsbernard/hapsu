@@ -22,7 +22,7 @@ reported:
 
 A candidate does not land in `fixtures/` and does not change a pin.
 
-Follow [../rn-drift-candidate.md](../rn-drift-candidate.md) using [poc/5/rn-recorder/agent/rn-drift-candidate.ts](../../../../poc/5/rn-recorder/agent/rn-drift-candidate.ts) with `--protocol <protocol> --sender <sender> --sdk-version <reported>`. Do not pass `--latest` when the weekly drift report already gave the reported version.
+Follow [../rn-drift-candidate.md](../rn-drift-candidate.md) using [harness/recorders/rn/agent/rn-drift-candidate.ts](../../../../harness/recorders/rn/agent/rn-drift-candidate.ts) with `--protocol <protocol> --sender <sender> --sdk-version <reported>`. Do not pass `--latest` when the weekly drift report already gave the reported version.
 
 If the script exits `2` with `BLOCKED_ENV` (including if drift returns `NATIVE_UPDATE_DUE` with a candidate directory) or `BLOCKED_NEEDS_HUMAN`, stop and report the exact output. Do not copy the scratch tree into the repo.
 

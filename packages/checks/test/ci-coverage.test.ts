@@ -40,9 +40,9 @@ const JOBS: PackageInfo = {
   },
 };
 
-const POC: PackageInfo = {
-  packageJson: "poc/5/web-recorder/package.json",
-  dir: "poc/5/web-recorder",
+const RECORDER: PackageInfo = {
+  packageJson: "harness/recorders/web/package.json",
+  dir: "harness/recorders/web",
   name: "web-recorder",
   workspace: false,
   scripts: { test: "vitest run" },
@@ -50,8 +50,8 @@ const POC: PackageInfo = {
 
 const GDPR = "apps/jobs/container/tests/test_gdpr.py";
 const EXTRA = "apps/jobs/container/tests-extra/test_a.py";
-const GENERATE = "poc/lib/generate/test_generate.py";
-const PROVISION = "poc/lib/provision/test_provision.py";
+const EXAMPLE = "harness/tools/example/test_example.py";
+const PROVISION = "harness/tools/provision/test_provision.py";
 
 function root(script: string): PackageInfo {
   return {
@@ -85,9 +85,9 @@ interface Row {
 const ROWS: readonly Row[] = [
   {
     name: "recursive pnpm test covers workspace scripts only",
-    packages: [root("pnpm -r test"), INGEST, POC],
+    packages: [root("pnpm -r test"), INGEST, RECORDER],
     steps: [{ run: "pnpm test" }],
-    want: ["uncovered-script:poc/5/web-recorder/package.json"],
+    want: ["uncovered-script:harness/recorders/web/package.json"],
   },
   {
     name: "a non-recursive root script does not cover workspace packages",
@@ -128,8 +128,8 @@ const ROWS: readonly Row[] = [
   {
     name: "a python path in the step covers that file only",
     packages: [],
-    python: [GENERATE, PROVISION],
-    steps: [{ run: "uv run --script poc/lib/generate/test_generate.py" }],
+    python: [EXAMPLE, PROVISION],
+    steps: [{ run: "uv run --script harness/tools/example/test_example.py" }],
     want: [`uncovered-file:${PROVISION}`],
   },
   {
@@ -138,7 +138,7 @@ const ROWS: readonly Row[] = [
     python: [PROVISION],
     steps: [
       {
-        run: "uv run --project apps/jobs/container --frozen pytest -q -p no:cacheprovider poc/lib/provision/test_provision.py",
+        run: "uv run --project apps/jobs/container --frozen pytest -q -p no:cacheprovider harness/tools/provision/test_provision.py",
       },
     ],
     want: [],
@@ -159,22 +159,22 @@ const ROWS: readonly Row[] = [
   },
   {
     name: "an allowlist entry with reason and expires_when covers a script and a file",
-    packages: [POC],
+    packages: [RECORDER],
     python: [PROVISION],
     steps: [],
-    scripts: [scriptEntry(POC.packageJson)],
+    scripts: [scriptEntry(RECORDER.packageJson)],
     files: [fileEntry(PROVISION)],
     want: [],
   },
   {
     name: "a missing expires_when does not cover the script",
-    packages: [POC],
+    packages: [RECORDER],
     steps: [],
     raw: {
-      scripts: [{ package: POC.packageJson, reason: REASON, expires_when: "  " }],
+      scripts: [{ package: RECORDER.packageJson, reason: REASON, expires_when: "  " }],
       files: [],
     },
-    want: ["invalid:ci-allowlist", "uncovered-script:poc/5/web-recorder/package.json"],
+    want: ["invalid:ci-allowlist", "uncovered-script:harness/recorders/web/package.json"],
   },
   {
     name: "a blank reason does not cover the file",
@@ -190,10 +190,10 @@ const ROWS: readonly Row[] = [
   {
     name: "allowlisting a file ci already runs is stale",
     packages: [],
-    python: [GENERATE],
-    steps: [{ run: "uv run --script poc/lib/generate/test_generate.py" }],
-    files: [fileEntry(GENERATE)],
-    want: [`stale-file:${GENERATE}`],
+    python: [EXAMPLE],
+    steps: [{ run: "uv run --script harness/tools/example/test_example.py" }],
+    files: [fileEntry(EXAMPLE)],
+    want: [`stale-file:${EXAMPLE}`],
   },
   {
     name: "allowlisting a path that is not a test file is stale",
@@ -204,10 +204,10 @@ const ROWS: readonly Row[] = [
   },
   {
     name: "a duplicate allowlist entry is invalid and the first still covers",
-    packages: [POC],
+    packages: [RECORDER],
     steps: [],
     raw: {
-      scripts: [scriptEntry(POC.packageJson), scriptEntry(POC.packageJson)],
+      scripts: [scriptEntry(RECORDER.packageJson), scriptEntry(RECORDER.packageJson)],
       files: [],
     },
     want: ["invalid:ci-allowlist"],

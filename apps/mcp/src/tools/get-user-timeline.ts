@@ -25,7 +25,7 @@ import {
   sqlInteger,
   sqlString,
   sqlTimestamp,
-  sqlTimestampExact,
+  sqlTimestampMicros,
   sqlValue,
 } from "./sql-text.ts";
 import { defineTool, type Issue, type ToolContext } from "./types.ts";
@@ -91,14 +91,25 @@ export const getUserTimelineInput = z.strictObject({
 export type GetUserTimelineInput = z.output<typeof getUserTimelineInput>;
 
 export interface ParsedCursor {
+  /** Millisecond part of the cursor; `subMillisMicros` holds the rest. */
   readonly occurredAt: Date;
+  /** Microseconds below the millisecond (0-999). 0 for second- and millisecond-precision input. */
+  readonly subMillisMicros: number;
   readonly eventId?: string | undefined;
 }
 
+/** Fractional digits 4-6 of a timestamp string, which a JS Date cannot hold (`.123789` -> 789). */
+function subMillisMicrosOf(timestamp: string): number {
+  const digits = /\.\d{3}(\d{1,3})/.exec(timestamp)?.[1];
+  return digits === undefined ? 0 : Number(digits.padEnd(3, "0"));
+}
+
 /**
- * Parses either an explicit-zone ISO-8601 timestamp (`2026-12-01T12:00:00.000Z`) or a composite
- * tie-breaking cursor (`2026-12-01T12:00:00.000Z|ev-42`). Rejects zone-less timestamps so local
- * Node runs (`hapsu tool call`) and Cloudflare Workers never disagree on timezone.
+ * Parses either an explicit-zone ISO-8601 timestamp (`2026-12-01T12:00:00Z`, with up to six
+ * fractional digits) or a composite tie-breaking cursor (`2026-12-01T12:00:00.123456Z|ev-42`).
+ * `events.occurred_at` has microsecond precision, so all six digits are kept. Rejects zone-less
+ * timestamps so local Node runs (`hapsu tool call`) and Cloudflare Workers never disagree on
+ * timezone.
  */
 export function parseCursor(
   raw: string | undefined,
@@ -125,13 +136,27 @@ export function parseCursor(
       return { ok: false, message: "before cursor contains an invalid event_id tiebreaker." };
     }
   }
-  return { ok: true, cursor: { occurredAt: new Date(ms), eventId: idPart } };
+  return {
+    ok: true,
+    cursor: {
+      occurredAt: new Date(ms),
+      subMillisMicros: subMillisMicrosOf(tsPart),
+      eventId: idPart,
+    },
+  };
 }
 
 export function formatCompositeCursor(occurredAt: unknown, eventId: unknown): string | null {
   const parsed = parseEngineTimestamp(occurredAt);
   if (!parsed) return null;
-  const iso = parsed.toISOString();
+  // Basin returns microsecond epochs when numeric (see parseEngineTimestamp).
+  const subMillisMicros =
+    typeof occurredAt === "number"
+      ? occurredAt > 1e14
+        ? Math.floor(occurredAt) % 1000
+        : 0
+      : subMillisMicrosOf(String(occurredAt));
+  const iso = parsed.toISOString().replace("Z", `${String(subMillisMicros).padStart(3, "0")}Z`);
   if (
     typeof eventId === "string" &&
     eventId.length > 0 &&
@@ -165,7 +190,7 @@ export function userTimelineEventsSql(ctx: ToolContext, opts: TimelineEventsSqlO
 
   const cursorPredicates: string[] = [];
   if (opts.cursor) {
-    const tsSql = sqlTimestampExact(opts.cursor.occurredAt);
+    const tsSql = sqlTimestampMicros(opts.cursor.occurredAt, opts.cursor.subMillisMicros);
     if (opts.cursor.eventId !== undefined) {
       cursorPredicates.push(
         `(occurred_at < ${tsSql} OR (occurred_at = ${tsSql} AND event_id < ${sqlString(opts.cursor.eventId)}))`,

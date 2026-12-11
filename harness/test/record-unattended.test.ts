@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   resolveInitialScenario,
   UnsupportedScenarioError,
-} from "../../poc/5/rn-recorder/recorder/recorder.ts";
+} from "../../harness/recorders/rn/recorder/recorder.ts";
 import {
   buildRecordDispatchPlan,
   DEFAULT_UNATTENDED_TIMEOUT_SECONDS,
@@ -42,7 +42,7 @@ function makeValidDarwinReport(overrides?: Partial<EnvCheckReport>): EnvCheckRep
 
 function makeTempRepoWithProbe(scriptBody: string): { repoRoot: string; cleanup: () => void } {
   const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-record-unattended-"));
-  const agentDir = path.join(repoRoot, "poc/5/rn-recorder/agent");
+  const agentDir = path.join(repoRoot, "harness/recorders/rn/agent");
   fs.mkdirSync(agentDir, { recursive: true });
   const probePath = path.join(agentDir, "env-check.sh");
   fs.writeFileSync(probePath, scriptBody, { mode: 0o755 });
@@ -228,7 +228,7 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       expect(interactivePlan.unattended).toBeUndefined();
       expect(interactivePlan.env).toBeUndefined();
       expect(interactivePlan.timeoutMs).toBeUndefined();
-      expect(interactivePlan.args).toContain("/repo/poc/5/rn-recorder/recorder/recorder.ts");
+      expect(interactivePlan.args).toContain("/repo/harness/recorders/rn/recorder/recorder.ts");
       expect(interactivePlan.args).not.toContain("--unattended");
       expect(interactivePlan.args).not.toContain("--fail-closed-keys");
     }
@@ -300,7 +300,7 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       expect(happyPlan.env).toEqual({
         HAPSU_RECORD_UNATTENDED: "1",
       });
-      expect(happyPlan.args).toContain("/repo/poc/5/rn-recorder/recorder/recorder.ts");
+      expect(happyPlan.args).toContain("/repo/harness/recorders/rn/recorder/recorder.ts");
       expect(happyPlan.args).toContain("--unattended");
       expect(happyPlan.args).toContain("--mode");
       expect(happyPlan.args).toContain("payloads");
@@ -1135,7 +1135,7 @@ exit 1
         process.execPath,
         [
           "--experimental-strip-types",
-          path.join(REPO_ROOT, "poc/5/rn-recorder/recorder/recorder.ts"),
+          path.join(REPO_ROOT, "harness/recorders/rn/recorder/recorder.ts"),
           "--upstream",
           "stub",
           "--protocol",

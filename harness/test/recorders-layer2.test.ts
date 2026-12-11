@@ -14,7 +14,7 @@ import {
   reconcileWebJourneyFiles,
   takePlannedFault,
   type WebPlannedFault,
-} from "../../poc/5/web-recorder/helpers.mjs";
+} from "../../harness/recorders/web/helpers.mjs";
 import {
   type Call,
   checkLayer2CallFacts,
@@ -226,10 +226,10 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "harness/import/seed.ts",
       "apps/ingest/contract/run.ts",
       "apps/ingest/contract/sdk/harness.py",
-      "poc/5/web-recorder/record.mjs",
-      "poc/5/web-recorder/helpers.mjs",
-      "poc/5/rn-recorder/recorder/upstream.ts",
-      "poc/5/rn-recorder/recorder/recorder.ts",
+      "harness/recorders/web/record.mjs",
+      "harness/recorders/web/helpers.mjs",
+      "harness/recorders/rn/recorder/upstream.ts",
+      "harness/recorders/rn/recorder/recorder.ts",
       "harness/cli/record.ts",
       "harness/cli/recorder-proxy.ts",
       "harness/cli/record-webhook.ts",
@@ -254,14 +254,14 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       expect(codeOnly, `${rel} must not hardcode protocol names`).not.toMatch(forbidden);
     }
 
-    // Also verify poc/5/rn-recorder/recorder/lib.ts has no protocol names outside the
+    // Also verify harness/recorders/rn/recorder/lib.ts has no protocol names outside the
     // single backward-compat export alias for untouched PoC 5 postprocess.ts.
     const libContent = fs
-      .readFileSync(path.join(REPO_ROOT, "poc/5/rn-recorder/recorder/lib.ts"), "utf8")
+      .readFileSync(path.join(REPO_ROOT, "harness/recorders/rn/recorder/lib.ts"), "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/\/\/.*$/gm, "")
       .replace(/export const POSTHOG_FIXTURE_HEADERS = ADAPTER_FIXTURE_HEADERS;/g, "");
-    expect(libContent, "poc/5/rn-recorder/recorder/lib.ts must not name protocols").not.toMatch(
+    expect(libContent, "harness/recorders/rn/recorder/lib.ts must not name protocols").not.toMatch(
       forbidden,
     );
   });

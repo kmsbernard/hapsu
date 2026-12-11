@@ -1,6 +1,6 @@
 // RevenueCat profile for the unattended live webhook recorder (H12, #129).
 // Approvals, project authorization and credentials come from the #74 L2 helpers
-// (`poc/5/rn-recorder/agent/revenuecat/lib.ts`), so the recorder and the trigger scripts read the
+// (`harness/recorders/rn/agent/revenuecat/lib.ts`), so the recorder and the trigger scripts read the
 // same state directory the same way. Nothing here calls the network.
 import { timingSafeEqual } from "node:crypto";
 import {
@@ -9,7 +9,7 @@ import {
   evaluateApproval,
   INGEST_WEBHOOK_PATH,
   loadState,
-} from "../../../poc/5/rn-recorder/agent/revenuecat/lib.ts";
+} from "../../../harness/recorders/rn/agent/revenuecat/lib.ts";
 import type { LiveWebhookProfile, SignatureCheck } from "../../cli/record-webhook-live.ts";
 import type { Call, DecodedRequest } from "../../core/index.ts";
 import { signRevenueCatPayload } from "./render.ts";

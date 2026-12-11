@@ -3,7 +3,7 @@
     "id": "segment-rn-legacy-2.20.5-android",
     "scope": "segment/rn-legacy",
     "fixtures": ["fixtures/segment/rn-legacy/2.20.5/constructed/batch-android.json"],
-    "reason": "The pinned Segment React Native 2.20.5 cannot be recorded on the Android Emulator: its Android native module (AnalyticsReactNativeModule.kt) fails :compileDebugKotlin on React Native 0.88.1 because currentActivity was removed and the ActivityEventListener signatures changed (poc/5/rn-recorder/app/variants/segment-legacy/README.md). iOS is recorded in recorded-ios/ (#94). Recording Android needs a separate sample app on an older React Native, and a patched SDK would no longer send the 2.20.5 wire, so batch-android.json stays constructed by hand from the 2.20.5 source.",
+    "reason": "The pinned Segment React Native 2.20.5 cannot be recorded on the Android Emulator: its Android native module (AnalyticsReactNativeModule.kt) fails :compileDebugKotlin on React Native 0.88.1 because currentActivity was removed and the ActivityEventListener signatures changed (harness/recorders/rn/app/variants/segment-legacy/README.md). iOS is recorded in recorded-ios/ (#94). Recording Android needs a separate sample app on an older React Native, and a patched SDK would no longer send the 2.20.5 wire, so batch-android.json stays constructed by hand from the 2.20.5 source.",
     "approved_by": "maintainer",
     "approved_on": "2026-12-10"
   },

@@ -4,7 +4,7 @@ Catalog and R2 (conditional writes, Date / Last-Modified, the maintenance API).
 Run it only inside a disposable stack (it needs the HTTP stream endpoints):
 
     set -a; . ./.env; set +a
-    uv run --script poc/lib/provision/provision.py run --task c5 --http-ingest -- \
+    uv run --script harness/tools/provision/provision.py run --task c5 --http-ingest -- \
       uv run --project apps/jobs/container --frozen python apps/jobs/container/live/verify_lease.py
 
 Steps, every job a real `python -m hapsu_jobs gdpr ...` process: send one row per stream

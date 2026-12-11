@@ -13,7 +13,7 @@ import {
   writeApprovals,
   writePrivateCredentials,
   writeScratchProject,
-} from "../../poc/5/rn-recorder/agent/revenuecat/lib.ts";
+} from "../../harness/recorders/rn/agent/revenuecat/lib.ts";
 import {
   buildRecordDispatchPlan,
   parseRecordArgs,

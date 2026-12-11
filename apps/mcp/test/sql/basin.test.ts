@@ -24,7 +24,7 @@ const QUERY_OK = day0(3).full_response_sample;
 const EXPLAIN_FULL = day0(1).explain_full_sample;
 const EXPLAIN_EMPTY = day0(1).explain_received_at_future_sample;
 const MIN_BY_ERROR = (day0(6).min_by_support as { error: unknown }).error;
-// Real budget rejections recorded by PoC 1 (poc/1/results/measurements.json).
+// Real budget rejections recorded by PoC 1.
 const BUDGET_C7 = recorded.budget_422.C7_persons_merged_exact;
 const BUDGET_F9 = recorded.budget_422.F9_raw_ordered_single_scan;
 const plan = (name: keyof typeof recorded.plans) => recorded.plans[name].body;

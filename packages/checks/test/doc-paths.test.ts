@@ -13,10 +13,6 @@ const WAIVERS: readonly {
   readonly reason: string;
 }[] = [];
 
-function isPocReport(rel: string): boolean {
-  return /^poc\/[^/]+\/report\.(md|json)$/.test(rel);
-}
-
 const ignoredCache = new Map<string, boolean>();
 function gitignored(rel: string): boolean {
   const cached = ignoredCache.get(rel);
@@ -44,7 +40,7 @@ describe("backtick repo paths in docs", () => {
   it("resolve, aside from historical records and listed waivers", () => {
     const hits: string[] = [];
     const used = new Set<string>();
-    for (const rel of markdownFiles({ skipPoc: true })) {
+    for (const rel of markdownFiles()) {
       if (
         isHistoricalFile(rel) ||
         (rel.startsWith("docs/reviews/") && rel !== "docs/reviews/README.md")
@@ -68,7 +64,6 @@ describe("backtick repo paths in docs", () => {
         for (const span of spansOnLine(line)) {
           if (!isRepoPath(span)) continue;
           const normalized = span.replace(/^\.\//, "");
-          if (isPocReport(normalized)) continue;
           if (!existsSync(path.join(repoRoot, normalized)) && gitignored(normalized)) continue;
           const waiver = WAIVERS.find((item) => item.file === rel && item.path === normalized);
           if (!existsSync(path.join(repoRoot, normalized))) {

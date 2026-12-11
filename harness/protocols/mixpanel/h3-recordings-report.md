@@ -48,4 +48,4 @@ Two real SDK resent-record captures were recorded against the local stub (`resul
 
 ## Reproduction
 
-Run `pnpm harness record mixpanel python --mode faults --upstream stub --out <scratch>` and the equivalent command with `web`. For virtual devices, build the pinned recorder app, run one sender at a time, and use the unattended baseline and fault commands in the recorder checklist. Commit the baseline fixtures and generated call facts from a completed run. [RN recorder checklist](../../../poc/5/rn-recorder/CHECKLIST.md#unattended-mixpanel-recording-on-a-disposable-simulator)
+Run `pnpm harness record mixpanel python --mode faults --upstream stub --out <scratch>` and the equivalent command with `web`. For virtual devices, build the pinned recorder app, run one sender at a time, and use the unattended baseline and fault commands in the recorder checklist. Commit the baseline fixtures and generated call facts from a completed run. [RN recorder checklist](../../../harness/recorders/rn/CHECKLIST.md#unattended-mixpanel-recording-on-a-disposable-simulator)

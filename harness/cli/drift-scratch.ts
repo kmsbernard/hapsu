@@ -394,7 +394,7 @@ export function buildScratchRecordPlan(args: {
           command: process.execPath,
           args: [
             "--experimental-strip-types",
-            path.join(repoRoot, "poc/5/web-recorder/record.mjs"),
+            path.join(repoRoot, "harness/recorders/web/record.mjs"),
             "--protocol",
             protocol.protocol,
             "--mode",

@@ -7,7 +7,7 @@ The Mac agent never contacts the PM or Minsik. It stops, writes a run report, an
 | Action | Approver | Money |
 |---|---|---|
 | Installing a tool, an Xcode runtime, an Android system image, Maestro, cloudflared, CocoaPods, or a JDK | The PM (brief amendment 15) | Expected cost 0 unless a purchase is required. State the number. |
-| First real run of [bootstrap.sh](../../../poc/5/rn-recorder/agent/bootstrap.sh) (`--apply`) | The PM (brief amendment 15) | 0. Downloads the pinned Node and pnpm only. |
+| First real run of [bootstrap.sh](../../../harness/recorders/rn/agent/bootstrap.sh) (`--apply`) | The PM (brief amendment 15) | 0. Downloads the pinned Node and pnpm only. |
 | Changing the `claude -p` tool allowlist | The PM (brief amendment 15) | 0 |
 | RevenueCat throwaway project, plan or Pro upgrade, API keys, tunnel, any other vendor cost | The PM while the hapsu total stays at or under $100/month. Minsik Kim when the total would be above $100/month (brief amendment 15). | State the expected USD per month. |
 | Golden-row `--reason` text | A maintainer | The agent still does not pass `--reason`. |
@@ -23,7 +23,7 @@ A tunnel is approval-gated even when its expected cost is 0. It exposes a local 
 
 Stop before the command. Do not run it "just to see". Do not install, create a project, open a tunnel, or widen the allowlist in the same turn as the request.
 
-Write `poc/5/rn-recorder/results/runs/<run-id>/report.md` in the worktree. Commit and push only that report, after the secret scan in [rn-ios-android.md](./rn-ios-android.md). Do not commit fixtures for a blocked run. If the report itself would have to contain a secret value, do not write the value and do not push.
+Write `harness/recorders/rn/results/runs/<run-id>/report.md` in the worktree. Commit and push only that report, after the secret scan in [rn-ios-android.md](./rn-ios-android.md). Do not commit fixtures for a blocked run. If the report itself would have to contain a secret value, do not write the value and do not push.
 
 Use one of these statuses:
 

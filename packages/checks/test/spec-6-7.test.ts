@@ -265,8 +265,8 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     }
   });
 
-  it("row 3 (Minimum Spec & Cost): aligns spec 6.7, costs-and-quotas.md, and README.md with poc/5/report.json", () => {
-    const report = JSON.parse(read("poc/5/report.json")) as Poc5Report;
+  it("row 3 (Minimum Spec & Cost): aligns spec 6.7, costs-and-quotas.md, and README.md with docs/evidence/poc-5.json", () => {
+    const report = JSON.parse(read("docs/evidence/poc-5.json")) as Poc5Report;
     expect(report.verdict).toBe("PASS");
     const tiers = report.criteria.empirical_cost_and_reconciliation.details.cost_model.tiers;
     const t10 = tiers.find((tier) => tier.monthly_events === 10_000_000);
@@ -316,7 +316,7 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     expect(scaleRow).toContain("v0 (Lean Basin)");
     expect(scaleRow).toContain("without modifying the ingest path");
 
-    const poc1 = JSON.parse(read("poc/1/report.json")) as Poc1Report;
+    const poc1 = JSON.parse(read("docs/evidence/poc-1.json")) as Poc1Report;
     expect(poc1.verdict.code).toBe("PASS");
     expect(poc1.dataset.events_rows).toBeGreaterThanOrEqual(100_000_000);
     expect(poc1.dataset.loaded_layout.events_x6.rows).toBeGreaterThanOrEqual(600_000_000);
@@ -351,13 +351,13 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     expect(check7?.details.min_snapshot_days_confirmed).toBe(1);
 
     // PoC 2 24h soak freshness p95 < 150 s with all probes seen.
-    const poc2 = JSON.parse(read("poc/2/report.json")) as Poc2Report;
+    const poc2 = JSON.parse(read("docs/evidence/poc-2.json")) as Poc2Report;
     expect(poc2.freshness.events.seen).toBe(poc2.freshness.events.probes);
     expect(poc2.freshness.events.probes).toBeGreaterThan(4000);
     expect(poc2.freshness.events.upper.p95).toBeLessThan(150);
 
     // PoC 3 Follow-up Check A confirms physical file removal from R2 after 1d snapshot expiry with zero resurrection.
-    const poc3 = JSON.parse(read("poc/3/report.json")) as Poc3Report;
+    const poc3 = JSON.parse(read("docs/evidence/poc-3.json")) as Poc3Report;
     expect(poc3.followup_status.a_expiry_and_recheck).toBe("PASS");
     expect(poc3.followup_status.b_pipelines_rewrite).toBe("PASS");
     const expiry = poc3.criteria.find((c) => c.id === "old_files_gone_after_expiry");
@@ -409,8 +409,8 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     expect(jobsWrangler).toContain('"preview_urls": false');
     expect(jobsWrangler).toContain('"HAPSU_CATALOG_TOKEN"');
 
-    // Leaked-key attack simulation results in costs-and-quotas.md match poc/5/report.json.
-    const report = JSON.parse(read("poc/5/report.json")) as Poc5Report;
+    // Leaked-key attack simulation results in costs-and-quotas.md match docs/evidence/poc-5.json.
+    const report = JSON.parse(read("docs/evidence/poc-5.json")) as Poc5Report;
     const attack = report.criteria.leaked_key_attack;
     expect(attack.status).toBe("PASS");
     const costsGuide = read("docs/guides/costs-and-quotas.md");

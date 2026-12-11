@@ -6,7 +6,7 @@ This directory is the procedure for the local coding agent on Minsik's always-on
 
 Amendment 15 puts those recordings, drift candidates, and RevenueCat live-delivery recording in scope for this Mac. That brief row is on main. Where this directory disagrees with it, the brief wins and this directory is updated.
 
-The deterministic work is `pnpm harness`. `pnpm harness record` accepts `--unattended` (and optional `--scenario <id>`, `--timeout SEC`) for `rn-expo` senders: it runs `poc/5/rn-recorder/agent/env-check.sh` first, starts the recorder with `--unattended --fail-closed-keys` (auto-starting the scenario and exiting `0` once the Expo in-app driver launched with `EXPO_PUBLIC_HAPSU_DRIVE=1` posts `driver-finished`), and exits `2` with `BLOCKED_ENV` on non-macOS hosts, missing/mismatched required tools, or session timeout. If the CLI reports a missing tool that requires installing software, the agent escalates as `BLOCKED_APPROVAL` (see [approvals.md](./approvals.md)) rather than installing anything. Do not pass `--interactive` and do not assemble a manual recorder session around a `BLOCKED_ENV` stop.
+The deterministic work is `pnpm harness`. `pnpm harness record` accepts `--unattended` (and optional `--scenario <id>`, `--timeout SEC`) for `rn-expo` senders: it runs `harness/recorders/rn/agent/env-check.sh` first, starts the recorder with `--unattended --fail-closed-keys` (auto-starting the scenario and exiting `0` once the Expo in-app driver launched with `EXPO_PUBLIC_HAPSU_DRIVE=1` posts `driver-finished`), and exits `2` with `BLOCKED_ENV` on non-macOS hosts, missing/mismatched required tools, or session timeout. If the CLI reports a missing tool that requires installing software, the agent escalates as `BLOCKED_APPROVAL` (see [approvals.md](./approvals.md)) rather than installing anything. Do not pass `--interactive` and do not assemble a manual recorder session around a `BLOCKED_ENV` stop.
 
 ## What the agent is allowed to do
 
@@ -17,7 +17,7 @@ It commits only:
 - fixture files for that protocol and sender
 - the matching calls and rows files
 - deletions of lines in [harness/reencoded-wire.json](../../../harness/reencoded-wire.json) that name fixtures this session replaced
-- the run report under `poc/5/rn-recorder/results/runs/<run-id>/report.md`
+- the run report under `harness/recorders/rn/results/runs/<run-id>/report.md`
 
 It does not open a pull request. The implementer agent opens it. It does not merge. The PM merges when CI is green and the diff stays inside that commit scope (brief amendment 15).
 
@@ -57,7 +57,7 @@ Q5 (whether `NATIVE_UPDATE_DUE` opens an issue) and Q10 (a `host` field on sende
 | [prompts/drift-candidate.md](./prompts/drift-candidate.md) | Prompt for `claude -p`: drift candidate |
 | [prompts/revenuecat-l2.md](./prompts/revenuecat-l2.md) | Prompt for `claude -p`: RevenueCat L2 |
 
-The scripts live in [poc/5/rn-recorder/agent/README.md](../../../poc/5/rn-recorder/agent/README.md). [poc/5/rn-recorder/CHECKLIST.md](../../../poc/5/rn-recorder/CHECKLIST.md) is the human tap procedure. The Mac agent does not follow it. Segment, PostHog, and Mixpanel journeys are driven inside the app.
+The scripts live in [harness/recorders/rn/agent/README.md](../../../harness/recorders/rn/agent/README.md). [harness/recorders/rn/CHECKLIST.md](../../../harness/recorders/rn/CHECKLIST.md) is the human tap procedure. The Mac agent does not follow it. Segment, PostHog, and Mixpanel journeys are driven inside the app.
 
 ## Run loop
 
@@ -76,7 +76,7 @@ Every run writes a report, including a run that passes. The report has no raw re
 
 ## Headless session
 
-The Mac already has a logged-in GUI session. Simulators need one. The agent does not log a user in. For the length of the run it holds `caffeinate -dimsu` and stops that process at the end. The Android emulator starts with `-no-window`. The sample app is an Expo dev build: `npx expo prebuild`, then `npx expo run:ios` or `npx expo run:android` from [poc/5/rn-recorder/app](../../../poc/5/rn-recorder/app).
+The Mac already has a logged-in GUI session. Simulators need one. The agent does not log a user in. For the length of the run it holds `caffeinate -dimsu` and stops that process at the end. The Android emulator starts with `-no-window`. The sample app is an Expo dev build: `npx expo prebuild`, then `npx expo run:ios` or `npx expo run:android` from [harness/recorders/rn/app](../../../harness/recorders/rn/app).
 
 `claude -p` is limited to `xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, and read-only shell. Widening that allowlist is an approval, asked for in [approvals.md](./approvals.md).
 

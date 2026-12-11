@@ -6,7 +6,7 @@ PreconditionFailed so callers can re-read and retry (compare-and-swap).
 
 R2 is reached through its S3 API with Signature V4. R2 derives S3 credentials from a
 Cloudflare API token: the access key ID is the token's ID and the secret is the SHA-256 hex
-of the token value (the same rule poc/lib/provision uses). Explicit S3 keys can be given
+of the token value (the same rule harness/tools/provision uses). Explicit S3 keys can be given
 instead. The local store is for tests and local runs; its preconditions are checked but
 not atomic across processes.
 

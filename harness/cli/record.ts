@@ -588,7 +588,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Evaluates a parsed JSON report from `poc/5/rn-recorder/agent/env-check.sh`.
+ * Evaluates a parsed JSON report from `harness/recorders/rn/agent/env-check.sh`.
  * Validates schema, OS, item array/entry structure, required tools, and `console_user`.
  */
 export function evaluateEnvCheckReport(
@@ -721,13 +721,13 @@ export function evaluateEnvCheckReport(
 }
 
 /**
- * Runs the read-only environment probe (`poc/5/rn-recorder/agent/env-check.sh`) and evaluates it.
+ * Runs the read-only environment probe (`harness/recorders/rn/agent/env-check.sh`) and evaluates it.
  */
 export async function runEnvCheckProbe(
   repoRoot: string = REPO_ROOT,
   options?: { readonly timeoutMs?: number | undefined; readonly killGraceMs?: number | undefined },
 ): Promise<EnvProbeResult> {
-  const probeScript = path.join(repoRoot, "poc/5/rn-recorder/agent/env-check.sh");
+  const probeScript = path.join(repoRoot, "harness/recorders/rn/agent/env-check.sh");
   if (!fs.existsSync(probeScript)) {
     return {
       ok: false,
@@ -892,7 +892,7 @@ export function buildRecordDispatchPlan(
       command: process.execPath,
       args: [
         "--experimental-strip-types",
-        path.join(repoRoot, "poc/5/web-recorder/record.mjs"),
+        path.join(repoRoot, "harness/recorders/web/record.mjs"),
         "--protocol",
         manifest.protocol,
         "--mode",
@@ -917,7 +917,7 @@ export function buildRecordDispatchPlan(
     }
     const rnArgs = [
       "--experimental-strip-types",
-      path.join(repoRoot, "poc/5/rn-recorder/recorder/recorder.ts"),
+      path.join(repoRoot, "harness/recorders/rn/recorder/recorder.ts"),
       "--upstream",
       parsed.upstream,
       "--protocol",
@@ -981,7 +981,7 @@ export function buildRecordDispatchPlan(
       runtime: sender.runtime,
       protocol: manifest.protocol,
       sender: sender.id,
-      message: `BLOCKED_NEEDS_HUMAN: ${manifest.protocol}/${sender.id} (${sender.runtime}) requires a person with a device or emulator. Re-run with \`--interactive\`, \`--unattended\` (macOS), or start \`node --experimental-strip-types poc/5/rn-recorder/recorder/recorder.ts --upstream ${parsed.upstream} --protocol ${manifest.protocol} --sender ${sender.id} --format2-out ${parsed.outDir ?? "fixtures"}\`.`,
+      message: `BLOCKED_NEEDS_HUMAN: ${manifest.protocol}/${sender.id} (${sender.runtime}) requires a person with a device or emulator. Re-run with \`--interactive\`, \`--unattended\` (macOS), or start \`node --experimental-strip-types harness/recorders/rn/recorder/recorder.ts --upstream ${parsed.upstream} --protocol ${manifest.protocol} --sender ${sender.id} --format2-out ${parsed.outDir ?? "fixtures"}\`.`,
     };
   }
 
