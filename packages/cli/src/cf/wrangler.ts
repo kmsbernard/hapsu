@@ -11,6 +11,9 @@
  */
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { UsageError } from "../io.ts";
 import { backoffDelayMs, type RetryDeps, withAutoSelectFamilyNodeOptions } from "../net.ts";
 
 export interface WranglerResult {
@@ -35,9 +38,81 @@ export interface WranglerEnv {
   readonly accountId: string;
 }
 
+/** What decides how a command is started. Tests replace it; the defaults are this process. */
+export interface SpawnHost {
+  readonly platform?: NodeJS.Platform;
+  readonly execPath?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+const NPX_CLI = "npx-cli.js";
+const WRANGLER_JS = "wrangler.js";
+
 /**
- * Runs `command[0] ...command[1..] ...args`. `command` is the Wrangler entry: in a checkout,
- * `<repo>/node_modules/.bin/wrangler`; for the published CLI, `npx --yes wrangler@<pinned>`.
+ * `npx ...args` as an argv that `spawn` can start without a shell.
+ *
+ * On Windows `npx` is the batch file `npx.cmd`, which `spawn` starts only through cmd.exe, and
+ * cmd.exe would reinterpret the arguments. npm's own `npx-cli.js` runs with this Node instead.
+ * Throws a UsageError when it cannot be found.
+ */
+export function npxCommand(args: readonly string[], host: SpawnHost = {}): string[] {
+  if ((host.platform ?? process.platform) !== "win32") return ["npx", ...args];
+  const execPath = host.execPath ?? process.execPath;
+  return [execPath, findNpxCli(execPath, host.env ?? process.env), ...args];
+}
+
+function findNpxCli(execPath: string, env: Readonly<Record<string, string | undefined>>): string {
+  const npmIn = (dir: string) => join(dir, "node_modules", "npm", "bin", NPX_CLI);
+  const candidates: string[] = [];
+  // Set by npm and npx to npm-cli.js. pnpm and Yarn set it to their own entry, which has no
+  // npx-cli.js next to it.
+  const npmExecPath = env.npm_execpath;
+  if (npmExecPath && isAbsolute(npmExecPath)) candidates.push(join(dirname(npmExecPath), NPX_CLI));
+  // The Node.js installer and the version managers put npm next to node.exe.
+  candidates.push(npmIn(dirname(execPath)));
+  // Windows variable names are case-insensitive (usually `Path`), but a copied env is not.
+  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH");
+  for (const entry of (pathKey ? (env[pathKey] ?? "") : "").split(delimiter)) {
+    const dir = entry.trim().replace(/^"(.*)"$/, "$1");
+    // A relative entry would run code from the current directory.
+    if (isAbsolute(dir) && existsSync(join(dir, "npx.cmd"))) candidates.push(npmIn(dir));
+  }
+  const found = candidates.find((c) => existsSync(c));
+  if (found) return found;
+  throw new UsageError(
+    `Cannot find npm's ${NPX_CLI}, which Hapsu needs to run Wrangler on Windows (looked next to npm_execpath, next to ${execPath}, and next to npx.cmd on PATH). Install Node.js with npm from https://nodejs.org, check that \`npx --version\` works in a new terminal, and run this command again.`,
+  );
+}
+
+/**
+ * The Wrangler installed in a checkout. `node_modules/.bin/wrangler` is a shell script, which
+ * Windows cannot start (nor its `.cmd` twin without cmd.exe), so there the package's JavaScript
+ * entry runs with this Node.
+ */
+export function checkoutWranglerCommand(root: string, host: SpawnHost = {}): string[] {
+  const windows = (host.platform ?? process.platform) === "win32";
+  const entry = windows
+    ? join(root, "node_modules", "wrangler", "bin", WRANGLER_JS)
+    : join(root, "node_modules", ".bin", "wrangler");
+  if (!existsSync(entry)) {
+    throw new UsageError(`${entry} not found: run \`pnpm install\` in the checkout first`);
+  }
+  return windows ? [host.execPath ?? process.execPath, entry] : [entry];
+}
+
+/** The command as an operator would type it, without the Windows `node <script>.js` form. */
+function displayCommand(command: readonly string[]): string {
+  const [, script, ...rest] = command;
+  const name = script === undefined ? "" : basename(script);
+  if (name === NPX_CLI) return ["npx", ...rest].join(" ");
+  if (name === WRANGLER_JS) return ["wrangler", ...rest].join(" ");
+  return command.join(" ");
+}
+
+/**
+ * Runs `command[0] ...command[1..] ...args`, never through a shell. `command` is the Wrangler
+ * entry: `checkoutWranglerCommand` in a checkout, `npxCommand` with `--yes wrangler@<pinned>`
+ * for the published CLI.
  */
 export function spawnWrangler(
   command: readonly string[],
@@ -47,7 +122,7 @@ export function spawnWrangler(
   const [bin, ...prefix] = command;
   if (!bin) throw new Error("empty wrangler command");
   return {
-    display: command.join(" "),
+    display: displayCommand(command),
     run(args, options = {}) {
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(baseEnv)) if (v !== undefined) env[k] = v;

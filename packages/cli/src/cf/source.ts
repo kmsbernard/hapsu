@@ -8,6 +8,7 @@ import { UsageError } from "../io.ts";
 import { parseJsonc } from "./jsonc.ts";
 import { WORKER_MARKER_VAR } from "./marker.ts";
 import { APPS, type App, type InstanceNames, TABLES, type Table } from "./naming.ts";
+import { checkoutWranglerCommand, npxCommand, type SpawnHost } from "./wrangler.ts";
 
 export interface DeploySource {
   readonly kind: "repo" | "package";
@@ -54,16 +55,13 @@ function findUp(start: string): string | undefined {
   }
 }
 
-export function repoSource(root: string): DeploySource {
-  const wrangler = join(root, "node_modules", ".bin", "wrangler");
-  if (!existsSync(wrangler)) {
-    throw new UsageError(`${wrangler} not found: run \`pnpm install\` in the checkout first`);
-  }
+export function repoSource(root: string, host?: SpawnHost): DeploySource {
+  const wranglerCommand = checkoutWranglerCommand(root, host);
   const configs = new Map<App, Record<string, unknown>>();
   return {
     kind: "repo",
     description: `checkout ${root}`,
-    wranglerCommand: [wrangler],
+    wranglerCommand,
     needsDocker: true,
     schemaFile: (table) => join(root, "packages", "schema", "streams", `${table}.schema.json`),
     appDir: (app) => join(root, "apps", app),
@@ -104,7 +102,20 @@ function readObject(path: string): Record<string, unknown> {
 }
 
 /** A release is self-contained except for pinned Wrangler and the pre-published container image. */
-export function packageSource(distDir: string, imageOverride?: string): DeploySource {
+export function packageSource(
+  distDir: string,
+  imageOverride?: string,
+  host?: SpawnHost,
+): DeploySource {
+  const { wranglerVersion, ...source } = readPackage(distDir, imageOverride);
+  // Outside readPackage: a missing npx is not a broken package, and reinstalling would not help.
+  return { ...source, wranglerCommand: npxCommand(["--yes", `wrangler@${wranglerVersion}`], host) };
+}
+
+function readPackage(
+  distDir: string,
+  imageOverride: string | undefined,
+): Omit<DeploySource, "wranglerCommand"> & { readonly wranglerVersion: string } {
   try {
     const manifest = readObject(join(distDir, "package-manifest.json"));
     const version = manifest.wranglerVersion;
@@ -146,7 +157,7 @@ export function packageSource(distDir: string, imageOverride?: string): DeploySo
     return {
       kind: "package",
       description: `npm package ${distDir}`,
-      wranglerCommand: ["npx", "--yes", `wrangler@${version}`],
+      wranglerVersion: version,
       needsDocker: false,
       appDir,
       schemaFile,
@@ -165,10 +176,11 @@ export function resolveSource(
   cwd: string,
   kind?: "repo" | "package",
   distDir = import.meta.dirname,
+  host: SpawnHost = { env },
 ): DeploySource {
   if (kind === "package") {
     if (repoFlag !== undefined) throw new UsageError("use either --source package or --repo");
-    return packageSource(distDir, env.HAPSU_JOBS_IMAGE);
+    return packageSource(distDir, env.HAPSU_JOBS_IMAGE, host);
   }
   const explicit = repoFlag?.trim() || env.HAPSU_REPO?.trim();
   if (explicit) {
@@ -178,12 +190,12 @@ export function resolveSource(
         `--repo ${explicit}: not a Hapsu checkout (missing ${REPO_MARKERS.join(", ")})`,
       );
     }
-    return repoSource(root);
+    return repoSource(root, host);
   }
   const found = findUp(cwd);
-  if (found) return repoSource(found);
+  if (found) return repoSource(found, host);
   if (kind === "repo") throw new UsageError("cannot find a Hapsu checkout; pass --repo <path>");
-  return packageSource(distDir, env.HAPSU_JOBS_IMAGE);
+  return packageSource(distDir, env.HAPSU_JOBS_IMAGE, host);
 }
 
 /** Runtime values the generated configs need. */
