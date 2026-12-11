@@ -15,10 +15,19 @@ export class RedirectRefusedError extends Error {
   override name = "RedirectRefusedError";
 }
 
-/** Supports what an export request uses: GET, headers, `signal` and `redirect: "error"`. */
+/**
+ * Supports what the Mixpanel requests use: GET, or POST with a string body, plus headers, `signal`
+ * and `redirect: "error"`.
+ */
 export const rawFetch: typeof fetch = async (input, init = {}) => {
-  if (init.redirect !== "error" || (init.method ?? "GET") !== "GET" || init.body) {
-    throw new TypeError('rawFetch supports only GET requests with redirect: "error"');
+  const method = init.method ?? "GET";
+  const body = init.body ?? undefined;
+  const supported =
+    method === "GET" ? body === undefined : method === "POST" && typeof body === "string";
+  if (init.redirect !== "error" || !supported) {
+    throw new TypeError(
+      'rawFetch supports only GET, or POST with a string body, and redirect: "error"',
+    );
   }
   const url = new URL(input instanceof Request ? input.url : input);
   const request = url.protocol === "http:" ? httpRequest : httpsRequest;
@@ -26,14 +35,14 @@ export const rawFetch: typeof fetch = async (input, init = {}) => {
     const req = request(
       url,
       {
-        method: "GET",
+        method,
         headers: Object.fromEntries(new Headers(init.headers)),
         ...(init.signal ? { signal: init.signal } : {}),
       },
       resolve,
     );
     req.on("error", reject);
-    req.end();
+    req.end(body);
   });
   const status = response.statusCode ?? 0;
   if (status >= 300 && status < 400) {

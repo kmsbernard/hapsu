@@ -92,6 +92,8 @@ export interface StageSource {
   observe?(event: Record<string, unknown>): void;
   /** Throws when the whole batch must not be staged. Runs before the first upload. */
   assertBatch?(): void;
+  /** Rows of one `key` on one day are versions of one thing: only the highest `rank` is kept. */
+  collapse?(row: ImportedEventsRow): { readonly key: string; readonly rank: string };
 }
 
 export interface AddStreamOptions {
@@ -113,6 +115,8 @@ export interface StagingCounts {
   notes: Record<string, number>;
   /** Repeats of an import-only `observed` edge for the same (from, to) and UTC day. */
   deduplicatedEdges: number;
+  /** Rows replaced by a higher-ranked one of the same `StageSource.collapse` key. */
+  collapsedRows: number;
   /** Number of duplicate `chunk_id`s skipped during staging (identical chunk content). */
   deduplicatedChunks: number;
 }
@@ -162,6 +166,9 @@ export interface StageOptions {
     compressedBytes: number;
   }) => void;
 }
+
+/** Cannot occur in a JSON string, so the text before the first one is the whole key. */
+const COLLAPSE_SEPARATOR = "\x1f";
 
 interface SortEntry {
   readonly sortKey: string;
@@ -275,6 +282,7 @@ export class ImportStager {
     droppedEdges: {},
     notes: {},
     deduplicatedEdges: 0,
+    collapsedRows: 0,
     deduplicatedChunks: 0,
   };
   uploadedBytes = 0;
@@ -384,7 +392,11 @@ export class ImportStager {
     bumpMap(this.acceptedCountsByDayEvent, deKey);
 
     this.counts.acceptedEvents++;
-    await this.spoolRow("events", day, row.event_id, row.event_name, serializeEventRow(row));
+    const version = this.source.collapse?.(row);
+    const sortKey = version
+      ? [JSON.stringify(version.key), version.rank, row.event_id].join(COLLAPSE_SEPARATOR)
+      : row.event_id;
+    await this.spoolRow("events", day, sortKey, row.event_name, serializeEventRow(row));
 
     for (const note of outcome.notes ?? []) bump(this.counts.notes, note);
     if (outcome.droppedEdgeReason) {
@@ -584,7 +596,7 @@ export class ImportStager {
     spoolPath: string,
   ): Promise<void> {
     const uncompressedSize = this.spoolUncompressedBytes[table].get(day) ?? 0;
-    const stream =
+    const sorted =
       uncompressedSize <= this.maxInMemorySortBytes
         ? sortSpoolInMemory(spoolPath)
         : externalMergeSortSpool(
@@ -592,6 +604,8 @@ export class ImportStager {
             await this.ensureSpoolDir(),
             Math.max(1024, Math.floor(this.maxInMemorySortBytes / 2)),
           );
+    const stream =
+      table === "events" && this.source.collapse ? this.keepHighestRank(sorted) : sorted;
 
     const chunkLines: string[] = [];
     let chunkBytes = 0;
@@ -641,6 +655,24 @@ export class ImportStager {
       }
     }
     await flushChunk();
+  }
+
+  /** Entries of one key are adjacent and sorted by rank, so the last one of each key wins. */
+  private async *keepHighestRank(sorted: AsyncGenerator<SortEntry>): AsyncGenerator<SortEntry> {
+    const keyOf = ({ sortKey }: SortEntry) => sortKey.slice(0, sortKey.indexOf(COLLAPSE_SEPARATOR));
+    let last: SortEntry | null = null;
+    for await (const entry of sorted) {
+      if (last !== null) {
+        if (keyOf(last) === keyOf(entry)) {
+          this.counts.collapsedRows++;
+          this.counts.acceptedEvents--;
+        } else {
+          yield last;
+        }
+      }
+      last = entry;
+    }
+    if (last !== null) yield last;
   }
 
   private async uploadChunk(

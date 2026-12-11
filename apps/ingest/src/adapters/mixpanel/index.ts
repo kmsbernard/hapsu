@@ -70,6 +70,14 @@ export {
   storedMixpanelTimes,
   TIMEZONE_MISMATCH_MAX_RATIO,
 } from "./stored.ts";
+export {
+  EMPTY_PROFILE,
+  MIXPANEL_PROFILE_REMOVED_KEYS,
+  type NormalizeStoredMixpanelProfileOptions,
+  normalizeStoredMixpanelProfile,
+  type StoredMixpanelProfile,
+  type StoredMixpanelProfileOutcome,
+} from "./stored-profile.ts";
 
 /** Verbose success response (brief §6.2 "Mixpanel responses" and H5). */
 export const MIXPANEL_VERBOSE_SUCCESS: JsonResponse = {

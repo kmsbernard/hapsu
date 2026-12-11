@@ -204,6 +204,11 @@ export function batchRunBase(runId: string): string {
   return runId.length > maxBase ? runId.slice(0, maxBase) : runId;
 }
 
+/** Sub-run ID of the 1-based batch `index` of a run: `<batchRunBase(runId)>-b<NNN>`. */
+export function targetBatchRunId(runId: string, index: number): string {
+  return `${batchRunBase(runId)}-b${String(index).padStart(3, "0")}`;
+}
+
 /** True when a staging key belongs to a batch of `runId` (`<batchRunBase(runId)>-bNNN/...`). */
 export function isStagingKeyForRun(key: string, runId: string): boolean {
   const prefix = `${batchRunBase(runId)}-b`;
@@ -227,7 +232,6 @@ export function splitIntoTargetBatches(
   }
   if (fromDay > toDay) return [];
   const batches: TargetBatch[] = [];
-  const base = batchRunBase(runId);
   let cursor = fromDay;
   let index = 1;
   while (cursor <= toDay) {
@@ -237,10 +241,9 @@ export function splitIntoTargetBatches(
     const dayCount = Math.round(
       (Date.parse(`${exclusiveNext}T00:00:00Z`) - Date.parse(`${cursor}T00:00:00Z`)) / DAY_MS,
     );
-    const suffix = `-b${String(index).padStart(3, "0")}`;
     batches.push({
       index,
-      batchRunId: `${base}${suffix}`,
+      batchRunId: targetBatchRunId(runId, index),
       fromDay: cursor,
       toDay: end,
       dayCount,
@@ -273,6 +276,13 @@ export function estimateWorstCaseImportSteps(
   }
   return steps;
 }
+
+/**
+ * Steps set aside for a profile snapshot, whose size is not known before its first request: 1 million
+ * profiles (40 fetch steps) read three times, 8 rate-limit waits each time (a lock refresh and another
+ * fetch), then stage, plan, load, finalize and marker.
+ */
+export const PROFILE_STEP_ALLOWANCE = 3 * (40 + 2 * MAX_RATE_LIMIT_WAITS) + 5;
 
 /** Validates a Hapsu `project_id` or scope token against X2's `SCOPE_TOKEN_PATTERN`. */
 export function validateImportProjectId(raw: string, label = "--project"): string {

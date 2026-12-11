@@ -31,8 +31,9 @@ export interface Env {
    */
   MIXPANEL_SERVICE_ACCOUNT?: string;
   /**
-   * Var: import sources this Worker supports, comma-separated. `hapsu import` reads it before it
-   * stores a credential, so an outdated Worker never receives one it cannot use.
+   * Var: what this Worker can import, comma-separated: the sources, and `mixpanel-profiles` for
+   * Mixpanel user profiles. `hapsu import` reads it before it stores a credential, so an outdated
+   * Worker never receives one it cannot use.
    */
   HAPSU_IMPORT_SOURCES?: string;
   /** Var: Iceberg namespace (default `hapsu`). */

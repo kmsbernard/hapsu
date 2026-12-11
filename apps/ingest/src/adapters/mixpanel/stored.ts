@@ -151,7 +151,11 @@ export interface StoredMixpanelTimes {
 
 const ISO_OFFSET = /(?:[Zz]|[+-]\d{2}(?::?\d{2})?)$/;
 
-function eventTimeMicros(raw: unknown, zone: MixpanelProjectTimezone): number | null {
+/**
+ * An exported time in epoch microseconds UTC. One without an offset is wall-clock time of the
+ * project. Null when unreadable or outside the supported range.
+ */
+export function storedTimeMicros(raw: unknown, zone: MixpanelProjectTimezone): number | null {
   let micros: number | null;
   if (typeof raw === "number") {
     const wall = mixpanelEpochMicros(raw);
@@ -183,7 +187,7 @@ export function storedMixpanelTimes(
   zone: MixpanelProjectTimezone,
 ): StoredMixpanelTimes {
   const properties = isRecord(event) && isRecord(event.properties) ? event.properties : {};
-  const t = eventTimeMicros(properties.time, zone);
+  const t = storedTimeMicros(properties.time, zone);
   const s = stampMicros(properties);
   let received = t ?? s;
   if (t !== null && s !== null && s - t >= -MAX_AHEAD_US && s - t <= MAX_LATE_US) received = s;

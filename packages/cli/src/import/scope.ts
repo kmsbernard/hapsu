@@ -27,6 +27,13 @@ export const DEFAULT_RUN_LOCK_TTL_MS = 2 * 60 * 60 * 1000;
 export const IMPORT_SOURCES = ["posthog", "mixpanel"] as const;
 export type ImportSource = (typeof IMPORT_SOURCES)[number];
 
+/**
+ * What `hapsu-jobs` announces in `HAPSU_IMPORT_SOURCES`: every source, and `mixpanel-profiles` once
+ * a Mixpanel import also loads user profiles. A Worker without it would silently import only events.
+ */
+export const MIXPANEL_PROFILES_CAPABILITY = "mixpanel-profiles";
+export const IMPORT_CAPABILITIES = [...IMPORT_SOURCES, MIXPANEL_PROFILES_CAPABILITY] as const;
+
 export const MIXPANEL_REGIONS = ["us", "eu", "in"] as const;
 export type MixpanelRegion = (typeof MIXPANEL_REGIONS)[number];
 
