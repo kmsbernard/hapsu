@@ -8,6 +8,7 @@ import {
   IMPORT_PARITY_JOIN_KEY,
   PARITY_FIELDS,
 } from "../import/check-c.ts";
+import { checkStoredImportTimes } from "../import/check-times.ts";
 import { PURE_IMPORT_SPECS } from "../services/import-specs.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -43,7 +44,11 @@ describe("import column coverage", () => {
 
     expect(PURE_IMPORT_SPECS.length).toBeGreaterThan(0);
     for (const spec of PURE_IMPORT_SPECS) {
-      const source = spec.checkTimes.toString();
+      // A spec may delegate to the shared rules; then the shared function must name every field.
+      const own = spec.checkTimes.toString();
+      const source = own.includes("checkStoredImportTimes")
+        ? checkStoredImportTimes.toString()
+        : own;
       for (const field of IMPORT_CHECK_TIME_FIELDS) {
         expect(source, `${spec.service} checkTimes omits ${field}`).toContain(field);
       }

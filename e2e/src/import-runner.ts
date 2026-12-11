@@ -24,6 +24,7 @@ import type { CheckableImportSpec, SeededCliTarget } from "@hapsu/harness/import
 import {
   BLOCKED_STALE_SEED_SUSPECTED,
   findSeedMarker,
+  runProfileSnapshotCheck,
   verdictWhenCheckDFails,
   verifyImportedRowsAgainstSlice,
 } from "@hapsu/harness/import";
@@ -1019,7 +1020,18 @@ export async function runImportE2e(
                   : `${missingIngestTs.length} row(s) missing __ingest_ts`,
             });
 
-            const marker = findSeedMarker(events);
+            // A profile snapshot lands on the run's last day as `identify` rows; check it apart
+            // from the event slice, which must still match exactly.
+            const snapshotDay = normalizedRange.to;
+            const profileSpec = spec.profiles;
+            const snapshotRows = profileSpec
+              ? events.filter((e) => profileSpec.isSnapshotRow(e, snapshotDay))
+              : [];
+            const eventRows = profileSpec
+              ? events.filter((e) => !profileSpec.isSnapshotRow(e, snapshotDay))
+              : events;
+
+            const marker = findSeedMarker(eventRows);
             checks.push({
               name: "seed_marker_present",
               ok:
@@ -1041,11 +1053,44 @@ export async function runImportE2e(
             const verification = verifyImportedRowsAgainstSlice({
               spec,
               expected,
-              events,
+              events: eventRows,
               identityEdges,
               rejectedCount: 0,
               check: "check_b",
             });
+
+            let profileMetrics: Record<string, unknown> = {};
+            if (profileSpec) {
+              const expectedProfiles = profileSpec.computeExpectedProfiles({
+                generatorVersion: marker.generatorVersion,
+                seed: marker.seed,
+                day: marker.day,
+              });
+              const profileReport = await runProfileSnapshotCheck({
+                spec,
+                rows: snapshotRows,
+                snapshotDay,
+                expected: expectedProfiles.profiles,
+              });
+              checks.push({
+                name: "profile_snapshot_valid",
+                ok: profileReport.verdict === "PASS",
+                detail:
+                  profileReport.verdict === "PASS"
+                    ? `expected=${profileReport.expectedProfileCount}, snapshot_rows=${profileReport.snapshotRowCount}, other_profiles=${profileReport.extraProfileCount}`
+                    : profileReport.failures
+                        .map((f) => `${f.check}: ${f.detail}`)
+                        .slice(0, 3)
+                        .join(" | "),
+              });
+              profileMetrics = {
+                snapshot_day: snapshotDay,
+                expected_profiles: profileReport.expectedProfileCount,
+                snapshot_rows: profileReport.snapshotRowCount,
+                missing_profiles: profileReport.missingDistinctIds.length,
+                other_profiles: profileReport.extraProfileCount,
+              };
+            }
 
             checks.push({
               name: "exact_event_id_set",
@@ -1094,6 +1139,7 @@ export async function runImportE2e(
               imported_edges: verification.importedEdgeCount,
               missing_event_ids: verification.missingEventIds.length,
               extra_event_ids: verification.extraEventIds.length,
+              ...profileMetrics,
             };
           });
 

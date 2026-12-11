@@ -1,4 +1,5 @@
 import type { HarnessRegistry, ServiceHarness } from "../core/index.ts";
+import { createMixpanelImportSpec } from "./mixpanel/import.ts";
 import { createMixpanelOracle } from "./mixpanel/probes.ts";
 import {
   type RefreshSampleResult,
@@ -34,10 +35,7 @@ export const mixpanelService: ServiceHarness = {
   service: "mixpanel",
   protocol: "mixpanel",
   oracle: createMixpanelOracle(),
-  import: {
-    state: "no tool",
-    reason: "`hapsu import mixpanel` is a planned product feature not built yet",
-  },
+  import: createMixpanelImportSpec(),
 };
 
 export const revenuecatService: ServiceHarness = {

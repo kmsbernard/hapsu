@@ -44,6 +44,8 @@ function walkFixtureFiles(dir: string): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
+      // Import export fixtures are not Format 2 requests (Check C replays them).
+      if (entry.name === "export") continue;
       results.push(...walkFixtureFiles(full));
     } else if (
       entry.name.endsWith(".json") &&

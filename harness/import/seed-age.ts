@@ -453,7 +453,7 @@ export function evaluateSeedAge(input: EvaluateSeedAgeInput): SeedAgeResult {
     observedHorizonDays: view.observed,
     unverifiedLine: view.unverified,
     line,
-    detail: `${line}.${unverified} PostHog seeded project and closed day ${selected} are inside the recorded observations.`,
+    detail: `${line}.${unverified} The ${service} seeded project and closed day ${selected} are inside the recorded observations.`,
   };
 }
 
