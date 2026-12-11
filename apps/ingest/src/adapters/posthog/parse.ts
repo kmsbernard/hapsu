@@ -110,8 +110,8 @@ function isJsonStart(text: string): boolean {
  */
 function formData(body: string): string | null {
   const at = body.startsWith("data=") ? 0 : body.indexOf("&data=") + 1;
+  if (at === 0 && !body.startsWith("data=")) return null;
   const end = body.indexOf("&", at);
-  // Null when there was no such field: the slice then holds some other one.
   return new URLSearchParams(body.slice(at, end === -1 ? undefined : end)).get("data");
 }
 

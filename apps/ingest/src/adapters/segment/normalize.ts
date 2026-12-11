@@ -111,8 +111,12 @@ const UNSTORED_CONTEXT_KEYS = ["traits", "hapsu", "ip"] as const;
 
 const PAGE_FIELDS = ["url", "path", "search", "title", "referrer"] as const;
 
-/** Bytes of one member, `"key":value,`, of a cleaned object's JSON. */
+/**
+ * Bytes of one member, `"key":value,`, of a cleaned object's JSON. A string over the limit on
+ * its own is not serialized: any size over the limit rejects the event alike.
+ */
 function memberBytes(key: string, value: unknown): number {
+  if (typeof value === "string" && value.length > JSON_MAX_BYTES) return value.length;
   return encoder.encode(`${JSON.stringify(key)}:${JSON.stringify(value)},`).byteLength;
 }
 
@@ -122,21 +126,96 @@ function membersBytes(object: Json): number {
   return bytes;
 }
 
+/** The parts of a page URL that `resolvePage` works with, in the URL parser's spelling. */
+interface PageAddress {
+  readonly origin: string;
+  readonly pathname: string;
+  readonly search: string;
+}
+
+/** The address `url` names when it is an absolute http(s) URL, else null. */
+function pageAddress(url: unknown): PageAddress | null {
+  if (typeof url !== "string") return null;
+  try {
+    const { protocol, origin, pathname, search } = new URL(url);
+    return protocol === "http:" || protocol === "https:" ? { origin, pathname, search } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A `context.page` split into what `resolvePage` reads and the rest, which it only keeps. */
 interface PageParts {
   readonly fields: Json;
+  /** `memberBytes` of every key of `fields`. */
+  readonly fieldSizes: ReadonlyMap<string, number>;
   readonly rest: Json;
   readonly restBytes: number;
+  /** `pageAddress` of `fields.url`, parsed on the first call only. */
+  address(): PageAddress | null;
 }
 
 function pageParts(page: unknown): PageParts {
   const fields: Json = {};
+  const fieldSizes = new Map<string, number>();
   const rest: Json = isRecord(page) ? { ...page } : {};
   for (const field of PAGE_FIELDS) {
-    if (Object.hasOwn(rest, field)) fields[field] = rest[field];
+    if (!Object.hasOwn(rest, field)) continue;
+    fields[field] = rest[field];
+    fieldSizes.set(field, memberBytes(field, rest[field]));
     delete rest[field];
   }
-  return { fields, rest, restBytes: membersBytes(rest) };
+  let address: PageAddress | null | undefined;
+  return {
+    fields,
+    fieldSizes,
+    rest,
+    restBytes: membersBytes(rest),
+    address: () => {
+      if (address === undefined) address = pageAddress(fields.url);
+      return address;
+    },
+  };
+}
+
+/** JSON bytes of a page's members once `resolved` replaced its fields; kept ones are known. */
+function pageMembersBytes(page: PageParts, resolved: Json): number {
+  let bytes = page.restBytes;
+  for (const [key, value] of Object.entries(resolved)) {
+    const known = value === page.fields[key] ? page.fieldSizes.get(key) : undefined;
+    bytes += known ?? memberBytes(key, value);
+  }
+  return bytes;
+}
+
+/** Longer than any library or OS name the sender rules know. */
+const KNOWN_NAME_MAX_LENGTH = 64;
+
+/** A name for `classifyLibrary`: one too long to be known counts as absent, like any unknown. */
+function classifiable(name: string | null): string | null {
+  const trimmed = name?.trim() ?? "";
+  return trimmed.length > KNOWN_NAME_MAX_LENGTH ? null : trimmed;
+}
+
+/** What a context says about its sender, each part read from one of its keys. */
+interface SenderFacts {
+  readonly library: { readonly name: string | null; readonly classifiable: string | null };
+  readonly os: { readonly name: string | null; readonly classifiable: string | null };
+  readonly hasDeviceIdentity: boolean;
+}
+
+/** The sender facts of `context`; a key it does not have is taken from `inherited`. */
+function senderFacts(context: Json, inherited?: SenderFacts): SenderFacts {
+  const named = (name: string | null) => ({ name, classifiable: classifiable(name) });
+  const { library, os, device } = context;
+  const kept = (key: string) => (Object.hasOwn(context, key) ? undefined : inherited);
+  return {
+    library: kept("library")?.library ?? named(text(field(library, "name"))),
+    os: kept("os")?.os ?? named(normalizeOsName(text(field(os, "name")))),
+    hasDeviceIdentity:
+      kept("device")?.hasDeviceIdentity ??
+      (hasNonEmptyString(field(device, "model")) || hasNonEmptyString(field(device, "id"))),
+  };
 }
 
 /** The batch-level `context`, checked, cleaned and measured once for all messages. */
@@ -149,7 +228,9 @@ export type SharedContext =
       readonly sizes: ReadonlyMap<string, number>;
       readonly bytes: number;
       readonly page: PageParts;
-      readonly ip: unknown;
+      readonly sender: SenderFacts;
+      /** The batch context's `ip` when it is a valid address. */
+      readonly ip: string | null;
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -176,13 +257,14 @@ export function prepareSharedContext(batchContext: SegmentPayload["batchContext"
     sizes.set(key, size);
     bytes += size;
   }
-  return { ok: true, value, sizes, bytes, page, ip: batchContext?.ip };
+  const ip = ipAddress(batchContext?.ip);
+  return { ok: true, value, sizes, bytes, page, sender: senderFacts(value), ip };
 }
 
 /**
  * The one page an event is on, from `context.page` and, on a page call, the call's own
  * properties (analytics.js sends both, identical; a server or a virtual page view states only
- * the properties). Null when the event has no page.
+ * the properties). Only the page's own fields (`PAGE_FIELDS`); empty when there are none.
  *
  * A page call's own field wins when it is a usable string: any other type is ignored, an
  * empty `url` or `path` is ignored (they have no empty form), and so is a `path` that does
@@ -207,8 +289,8 @@ export function prepareSharedContext(batchContext: SegmentPayload["batchContext"
  * address is stored without touching it. The page columns, not these fields, are the
  * normalized page: they come from the address alone.
  */
-function resolvePage(kind: EventKind, properties: unknown, contextPage: unknown): Json | null {
-  const page: Json = isRecord(contextPage) ? { ...contextPage } : {};
+function resolvePage(kind: EventKind, properties: unknown, contextPage: PageParts): Json {
+  const page: Json = { ...contextPage.fields };
   if (kind === "page" && isRecord(properties)) {
     const own: Partial<Record<(typeof PAGE_FIELDS)[number], string>> = {};
     for (const field of PAGE_FIELDS) {
@@ -232,50 +314,44 @@ function resolvePage(kind: EventKind, properties: unknown, contextPage: unknown)
     for (const field of ["title", "referrer"] as const) {
       if (own[field] !== undefined) page[field] = own[field];
     }
-    // 2-4. Path and query, through the parsed address when there is one.
-    const address = httpUrl(page.url);
-    if (address === null) {
-      if (own.path !== undefined && own.path !== page.path) {
-        page.path = own.path;
-        delete page.url;
-        delete page.search;
+    // 2-4. Path and query, through the parsed address when there is one. Nothing to
+    // do, and no URL to parse, when the call states neither.
+    if (own.path !== undefined || own.search !== undefined) {
+      const address =
+        page.url === contextPage.fields.url ? contextPage.address() : pageAddress(page.url);
+      if (address === null) {
+        if (own.path !== undefined && own.path !== page.path) {
+          page.path = own.path;
+          delete page.url;
+          delete page.search;
+        }
+        if (own.search !== undefined) page.search = own.search;
+      } else {
+        // What the call asks for is worked out on the bare origin, and applied only where it
+        // differs: assigning a part it already has can still respell the address ("/page?"
+        // loses its "?"). Nothing here parses the context's address again.
+        const wanted = new URL(address.origin);
+        if (own.path !== undefined) wanted.pathname = own.path;
+        const pathname = own.path !== undefined ? wanted.pathname : address.pathname;
+        const moved = pathname !== address.pathname;
+        if (own.search !== undefined) wanted.search = own.search;
+        const requeried = own.search !== undefined && wanted.search !== address.search;
+        if (moved || requeried) {
+          // The query as the parser writes it, which keeps a lone "?" that `search` hides.
+          const query = wanted.href.indexOf("?");
+          const search = query === -1 ? "" : wanted.href.slice(query);
+          page.url = `${address.origin}${pathname}${search}`;
+        }
+        if (own.path !== undefined) page.path = pathname;
+        if (own.search !== undefined) page.search = own.search;
+        else if (moved) delete page.search;
       }
-      if (own.search !== undefined) page.search = own.search;
-    } else {
-      // What the call asks for is worked out on a copy, and applied only where it differs:
-      // assigning a part it already has can still respell the address ("/page?" loses its "?").
-      const wanted = new URL(address.href);
-      if (own.path !== undefined) wanted.pathname = own.path;
-      const moved = wanted.pathname !== address.pathname;
-      if (own.search !== undefined) wanted.search = own.search;
-      else if (moved) wanted.search = "";
-      const requeried = wanted.search !== address.search;
-      if (moved || requeried) {
-        wanted.username = "";
-        wanted.password = "";
-        wanted.hash = "";
-        page.url = wanted.href;
-      }
-      if (own.path !== undefined) page.path = wanted.pathname;
-      if (own.search !== undefined) page.search = own.search;
-      else if (moved) delete page.search;
     }
   }
   // analytics.js sends `referrer: ""` for a direct visit. Absent means "no referrer" in both
   // protocols, so the empty string is not kept.
   if (page.referrer === "") delete page.referrer;
-  return Object.keys(page).length > 0 ? page : null;
-}
-
-/** `url` parsed, when it is an absolute http(s) URL; else null. */
-function httpUrl(url: unknown): URL | null {
-  if (typeof url !== "string") return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed : null;
-  } catch {
-    return null;
-  }
+  return page;
 }
 
 /**
@@ -380,26 +456,25 @@ export async function normalizeSegmentMessage(
       ? {}
       : { value: rawContext };
   // Removed here; put back below only when the deployment collects IP addresses.
-  const payloadIp = ipAddress(Object.hasOwn(eventContext, "ip") ? eventContext.ip : shared.ip);
+  const payloadIp = Object.hasOwn(eventContext, "ip") ? ipAddress(eventContext.ip) : shared.ip;
   dropKeys(eventContext, UNSTORED_CONTEXT_KEYS);
   // Cleaned and checked for depth alone; the size limit is on the merged context below.
   const ownJson = coerceJsonObject({ ...eventContext, ...moved }, { maxBytes: Infinity });
   if (ownJson.status === "quarantine") return reject(`segment.context_${ownJson.reason}`);
   const own = ownJson.status === "ok" ? ownJson.value : {};
-  const inherited = (key: string): unknown =>
-    Object.hasOwn(own, key) ? own[key] : shared.value[key];
   const privacy = context.privacy ?? DEFAULT_PRIVACY;
   // One page per row: context.page, the page columns and the event ID all use this result.
   const contextPage = Object.hasOwn(own, "page") ? pageParts(own.page) : shared.page;
   delete own.page;
-  const pageFields = resolvePage(kind, message.properties, contextPage.fields) ?? {};
+  const pageFields = resolvePage(kind, message.properties, contextPage);
 
-  const libraryName = text(field(inherited("library"), "name"));
-  const osName = normalizeOsName(text(field(inherited("os"), "name")));
-  const device = inherited("device");
-  const hasDeviceIdentity =
-    hasNonEmptyString(field(device, "model")) || hasNonEmptyString(field(device, "id"));
-  const sender = classifyLibrary(libraryName, { osName, hasDeviceIdentity });
+  const { library, os, hasDeviceIdentity } = senderFacts(own, shared.sender);
+  const libraryName = library.name;
+  const osName = os.name;
+  const sender = classifyLibrary(library.classifiable, {
+    osName: os.classifiable,
+    hasDeviceIdentity,
+  });
   // What Hapsu adds. The IP the payload states (a server forwarding its user's address), else
   // the request's own for client SDK events. A server SDK's request address is its data
   // center's.
@@ -423,7 +498,7 @@ export async function normalizeSegmentMessage(
   // the braces add 1 (an empty object is far from the limit).
   let contextBytes = 1 + shared.bytes + membersBytes(own) + membersBytes(added);
   for (const key of Object.keys(own)) contextBytes -= shared.sizes.get(key) ?? 0;
-  const pageBytes = contextPage.restBytes + membersBytes(pageFields);
+  const pageBytes = pageMembersBytes(contextPage, pageFields);
   if (pageBytes > 0) contextBytes += memberBytes("page", {}) - 1 + pageBytes;
   if (contextBytes > JSON_MAX_BYTES) return reject("segment.context_too_large");
 

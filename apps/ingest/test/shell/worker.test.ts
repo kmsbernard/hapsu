@@ -816,6 +816,45 @@ describe("byte quota per key (src/quota/)", () => {
     expect(streams.eventRows).toEqual([]);
   });
 
+  // page_path is the percent-encoded URL path, three times the size of the Korean text, which
+  // takes every row over the 1 MB row limit.
+  const oversizedPage = { page: { url: `https://h.example/${"한".repeat(87_000)}` } };
+  const tracks = (n: number) => Array(n).fill({ type: "track", event: "e", userId: "u" });
+
+  it("1,000 rows over the row limit from a shared page URL: 413 quickly, nothing billed", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const reserve = vi.fn();
+    const response = await app.fetch(
+      outputRequest(tracks(1_000), oversizedPage),
+      outputEnv(reserve),
+    );
+    await expectError(response, "output_too_large");
+    // 3.3 s when all 1,000 rows were built and dropped.
+    const timings = logs.requestLines()[0]?.timings_ms;
+    expect((timings?.normalize ?? Infinity) + (timings?.validate ?? Infinity)).toBeLessThan(500);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(streams.eventRows).toEqual([]);
+  });
+
+  it("a few rows over the row limit are dropped alone and never billed", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const reserve = vi.fn(async (req: { want: number }) => ({
+      granted: req.want,
+      expiresAt: Date.now() + 3_600_000,
+    }));
+    const valid = { type: "track", event: "ok", userId: "u", context: { page: {} } };
+    const response = await app.fetch(
+      outputRequest([...tracks(9), valid], oversizedPage),
+      outputEnv(reserve),
+    );
+    expect(response.status).toBe(200);
+    expect(streams.eventRows.map((row) => row.event_name)).toEqual(["ok"]);
+    const sent = new TextEncoder().encode(json(streams.eventRows[0])).byteLength;
+    expect(logs.requestLines()[0]?.output_bytes).toBe(sent);
+  });
+
   it("records each stream wait separately in the request timings", async () => {
     fakeStreams();
     const logs = captureLogs();

@@ -33,7 +33,7 @@ export interface SendRowsInput {
 
 export interface SendRowsOptions {
   limits?: Partial<SendLimits>;
-  /** Total serialized valid output rows per request. */
+  /** Serialized valid rows per request, plus `maxRowBytes` for each event over that limit. */
   maxOutputBytes?: number;
   /** Cache for `observed` edge suppression; defaults to the per-isolate cache, `null` disables. */
   observedEdgeCache?: LruSet | null;
@@ -224,9 +224,16 @@ export function createRowPreparer(options: SendRowsOptions = {}) {
   const droppedEdges: DroppedEdge[] = [];
 
   let outputBytes = 0;
+  // Events dropped for their size count toward the cap, at the row limit each, but are not
+  // output and never reach the quota. A small body can expand into 1,000 of them (a batch-level
+  // page URL that grows when percent-encoded), and each costs as much CPU as a valid row.
+  let oversizedBytes = 0;
+  const checkCap = () => {
+    if (outputBytes + oversizedBytes > maxOutputBytes) throw new OutputTooLargeError();
+  };
   const measure = (bytes: number) => {
     outputBytes += bytes;
-    if (outputBytes > maxOutputBytes) throw new OutputTooLargeError();
+    checkCap();
   };
   const events: Prepared<EventsRow>[] = [];
   const validParents = new Set<number>();
@@ -236,8 +243,13 @@ export function createRowPreparer(options: SendRowsOptions = {}) {
       measure(check.bytes);
       events.push({ index, row, bytes: check.bytes });
       validParents.add(index);
-    } else
+    } else {
       quarantined.push({ stream: "events", index, reason: check.reason, detail: check.detail });
+      if (check.reason === "row_too_large") {
+        oversizedBytes += limits.maxRowBytes;
+        checkCap();
+      }
+    }
   };
   const edges: Prepared<IdentityEdgesRow>[] = [];
   const observedInRequest = new Set<string>();
