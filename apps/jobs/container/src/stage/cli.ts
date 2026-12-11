@@ -105,19 +105,16 @@ import {
   DEFAULT_EXPORT_LOOKBACK_DAYS,
   DEFAULT_IMPORT_PREFIX,
   DEFAULT_RETENTION_DAYS,
-  estimateWorstCaseImportSteps,
+  estimateImportRunSteps,
   exportSupersetRange,
   isStagingKeyForRun,
   MAX_ESTIMATED_IMPORT_STEPS,
   MAX_EXPORT_WINDOW_DAYS,
   MAX_FUTURE_NOW_SKEW_MS,
-  MAX_POLLS_PER_BATCH,
-  MAX_RATE_LIMIT_WAITS,
   MIXPANEL_EXPORT_LOOKAHEAD_DAYS,
   MIXPANEL_EXPORT_LOOKBACK_DAYS,
   maxUtcDay,
   minUtcDay,
-  PROFILE_STEP_ALLOWANCE,
   parseUtcDay,
   splitIntoExportWindows,
   splitIntoTargetBatches,
@@ -994,12 +991,12 @@ export async function runStageCli(
           batchRunId: targetBatchRunId(runId, batches.length + 1),
           ...profilePlan,
         };
-        const estimatedSteps =
-          estimateWorstCaseImportSteps(
-            batches,
-            // Each Mixpanel rate-limit wait adds a lock refresh and another `stage`.
-            scope.source === "mixpanel" ? 2 * MAX_RATE_LIMIT_WAITS : MAX_POLLS_PER_BATCH,
-          ) + (profiles ? PROFILE_STEP_ALLOWANCE : 0);
+        // The one estimate the CLI also checks before it starts a run.
+        const estimatedSteps = estimateImportRunSteps(
+          scope.source === "mixpanel" ? "mixpanel" : "posthog",
+          batches,
+          Boolean(profiles),
+        );
         if (estimatedSteps > MAX_ESTIMATED_IMPORT_STEPS) {
           throw new StageJobError(
             `estimated worst-case step count (${estimatedSteps}) exceeds ${MAX_ESTIMATED_IMPORT_STEPS} for ${batches.length} batches (${fromDay}..${toDay} at --batch-days ${batchDays}); increase --batch-days or split the range with --from/--to`,
@@ -1996,6 +1993,7 @@ export async function runStageCli(
                   latest_day: profileDays.at(-1) ?? null,
                   total_expected: profiles.totalExpected,
                   total_hapsu: profiles.totalHapsu,
+                  missing_count: profiles.missing.length,
                   missing_sample: profiles.missing.slice(0, 20),
                   surplus_count: profiles.surpluses.length,
                   note: profiles.note,

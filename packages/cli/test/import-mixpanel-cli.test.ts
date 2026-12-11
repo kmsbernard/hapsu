@@ -894,6 +894,55 @@ describe("hapsu import mixpanel", () => {
     expect(fail.stdout).toContain("  Profiles: FAIL (2 snapshot days through 2026-06-12");
     expect(fail.stdout).not.toContain("the event range is unchanged");
     expect(fail.stdout).toMatch(/SNAPSHOT DAY\s+EXPECTED\s+HAPSU\n.*2026-06-12\s+600\s+550/);
+
+    // A profile-only failure: hapsu-jobs counts the missing snapshot day in mismatch_count, and
+    // the profile lines already report it, so no event "Mismatches" line follows (#232 review).
+    for (const profileCount of [{ missing_count: 1 }, {}]) {
+      run.output = {
+        action: "verify",
+        ok: false,
+        verify: {
+          ...verify,
+          ok: false,
+          to_day: "2026-06-12",
+          mismatch_count: 1,
+          mismatches_sample: [],
+          profiles: {
+            ...verify.profiles,
+            ...profileCount,
+            ok: false,
+            total_hapsu: 1_150,
+            missing_sample: [{ day: "2026-06-12", expected: 600, hapsuCount: 550 }],
+            surplus_count: 0,
+          },
+        },
+      };
+      const profileOnly = await h.run("--attach", run.id);
+      expect(profileOnly.code).toBe(EXIT_FAILED);
+      expect(profileOnly.stdout).toContain("  Profiles: FAIL");
+      expect(profileOnly.stdout).not.toContain("Mismatches:");
+    }
+
+    // An event mismatch beside the profile one still prints the event count, without the profile.
+    run.output = {
+      action: "verify",
+      ok: false,
+      verify: {
+        ...verify,
+        ok: false,
+        to_day: "2026-06-12",
+        mismatch_count: 3,
+        mismatches_sample: [],
+        profiles: {
+          ...verify.profiles,
+          ok: false,
+          missing_count: 1,
+          missing_sample: [{ day: "2026-06-12", expected: 600, hapsuCount: 550 }],
+        },
+      },
+    };
+    const both = await h.run("--attach", run.id);
+    expect(both.stdout).toContain("  Mismatches: 2 (see full report in R2)");
   });
 
   it("reports events, discards and profiles of a finished import, and the cutover steps", async () => {
