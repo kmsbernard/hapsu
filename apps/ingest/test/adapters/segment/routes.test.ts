@@ -74,6 +74,9 @@ describe("bodyEncoding", () => {
     [{}, "identity"],
     [{ "content-encoding": "gzip" }, "gzip"],
     [{ "content-encoding": " GZIP " }, "gzip"],
+    [{ "content-encoding": "x-gzip" }, "gzip"],
+    [{ "content-encoding": "X-GZIP" }, "gzip"],
+    [{ "content-encoding": "not-gzip" }, "identity"],
     [{ "content-encoding": "identity" }, "identity"],
   ];
   it.each(cases)("%j → %s", (headers, expected) => {
