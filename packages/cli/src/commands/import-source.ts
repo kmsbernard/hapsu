@@ -168,7 +168,8 @@ export interface ImportSourceDescriptor<O> {
     readonly project: readonly string[];
     readonly options: readonly string[];
   };
-  workflowOrigin(origin: O, flags: ImportFlags): ImportWorkflowOrigin;
+  /** Params for the deployed `<instance>-jobs`, which rejects params it does not know. */
+  workflowOrigin(origin: O, bindings: readonly WorkerBinding[]): ImportWorkflowOrigin;
   reportSource(origin: O): Readonly<Record<string, unknown>>;
   reportOptions(origin: O): Readonly<Record<string, unknown>>;
   readonly storedReportField: string;

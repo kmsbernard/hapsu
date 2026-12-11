@@ -69,7 +69,7 @@ export async function sampleEventClocks(client: MixpanelClient, now: Date): Prom
       // Reported below, without the line: it can hold user data.
     }
     const properties = event?.properties;
-    if (typeof properties !== "object" || properties === null) {
+    if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
       throw new MixpanelExportError("Mixpanel export returned an unreadable event", "transient");
     }
     const { time, $mp_api_timestamp_ms, mp_processing_time_ms } = properties;
@@ -102,8 +102,9 @@ export type TimezoneCheck =
       readonly message: string;
     };
 
-function formatOffset(minutes: number): string {
-  const abs = Math.abs(Math.round(minutes));
+/** Of a refused offset. 30.1 minutes must not read as the 30 that are allowed. */
+function formatRefusedOffset(minutes: number): string {
+  const abs = Math.max(Math.round(Math.abs(minutes)), TIMEZONE_PROBE_MAX_OFFSET_MINUTES + 1);
   return `${Math.floor(abs / 60)}h ${String(abs % 60).padStart(2, "0")}m`;
 }
 
@@ -131,7 +132,7 @@ export function checkTimezone(clocks: readonly EventClocks[], zoneName: string):
     status: "mismatch",
     events: lags.length,
     offsetMinutes,
-    message: `with timezone ${zoneName}, event times are ${formatOffset(offsetMinutes)} ${side} the time Mixpanel received the events (median of ${lags.length} recent events)`,
+    message: `with timezone ${zoneName}, event times are ${formatRefusedOffset(offsetMinutes)} ${side} the time Mixpanel received the events (median of ${lags.length} recent events)`,
   };
 }
 

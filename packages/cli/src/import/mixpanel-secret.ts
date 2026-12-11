@@ -39,6 +39,16 @@ export function mixpanelSecretForms(raw: string | undefined): string[] {
   return [pair, secret, basicCredentials(pair)].filter((form) => form.length >= MIN_SECRET_LENGTH);
 }
 
+/**
+ * The same for the two halves as an operator enters them. Lists the secret itself: a colon in the
+ * username would make `mixpanelSecretForms` cut the pair in the wrong place.
+ */
+export function mixpanelEnteredSecretForms(username: string, secret: string): string[] {
+  const bare = secret.trim();
+  if (bare.length < MIN_SECRET_LENGTH) return [];
+  return [bare, ...mixpanelSecretForms(`${username.trim()}:${bare}`)];
+}
+
 /** The environment variables an operator puts the two halves of a service account in. */
 export const MIXPANEL_USERNAME_ENV = "MIXPANEL_SERVICE_ACCOUNT_USERNAME";
 export const MIXPANEL_SECRET_ENV = "MIXPANEL_SERVICE_ACCOUNT_SECRET";
@@ -50,10 +60,8 @@ export const MIXPANEL_SECRET_ENV = "MIXPANEL_SERVICE_ACCOUNT_SECRET";
 export function mixpanelEnvironmentSecrets(
   env: Readonly<Record<string, string | undefined>>,
 ): string[] {
-  const username = env[MIXPANEL_USERNAME_ENV]?.trim() ?? "";
-  const secret = env[MIXPANEL_SECRET_ENV]?.trim();
   return [
-    ...(secret ? mixpanelSecretForms(`${username}:${secret}`) : []),
+    ...mixpanelEnteredSecretForms(env[MIXPANEL_USERNAME_ENV] ?? "", env[MIXPANEL_SECRET_ENV] ?? ""),
     ...mixpanelSecretForms(env.MIXPANEL_SERVICE_ACCOUNT),
   ];
 }

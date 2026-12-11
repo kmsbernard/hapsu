@@ -1,8 +1,11 @@
 // spec: 6.9.mixpanel
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { validateImportParams } from "../../../apps/jobs/src/import-commands.ts";
 import type { WizardUi } from "../src/cf/ui.ts";
 import { type ImportCommandDeps, importCommand } from "../src/commands/import.ts";
+import { checkLiveRowsBefore } from "../src/import/live-rows.ts";
 import { MixpanelExportError } from "../src/import/mixpanel-client.ts";
+import { mixpanelEnvironmentSecrets } from "../src/import/mixpanel-secret.ts";
 import { type EngineConfig, EXIT_FAILED, EXIT_OK, type Io } from "../src/io.ts";
 import { main } from "../src/main.ts";
 import { CF_ACCOUNT, DEPLOY_TOKEN, FakeCloudflare } from "./fake-cloudflare.ts";
@@ -11,6 +14,16 @@ const profileCount = vi.hoisted(() => ({
   result: { total: 1_200, pageSize: 1_000 } as { total: number; pageSize: number } | Error,
   calls: 0,
 }));
+/** `main()` builds its own terminal UI, so a test that goes through it swaps the constructor. */
+const terminal = vi.hoisted(() => ({ ui: null as unknown }));
+vi.mock("../src/cf/ui.ts", async (original) => {
+  const real = await original<typeof import("../src/cf/ui.ts")>();
+  return {
+    ...real,
+    createClackUi: (...args: Parameters<typeof real.createClackUi>) =>
+      (terminal.ui as WizardUi | null) ?? real.createClackUi(...args),
+  };
+});
 vi.mock("../src/import/mixpanel-profile-count.ts", async (original) => ({
   ...(await original<typeof import("../src/import/mixpanel-profile-count.ts")>()),
   countProfiles: async () => {
@@ -36,6 +49,7 @@ const CREDENTIALS = {
 const ALL_SOURCES = "posthog,mixpanel,mixpanel-profiles";
 
 beforeEach(() => {
+  terminal.ui = null;
   profileCount.result = { total: 1_200, pageSize: 1_000 };
   profileCount.calls = 0;
 });
@@ -144,7 +158,7 @@ function createHarness(setup: Setup = {}) {
 }
 
 /** Answers prompts by a part of their message; an unexpected prompt fails the test. */
-function scriptedUi(answers: readonly (readonly [string, string | boolean])[]) {
+function scriptedUi(answers: readonly (readonly [string, string | boolean | Error])[]) {
   const left = [...answers];
   const shown: string[] = [];
   const asked: string[] = [];
@@ -154,6 +168,7 @@ function scriptedUi(answers: readonly (readonly [string, string | boolean])[]) {
     if (!next || !message.includes(next[0])) {
       throw new Error(`unexpected prompt "${message}", expected "${next?.[0] ?? "none"}"`);
     }
+    if (next[1] instanceof Error) throw next[1];
     return next[1];
   };
   const show = (text: string) => {
@@ -326,6 +341,76 @@ describe("hapsu import mixpanel", () => {
     expect(stderr).not.toContain("Live rows");
   });
 
+  describe("Workflow params match what the deployed Worker accepts", () => {
+    const origin = ["--mixpanel-project", "123", "--mixpanel-timezone", "UTC", "--project", "app"];
+    const run = {
+      id: "mixpanel-old-w1",
+      status: "complete",
+      params: {
+        source: "mixpanel",
+        mixpanelRegion: "us",
+        mixpanelProjectId: "123",
+        projectId: "app",
+        noProfiles: true,
+      },
+    };
+
+    it.each([
+      ["import", ["--no-profiles"], []],
+      ["verify", ["--verify"], []],
+      ["verify", ["--verify", "--no-profiles"], []],
+      ["verify", ["--verify"], [run]],
+    ])("%s with %j on a Worker without profile support", async (action, args, runs) => {
+      const h = createHarness({ sources: "posthog,mixpanel", env: CREDENTIALS, runs });
+      const { code, stderr } = await h.run(...origin, ...args, "--detach");
+      expect(code, stderr).toBe(EXIT_OK);
+      const params = h.runs().find((r) => r.id !== run.id)?.params;
+      // Such a Worker refuses the param, after the secret is already stored.
+      expect(params).not.toHaveProperty("noProfiles");
+      expect(validateImportParams(params, NOW)).toMatchObject({ action, source: "mixpanel" });
+    });
+
+    it("tells a Worker with profile support to leave them out", async () => {
+      const h = createHarness({ env: CREDENTIALS, runs: [run] });
+      await h.run(...origin, "--no-profiles", "--detach");
+      for (const r of h.runs()) r.status = "complete";
+      await h.run(...origin, "--verify", "--detach");
+      const started = h.runs().filter((r) => r.id !== run.id);
+      expect(started.map((r) => [r.params?.action, r.params?.noProfiles])).toEqual([
+        ["import", true],
+        ["verify", true],
+      ]);
+    });
+
+    it("repeats --no-profiles in the next steps, with or without a param for it", async () => {
+      for (const sources of ["posthog,mixpanel", ALL_SOURCES]) {
+        const h = createHarness({ sources, env: CREDENTIALS });
+        const cfFetch = h.io.fetch;
+        const io: Io = {
+          ...h.io,
+          fetch: async (input, init) => {
+            const res = await cfFetch(input, init);
+            for (const r of h.runs()) Object.assign(r, { status: "complete", output: {} });
+            return res;
+          },
+        };
+        let stdout = "";
+        const code = await importCommand(
+          ["mixpanel", "--name", INSTANCE, ...origin, "--no-profiles", "--wait"],
+          {
+            ...io,
+            stdout: (text) => {
+              stdout += text;
+            },
+          },
+          { workflowPollIntervalMs: 1 },
+        );
+        expect(code).toBe(EXIT_OK);
+        expect(stdout).toContain(`import mixpanel --name ${INSTANCE} --no-profiles --yes`);
+      }
+    });
+  });
+
   it("reuses the settings of the last run, and says so when it would newly import profiles", async () => {
     const params = {
       source: "mixpanel",
@@ -420,6 +505,45 @@ describe("hapsu import mixpanel", () => {
       expect(stderr).toContain('already has live rows for project "app" from before 2026-05-11');
       expect(stderr).toContain("Set --to to the day you switched the SDK to Hapsu");
       expectNoSecrets(output);
+    });
+
+    it.each(["Hapsu", "my-ns"])("a namespace of %s does not stop the import", async (namespace) => {
+      const { seen, createEngine } = engine([]);
+      const h = createHarness({
+        env: { ...CREDENTIALS, HAPSU_SQL_TOKEN: SQL_TOKEN, HAPSU_NAMESPACE: namespace },
+        createEngine,
+      });
+      const { code, stdout } = await h.run("--mixpanel-project", "123", "--dry-run");
+      expect(code).toBe(EXIT_OK);
+      expect(stdout).toContain("Live rows:    not checked (namespace must match");
+      expect(seen).toHaveLength(0);
+    });
+
+    it("survives a client that cannot be built, and puts only real days into the query", async () => {
+      const { seen, createEngine } = engine([]);
+      const options = {
+        accountId: "a",
+        bucket: "b",
+        projectId: "app",
+        fromDay: "2026-01-01",
+        beforeDay: "2026-05-01",
+      };
+      const env = { HAPSU_SQL_TOKEN: SQL_TOKEN };
+      const { io } = createHarness({ env, createEngine });
+      expect(await checkLiveRowsBefore({ ...options, io })).toEqual({ status: "none" });
+      expect(seen).toHaveLength(1);
+      for (const bad of ["2026-02-30", "2026-01-01' OR 1=1 --", ""]) {
+        for (const field of ["fromDay", "beforeDay"]) {
+          expect(await checkLiveRowsBefore({ ...options, io, [field]: bad })).toMatchObject({
+            status: "not_checked",
+          });
+        }
+      }
+      expect(seen).toHaveLength(1);
+      const plain = createHarness({ env }).io;
+      expect(await checkLiveRowsBefore({ ...options, io: plain, bucket: "" })).toMatchObject({
+        status: "not_checked",
+      });
     });
 
     it("says when there are none, and never blocks the import when the query fails", async () => {
@@ -522,6 +646,82 @@ describe("hapsu import mixpanel", () => {
       }
       expect(output).toContain("invalid --mixpanel-project");
       expectNoSecrets(output);
+    });
+
+    const throughMain = async (h: ReturnType<typeof createHarness>, io: Partial<Io>) => {
+      let output = "";
+      const write = (text: string) => {
+        output += text;
+      };
+      const code = await main(
+        ["import", "mixpanel", "--name", INSTANCE, "--mixpanel-project", "123"].concat([
+          "--mixpanel-timezone",
+          "UTC",
+          "--project",
+          "app",
+        ]),
+        { ...h.io, interactive: true, stdout: write, stderr: write, ...io },
+      );
+      return { code, output };
+    };
+
+    it("hides a typed secret in an unexpected error that only main() prints", async () => {
+      const s = scriptedUi([
+        ["username", USERNAME],
+        ["secret (hidden)", SECRET],
+      ]);
+      terminal.ui = s.ui;
+      const h = createHarness({ mixpanel: () => new Response("", { status: 503 }) });
+      const { code, output } = await throughMain(h, {
+        sleep: async () => {
+          throw new Error(echo);
+        },
+      });
+      expect(code).toBe(EXIT_FAILED);
+      expect(s.left).toEqual([]);
+      expect(output).toContain("seen");
+      expectNoSecrets(output);
+    });
+
+    it("hides a typed secret that is refused before it is ever sent", async () => {
+      const refused = "two words 0a1b2c3d";
+      const s = scriptedUi([
+        ["username", USERNAME],
+        ["secret (hidden)", refused],
+        ["again?", new Error(`crashed with ${refused}`)],
+      ]);
+      terminal.ui = s.ui;
+      const h = createHarness();
+      const { code, output } = await throughMain(h, {});
+      expect(code).toBe(EXIT_FAILED);
+      expect(output).toContain("crashed with");
+      expect(output + s.text()).not.toContain(refused);
+      expect(h.mixpanelUrls).toHaveLength(0);
+    });
+
+    it("refuses a username with a colon and still hides the bare secret", async () => {
+      const env = { ...CREDENTIALS, MIXPANEL_SERVICE_ACCOUNT_USERNAME: "alice:bob" };
+      expect(mixpanelEnvironmentSecrets(env)).toContain(SECRET);
+      const h = createHarness({ env });
+      const { code, stderr, output } = await h.run("--mixpanel-project", "123", "--detach");
+      expect(code).toBe(EXIT_FAILED);
+      expect(stderr).toContain("username must not contain spaces or colons");
+      expect(h.mixpanelUrls).toHaveLength(0);
+      expect(h.storedSecret()).toBeUndefined();
+      expectNoSecrets(output);
+
+      let printed = "";
+      const write = (text: string) => {
+        printed += text;
+      };
+      const usage = await main(["import", "mixpanel", "--mixpanel-project", SECRET], {
+        ...h.io,
+        stdout: write,
+        stderr: write,
+      });
+      expect(usage).toBe(2);
+      expect(printed).toContain("invalid --mixpanel-project");
+      expectNoSecrets(printed);
     });
 
     it("hides a typed secret from later output", async () => {
@@ -704,6 +904,31 @@ describe("hapsu import mixpanel", () => {
     });
     const { stderr } = await h.run("--mixpanel-project", "123", "--detach");
     expect(stderr).toContain("A Mixpanel import is already running");
+  });
+
+  it("--attach names the source of a run with a custom ID, also from the other command", async () => {
+    const h = createHarness({
+      runs: [{ id: "backfill-w1", status: "running", params: { source: "mixpanel" } }],
+    });
+    let stdout = "";
+    const io: Io = {
+      ...h.io,
+      stdout: (text) => {
+        stdout += text;
+      },
+    };
+    const attach = ["posthog", "--name", INSTANCE, "--attach", "backfill-w1"];
+    const s = scriptedUi([]);
+    const code = await importCommand(attach, { ...io, interactive: true }, { ui: s.ui });
+    expect(code).toBe(EXIT_OK);
+    expect(s.text()).toContain(`import mixpanel --name ${INSTANCE} --attach backfill-w1`);
+
+    Object.assign(h.runs()[0] as object, {
+      status: "errored",
+      error: { name: "Error", message: "[run_locked] busy" },
+    });
+    expect(await importCommand([...attach, "--json"], io)).toBe(EXIT_FAILED);
+    expect(JSON.parse(stdout).error).toBe("A Mixpanel import is already running");
   });
 
   it("--cleanup-secret deletes only MIXPANEL_SERVICE_ACCOUNT and reminds of the account", async () => {

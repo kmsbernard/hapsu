@@ -1067,12 +1067,16 @@ async function runImport(
     const activeImports = workflowInstances.filter((w) => isWorkflowNonTerminal(w.status));
 
     /** Runs of both sources share one Workflow, so what is said about a run comes from the run. */
-    const sourceOfRun = async (wfInstanceId: string): Promise<AnySource> => {
+    const sourceOfRun = async (
+      wfInstanceId: string,
+      onInfo?: (info: WorkflowInstanceInfo) => void,
+    ): Promise<AnySource> => {
       const named = sourceFromRunId(wfInstanceId);
       if (named) return named;
       const info = await api
         .getWorkflowInstance(names.importWorkflow, wfInstanceId)
         .catch(() => null);
+      if (info) onInfo?.(info);
       return info ? SOURCES[importSourceOfRun(info)] : source;
     };
 
@@ -1086,6 +1090,8 @@ async function runImport(
         readonly runId?: string;
         /** Params of a run this command started. */
         readonly params?: Readonly<Record<string, unknown>>;
+        /** State of the run when already read, shown before the next poll. */
+        readonly firstInfo?: WorkflowInstanceInfo;
       },
     ): Promise<number> => {
       const attachCmd = `npx @hapsu/cli import ${opts.source.id} --name ${instanceName} --attach ${wfInstanceId}`;
@@ -1181,7 +1187,9 @@ async function runImport(
               },
               probe: async (): Promise<WaitProbeResult> => {
                 try {
-                  const info = await api.getWorkflowInstance(names.importWorkflow, wfInstanceId);
+                  const info =
+                    (finalInfo === null ? opts.firstInfo : undefined) ??
+                    (await api.getWorkflowInstance(names.importWorkflow, wfInstanceId));
                   finalInfo = info;
                   const status = String(info.status ?? "unknown");
                   if (TERMINAL_WORKFLOW_STATUSES.has(status)) {
@@ -1498,9 +1506,14 @@ async function runImport(
         }
         throw new UsageError(msg);
       }
+      let firstInfo: WorkflowInstanceInfo | undefined;
+      const targetSource = await sourceOfRun(targetId, (info) => {
+        firstInfo = info;
+      });
       return tailAndFinish(targetId, {
-        source: sourceFromRunId(targetId) ?? source,
+        source: targetSource,
         reattached: true,
+        ...(firstInfo ? { firstInfo } : {}),
       });
     }
 
@@ -2120,7 +2133,7 @@ async function runImport(
     const wfParams: ImportWorkflowParams = {
       action: mode,
       runId,
-      ...source.workflowOrigin(origin, flags),
+      ...source.workflowOrigin(origin, jobSettings.bindings),
       projectId,
       privacy,
       ...(explicitFrom ? { fromDay: explicitFrom } : {}),
@@ -2148,7 +2161,8 @@ async function runImport(
       reattached: false,
       expectedAction: mode,
       runId,
-      params: payload,
+      // Next steps repeat the flag also when the Worker had no param for it.
+      params: { ...payload, ...(flags["no-profiles"] ? { noProfiles: true } : {}) },
     });
   } catch (err) {
     if (err instanceof CancelledError) {

@@ -1,5 +1,6 @@
 /** The Mixpanel side of `hapsu import` (spec 6.9, docs/designs/remote-mixpanel-import.md §2). */
 
+import type { WorkerBinding } from "../cf/api.ts";
 import { CancelledError, type WizardUi, withSpinner } from "../cf/ui.ts";
 import { checkLiveRowsBefore } from "../import/live-rows.ts";
 import { validateMixpanelProjectId } from "../import/mixpanel-client.ts";
@@ -20,6 +21,7 @@ import {
 import {
   MIXPANEL_SECRET_ENV,
   MIXPANEL_USERNAME_ENV,
+  mixpanelEnteredSecretForms,
   mixpanelEnvironmentSecrets,
   mixpanelSecretForms,
   mixpanelSecretProblem,
@@ -176,7 +178,14 @@ async function checkCredential(
   origin: MixpanelOrigin,
   stored: boolean,
 ): Promise<Checked> {
-  const { io, ui, redactor } = ctx;
+  const { io, ui } = ctx;
+  /** Before anything can fail with the value in its text. `io.redactor` covers `main()`. */
+  const redact = (forms: readonly string[]) => {
+    for (const form of forms) {
+      ctx.redactor.add(SECRET_NAME, form);
+      io.redactor?.add(SECRET_NAME, form);
+    }
+  };
   const needed = !stored || ctx.flags["update-mixpanel-credentials"] === true;
   const unchecked = (problem: string): Checked => ({
     origin,
@@ -186,8 +195,7 @@ async function checkCredential(
     profilesProblem: problem,
   });
   const probe = (serviceAccount: string) => {
-    // Before the first request, so that no error text can carry any form of the secret.
-    for (const form of mixpanelSecretForms(serviceAccount)) redactor.add(SECRET_NAME, form);
+    redact(mixpanelSecretForms(serviceAccount));
     const run = () =>
       probeMixpanel({
         region: origin.region,
@@ -264,6 +272,7 @@ async function checkCredential(
         validate: mixpanelSecretProblem,
       })
     ).trim();
+    redact(mixpanelEnteredSecretForms(username, secret));
     const pair = `${username}:${secret}`;
     const problem = mixpanelUsernameProblem(username) ?? mixpanelSecretProblem(secret);
     const result: MixpanelProbeResult = problem
@@ -368,6 +377,12 @@ async function resolveCredential(
   };
 }
 
+/** The imports a deployed `hapsu-jobs` says it can run. */
+function workerCapabilities(bindings: readonly WorkerBinding[]): string[] {
+  const listed = bindings.find((b) => b.name === "HAPSU_IMPORT_SOURCES")?.text ?? "";
+  return listed.split(",").map((source) => source.trim());
+}
+
 function countLine(label: string, counts: unknown): string[] {
   if (typeof counts !== "object" || counts === null || Array.isArray(counts)) return [];
   const parts = Object.entries(counts)
@@ -407,8 +422,7 @@ export const mixpanelImport: ImportSourceDescriptor<MixpanelOrigin> = {
     mixpanelEnvironmentSecrets(env).map((value) => [SECRET_NAME, value] as const),
   secretForms: mixpanelSecretForms,
   unsupported(bindings, flags, mode) {
-    const listed = bindings.find((b) => b.name === "HAPSU_IMPORT_SOURCES")?.text ?? "";
-    const sources = listed.split(",").map((source) => source.trim());
+    const sources = workerCapabilities(bindings);
     if (!sources.includes("mixpanel")) {
       return "its HAPSU_IMPORT_SOURCES does not include mixpanel";
     }
@@ -476,12 +490,15 @@ export const mixpanelImport: ImportSourceDescriptor<MixpanelOrigin> = {
     ],
     options: profiles ? [] : ["--no-profiles"],
   }),
-  workflowOrigin: ({ region, projectId, timezone, profiles }) => ({
+  workflowOrigin: ({ region, projectId, timezone, profiles }, bindings) => ({
     source: "mixpanel",
     mixpanelRegion: region,
     mixpanelProjectId: projectId,
     mixpanelTimezone: timezone,
-    ...(profiles ? {} : { noProfiles: true as const }),
+    // A Worker without profile support imports events only, and rejects the param as unknown.
+    ...(!profiles && workerCapabilities(bindings).includes("mixpanel-profiles")
+      ? { noProfiles: true as const }
+      : {}),
   }),
   reportSource: ({ region, projectId, timezone }) => ({
     mixpanel_region: region,
