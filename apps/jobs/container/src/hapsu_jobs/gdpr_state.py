@@ -40,10 +40,6 @@ from hapsu_jobs.store import ObjectStore, PreconditionFailed, StoreError
 
 STATE_FORMAT = "hapsu-gdpr-batch"
 STATE_VERSION = 1
-# The erase rules a batch's prepared work was made under (#252: person kinds only, shared IDs
-# never matched or resolved). A batch state without this value was planned by 0.1.0-rc.2 or
-# earlier; resuming it re-prepares every uncommitted unit under the current rules.
-ERASE_RULES = "person-kinds-shared-ids-252"
 PARTITION_SOURCE = "__ingest_ts"
 EPOCH = date(1970, 1, 1)
 MICROS_PER_DAY = 86_400_000_000

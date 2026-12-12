@@ -21,7 +21,6 @@ from hapsu_jobs.gdpr_iceberg import (
     live_files_by_day,
 )
 from hapsu_jobs.gdpr_lease import LeaseInfo, read_lease
-from hapsu_jobs.shared_ids import is_shared_id
 from hapsu_jobs.gdpr_predicate import Target, resolve_targets
 from hapsu_jobs.gdpr_queue import BatchEntry, DeleteRequest, Index
 from hapsu_jobs.gdpr_state import (
@@ -83,9 +82,6 @@ def _plan_inputs(ctx: GdprContext, index: Index, queue_file: bytes | None, now: 
 
 def _resolve_plan_inputs(ctx: GdprContext, inputs: _PlanInputs) -> None:
     pending, carried, through = inputs.pending, inputs.carried, inputs.through
-    # A target carried over from a batch planned before #252 may name a shared ID: it names no
-    # one, so it is not carried into this batch (the queue reader refuses fresh ones).
-    carried[:] = [t for t in carried if not is_shared_id(t.user_id)]
     inputs.targets = resolve_targets(
         [(r.request_id, r.project_id, r.user_id) for r in pending],
         _read_edges(ctx, {r.project_id for r in pending} | {t.project_id for t in carried}),
