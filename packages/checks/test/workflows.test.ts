@@ -96,44 +96,7 @@ describe("workflow fail-closed secrets and drift issues", () => {
     );
     expect(releaseRun("github-release")).toContain("npx @hapsu/cli@${VERSION} init");
 
-    // npm dist-tags (#256, runbook §2.4): the decision comes from the registry in `prepare`
-    // (dry-run included), never from a switch or fixture data, and `latest` moves in the
-    // `release`-gated publish job with the same OIDC credential and no secret.
-    const distTagScript =
-      "node --experimental-strip-types packages/checks/src/release-dist-tags.ts";
-    const prepareTags = (releaseDoc.jobs.prepare.steps as WorkflowStep[]).find(
-      (s) => s.id === "tags",
-    );
-    expect(prepareTags?.run).toBe(`${distTagScript} --version "$VERSION"`);
-    expect(prepareTags).not.toHaveProperty("if");
-    expect(releaseDoc.jobs.prepare.outputs.npm_dist_tag).toBe(
-      `\${{ steps.tags.outputs.npm_dist_tag }}`,
-    );
-    expect(releaseDoc.jobs.prepare.outputs.move_latest).toBe(
-      `\${{ steps.tags.outputs.move_latest }}`,
-    );
-    expect(releaseRaw).not.toContain("--registry-json");
-    expect(releaseRaw).not.toMatch(/inputs\.|vars\.[A-Z_]*(LATEST|DIST_TAG)/);
-    const publishJob = releaseDoc.jobs.publish;
-    expect(publishJob.environment).toEqual({ name: "release" });
-    expect(publishJob.permissions).toEqual({ contents: "read", "id-token": "write" });
-    const publishSteps = publishJob.steps as (WorkflowStep & { if?: string; name?: string })[];
-    const publishIdx = publishSteps.findIndex((s) => s.run?.includes("npm publish "));
-    const latestIdx = publishSteps.findIndex((s) => s.id === "latest");
-    expect(latestIdx).toBeGreaterThan(publishIdx);
-    const latest = publishSteps[latestIdx];
-    expect(latest?.if).toBe("needs.prepare.outputs.move_latest == 'true'");
-    expect(latest?.run).toContain(`${distTagScript} --version "$VERSION"`);
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell variable in the workflow
-    expect(latest?.run).toContain('npm dist-tag add "@hapsu/cli@${VERSION}" latest');
-    expect(JSON.stringify(latest)).not.toMatch(/secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN|_authToken/);
-    expect(releaseRaw.match(/npm dist-tag (add|rm) "/g)).toHaveLength(1);
-    expect(publishSteps.find((s) => s.id === "dist-tags")?.env?.LATEST_OUTCOME).toBe(
-      `\${{ steps.latest.outcome }}`,
-    );
-    const ghRelease = releaseRun("github-release");
-    expect(ghRelease).toContain("npm dist-tags moved to");
-    expect(ghRelease).toMatch(/if \[ "\$LATEST_STATUS" = "failed" \]; then[\s\S]*exit 1/);
+    // npm dist-tag wiring (#256) is governed by test/release-workflow.test.ts.
 
     // `pnpm --filter <name>` exits 0 when no package matches, so a stale name skips the build.
     for (const file of ["nightly-e2e.yml", "import-verify.yml"]) {

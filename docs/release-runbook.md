@@ -18,13 +18,13 @@ This runbook defines how to validate and publish the two Hapsu v0 release artifa
   1. Make the GitHub repository **Public** (required by `npm --provenance`)
   2. Create the public Docker Hub repository (`kmsbernard/hapsu-jobs`), enable immutable tags, and issue a PAT
   3. Create the GitHub `release` Environment (required reviewers, tag pattern `v*.*.*`, `vars.DOCKERHUB_USERNAME`, `secrets.DOCKERHUB_TOKEN`)
-  4. Locally bootstrap-publish the first RC once → link **Trusted Publisher (OIDC)** on npmjs.com (`release.yml` / `release` environment, with **Direct publishing (`npm publish`)** enabled)
+  4. Locally bootstrap-publish the first RC once → link **Trusted Publisher (OIDC)** on npmjs.com (`release.yml` / `release` environment, with **Direct publishing (`npm publish`)** and **Allow npm dist-tag** enabled in the npmjs.com UI)
 - **Every release (details in Section 5):**
   1. Bump `version` in `packages/cli/package.json` (on the first release, also remove `private: true`; `repository`, `homepage`, `bugs`, and `keywords` are already set) and merge to `main` *(the image tag tracks this version automatically—do not edit `pyproject.toml`)*
   2. Push the tag:
      ```bash
      git checkout main && git pull --ff-only
-     git tag -a v0.1.0 -m "Release v0.1.0"   # RCs use v0.1.0-rc.N, e.g. v0.1.0-rc.2 (npm `next`, and `latest` until GA: Section 2.4)
+     git tag -a v0.1.0 -m "Release v0.1.0"   # RCs use v0.1.0-rc.N, e.g. v0.1.0-rc.3 (npm `next`, and `latest` until GA: Section 2.4)
      git push origin v0.1.0
      ```
   3. In GitHub Actions, after `prepare` → `ci` → `package` → `image` pass, **approve the `release` Environment once** → Docker Hub push, anonymous public pull check, npm OIDC publish, and GitHub Release creation complete automatically.
@@ -110,18 +110,28 @@ The package is scoped because the npm registry rejected the unscoped name `hapsu
    ```
    *(Publish a minimal stub or the first RC once locally. Never store a long-lived `NPM_TOKEN` in CI.)*
    - This local publish does not push a container image: only a `v*.*.*` tag does. `docker.io/kmsbernard/hapsu-jobs:0.1.0-rc.0` therefore does not exist, and `@hapsu/cli@0.1.0-rc.0` exists only to create the npm package. Do not run `init` or `upgrade --source package` with it unless `HAPSU_JOBS_IMAGE` points to a published image.
-   - **First-publish `latest` dist-tag quirk:** On a brand-new npm package's initial `--tag next` bootstrap publish (`0.1.0-rc.0`), npm also assigns `latest` to that first version (`npm dist-tag ls @hapsu/cli` will show both `latest` and `next` pointing to `0.1.0-rc.0`). Later `--tag next` publishes advance only `next`: the `0.1.0-rc.1` and `0.1.0-rc.2` releases left `latest` on `0.1.0-rc.0`, so an untagged `npx @hapsu/cli` installed the oldest prerelease.
-   - **What is decided for `0.1.0-rc.3`** (owner decision, 2026-12-12, [#256](https://github.com/kmsbernard/hapsu/issues/256)): `latest` moves to `0.1.0-rc.3` with the rc.3 release. If the `release.yml` rule below is not on `main` when `v0.1.0-rc.3` is tagged, the maintainer moves it by hand after the release (`npm dist-tag add @hapsu/cli@0.1.0-rc.3 latest`, logged in as a publisher). Superseded prereleases (`0.1.0-rc.0` to `0.1.0-rc.2`) are not deprecated.
+   - **First-publish `latest` dist-tag quirk:** On a brand-new npm package's initial `--tag next` bootstrap publish (`0.1.0-rc.0`), npm also assigns `latest` to that first version (`npm dist-tag ls @hapsu/cli` will show both `latest` and `next` pointing to `0.1.0-rc.0`). Later `--tag next` publishes advance only `next`: the `0.1.0-rc.1` and `0.1.0-rc.2` releases left `latest` on `0.1.0-rc.0`, so an untagged `npx @hapsu/cli` installed the oldest prerelease. After the rc.2 release the owner moved `latest` to `0.1.0-rc.2` by hand (2026-12-12), so `latest` and `next` both point at `0.1.0-rc.2` before rc.3.
+   - **What is decided for `0.1.0-rc.3`** (owner decision, 2026-12-12, [#256](https://github.com/kmsbernard/hapsu/issues/256)): `latest` moves to `0.1.0-rc.3` with the rc.3 release. If the `release.yml` rule below is not on `main` when `v0.1.0-rc.3` is tagged, the maintainer moves it after the release with the guarded recovery command below. Superseded prereleases (`0.1.0-rc.0` to `0.1.0-rc.2`) are not deprecated.
    - **Rule from then on: `latest` follows `next` until GA.** For a prerelease tag, `release.yml` decides from the npm registry, never from a switch (`packages/checks/src/release-dist-tags.ts`):
 
      | Version being released | Registry | Dist-tags pointed at it |
      | --- | --- | --- |
      | prerelease (e.g. `0.1.0-rc.4`) | no stable version yet (`0.0.0-stage` and every `-rc.N` are prereleases) | `next` (by `npm publish --tag next`), then `latest` (by `npm dist-tag add`) |
      | prerelease | `latest` already on a higher version | `next` only (`latest` never moves backwards) |
+     | prerelease | incomplete or inconsistent registry data (no versions, an invalid version, no `latest`, `latest` not listed, package not found) | none: `prepare` fails, or the `latest` step stops without writing |
      | prerelease (e.g. `0.1.1-rc.0`) | any stable version exists | `next` only: GA and later stable releases own `latest` |
      | stable (e.g. `0.1.0`) | any | `latest` (by `npm publish --tag latest`) |
 
-     `prepare` makes the decision (dry runs included) and writes it to its Job Summary. The `publish` job reads the registry again after `npm publish`, then runs `npm dist-tag add @hapsu/cli@<version> latest` with the same OIDC credential, in the same `release`-approved job, retrying for about 8 minutes while npm indexes the new version. The `publish` summary and the GitHub Release state which dist-tags moved. If the `latest` step fails, the package stays published under `next`, the GitHub Release says `latest` was not moved, and the run fails: once the cause is fixed (usually the trusted publisher setting in step 2), the maintainer runs `npm dist-tag add @hapsu/cli@<version> latest` by hand. Do not re-run the `publish` job, because the version is already on npm.
+     How it runs:
+     - `prepare` makes the decision (dry runs included) and writes it to its Job Summary. A stable version is decided without reading the registry. For a prerelease that will move `latest`, `prepare` also sets up the pinned Node (`PROMOTION_NODE_VERSION` in `release.yml`, `24.23.0` with npm 11.21.3) and checks that its npm can use OIDC for `npm dist-tag` (11.21.0+ on 11, 12.2.0+ on 12), so a dry run catches an unsupported npm.
+     - The `publish` job runs one at a time for the whole package, across tags (concurrency group `release-npm-hapsu-cli`). It repeats the npm check before pushing anything. After `npm publish`, it runs `release-dist-tags.ts promote` with the same OIDC credential in the same `release`-approved job. Before every attempt it reads the registry again, waits until the new version is listed, and stops without writing on a stable version, a higher `latest`, or incomplete data. A permission error (401, 403, ENEEDAUTH) stops at once. Indexing delays and other errors are retried, within an 8-minute deadline inside a 12-minute step timeout.
+     - At the end it reconciles the final registry state and reports one of: `moved` (confirmed on the registry), `already` (`latest` already pointed at the version, nothing written), `not-moved` (with the phase that stopped it), or `unknown` (an attempt ran and the final state could not be read). The `publish` summary and the GitHub Release state the result. A policy stop (stable or higher `latest`) is not a failure. Anything else leaves the package published under `next`, creates the GitHub Release with the result, and then fails the run.
+     - **Recovery after a failed `latest` step.** Fix the cause first, usually **Allow npm dist-tag** in step 2. Then, logged in to npm as a publisher (`npm login`), with npm 11.21.0 or later, run the guarded command from a checkout of `main`:
+       ```bash
+       node --experimental-strip-types packages/checks/src/release-dist-tags.ts promote --version <version>
+       ```
+       It runs the same checks as the workflow: it reads the registry fresh, refuses if any stable version exists or `latest` is already higher, and confirms the result. Running it again once `latest` is set reports `already` and writes nothing. Never run a bare `npm dist-tag add … latest`: after GA it would displace the stable release. Do not re-run the `publish` job, because the image tag and npm version already exist. "Re-run failed jobs" re-runs only `github-release`, which leaves an existing release and its notes unchanged and fails again with the original result. If the GitHub Release notes should show the recovered state, edit them by hand.
+
 2. **Configure Trusted Publisher with Direct publishing (`npm publish`) enabled (CRITICAL):**
 
    > [!IMPORTANT]
@@ -139,13 +149,14 @@ The package is scoped because the npm registry rejected the unscoped name `hapsu
      - **Workflow filename:** `release.yml`
      - **Environment name:** `release`
      - **Publishing permissions:** Enable **Direct publishing (`npm publish`)** (not `stage publish` only).
-     - **Allow npm dist-tag:** Enable it, so the `latest` rule above can run `npm dist-tag add` through OIDC. It is off by default, and publish permission does not grant it ([npm trusted publishing docs](https://docs.npmjs.com/trusted-publishers)). OIDC for `npm dist-tag` needs npm CLI 11.21.0 or later (12.2.0 on npm 12); the step checks the runner's npm first. `npm trust` 11.21.3 has no flag for this setting, so set it in the UI.
+     - **Allow npm dist-tag:** Enable it, so the `latest` rule above can run `npm dist-tag add` through OIDC. It is off by default, and publish permission does not grant it ([npm trusted publishing docs](https://docs.npmjs.com/trusted-publishers)). OIDC for `npm dist-tag` needs npm CLI 11.21.0 or later (12.2.0 on npm 12); the workflow checks its npm before pushing anything.
    - **Option B — npm CLI (`npm >= 11.15.0`)** (to inspect an existing Trusted Publisher, revoke a stage-only entry, or configure with `--allow-publish`):
      ```bash
      npm trust list @hapsu/cli
      npm trust revoke --id <id> @hapsu/cli
      npm trust github @hapsu/cli --repo <owner>/<repo> --file release.yml --env release --allow-publish --allow-stage-publish --yes
      ```
+     `npm trust` 11.21.3 has no flag for **Allow npm dist-tag**. After creating an entry with Option B, enable that setting in the UI (Option A).
 3. Every subsequent RC and stable release publishes strictly via GitHub Actions OIDC + Sigstore provenance with no long-lived tokens.
    - **Async post-publish indexing delay:** After `+ @hapsu/cli@<version>` succeeds (`Your package is being processed and may take a few minutes to become available`), npm's async processing can take several minutes (~3–10 minutes) before `npm view @hapsu/cli@<version>` or `npx @hapsu/cli@<version>` resolves the newly published version.
 
@@ -184,7 +195,7 @@ Check:
 3. `image` passes `linux/amd64`, `uid=10001`, CLI `--help`, and `pyiceberg` import checks
 4. `package` validates `jobsImage` and version in `dist/package-manifest.json`, installs cleanly outside the repo via `npm install`, and runs `hapsu --version` and `init --help`
 5. Uploaded `hapsu-npm-tarball` artifact contains no unintended files
-6. `prepare` Job Summary shows the npm dist-tag decision for the version in `packages/cli/package.json`, read from the live registry (Section 2.4)
+6. `prepare` Job Summary shows the npm dist-tag decision for the version in `packages/cli/package.json`, read from the live registry for a prerelease, and, when `latest` will move, that the pinned npm supports OIDC for `npm dist-tag` (Section 2.4)
 
 ---
 
@@ -194,11 +205,11 @@ Check:
 2. **Publish and verify a pre-release RC first (recommended)**:
    ```bash
    git checkout main && git pull --ff-only
-   git tag -a v0.1.0-rc.2 -m "Release v0.1.0-rc.2"
-   git push origin v0.1.0-rc.2
+   git tag -a v0.1.0-rc.<N> -m "Release v0.1.0-rc.<N>"   # the version in packages/cli/package.json
+   git push origin v0.1.0-rc.<N>
    ```
    - Once `prepare`, `ci`, `package`, and `image` pass, **approve once** in the `release` Environment.
-   - RCs publish to npm dist-tag `next` and Docker Hub `:<version>`. Until a stable version is on npm, the same run also points `latest` at the RC (Section 2.4). Check the `publish` Job Summary for the dist-tags moved, then `npm dist-tag ls @hapsu/cli`. If the summary says the `latest` step `failed`, follow Section 2.4.
+   - RCs publish to npm dist-tag `next` and Docker Hub `:<version>`. Until a stable version is on npm, the same run also points `latest` at the RC (Section 2.4). Check the `publish` Job Summary for the dist-tags moved, then `npm dist-tag ls @hapsu/cli`. If the `latest` step result is not `moved` or `already` and the run failed, follow the recovery in Section 2.4.
    - Allow ~3–10 minutes after `+ @hapsu/cli@<version>` succeeds (`Your package is being processed and may take a few minutes to become available`) for npm's async indexing before verifying with `npm view` or `npx @hapsu/cli@<version>`.
 3. **Fresh Cloudflare account final check (M3 exit criteria, [M3 #107](https://github.com/kmsbernard/hapsu/issues/107))**:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
