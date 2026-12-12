@@ -89,10 +89,10 @@ describe("metric_timeseries SQL & bucket alignment", () => {
         expect(sql).not.toContain("COUNT(DISTINCT");
         if (input.metric === "active_users") {
           const q = input.merge_identity ? "e." : "";
-          expect(sql).toContain(`${q}distinct_id_kind <> 'group'`);
+          expect(sql).toContain(`${q}distinct_id_kind IN ('user', 'anonymous', 'unknown')`);
           expect(sql).toContain(`${q}event_kind IN ('track', 'screen', 'page')`);
         } else {
-          expect(sql).not.toContain("distinct_id_kind <> 'group'");
+          expect(sql).not.toContain("distinct_id_kind IN ('user', 'anonymous', 'unknown')");
           expect(sql).not.toContain("event_kind IN ('track', 'screen', 'page')");
         }
       }
@@ -116,7 +116,7 @@ describe("metric_timeseries SQL & bucket alignment", () => {
       500,
     );
     expect(guardSql(sql).ok).toBe(true);
-    expect(sql).toContain("e.distinct_id_kind <> 'group'");
+    expect(sql).toContain("e.distinct_id_kind IN ('user', 'anonymous', 'unknown')");
     expect(sql).toContain("e.event_kind = 'group'");
     expect(sql).not.toContain("event_kind IN ('track', 'screen', 'page')");
   });

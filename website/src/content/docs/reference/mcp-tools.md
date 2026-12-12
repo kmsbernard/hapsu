@@ -115,7 +115,7 @@ Renders an interactive chart (line, bar, stacked_bar, area, heatmap, table, or k
 
 ## get_user_timeline
 
-Fetches one person's chronological event timeline (newest first) in one call: resolves every linked distinct_id through identity_edges, queries events over the last N days (default 7, max 30), and deduplicates at-least-once retries by (project_id, event_id). Text output defaults to compact TSV without properties/context (set include_properties: true to include them); MCP Apps hosts render an interactive timeline with a full JSON property inspector. Pass data.next_before to `before` to page without dropping same-millisecond ties.
+Fetches one person's chronological event timeline (newest first) in one call: resolves every linked distinct_id through identity_edges, queries person rows (distinct_id_kind IN ('user', 'anonymous', 'unknown')) over the last N days (default 7, max 30), and deduplicates at-least-once retries by (project_id, event_id). Text output defaults to compact TSV without properties/context (set include_properties: true to include them); MCP Apps hosts render an interactive timeline with a full JSON property inspector. Pass data.next_before to `before` to page without dropping same-millisecond ties. A distinct_id shared by many visitors (distinct_id_kind = 'shared', such as $posthog_cookieless) has no per-person timeline and is refused with code shared_id.
 
 **Cache:** 5 minutes · **MCP Apps view:** `timeline`
 
@@ -131,7 +131,7 @@ Fetches one person's chronological event timeline (newest first) in one call: re
 
 ## metric_timeseries
 
-Computes a UTC time-series for active_users (approx_distinct, excluding distinct_id_kind = 'group' and defaulting to event_kind IN ('track', 'screen', 'page')), events (approx_distinct event_id), or RevenueCat revenue (source_protocol = 'revenuecat', deduplicated by event_id, PRODUCTION by default) at hour/day/week granularity with empty UTC buckets zero-filled. Optional promoted-column breakdowns rank the top 8 series in SQL (collapsing the tail into '(other)' for additive metrics). Renders an interactive chart and KPI strip in MCP Apps hosts.
+Computes a UTC time-series for active_users (approx_distinct over person kinds only, distinct_id_kind IN ('user', 'anonymous', 'unknown'), defaulting to event_kind IN ('track', 'screen', 'page'); events whose distinct_id is shared by many visitors are left out and counted in data.shared_events_excluded), events (approx_distinct event_id), or RevenueCat revenue (source_protocol = 'revenuecat', deduplicated by event_id, PRODUCTION by default) at hour/day/week granularity with empty UTC buckets zero-filled. Optional promoted-column breakdowns rank the top 8 series in SQL (collapsing the tail into '(other)' for additive metrics). Renders an interactive chart and KPI strip in MCP Apps hosts.
 
 **Cache:** 10 minutes · **MCP Apps view:** `timeseries`
 
@@ -149,7 +149,7 @@ Computes a UTC time-series for active_users (approx_distinct, excluding distinct
 
 ## funnel
 
-Computes an ordered 2- or 3-step conversion funnel using a verified 2-scan Basin SQL template with optional identity_edges merging (default true), excluding synthetic group actors (distinct_id_kind <> 'group'). Exact without conversion_window_hours; when conversion_window_hours is set, the window is anchored to each person's first step-1 event in the range. Steps must be distinct. Returns per-step users, conversion rates, and drop-off counts, and renders an interactive horizontal funnel view in MCP Apps hosts.
+Computes an ordered 2- or 3-step conversion funnel using a verified 2-scan Basin SQL template with optional identity_edges merging (default true), over person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')); step-1 events whose distinct_id is shared by many visitors are left out and counted in data.shared_events_excluded. Exact without conversion_window_hours; when conversion_window_hours is set, the window is anchored to each person's first step-1 event in the range. Steps must be distinct. Returns per-step users, conversion rates, and drop-off counts, and renders an interactive horizontal funnel view in MCP Apps hosts.
 
 **Cache:** 10 minutes · **MCP Apps view:** `funnel`
 

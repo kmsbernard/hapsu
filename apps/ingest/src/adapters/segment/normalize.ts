@@ -3,6 +3,7 @@ import {
   coerceJsonObject,
   deriveIdentityEdge,
   type EventKind,
+  isSharedDistinctId,
   JSON_MAX_BYTES,
   NORMALIZATION_VERSION,
   normalizeEventKind,
@@ -432,6 +433,8 @@ export async function normalizeSegmentMessage(
   const anonymous = anonymousId.status === "ok" ? anonymousId.value : null;
   const distinctId = user ?? anonymous;
   if (distinctId === null) return reject(SEGMENT_REJECT_REASONS.missingDistinctId);
+  // A value many visitors share (#252): stored as `shared`, never as a person's ID.
+  const sharedId = isSharedDistinctId(distinctId);
 
   // groupId / previousId move into context as lossless string IDs.
   const moved: Json = {};
@@ -584,9 +587,9 @@ export async function normalizeSegmentMessage(
     view_name: viewName,
     ...page,
     distinct_id: distinctId,
-    distinct_id_kind: user !== null ? "user" : "anonymous",
-    user_id: user,
-    anonymous_id: anonymous,
+    distinct_id_kind: sharedId ? "shared" : user !== null ? "user" : "anonymous",
+    user_id: sharedId ? null : user,
+    anonymous_id: sharedId || isSharedDistinctId(anonymous) ? null : anonymous,
     // The one registered Segment source of a session ID (Segment's spec has none).
     session_id: text(finalContext.sessionId),
     platform,
@@ -603,7 +606,11 @@ export async function normalizeSegmentMessage(
     normalization_version: NORMALIZATION_VERSION,
   });
 
-  return { ok: true, row, edge: deriveIdentityEdge(row, { isServerSdk: isServer }) };
+  const edge = sharedId ? null : deriveIdentityEdge(row, { isServerSdk: isServer });
+  // A shared ID (#252) is never one end of an identity edge.
+  const sharedEdge =
+    edge !== null && (isSharedDistinctId(edge.from_id) || isSharedDistinctId(edge.to_id));
+  return { ok: true, row, edge: sharedEdge ? null : edge };
 }
 
 /** Normalizes every message of a request; bad messages are quarantined one at a time. */

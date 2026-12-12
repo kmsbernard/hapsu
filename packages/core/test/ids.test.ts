@@ -3,8 +3,12 @@ import {
   ID_MAX_LENGTH,
   type IdQuarantineReason,
   isMeaninglessId,
+  isSharedDistinctId,
   MEANINGLESS_IDS,
+  MIXPANEL_EXEMPT_ID,
   normalizeId,
+  POSTHOG_COOKIELESS_ID,
+  SHARED_DISTINCT_IDS,
 } from "../src/index.ts";
 
 describe("normalizeId", () => {
@@ -95,4 +99,30 @@ describe("isMeaninglessId", () => {
       expect(isMeaninglessId(id)).toBe(false);
     },
   );
+});
+
+describe("isSharedDistinctId (#252)", () => {
+  it("lists the PostHog cookieless sentinel and the Mixpanel exempt constant", () => {
+    expect(POSTHOG_COOKIELESS_ID).toBe("$posthog_cookieless");
+    expect(MIXPANEL_EXEMPT_ID).toBe("$mp_exempt");
+    expect(SHARED_DISTINCT_IDS).toEqual(["$posthog_cookieless", "$mp_exempt"]);
+  });
+
+  it.each(["$posthog_cookieless", "$mp_exempt"])("%s is shared", (id) => {
+    expect(isSharedDistinctId(id)).toBe(true);
+  });
+
+  // IDs are stored exactly, so only the exact value is shared.
+  it.each([
+    "$POSTHOG_COOKIELESS",
+    " $posthog_cookieless",
+    "$mp_exempt ",
+    "$device:$mp_exempt",
+    "guest",
+    "",
+    null,
+    undefined,
+  ])("%j is not shared", (id) => {
+    expect(isSharedDistinctId(id)).toBe(false);
+  });
 });

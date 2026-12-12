@@ -77,19 +77,30 @@ const FILES = [
  * tombstones and project collisions, and unit tests in outputs.test.ts cover reset_past counts.
  * The updated guide is a local snapshot, not a claim of a new live Basin recording. */
 function revisedSql(sql: string): string {
-  return sql
-    .replace(
-      "received_at, to_id\n",
-      "received_at, CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, to_id\n",
-    )
-    .replace(
-      "MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,",
-      "MAX(CASE WHEN side = 2 AND edge_type IN ('identify', 'observed') THEN 1 ELSE 0 END)\n             OVER (PARTITION BY project_id, node) AS is_target,",
-    )
-    .replace(
-      "AND is_target = 0 AND rn = 1\n",
-      "AND is_target = 0 AND rn = 1\n    AND to_id NOT LIKE 'hapsu:erased:%'\n",
-    );
+  return (
+    sql
+      .replace(
+        "received_at, to_id\n",
+        "received_at, CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, to_id\n",
+      )
+      .replace(
+        "MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,",
+        "MAX(CASE WHEN side = 2 AND edge_type IN ('identify', 'observed') THEN 1 ELSE 0 END)\n             OVER (PARTITION BY project_id, node) AS is_target,",
+      )
+      .replace(
+        "AND is_target = 0 AND rn = 1\n",
+        "AND is_target = 0 AND rn = 1\n    AND to_id NOT LIKE 'hapsu:erased:%'\n",
+      )
+      // #252: edges with a shared ID on either side take no part (written before the project filter).
+      .replace(
+        /\n {2}CROSS JOIN side s(\n {2}WHERE (e\.project_id = [^\n]*))?\n\),/,
+        (_m, _w, project: string | undefined) =>
+          "\n  CROSS JOIN side s\n  WHERE e.from_id NOT IN ('$posthog_cookieless', '$mp_exempt')\n" +
+          "    AND e.to_id NOT IN ('$posthog_cookieless', '$mp_exempt')" +
+          (project ? `\n    AND ${project}` : "") +
+          "\n),",
+      )
+  );
 }
 
 function revisedGetStatusSql(sql: string, nowIso: string): string {
@@ -163,7 +174,7 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
   if (file.tool === "resolve_identity" && typeof expected.data?.timeline_sql === "string") {
     expected.data.timeline_sql = expected.data.timeline_sql.replace(
       "\nORDER BY occurred_at",
-      "\n  AND distinct_id_kind <> 'group'\nORDER BY occurred_at",
+      "\n  AND distinct_id_kind IN ('user', 'anonymous', 'unknown')\n  AND distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')\nORDER BY occurred_at",
     );
   }
   // get_schema is static (no engine calls), so its documentation can change without a new

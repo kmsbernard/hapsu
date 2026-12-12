@@ -1,3 +1,4 @@
+import { SHARED_DISTINCT_IDS } from "@hapsu/core";
 import { TABLES } from "@hapsu/schema";
 import { z } from "zod";
 import { qualifiedTable, sqlString, sqlValue } from "./sql-text.ts";
@@ -45,11 +46,56 @@ export const EVENT_KINDS = (eventsKind && "enum" in eventsKind ? eventsKind.enum
 
 export const eventKindField = z.enum(EVENT_KINDS);
 
+/** The person kinds of `distinct_id_kind` (#252): every per-person selection keeps only these. */
+export const PERSON_KINDS = ["user", "anonymous", "unknown"] as const;
+
+const PERSON_KINDS_SQL = PERSON_KINDS.map((k) => sqlString(k)).join(", ");
+const SHARED_IDS_SQL = SHARED_DISTINCT_IDS.map((id) => sqlString(id)).join(", ");
+
+/**
+ * The person-row rule (#252, spec 6.3): `distinct_id_kind` is a person kind, and `distinct_id`
+ * is not a shared ID. The second half is the query-time rule for rows stored before the
+ * `shared` kind existed, which keep `$posthog_cookieless` under 'anonymous'. Conditions are
+ * joined with `\n<indent>AND `.
+ */
+export function personRowsSql(qualifier = "", indent = "  "): string {
+  return [
+    `${qualifier}distinct_id_kind IN (${PERSON_KINDS_SQL})`,
+    `${qualifier}distinct_id NOT IN (${SHARED_IDS_SQL})`,
+  ].join(`\n${indent}AND `);
+}
+
+/**
+ * The rows a person query leaves out because their `distinct_id` is shared by many visitors:
+ * `shared` rows and, from before that kind, rows whose `distinct_id` is a shared ID.
+ */
+export function sharedRowsSql(qualifier = ""): string {
+  return `(${qualifier}distinct_id_kind = 'shared' OR ${qualifier}distinct_id IN (${SHARED_IDS_SQL}))`;
+}
+
+/** `identity_edges` rows with a shared ID on either side (only rows stored before #252 have one). */
+export function edgeHasNoSharedIdSql(qualifier = "", indent = "  "): string {
+  return [
+    `${qualifier}from_id NOT IN (${SHARED_IDS_SQL})`,
+    `${qualifier}to_id NOT IN (${SHARED_IDS_SQL})`,
+  ].join(`\n${indent}AND `);
+}
+
+/** The note a tool adds when it leaves `shared` rows out of a count of people. */
+export function sharedExcludedNote(count: number): string {
+  return (
+    `Excluded ${count} event(s) whose distinct_id is shared by many visitors (distinct_id_kind = 'shared', ` +
+    "for example PostHog cookieless_mode or Mixpanel consent_mode 'exempt' before consent): they count as " +
+    "events, but unique users, funnels and identity are not available for them."
+  );
+}
+
 /**
  * Single-scan cycle-safe, tombstone-safe `first_edge` CTE over `identity_edges` (brief 6.3, PoC 1).
  * `is_target` counts identify/observed edges only: an `alias` edge takes no part in the merge,
  * so it must not block one either (an alias that names an anonymous ID as its target would
  * otherwise cancel that ID's identify edge).
+ * Edges with a shared ID on either side (stored before #252) take no part.
  * Shared by `metric_timeseries` and `funnel` so identity-merge rules never drift.
  */
 export function firstEdgeCte(namespace: string, project: string | undefined): string {
@@ -69,7 +115,8 @@ export function firstEdgeCte(namespace: string, project: string | undefined): st
       SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,
              CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node
       FROM ${ed} e
-      CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2 AS n) s${projectFilter(project, "e.").replace("\n  AND", "\n  WHERE")}
+      CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2 AS n) s
+      WHERE ${edgeHasNoSharedIdSql("e.", "        ")}${projectFilter(project, "e.").replace("\n  AND", "\n        AND")}
     ) keyed
   ) ranked
   WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1

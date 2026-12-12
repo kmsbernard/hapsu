@@ -359,8 +359,12 @@ describe("group actor scoping in executable SQL (Decision #20 / #77)", () => {
       expect(await query(example("context"))).toEqual([
         { project_id: "p1", device_model: null, users: 2 },
       ]);
-      expect(example("funnels").match(/AND e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
-      expect(example("query_cost").match(/AND distinct_id_kind <> 'group'/g)).toHaveLength(2);
+      expect(
+        example("funnels").match(/AND e\.distinct_id_kind IN \('user', 'anonymous', 'unknown'\)/g),
+      ).toHaveLength(2);
+      expect(
+        example("query_cost").match(/AND distinct_id_kind IN \('user', 'anonymous', 'unknown'\)/g),
+      ).toHaveLength(2);
     },
   );
 

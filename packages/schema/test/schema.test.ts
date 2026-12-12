@@ -209,7 +209,7 @@ describe("eventsRowSchema", () => {
   });
 
   it("accepts group as distinct_id_kind on events and rejects unknown values", () => {
-    for (const kind of ["user", "anonymous", "unknown", "group"] as const) {
+    for (const kind of ["user", "anonymous", "unknown", "group", "shared"] as const) {
       expect(eventsRowSchema.safeParse({ ...event, distinct_id_kind: kind }).success).toBe(true);
     }
     expect(eventsRowSchema.safeParse({ ...event, distinct_id_kind: "company" }).success).toBe(

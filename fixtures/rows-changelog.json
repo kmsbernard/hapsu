@@ -199,5 +199,15 @@
     "files_written": 18,
     "new_fixtures": 18,
     "summary": "First generation: 18 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-12T14:02:05.543Z",
+    "first_generation": false,
+    "expect": ["distinct_id_kind", "anonymous_id"],
+    "reason": "#252: the cookieless sentinel $posthog_cookieless is stored as distinct_id_kind = 'shared' with anonymous_id NULL",
+    "protocol": "posthog",
+    "files_written": 6,
+    "new_fixtures": 0,
+    "summary": "anonymous_id: <string> → NULL #4cc2cf68, 6 row(s), senders [web], sample fixtures/posthog/web/1.458.9/recorded-cookieless/cookieless-always-02\ndistinct_id_kind: \"anonymous\" → \"shared\", 6 row(s), senders [web], sample fixtures/posthog/web/1.458.9/recorded-cookieless/cookieless-always-02"
   }
 ]

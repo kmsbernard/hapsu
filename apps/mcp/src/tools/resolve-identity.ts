@@ -6,12 +6,15 @@
  * Step one of the two-step user timeline; 5-minute cache.
  */
 
+import { isSharedDistinctId } from "@hapsu/core";
 import { z } from "zod";
 import {
   EDGES_TABLE,
   EVENTS_TABLE,
+  edgeHasNoSharedIdSql,
   effectiveProject,
   INGEST_TS,
+  personRowsSql,
   projectFilter,
   projectIdField,
 } from "./common.ts";
@@ -47,6 +50,8 @@ export type ResolveIdentityInput = z.output<typeof resolveIdentityInput>;
  *  - `hit` replaces the person CTE: a first edge belongs to the answer when its to_id is the
  *    person, i.e. when some first edge in the same (project_id, to_id) group has from_id = id,
  *    or the to_id is the id itself.
+ *  - Edges with a shared ID on either side (#252; only rows stored before the `shared` kind have
+ *    one) are skipped before ranking, so a shared ID never links to anyone.
  *  - Each linked row is emitted twice (account row and anonymous row) by the same CROSS JOIN;
  *    DISTINCT folds the repeated account rows. Anonymous rows are already unique (one first edge
  *    per from_id), and no from_id can equal a person_id (a to_id is never a resolved from_id).
@@ -63,7 +68,8 @@ keyed AS (
   SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,
          CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node
   FROM ${ed} e
-  CROSS JOIN side s${projectFilter(effectiveProject(input, ctx), "e.").replace("\n  AND", "\n  WHERE")}
+  CROSS JOIN side s
+  WHERE ${edgeHasNoSharedIdSql("e.", "    ")}${projectFilter(effectiveProject(input, ctx), "e.").replace("\n  AND", "\n    AND")}
 ),
 first_edge AS (
   SELECT project_id, from_id, to_id, received_at,
@@ -101,7 +107,7 @@ FROM ${qualifiedTable(ctx.namespace, EVENTS_TABLE)}
 WHERE ${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND occurred_at >= now() - INTERVAL '7 days'${projectFilter(project)}
   AND distinct_id IN (${ids.map(sqlString).join(", ")})
-  AND distinct_id_kind <> 'group'
+  AND ${personRowsSql()}
 ORDER BY occurred_at
 LIMIT 500`;
 }
@@ -134,7 +140,13 @@ export const resolveIdentityTool = defineTool({
     if (distinctIds.length === 0) distinctIds.push(input.id);
 
     const notes: string[] = [];
-    if (rows.length === 0) {
+    const sharedInput = isSharedDistinctId(input.id);
+    if (sharedInput) {
+      notes.push(
+        `${JSON.stringify(input.id)} is a distinct_id shared by many visitors (distinct_id_kind = 'shared'), not one person: ` +
+          "it links to no one, and timeline_sql is omitted.",
+      );
+    } else if (rows.length === 0) {
       notes.push(
         "No identify or observed edge links this ID (or its links were dropped by cycle protection). Use it " +
           "directly as distinct_id.",
@@ -149,13 +161,14 @@ export const resolveIdentityTool = defineTool({
     const project =
       effectiveProject(input, ctx) ?? (projects.length === 1 ? projects[0] : undefined);
     const timelineIds = distinctIds.slice(0, MAX_TIMELINE_IDS);
-    const safe = timelineIds.every(isSqlSafe) && (project === undefined || isSqlSafe(project));
+    const safe =
+      !sharedInput && timelineIds.every(isSqlSafe) && (project === undefined || isSqlSafe(project));
     if (distinctIds.length > MAX_TIMELINE_IDS) {
       notes.push(
         `timeline_sql covers the first ${MAX_TIMELINE_IDS} of ${distinctIds.length} IDs; run it in batches for the rest.`,
       );
     }
-    if (!safe) {
+    if (!safe && !sharedInput) {
       notes.push(
         "Some IDs contain characters that cannot be written as SQL literals here; timeline_sql is omitted.",
       );

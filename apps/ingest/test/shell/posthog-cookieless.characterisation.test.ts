@@ -1,10 +1,9 @@
-// CHARACTERISATION TEST (#252). It pins what Hapsu stores TODAY for posthog-js `cookieless_mode`
-// traffic, recorded from posthog-js 1.458.9 by harness/recorders/web/record-cookieless.mjs. It is
-// not the final behaviour: the fixed sentinel `$posthog_cookieless` is still stored as an ordinary
-// anonymous visitor (rows marked BUG). The two rules that hold under every #252 option are in
-// force (rows marked FIXED): no identity edge has the sentinel on either side, and a `$identify`
-// row whose `$anon_distinct_id` is the sentinel has `anonymous_id` NULL. When #252's handling is
-// implemented, the BUG rows change on purpose; update this file with that change.
+// CHARACTERISATION TEST (#252). It pins what Hapsu stores for posthog-js `cookieless_mode`
+// traffic, recorded from posthog-js 1.458.9 by harness/recorders/web/record-cookieless.mjs. The
+// fixed sentinel `$posthog_cookieless` is stored with distinct_id_kind = 'shared' and user_id /
+// anonymous_id NULL; no identity edge has it on either side; a `$identify` row whose
+// `$anon_distinct_id` is the sentinel has `anonymous_id` NULL (rows marked FIXED). Rows stored
+// before this change keep the sentinel under 'anonymous'; see the query-time rule in spec 6.3.
 import { SELF } from "cloudflare:test";
 import type { Format2FixtureFile } from "@hapsu/harness/core";
 import { type EventsRow, eventsRowSchema } from "@hapsu/schema";
@@ -136,12 +135,12 @@ function row(
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("CHARACTERISATION #252: posthog-js 1.458.9 cookieless_mode as stored today", () => {
+describe("CHARACTERISATION #252: posthog-js 1.458.9 cookieless_mode as stored", () => {
   it('cookieless_mode "always": every anonymous event is the one sentinel id', async () => {
     expect(normalise(await stored("cookieless-always"))).toEqual([
-      // BUG (#252): the fixed sentinel is stored as an ordinary anonymous visitor.
-      row("pageview", "$pageview", SENTINEL, "anonymous", SENTINEL, null, null, true),
-      row("track", "Synthetic Cookieless", SENTINEL, "anonymous", SENTINEL, null, null, true),
+      // FIXED (#252): the fixed sentinel is stored as `shared`, never as one anonymous visitor.
+      row("pageview", "$pageview", SENTINEL, "shared", null, null, null, true),
+      row("track", "Synthetic Cookieless", SENTINEL, "shared", null, null, null, true),
       // FIXED (#252): identify() in cookieless mode sends $anon_distinct_id = sentinel. Hapsu used
       // to store it as anonymous_id and emit an identify edge from it, merging every cookieless
       // visitor into USER; now anonymous_id is NULL and no edge is emitted.
@@ -202,9 +201,9 @@ describe("CHARACTERISATION #252: posthog-js 1.458.9 cookieless_mode as stored to
 
   it('cookieless_mode "on_reject" after opt_out_capturing() sends the sentinel', async () => {
     expect(normalise(await stored("cookieless-on-reject-opt-out"))).toEqual([
-      // BUG (#252): as under "always".
-      row("pageview", "$pageview", SENTINEL, "anonymous", SENTINEL, null, null, true),
-      row("track", "Synthetic Opted Out", SENTINEL, "anonymous", SENTINEL, null, null, true),
+      // FIXED (#252): `shared`, as under "always".
+      row("pageview", "$pageview", SENTINEL, "shared", null, null, null, true),
+      row("track", "Synthetic Opted Out", SENTINEL, "shared", null, null, null, true),
       // FIXED (#252): identify() while opted out still sends $identify from the sentinel (the SDK
       // keeps the sentinel afterwards); Hapsu stores anonymous_id NULL and emits no edge.
       row("identify", "$identify", USER, "user", null, USER, null, true),
@@ -212,8 +211,8 @@ describe("CHARACTERISATION #252: posthog-js 1.458.9 cookieless_mode as stored to
         "track-after-identify",
         "Synthetic After Identify",
         SENTINEL,
-        "anonymous",
-        SENTINEL,
+        "shared",
+        null,
         null,
         null,
         true,
@@ -225,13 +224,13 @@ describe("CHARACTERISATION #252: posthog-js 1.458.9 cookieless_mode as stored to
     expect(normalise(await stored("cookieless-on-reject-switch"))).toEqual([
       row("opt-in", "$opt_in", UUID, "anonymous", UUID, null, "set", null),
       row("pageview-opted-in", "$pageview", UUID, "anonymous", UUID, null, "set", null),
-      row("pageview-opted-out", "$pageview", SENTINEL, "anonymous", SENTINEL, null, null, true),
+      row("pageview-opted-out", "$pageview", SENTINEL, "shared", null, null, null, true),
       row("opt-in-again", "$opt_in", UUID, "anonymous", UUID, null, "set", null),
       row("pageview-opted-in-again", "$pageview", UUID, "anonymous", UUID, null, "set", null),
     ]);
   });
 
-  it("BUG (#252): three separate browsers' cookieless events count as one anonymous visitor", async () => {
+  it("FIXED (#252): three separate browsers' cookieless events are shared, not one visitor", async () => {
     const all = [
       ...(await stored("cookieless-always")),
       ...(await stored("cookieless-on-reject-opt-out")),
@@ -239,10 +238,13 @@ describe("CHARACTERISATION #252: posthog-js 1.458.9 cookieless_mode as stored to
     ];
     const cookieless = all.filter((r) => r.cookieless_flag === true && r.distinct_id === SENTINEL);
     expect(cookieless.length).toBe(6); // 2 + 3 + 1 sentinel rows
-    // What `approx_distinct(distinct_id)` (active_users) sees for these rows today.
+    // One distinct_id for three browsers, but stored as `shared`, which every person query
+    // (person kinds only: user, anonymous, unknown) leaves out.
     expect(new Set(cookieless.map((r) => r.distinct_id)).size).toBe(1);
-    expect(new Set(cookieless.map((r) => r.distinct_id_kind))).toEqual(new Set(["anonymous"]));
-    // Today the rows are only told apart by the raw SDK property, kept in `properties`.
+    expect(new Set(cookieless.map((r) => r.distinct_id_kind))).toEqual(new Set(["shared"]));
+    expect(cookieless.every((r) => r.anonymous_id === null && r.user_id === null)).toBe(true);
+    expect(cookieless.every((r) => r.session_id === null)).toBe(true);
+    // The raw SDK property stays in `properties`.
     expect(cookieless.every((r) => r.cookieless_flag === true)).toBe(true);
   });
 });

@@ -79,6 +79,7 @@ export type GuardErrorCode =
   | "invalid_limit";
 
 export type GuardWarningCode =
+  | "distinct_id_count_without_person_kinds"
   | "identity_column_without_distinct_id"
   | "limit_applied"
   | "limit_clamped";
@@ -322,6 +323,22 @@ class Analyzer {
       );
     }
 
+    // Rule 4 (#252): counting distinct_id over events must keep person kinds only.
+    if (
+      sources.some((s) => s.kind === "events") &&
+      [...select.items, ...(select.having ? [select.having] : [])].some(countsDistinctId) &&
+      !conjuncts.some(keepsPersonKinds) &&
+      !joinConditions.flatMap(flattenAnd).some(keepsPersonKinds)
+    ) {
+      this.warn(
+        "distinct_id_count_without_person_kinds",
+        `${DISTINCT_ID} is counted without keeping person kinds only. Add ` +
+          `${DISTINCT_ID_KIND} IN ('user', 'anonymous', 'unknown') AND ${DISTINCT_ID} NOT IN ('$posthog_cookieless', '$mp_exempt') ` +
+          `so synthetic group actors and IDs shared by many visitors (${DISTINCT_ID_KIND} = 'shared', and ` +
+          `$posthog_cookieless stored under 'anonymous' before that kind existed) never count as people.`,
+      );
+    }
+
     const exprs: Expr[] = [
       ...select.items,
       ...(select.where ? [select.where] : []),
@@ -424,6 +441,53 @@ function qualifierHint(s: Source): string {
 }
 
 /** Top-level AND conjuncts, looking through parentheses. */
+const DISTINCT_ID_KIND = "distinct_id_kind";
+const PERSON_KIND_VALUES = new Set(["user", "anonymous", "unknown"]);
+
+/** True when the expression aggregates distinct_id with COUNT or approx_distinct. */
+function countsDistinctId(expr: Expr): boolean {
+  let found = false;
+  walkExpr(expr, (e) => {
+    if (
+      e.kind === "func" &&
+      (e.name.toLowerCase() === "count" || e.name.toLowerCase() === "approx_distinct") &&
+      e.args.some((a) => columnNames(a).includes(DISTINCT_ID))
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+function isKindColumn(expr: Expr): boolean {
+  const e = unparen(expr);
+  return e.kind === "column" && e.parts[e.parts.length - 1] === DISTINCT_ID_KIND;
+}
+
+/**
+ * True for a positive filter to person kinds: `distinct_id_kind IN (...)` or
+ * `distinct_id_kind = '...'` naming person kinds only. `<> 'group'` does not count: it keeps
+ * `shared` rows.
+ */
+function keepsPersonKinds(conjunct: Expr): boolean {
+  const c = unparen(conjunct);
+  if (c.kind === "in_list" && isKindColumn(c.expr)) {
+    return (
+      c.list.length > 0 &&
+      c.list.every((v) => {
+        const u = unparen(v);
+        return u.kind === "string" && PERSON_KIND_VALUES.has(u.value);
+      })
+    );
+  }
+  if (c.kind === "binary" && c.op === "=") {
+    const [col, val] = isKindColumn(c.left) ? [c.left, c.right] : [c.right, c.left];
+    const v = unparen(val);
+    return isKindColumn(col) && v.kind === "string" && PERSON_KIND_VALUES.has(v.value);
+  }
+  return false;
+}
+
 function flattenAnd(expr: Expr): Expr[] {
   if (expr.kind === "paren") return flattenAnd(expr.expr);
   if (expr.kind === "binary" && expr.op === "and")

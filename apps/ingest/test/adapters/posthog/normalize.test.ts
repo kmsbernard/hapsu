@@ -490,25 +490,68 @@ describe("cookieless sentinel $posthog_cookieless (#252)", () => {
     expect(result.events).toHaveLength(1);
     expect(result.identityEdges).toEqual([]);
   });
-  it("$identify whose distinct_id is the sentinel: no edge to it", async () => {
+  it("$identify whose distinct_id is the sentinel: shared, no anonymous_id, no edge", async () => {
     const result = await run([
       { event: "$identify", distinct_id: SENTINEL, properties: { $anon_distinct_id: "anon-1" } },
     ]);
-    expect(result.events[0]?.anonymous_id).toBe("anon-1");
+    const row = result.events[0] as EventsRow;
+    expect([row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([
+      "shared",
+      undefined,
+      undefined,
+    ]);
     expect(result.identityEdges).toEqual([]);
   });
-  it("6.3.segment-posthog#distinct-id-distinct-id-kind sentinel rows otherwise stay as today: anonymous, anonymous_id = sentinel", async () => {
-    const row = await one({
+  it.each([
+    ["$is_identified = false", { $is_identified: false, $cookieless_mode: true }],
+    ["$is_identified = true", { $is_identified: true }],
+    ["no $is_identified", {}],
+  ])(
+    "6.3.segment-posthog#distinct-id-distinct-id-kind sentinel distinct_id (%s) is shared, user_id and anonymous_id NULL",
+    async (_label, properties) => {
+      const row = await one({ event: "$pageview", distinct_id: SENTINEL, properties });
+      expect([row.distinct_id, row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([
+        SENTINEL,
+        "shared",
+        undefined,
+        undefined,
+      ]);
+    },
+  );
+  it("6.3.segment-posthog#distinct-id-distinct-id-kind the $cookieless_mode flag stays in properties and is not needed", async () => {
+    const flagged = await one({
       event: "$pageview",
       distinct_id: SENTINEL,
-      properties: { $is_identified: false, $cookieless_mode: true },
+      properties: { $cookieless_mode: true },
     });
-    expect([row.distinct_id, row.distinct_id_kind, row.anonymous_id]).toEqual([
-      SENTINEL,
-      "anonymous",
-      SENTINEL,
+    expect(flagged.properties.$cookieless_mode).toBe(true);
+    const plain = await one({ event: "custom", distinct_id: SENTINEL });
+    expect(plain.distinct_id_kind).toBe("shared");
+  });
+  it("6.3.segment-posthog#distinct-id-distinct-id-kind only the exact sentinel is shared", async () => {
+    for (const id of ["$POSTHOG_COOKIELESS", "$posthog_cookieless_x", "$mp_exempt_lookalike"]) {
+      const row = await one({ event: "e", distinct_id: id, properties: { $is_identified: false } });
+      expect(row.distinct_id_kind, id).toBe("anonymous");
+    }
+  });
+  it("the Mixpanel exempt constant sent as a PostHog distinct_id is shared too", async () => {
+    const row = await one({
+      event: "e",
+      distinct_id: "$mp_exempt",
+      properties: { $is_identified: false },
+    });
+    expect([row.distinct_id_kind, row.anonymous_id]).toEqual(["shared", undefined]);
+  });
+  it("$groupidentify sent with the sentinel as distinct_id is shared, not a group actor", async () => {
+    const result = await run([
+      {
+        event: "$groupidentify",
+        distinct_id: SENTINEL,
+        properties: { $group_type: "company", $group_key: "acme", $group_set: { name: "Acme" } },
+      },
     ]);
-    expect(row.properties.$cookieless_mode).toBe(true);
+    expect(result.events[0]?.distinct_id_kind).toBe("shared");
+    expect(result.identityEdges).toEqual([]);
   });
 });
 

@@ -82,3 +82,24 @@ export function isMeaninglessId(id: string | null | undefined): boolean {
   if (id === null || id === undefined) return true;
   return MEANINGLESS_LOWER.has(id.trim().toLowerCase());
 }
+
+/** The `distinct_id` posthog-js sends for every visitor in `cookieless_mode` (#252). */
+export const POSTHOG_COOKIELESS_ID = "$posthog_cookieless";
+
+/**
+ * The `distinct_id` Hapsu fills in for a Mixpanel event marked `$mp_exempt: true` that arrives
+ * with no ID at all (mixpanel-browser `consent_mode: 'exempt'` before consent, #252).
+ */
+export const MIXPANEL_EXEMPT_ID = "$mp_exempt";
+
+/**
+ * `distinct_id` values many visitors share, stored with `distinct_id_kind = 'shared'`: they do
+ * not identify one person, never appear in an identity edge, and are never an erase target.
+ * Compared exactly, as IDs are stored exactly.
+ */
+export const SHARED_DISTINCT_IDS: readonly string[] = [POSTHOG_COOKIELESS_ID, MIXPANEL_EXEMPT_ID];
+
+/** True when `id` is one of `SHARED_DISTINCT_IDS`. */
+export function isSharedDistinctId(id: string | null | undefined): boolean {
+  return id !== null && id !== undefined && SHARED_DISTINCT_IDS.includes(id);
+}

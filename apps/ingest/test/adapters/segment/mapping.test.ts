@@ -136,6 +136,32 @@ describe("distinct_id / distinct_id_kind / user_id / anonymous_id", () => {
       { userId: "", anonymousId: "a1" },
       { distinct_id: "a1", distinct_id_kind: "anonymous", user_id: undefined },
     ],
+    // #252: a value many visitors share is never one person's ID.
+    [
+      "shared anonymousId ($posthog_cookieless) → shared, no anonymous_id",
+      { userId: null, anonymousId: "$posthog_cookieless" },
+      {
+        distinct_id: "$posthog_cookieless",
+        distinct_id_kind: "shared",
+        user_id: undefined,
+        anonymous_id: undefined,
+      },
+    ],
+    [
+      "shared userId ($mp_exempt) → shared, no user_id or anonymous_id",
+      { userId: "$mp_exempt", anonymousId: "a1" },
+      {
+        distinct_id: "$mp_exempt",
+        distinct_id_kind: "shared",
+        user_id: undefined,
+        anonymous_id: undefined,
+      },
+    ],
+    [
+      "userId with a shared anonymousId → user, no anonymous_id",
+      { userId: "u1", anonymousId: "$posthog_cookieless" },
+      { distinct_id: "u1", distinct_id_kind: "user", user_id: "u1", anonymous_id: undefined },
+    ],
   ];
   it.each(cases)(
     "6.3.segment-posthog#distinct-id-distinct-id-kind 6.3.segment-posthog#user-id-anonymous-id %s",
@@ -1246,6 +1272,29 @@ describe("identity_edges", () => {
     [
       "identify with placeholder anonymousId → none",
       { type: "identify", userId: "u1", anonymousId: "undefined" },
+      null,
+    ],
+    [
+      "identify with a shared anonymousId → none (#252)",
+      { type: "identify", userId: "u1", anonymousId: "$posthog_cookieless" },
+      null,
+    ],
+    [
+      "identify with a shared userId → none (#252)",
+      { type: "identify", userId: "$mp_exempt", anonymousId: "a1" },
+      null,
+    ],
+    [
+      "alias to a shared ID → none (#252)",
+      { type: "alias", userId: "$posthog_cookieless", previousId: "u1" },
+      null,
+    ],
+    [
+      "server SDK track with a shared anonymousId → none (#252)",
+      {
+        ...track({ userId: "u1", anonymousId: "$posthog_cookieless" }),
+        context: { library: PYTHON_LIBRARY },
+      },
       null,
     ],
     [

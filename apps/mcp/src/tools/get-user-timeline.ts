@@ -5,6 +5,7 @@
  * `_meta.hapsu_ui` for the interactive timeline inspector.
  */
 
+import { isSharedDistinctId } from "@hapsu/core";
 import { z } from "zod";
 import {
   EVENTS_TABLE,
@@ -12,6 +13,7 @@ import {
   INGEST_LOOKAHEAD_MS,
   INGEST_LOOKBACK_MS,
   INGEST_TS,
+  personRowsSql,
   projectFilter,
   projectIdField,
 } from "./common.ts";
@@ -219,7 +221,7 @@ export function userTimelineEventsSql(ctx: ToolContext, opts: TimelineEventsSqlO
 FROM ${qualifiedTable(ctx.namespace, EVENTS_TABLE)}
 WHERE ${where.join("\n  AND ")}${projectFilter(opts.project)}
   AND distinct_id IN (${opts.distinctIds.map(sqlString).join(", ")})
-  AND distinct_id_kind <> 'group'${eventFilter}
+  AND ${personRowsSql()}${eventFilter}
 ORDER BY occurred_at DESC, event_id DESC
 LIMIT ${sqlInteger(opts.fetchLimit)}`;
 }
@@ -242,11 +244,12 @@ export const getUserTimelineTool = defineTool({
   name: "get_user_timeline",
   description:
     "Fetches one person's chronological event timeline (newest first) in one call: resolves every linked " +
-    "distinct_id through identity_edges, queries events over the last N days (default 7, max 30), and " +
+    "distinct_id through identity_edges, queries person rows (distinct_id_kind IN ('user', 'anonymous', 'unknown')) over the last N days (default 7, max 30), and " +
     "deduplicates at-least-once retries by (project_id, event_id). Text output defaults to compact TSV " +
     "without properties/context (set include_properties: true to include them); MCP Apps hosts render an " +
     "interactive timeline with a full JSON property inspector. Pass data.next_before to `before` to page " +
-    "without dropping same-millisecond ties.",
+    "without dropping same-millisecond ties. A distinct_id shared by many visitors (distinct_id_kind = 'shared', " +
+    "such as $posthog_cookieless) has no per-person timeline and is refused with code shared_id.",
   input: getUserTimelineInput,
   cacheTtlSeconds: 300,
   ui: { view: "timeline", visibility: ["model", "app"] },
@@ -259,6 +262,18 @@ export const getUserTimelineTool = defineTool({
         parsedCursor.message,
         "Pass an ISO-8601 UTC timestamp with Z/offset (e.g. 2026-12-01T00:00:00Z) or copy data.next_before.",
         { issues: [{ code: "invalid_cursor", message: parsedCursor.message }] },
+      );
+    }
+
+    // A shared ID is many visitors, not one person (#252): there is no timeline to list.
+    if (isSharedDistinctId(input.id)) {
+      const message = `${JSON.stringify(input.id)} is a distinct_id shared by many visitors (distinct_id_kind = 'shared'), not one person.`;
+      return failure(
+        "get_user_timeline",
+        "invalid_input",
+        `${message} It has no per-person timeline.`,
+        "Count or list these events with run_sql or metric_timeseries (metric events) instead; unique users are not available for them.",
+        { issues: [{ code: "shared_id", message }] },
       );
     }
 
