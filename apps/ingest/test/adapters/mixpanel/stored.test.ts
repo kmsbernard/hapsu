@@ -221,6 +221,10 @@ const ROW_TESTS: Record<(typeof COVERED_ROWS)[number], () => Promise<void>> = {
     expect(await kind({ distinct_id: "$device:device-1", $user_id: undefined })).toBe("anonymous");
     // A pre-login event that Mixpanel rewrote to the account's canonical ID.
     expect(await kind({ distinct_id: "user-1", $user_id: undefined })).toBe("unknown");
+    // Mixpanel fills `$user_id` (equal to `distinct_id`) on exported events the client sent
+    // without one. It is kept, so the row is `user` and carries `user_id`.
+    const filled = (await row(stored({ distinct_id: "seed-marker", $user_id: "seed-marker" }))).row;
+    expect(filled).toMatchObject({ distinct_id_kind: "user", user_id: "seed-marker" });
   },
 
   "6.9.mixpanel#country-code-context-hapsu-geo": async () => {
@@ -242,8 +246,9 @@ const ROW_TESTS: Record<(typeof COVERED_ROWS)[number], () => Promise<void>> = {
       $is_reshuffled: true,
       $preshuffle_distinct_id: "x",
     };
-    const { row: r } = await row(stored(kept));
-    // The last three stay until live measurement confirms that Mixpanel adds them.
+    const { row: r } = await row(stored({ ...kept, $import: true }));
+    // `$import` marks `/import` rows and is dropped. The last three stay until live measurement
+    // confirms that Mixpanel adds them.
     expect(r.properties).toEqual({ $insert_id: "insert-1", amount: 4200, ...kept });
   },
 
@@ -262,6 +267,12 @@ const ROW_TESTS: Record<(typeof COVERED_ROWS)[number], () => Promise<void>> = {
     });
     expect(await edge({ $user_id: undefined })).toBeNull();
     expect(await edge({ $device_id: undefined })).toBeNull();
+    // A `$user_id` that Mixpanel filled in still links the device: an import-only observed edge.
+    expect(await edge({ distinct_id: "user-9", $user_id: "user-9" })).toEqual([
+      "observed",
+      "$device:device-1",
+      "user-9",
+    ]);
     // Placeholder IDs join strangers, so they link nothing.
     expect(await edge({ $device_id: "guest" })).toBeNull();
     expect(await edge({ $user_id: "undefined" })).toBeNull();

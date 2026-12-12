@@ -137,8 +137,51 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(age).toBeGreaterThanOrEqual(0);
     expect(checkD).toBeGreaterThan(age);
     expect(observe).toBeGreaterThan(checkD);
-    expect(workflow("import-verify.yml").raw).toContain("name: seed-age-observations");
+    // One observation log per service; PostHog keeps the original artifact name.
+    const raw = workflow("import-verify.yml").raw;
+    expect(raw).toContain(
+      "SEED_OBS_ARTIFACT: \u0024{{ (inputs.service || 'posthog') == 'posthog' && 'seed-age-observations' || format('seed-age-observations-{0}', inputs.service) }}",
+    );
+    expect(raw).toContain("name: \u0024{{ env.SEED_OBS_ARTIFACT }}");
+    expect(raw).toContain('--name "$SEED_OBS_ARTIFACT"');
+    expect(raw).not.toContain("--name seed-age-observations");
+    expect(steps[observe]?.run).toContain('--service "$IMPORT_SERVICE"');
+    expect(steps[observe]?.env).toHaveProperty("IMPORT_SERVICE");
     expect(workflow("import-verify.yml").raw).not.toContain("contents: write");
+  });
+
+  it("runs Mixpanel Check D only on dispatch, from its own secrets, and keeps the PostHog nightly", () => {
+    const { steps, raw } = workflow("import-verify.yml");
+    const doc = parse(raw) as {
+      on: Record<string, unknown> & { workflow_dispatch?: { inputs?: Record<string, unknown> } };
+    };
+    // No pull_request or push trigger: a PR can never start a live Check D.
+    expect(Object.keys(doc.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect((doc.on.workflow_dispatch?.inputs?.service as { default?: string })?.default).toBe(
+      "posthog",
+    );
+    expect(raw).toContain("inputs.service || 'posthog'");
+
+    const creds = steps.find((step) => step.id === "creds");
+    for (const secret of [
+      "HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY",
+      "HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER",
+      "HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET",
+      "HARNESS_SEED_LEDGER_MIXPANEL_JSON",
+    ]) {
+      expect(creds?.env?.[secret]).toBe(`\${{ secrets.${secret} }}`);
+      expect(creds?.run).toContain(`"$${secret}"`);
+    }
+    // An unknown service fails instead of falling through to a green skip.
+    expect(creds?.run).toMatch(
+      /\*\)\s*\n\s*echo "::error::[^\n]*unknown service[^\n]*"\s*\n\s*exit 1/,
+    );
+
+    const prepare = steps.find((step) => (step.run ?? "").includes("credentials.env"));
+    expect(prepare?.run).toContain('"$STATE_DIR/ledger/seed-mixpanel.json"');
+    expect(prepare?.run).toContain("HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET=%s");
+    // The seeded project token (a write credential) never reaches Check D.
+    expect(raw).not.toContain("HAPSU_HARNESS_MIXPANEL_SEEDED_TOKEN");
   });
 
   it("reads harness JSON only from secrets", () => {
@@ -287,7 +330,12 @@ describe("workflow fail-closed secrets and drift issues", () => {
 
   it("classifies every uploaded artifact as an ops-alert report or not", () => {
     // ops-alert never downloads these, so a BLOCKED_* verdict inside one would go unseen.
-    const notReports = ["hapsu-jobs-stage-bundle", "hapsu-npm-tarball", "seed-age-observations"];
+    const notReports = [
+      "hapsu-jobs-stage-bundle",
+      "hapsu-npm-tarball",
+      // seed-age-observations (posthog) or seed-age-observations-<service>
+      "\u0024{{ env.SEED_OBS_ARTIFACT }}",
+    ];
     const workflowDir = path.join(repoRoot, ".github/workflows");
     const uploaded = new Set<string>();
     for (const file of readdirSync(workflowDir)) {

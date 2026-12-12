@@ -99,6 +99,8 @@ export interface EvaluateSeedAgeInput {
   readonly ledgerText: string | null;
   readonly horizon?: SeedHorizonAssumption;
   readonly observations?: readonly SeedObservation[];
+  /** This service's measured reads; defaults to PostHog's (see `effectiveObservedHorizon`). */
+  readonly measuredReads?: readonly SeedObservation[];
   readonly closedWindowHours?: number;
   readonly service?: string;
 }
@@ -146,9 +148,30 @@ export function observedHorizonDays(observations: readonly SeedObservation[]): n
   return oldest;
 }
 
-export function effectiveObservedHorizon(extra: readonly SeedObservation[] = []): number | null {
-  return observedHorizonDays([...POSTHOG_SEED_MEASURED_READS, ...extra]);
+/**
+ * The observed horizon of one service: its own measured reads plus its own observation log.
+ * `measured` defaults to PostHog's reads for the callers that predate per-service profiles; every
+ * other service passes its own list (often empty), so no service borrows another's evidence.
+ */
+export function effectiveObservedHorizon(
+  extra: readonly SeedObservation[] = [],
+  measured: readonly SeedObservation[] = POSTHOG_SEED_MEASURED_READS,
+): number | null {
+  return observedHorizonDays([...measured, ...extra]);
 }
+
+/** Everything seed-age needs to know about one service. Services own theirs (`harness/services`). */
+export interface SeedAgeProfile {
+  readonly horizon: SeedHorizonAssumption;
+  readonly measuredReads: readonly SeedObservation[];
+  readonly closedWindowHours: number;
+}
+
+export const POSTHOG_SEED_AGE_PROFILE: SeedAgeProfile = {
+  horizon: POSTHOG_SEED_HORIZON_ASSUMPTION,
+  measuredReads: POSTHOG_SEED_MEASURED_READS,
+  closedWindowHours: POSTHOG_SEED_CLOSED_WINDOW_HOURS,
+};
 
 export function parseSeedObservations(text: string): {
   readonly observations: readonly SeedObservation[];
@@ -239,8 +262,9 @@ interface HorizonView {
 function horizonView(
   assumption: SeedHorizonAssumption,
   observations: readonly SeedObservation[],
+  measured: readonly SeedObservation[] | undefined,
 ): HorizonView {
-  const observed = effectiveObservedHorizon(observations);
+  const observed = effectiveObservedHorizon(observations, measured);
   return {
     assumption,
     observed,
@@ -351,7 +375,7 @@ function blocked(input: {
 export function evaluateSeedAge(input: EvaluateSeedAgeInput): SeedAgeResult {
   const service = input.service ?? "posthog";
   const assumption = input.horizon ?? POSTHOG_SEED_HORIZON_ASSUMPTION;
-  const view = horizonView(assumption, input.observations ?? []);
+  const view = horizonView(assumption, input.observations ?? [], input.measuredReads);
   const closedWindowHours = input.closedWindowHours ?? POSTHOG_SEED_CLOSED_WINDOW_HOURS;
   if (!Number.isInteger(assumption.days) || assumption.days < 1) {
     return blocked({
@@ -453,7 +477,7 @@ export function evaluateSeedAge(input: EvaluateSeedAgeInput): SeedAgeResult {
     observedHorizonDays: view.observed,
     unverifiedLine: view.unverified,
     line,
-    detail: `${line}.${unverified} PostHog seeded project and closed day ${selected} are inside the recorded observations.`,
+    detail: `${line}.${unverified} The ${service} seeded project and closed day ${selected} are inside the recorded observations.`,
   };
 }
 
@@ -477,6 +501,7 @@ export function loadSeedAge(options: {
   readonly env?: NodeJS.ProcessEnv;
   readonly horizon?: SeedHorizonAssumption;
   readonly observations?: readonly SeedObservation[];
+  readonly measuredReads?: readonly SeedObservation[];
   readonly closedWindowHours?: number;
 }): SeedAgeResult {
   const service = options.service ?? "posthog";
@@ -490,6 +515,7 @@ export function loadSeedAge(options: {
     service,
     ...(options.horizon !== undefined ? { horizon: options.horizon } : {}),
     ...(options.observations !== undefined ? { observations: options.observations } : {}),
+    ...(options.measuredReads !== undefined ? { measuredReads: options.measuredReads } : {}),
     ...(options.closedWindowHours !== undefined
       ? { closedWindowHours: options.closedWindowHours }
       : {}),
@@ -534,8 +560,17 @@ function emitSeedAge(result: SeedAgeResult, json: boolean): void {
   writeSummary(human);
 }
 
-export function runSeedAge(args: readonly string[]): number {
-  if (args[0] === "observe") return runSeedObservation(args.slice(1));
+/** Resolves a service's seed-age profile; `null` for a service with no seeded import. */
+export type SeedAgeProfileLookup = (service: string) => SeedAgeProfile | null;
+
+const POSTHOG_ONLY: SeedAgeProfileLookup = (service) =>
+  service === "posthog" ? POSTHOG_SEED_AGE_PROFILE : null;
+
+export function runSeedAge(
+  args: readonly string[],
+  profileFor: SeedAgeProfileLookup = POSTHOG_ONLY,
+): number {
+  if (args[0] === "observe") return runSeedObservation(args.slice(1), profileFor);
   let service = "posthog";
   let json = false;
   let outPath: string | undefined;
@@ -560,7 +595,17 @@ export function runSeedAge(args: readonly string[]): number {
     return 1;
   }
 
-  const result = loadSeedAge({ service });
+  const profile = profileFor(service);
+  if (!profile) {
+    process.stderr.write(`seed-age: no seed-age profile for service "${service}"\n`);
+    return 1;
+  }
+  const result = loadSeedAge({
+    service,
+    horizon: profile.horizon,
+    measuredReads: profile.measuredReads,
+    closedWindowHours: profile.closedWindowHours,
+  });
   emitSeedAge(result, json);
   if (outPath) {
     fs.writeFileSync(outPath, `${JSON.stringify(seedAgePayload(result), null, 2)}\n`);
@@ -568,19 +613,21 @@ export function runSeedAge(args: readonly string[]): number {
   return result.ok ? 0 : 2;
 }
 
-function runSeedObservation(args: readonly string[]): number {
+function runSeedObservation(args: readonly string[], profileFor: SeedAgeProfileLookup): number {
+  let service = "posthog";
   let seedAgePath: string | undefined;
   let reportPath: string | undefined;
   let logPath: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--seed-age-json" || arg === "--report" || arg === "--log") {
+    if (arg === "--seed-age-json" || arg === "--report" || arg === "--log" || arg === "--service") {
       const value = args[i + 1];
       if (!value || value.startsWith("--")) {
-        process.stderr.write(`seed-age observe: ${arg} requires a path\n`);
+        process.stderr.write(`seed-age observe: ${arg} requires a value\n`);
         return 1;
       }
-      if (arg === "--seed-age-json") seedAgePath = value;
+      if (arg === "--service") service = value;
+      else if (arg === "--seed-age-json") seedAgePath = value;
       else if (arg === "--report") reportPath = value;
       else logPath = value;
       i++;
@@ -591,6 +638,11 @@ function runSeedObservation(args: readonly string[]): number {
   }
   if (!seedAgePath || !reportPath || !logPath) {
     process.stderr.write("seed-age observe: --seed-age-json, --report, and --log are required\n");
+    return 1;
+  }
+  const profile = profileFor(service);
+  if (!profile) {
+    process.stderr.write(`seed-age observe: no seed-age profile for service "${service}"\n`);
     return 1;
   }
 
@@ -627,7 +679,8 @@ function runSeedObservation(args: readonly string[]): number {
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   fs.writeFileSync(logPath, next);
   const parsed = parseSeedObservations(next);
-  const horizon = effectiveObservedHorizon(parsed.observations);
+  // The log is this service's own (the workflow keeps one artifact per service).
+  const horizon = effectiveObservedHorizon(parsed.observations, profile.measuredReads);
   const line = `seed-observation: day=${observation.day} age_days=${observation.ageDays} verdict=${observation.verdict} observed_horizon_days=${horizon === null ? "none" : String(horizon)}`;
   process.stdout.write(`${line}\n`);
   writeSummary([line]);

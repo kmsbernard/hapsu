@@ -602,7 +602,7 @@ export const mixpanelManifest: ProtocolHarness = {
       kind: "route",
       target: "POST /import",
       reason:
-        "Refused in v0 per spec 6.2 decision 15 (#109) with 400 import_not_supported (covered by mixpanel-auxiliary.test.ts)",
+        "Refused in v0 per spec 6.2 decision 15 (#109) with 400 import_not_supported (covered by mixpanel-auxiliary.test.ts). History comes in through `hapsu import mixpanel` (Raw Data Export, spec 6.9.mixpanel), whose Check C replays fixtures/mixpanel/export/",
     },
   ],
 };

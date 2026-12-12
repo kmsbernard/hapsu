@@ -9,12 +9,16 @@ import {
   evaluateSeedAge,
   loadSeedAge,
   observedHorizonDays,
+  POSTHOG_SEED_AGE_PROFILE,
   POSTHOG_SEED_HORIZON_ASSUMPTION,
   POSTHOG_SEED_MEASURED_READS,
   parseSeedObservations,
+  runSeedAge,
   type SeedHorizonAssumption,
   verdictWhenCheckDFails,
 } from "../import/seed-age.ts";
+import { MIXPANEL_SEED_AGE_PROFILE } from "../services/mixpanel/import.ts";
+import { seedAgeProfileFor } from "../services/seed-age-profiles.ts";
 
 const MEASURED: SeedHorizonAssumption = {
   days: 365,
@@ -384,5 +388,122 @@ describe("seed age", () => {
         seedReadFailed: true,
       }),
     ).toBe("BLOCKED_STALE_SEED");
+  });
+});
+
+describe("seed age per service (no PostHog evidence in another service)", () => {
+  const mixpanelLedger = JSON.stringify({
+    version: 1,
+    service: "mixpanel",
+    days: { [DAY]: dayEntry(DAY, "hapsu-mixpanel-seed-v1") },
+  });
+
+  function withStateDir<T>(files: Record<string, string>, run: (dir: string) => T): T {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-seed-age-svc-"));
+    try {
+      for (const [rel, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+        fs.writeFileSync(path.join(dir, rel), text);
+      }
+      return run(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  function captureStdout(run: () => number): { code: number; out: string } {
+    const chunks: string[] = [];
+    const original = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      chunks.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      const code = run();
+      return { code, out: chunks.join("") };
+    } finally {
+      process.stdout.write = original;
+    }
+  }
+
+  it("gives Mixpanel no observed horizon and its own assumption source", () => {
+    const result = evaluateSeedAge({
+      now: shift(DAY, 4),
+      ledgerText: mixpanelLedger,
+      service: "mixpanel",
+      horizon: MIXPANEL_SEED_AGE_PROFILE.horizon,
+      measuredReads: MIXPANEL_SEED_AGE_PROFILE.measuredReads,
+      observations: [],
+    });
+    expect(result.verdict).toBe("PASS");
+    expect(result.observedHorizonDays).toBeNull();
+    expect(result.line).toContain("horizon_days=none");
+    expect(result.unverifiedLine).not.toContain("posthog.com");
+    // PostHog keeps its own measured age-3 read.
+    expect(effectiveObservedHorizon([], POSTHOG_SEED_AGE_PROFILE.measuredReads)).toBe(3);
+    expect(effectiveObservedHorizon([], MIXPANEL_SEED_AGE_PROFILE.measuredReads)).toBeNull();
+  });
+
+  it("looks the profile up per service and refuses a service without one", () => {
+    expect(seedAgeProfileFor("posthog")).toBe(POSTHOG_SEED_AGE_PROFILE);
+    expect(seedAgeProfileFor("mixpanel")).toBe(MIXPANEL_SEED_AGE_PROFILE);
+    expect(seedAgeProfileFor("segment")).toBeNull();
+    expect(seedAgeProfileFor("constructor")).toBeNull();
+  });
+
+  it("runs `seed-age --service mixpanel` with Mixpanel's profile, not PostHog's", () => {
+    withStateDir({ "ledger/seed-mixpanel.json": mixpanelLedger }, (dir) => {
+      const previous = process.env.HAPSU_HARNESS_STATE_DIR;
+      process.env.HAPSU_HARNESS_STATE_DIR = dir;
+      try {
+        const { code, out } = captureStdout(() =>
+          runSeedAge(["--service", "mixpanel"], seedAgeProfileFor),
+        );
+        expect(code).toBe(0);
+        expect(out).toContain("service=mixpanel");
+        expect(out).toContain("horizon_days=none");
+        expect(out).not.toContain("posthog.com");
+        // Without a profile lookup only PostHog is known, so another service is refused.
+        expect(runSeedAge(["--service", "mixpanel"])).toBe(1);
+      } finally {
+        if (previous === undefined) delete process.env.HAPSU_HARNESS_STATE_DIR;
+        else process.env.HAPSU_HARNESS_STATE_DIR = previous;
+      }
+    });
+  });
+
+  it("computes a Mixpanel observation's horizon from the Mixpanel log alone", () => {
+    withStateDir(
+      {
+        "seed-age.json": JSON.stringify({ day: DAY, ageDays: 2, ok: true }),
+        "report.json": JSON.stringify({ verdict: "PASS" }),
+      },
+      (dir) => {
+        const args = (service: string, log: string) => [
+          "observe",
+          "--service",
+          service,
+          "--seed-age-json",
+          path.join(dir, "seed-age.json"),
+          "--report",
+          path.join(dir, "report.json"),
+          "--log",
+          path.join(dir, log),
+        ];
+        const mixpanel = captureStdout(() =>
+          runSeedAge(args("mixpanel", "mixpanel.jsonl"), seedAgeProfileFor),
+        );
+        expect(mixpanel.code).toBe(0);
+        // Age 2 is the only Mixpanel evidence; PostHog's age-3 read must not show up.
+        expect(mixpanel.out).toContain("observed_horizon_days=2");
+        const posthog = captureStdout(() =>
+          runSeedAge(args("posthog", "posthog.jsonl"), seedAgeProfileFor),
+        );
+        expect(posthog.out).toContain("observed_horizon_days=3");
+        expect(
+          fs.readFileSync(path.join(dir, "mixpanel.jsonl"), "utf8").trim().split("\n"),
+        ).toHaveLength(1);
+      },
+    );
   });
 });

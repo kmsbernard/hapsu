@@ -5,7 +5,23 @@ import type { NotAvailable, ServiceHarness } from "../core/index.ts";
 import { loadSeedAge, type SeedAgeResult } from "../import/seed-age.ts";
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_SERVICES } from "../services/index.ts";
+import { seedAgeProfileFor } from "../services/seed-age-profiles.ts";
 import { inspectStateDir, renderStateDirTemplates } from "./state-dir.ts";
+
+/** Seed age with the service's own horizon and measured reads (never another service's). */
+function seedAgeFor(service: string, env: NodeJS.ProcessEnv, now: Date): SeedAgeResult {
+  const profile = seedAgeProfileFor(service);
+  return profile
+    ? loadSeedAge({
+        env,
+        service,
+        now,
+        horizon: profile.horizon,
+        measuredReads: profile.measuredReads,
+        closedWindowHours: profile.closedWindowHours,
+      })
+    : loadSeedAge({ env, service, now, measuredReads: [] });
+}
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -482,9 +498,7 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
   const grid: CellStatus[] = [];
   const seedAges: SeedAgeResult[] = [];
   for (const service of BUILTIN_SERVICES) {
-    const seedAge = !isNotAvailable(service.import)
-      ? loadSeedAge({ env, service: service.service, now })
-      : null;
+    const seedAge = !isNotAvailable(service.import) ? seedAgeFor(service.service, env, now) : null;
     if (seedAge) seedAges.push(seedAge);
     grid.push(...evaluateServiceGrid(service, tools, state, env, seedAge));
   }

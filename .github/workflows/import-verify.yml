@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       service:
-        description: "Service to run Check D against (e.g. posthog)"
+        description: "Service to run Check D against: posthog or mixpanel (the nightly schedule runs posthog only)"
         required: false
         default: "posthog"
         type: string
@@ -35,22 +35,44 @@ jobs:
   import-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      # One seed observation log per service: posthog keeps the original artifact name, every
+      # other service gets its own suffix, so no service's horizon reads another's observations.
+      SEED_OBS_ARTIFACT: ${{ (inputs.service || 'posthog') == 'posthog' && 'seed-age-observations' || format('seed-age-observations-{0}', inputs.service) }}
     steps:
       - name: Check staging & harness configuration
         id: creds
         env:
+          IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           HARNESS_PROJECTS_JSON: ${{ secrets.HARNESS_PROJECTS_JSON }}
           HARNESS_APPROVALS_JSON: ${{ secrets.HARNESS_APPROVALS_JSON }}
           HARNESS_SEED_LEDGER_JSON: ${{ secrets.HARNESS_SEED_LEDGER_JSON }}
+          HARNESS_SEED_LEDGER_MIXPANEL_JSON: ${{ secrets.HARNESS_SEED_LEDGER_MIXPANEL_JSON }}
           HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY: ${{ secrets.HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY }}
+          HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER: ${{ secrets.HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER }}
+          HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET: ${{ secrets.HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET }}
         run: |
-          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ] && [ -n "$HARNESS_PROJECTS_JSON" ] && [ -n "$HARNESS_APPROVALS_JSON" ] && [ -n "$HARNESS_SEED_LEDGER_JSON" ] && [ -n "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" ]; then
+          # Each service needs its own seed ledger and read-only seeded export credential.
+          vendor_ok=false
+          case "$IMPORT_SERVICE" in
+            posthog)
+              if [ -n "$HARNESS_SEED_LEDGER_JSON" ] && [ -n "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" ]; then vendor_ok=true; fi
+              ;;
+            mixpanel)
+              if [ -n "$HARNESS_SEED_LEDGER_MIXPANEL_JSON" ] && [ -n "$HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER" ] && [ -n "$HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET" ]; then vendor_ok=true; fi
+              ;;
+            *)
+              echo "::error::Check D import verification failed: unknown service \"$IMPORT_SERVICE\" (expected posthog or mixpanel)."
+              exit 1
+              ;;
+          esac
+          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ] && [ -n "$HARNESS_PROJECTS_JSON" ] && [ -n "$HARNESS_APPROVALS_JSON" ] && [ "$vendor_ok" = "true" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::error::Check D import verification failed: staging Cloudflare secrets, HARNESS_PROJECTS_JSON, HARNESS_APPROVALS_JSON, HARNESS_SEED_LEDGER_JSON, or the seeded export key are empty."
+            echo "::error::Check D import verification failed: staging Cloudflare secrets, HARNESS_PROJECTS_JSON, HARNESS_APPROVALS_JSON, the $IMPORT_SERVICE seed ledger (HARNESS_SEED_LEDGER_JSON for posthog, HARNESS_SEED_LEDGER_MIXPANEL_JSON for mixpanel), or the $IMPORT_SERVICE seeded export credential are empty."
             echo "Check D import verification failed: required secrets are empty. An empty secret is a failure, not a green skip." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
@@ -81,18 +103,30 @@ jobs:
           HARNESS_PROJECTS_JSON: ${{ secrets.HARNESS_PROJECTS_JSON }}
           HARNESS_APPROVALS_JSON: ${{ secrets.HARNESS_APPROVALS_JSON }}
           HARNESS_SEED_LEDGER_JSON: ${{ secrets.HARNESS_SEED_LEDGER_JSON }}
+          HARNESS_SEED_LEDGER_MIXPANEL_JSON: ${{ secrets.HARNESS_SEED_LEDGER_MIXPANEL_JSON }}
           HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY: ${{ secrets.HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY }}
+          HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER: ${{ secrets.HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER }}
+          HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET: ${{ secrets.HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET }}
         run: |
           STATE_DIR="$RUNNER_TEMP/hapsu-harness-state"
           mkdir -p "$STATE_DIR/ledger"
           chmod 700 "$STATE_DIR"
           printf '%s\n' "$HARNESS_PROJECTS_JSON" > "$STATE_DIR/projects.json"
           printf '%s\n' "$HARNESS_APPROVALS_JSON" > "$STATE_DIR/approvals.json"
-          if [ -n "$HARNESS_SEED_LEDGER_JSON" ]; then
-            printf '%s\n' "$HARNESS_SEED_LEDGER_JSON" > "$STATE_DIR/ledger/seed-${IMPORT_SERVICE}.json"
-          fi
           umask 077
-          printf 'HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY=%s\n' "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" > "$STATE_DIR/credentials.env"
+          # Only the selected service's ledger and read-only export credential reach the runner state.
+          if [ "$IMPORT_SERVICE" = "mixpanel" ]; then
+            printf '%s\n' "$HARNESS_SEED_LEDGER_MIXPANEL_JSON" > "$STATE_DIR/ledger/seed-mixpanel.json"
+            {
+              printf 'HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER=%s\n' "$HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER"
+              printf 'HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET=%s\n' "$HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET"
+            } > "$STATE_DIR/credentials.env"
+          else
+            if [ -n "$HARNESS_SEED_LEDGER_JSON" ]; then
+              printf '%s\n' "$HARNESS_SEED_LEDGER_JSON" > "$STATE_DIR/ledger/seed-${IMPORT_SERVICE}.json"
+            fi
+            printf 'HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY=%s\n' "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" > "$STATE_DIR/credentials.env"
+          fi
           chmod 600 "$STATE_DIR/credentials.env"
 
       - name: Install dependencies and build CLI
@@ -121,25 +155,28 @@ jobs:
           restore="$RUNNER_TEMP/seed-observation-restore"
           mkdir -p "$restore"
           gh run list --workflow import-verify.yml --limit 30 --json databaseId,status > "$runs"
-          run_id=$(node -e '
+          run_ids=$(node -e '
             const fs = require("node:fs");
             let runs = [];
             try { runs = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { runs = []; }
             if (!Array.isArray(runs)) process.exit(0);
             const self = process.env.GITHUB_RUN_ID;
-            const prior = runs.find((run) => run && String(run.databaseId) !== self && run.status === "completed");
-            if (prior) process.stdout.write(String(prior.databaseId));
+            const prior = runs.filter((run) => run && String(run.databaseId) !== self && run.status === "completed");
+            process.stdout.write(prior.map((run) => String(run.databaseId)).join(" "));
           ' "$runs")
-          if [ -n "$run_id" ]; then
-            gh run download "$run_id" --name seed-age-observations --dir "$restore"
-            if [ -f "$restore/seed-age-observations.jsonl" ]; then
-              cp "$restore/seed-age-observations.jsonl" "$dest"
-            else
-              echo "seed-observation: previous log not restored"
-            fi
-          else
+          if [ -z "$run_ids" ]; then
             echo "seed-observation: no previous completed run"
+            exit 0
           fi
+          # The newest completed run that uploaded this service's log. A run of another service
+          # uploads a different artifact, so it is skipped instead of resetting this log.
+          for run_id in $run_ids; do
+            if gh run download "$run_id" --name "$SEED_OBS_ARTIFACT" --dir "$restore" && [ -f "$restore/seed-age-observations.jsonl" ]; then
+              cp "$restore/seed-age-observations.jsonl" "$dest"
+              exit 0
+            fi
+          done
+          echo "seed-observation: previous log not restored"
           exit 0
 
       - name: Run Check D seeded import verification
@@ -167,8 +204,10 @@ jobs:
         if: always() && steps.creds.outputs.configured == 'true' && steps.checkd.outcome != 'skipped'
         env:
           HAPSU_NO_STORED_AUTH: "1"
+          IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
         run: |
           pnpm harness seed-age observe \
+            --service "$IMPORT_SERVICE" \
             --seed-age-json "$RUNNER_TEMP/seed-age.json" \
             --report "$RUNNER_TEMP/hapsu-import-report.json" \
             --log "$RUNNER_TEMP/seed-age-observations.jsonl"
@@ -209,7 +248,7 @@ jobs:
         if: always() && steps.creds.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: seed-age-observations
+          name: ${{ env.SEED_OBS_ARTIFACT }}
           path: ${{ runner.temp }}/seed-age-observations.jsonl
           if-no-files-found: ignore
           retention-days: 90

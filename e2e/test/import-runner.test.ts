@@ -2,6 +2,12 @@ import type { CheckableImportSpec } from "@hapsu/harness/import";
 import { TABLES } from "@hapsu/schema";
 import { describe, expect, it } from "vitest";
 import {
+  buildSyntheticMixpanelEngageRecords,
+  buildSyntheticMixpanelExportLines,
+  createPureMixpanelImportSpec,
+  MIXPANEL_DEFAULT_SEED_V1,
+} from "../../harness/services/mixpanel/import-spec.ts";
+import {
   buildSyntheticPostHogExportLines,
   createPurePostHogImportSpec,
 } from "../../harness/services/posthog/import-spec.ts";
@@ -148,7 +154,62 @@ function credentialLeakCases(): readonly LeakCase[] {
   ];
 }
 
-async function buildSeededTableRows(projectId: string) {
+type TableRow = Record<string, unknown> & { __ingest_ts: string };
+
+/** Mixpanel rows as a Check D run lands them: the seeded day's events plus its profile snapshot. */
+async function buildMixpanelTableRows(projectId: string) {
+  const pure = createPureMixpanelImportSpec();
+  const opts = {
+    generatorVersion: "v1",
+    seed: MIXPANEL_DEFAULT_SEED_V1,
+    day: SEED_DAY,
+    now: new Date(`${SEED_DAY}T12:00:00.000Z`),
+  };
+  const events: TableRow[] = [];
+  const edges: TableRow[] = [];
+  for (const line of buildSyntheticMixpanelExportLines(opts)) {
+    const out = await pure.normalizeStored(JSON.parse(line), { projectId });
+    for (const ev of out.events) events.push({ ...ev, __ingest_ts: ev.received_at });
+    for (const ed of out.identityEdges) edges.push({ ...ed, __ingest_ts: ed.received_at });
+  }
+  // The snapshot also holds an earlier seeded day's profile, as a live seeded project would.
+  const earlier = buildSyntheticMixpanelEngageRecords({ ...opts, day: "2026-12-04" });
+  for (const line of [...buildSyntheticMixpanelEngageRecords(opts), ...earlier]) {
+    const out = await pure.profiles?.normalizeProfile(JSON.parse(line), {
+      projectId,
+      snapshotDay: SEED_DAY,
+    });
+    for (const ev of out?.events ?? []) events.push({ ...ev, __ingest_ts: ev.received_at });
+  }
+  return { events, edges };
+}
+
+function makeMixpanelSpec(overrides?: Partial<CheckableImportSpec>): CheckableImportSpec {
+  return {
+    ...createPureMixpanelImportSpec(),
+    readableDays: () => ({ from: SEED_DAY, to: SEED_DAY }),
+    preflightCheckB: async () => ({ ok: true, verdict: "PASS", detail: "ready" }),
+    seed: async () => ({ day: SEED_DAY, generatorVersion: "v1", eventCount: 0 }),
+    exportDay: async function* () {
+      // Not used by Check D (Check D runs remote `hapsu import`).
+    },
+    resolveSeededCliTarget: () => ({
+      extraArgs: ["--mixpanel-project", FAKE_VENDOR_PROJECT, "--mixpanel-region", "us"],
+      extraEnv: {
+        MIXPANEL_SERVICE_ACCOUNT_USERNAME: "fake-sa.user",
+        MIXPANEL_SERVICE_ACCOUNT_SECRET: FAKE_VENDOR_KEY,
+      },
+      redactValues: [FAKE_VENDOR_KEY, FAKE_VENDOR_PROJECT, "fake-sa.user"],
+    }),
+    ...overrides,
+  };
+}
+
+async function buildSeededTableRows(
+  projectId: string,
+  service: "posthog" | "mixpanel" = "posthog",
+) {
+  if (service === "mixpanel") return buildMixpanelTableRows(projectId);
   const pure = createPurePostHogImportSpec();
   const lines = buildSyntheticPostHogExportLines({
     generatorVersion: "v2",
@@ -218,11 +279,12 @@ interface HarnessRigOptions {
   readonly rerunAddsEdges?: number;
   readonly stagingLeftovers?: readonly string[];
   readonly teardownLeftovers?: readonly string[];
+  readonly service?: "posthog" | "mixpanel";
 }
 
 async function createRig(opts: HarnessRigOptions = {}) {
   const project = "import";
-  const { events, edges } = await buildSeededTableRows(project);
+  const { events, edges } = await buildSeededTableRows(project, opts.service);
   opts.mutateEvents?.(events);
   opts.mutateEdges?.(edges);
 
@@ -772,6 +834,60 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(stagingReport.verdict).toBe("FAIL");
     expect(stagingReport.failed_stages).toContain("import_rerun");
     expect(stagingReport.teardown_ok).toBe(true);
+  });
+
+  it("passes Mixpanel Check D with events plus a profile snapshot that also holds other profiles", async () => {
+    const rig = await createRig({ service: "mixpanel" });
+    const report = await runImportE2e(makeMixpanelSpec(), rig.config, rig.deps);
+    expect(report.verdict).toBe("PASS");
+    const verify = report.stages.find((s) => s.id === "verify_rows");
+    expect(verify?.checks.find((c) => c.name === "profile_snapshot_valid")?.ok).toBe(true);
+    expect(verify?.metrics).toMatchObject({
+      expected_events: 5,
+      expected_profiles: 1,
+      snapshot_rows: 2,
+      other_profiles: 1,
+    });
+    const importCall = rig.cliCalls.find((c) => c.args[0] === "import" && c.args[1] === "mixpanel");
+    expect(importCall?.args).toEqual(
+      expect.arrayContaining(["--from", SEED_DAY, "--to", SEED_DAY, "--mixpanel-region", "us"]),
+    );
+    expect(importCall?.env.MIXPANEL_SERVICE_ACCOUNT_SECRET).toBe(FAKE_VENDOR_KEY);
+    const serialized = JSON.stringify(rig.getWrittenReport());
+    expect(serialized).not.toContain(FAKE_VENDOR_KEY);
+    expect(serialized).not.toContain(FAKE_VENDOR_PROJECT);
+  });
+
+  it("fails Mixpanel Check D when the seeded day's profile is missing or its traits drift", async () => {
+    const missing = await createRig({
+      service: "mixpanel",
+      mutateEvents: (rows) => {
+        const idx = rows.findIndex(
+          (r) => r.distinct_id === `seed-user-${SEED_DAY}` && r.event_name === "$identify",
+        );
+        if (idx >= 0) rows.splice(idx, 1);
+      },
+    });
+    const missingReport = await runImportE2e(makeMixpanelSpec(), missing.config, missing.deps);
+    expect(missingReport.verdict).toBe("FAIL");
+    expect(missingReport.failed_stages).toContain("verify_rows");
+    expect(missingReport.teardown_ok).toBe(true);
+
+    const drift = await createRig({
+      service: "mixpanel",
+      mutateEvents: (rows) => {
+        for (const r of rows) {
+          if (r.event_name === "$identify") r.traits = { ...(r.traits as object), plan: "free" };
+        }
+      },
+    });
+    const driftReport = await runImportE2e(makeMixpanelSpec(), drift.config, drift.deps);
+    expect(driftReport.verdict).toBe("FAIL");
+    const check = driftReport.stages
+      .find((s) => s.id === "verify_rows")
+      ?.checks.find((c) => c.name === "profile_snapshot_valid");
+    expect(check?.ok).toBe(false);
+    expect(check?.detail).toContain("profiles_trait");
   });
 
   it("always tears down the disposable instance even when import_run fails", async () => {

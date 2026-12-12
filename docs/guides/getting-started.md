@@ -10,7 +10,7 @@ Go from zero to querying live product events with an AI agent over Remote MCP in
 
 For production hardening (Custom Domains, Cloudflare Access, disabling `workers.dev`), CI/CD upgrades, token rotation, troubleshooting, and teardown, continue to [Production Operations](./operations.md).
 
-**Guides (in order):** **1. Getting Started** · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
+**Guides (in order):** **1. Getting Started** · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md) · [8. Migrating from Mixpanel](./migrating-from-mixpanel.md)
 
 **On this page:** [1. Prerequisites](#1-prerequisites) · [2. API Tokens](#2-create-cloudflare-api-tokens) · [3. Provision (`hapsu init`)](#3-provision-with-hapsu-init) · [4. Test Event](#4-send-a-test-event-optional) · [5. Connect MCP Client](#5-connect-your-mcp-client--run-your-first-query)
 

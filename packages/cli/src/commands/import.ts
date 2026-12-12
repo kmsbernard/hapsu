@@ -2434,8 +2434,24 @@ function formatVerifyText(
     : Array.isArray(verify.mismatches)
       ? verify.mismatches
       : [];
-  const mismatchCount =
-    typeof verify.mismatch_count === "number" ? verify.mismatch_count : rawMismatches.length;
+  const profiles =
+    verify.profiles && typeof verify.profiles === "object"
+      ? (verify.profiles as Record<string, unknown>)
+      : null;
+  // `mismatch_count` also counts snapshot days with missing profiles, which the profile lines
+  // below report; this line is about event day/event pairs only.
+  const profileMismatches = !profiles
+    ? 0
+    : typeof profiles.missing_count === "number"
+      ? profiles.missing_count
+      : Array.isArray(profiles.missing_sample)
+        ? profiles.missing_sample.length
+        : 0;
+  const mismatchCount = Math.max(
+    0,
+    (typeof verify.mismatch_count === "number" ? verify.mismatch_count : rawMismatches.length) -
+      profileMismatches,
+  );
   if (rawMismatches.length > 0) {
     if (mismatchCount > rawMismatches.length) {
       lines.push(`  Showing first ${rawMismatches.length} of ${mismatchCount} mismatches:`);
@@ -2456,10 +2472,6 @@ function formatVerifyText(
   } else if (mismatchCount > 0) {
     lines.push(`  Mismatches: ${mismatchCount} (see full report in R2)`);
   }
-  const profiles =
-    verify.profiles && typeof verify.profiles === "object"
-      ? (verify.profiles as Record<string, unknown>)
-      : null;
   if (profiles) lines.push(...formatProfileVerifyLines(profiles, toDay));
   const notes = [
     ...source.verify.notes,

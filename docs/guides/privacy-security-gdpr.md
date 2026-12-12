@@ -2,7 +2,7 @@
 
 This guide covers Hapsu's default IP/geolocation behavior, PII hygiene rules, Worker isolation boundaries, 365-day automatic retention, and the GDPR user deletion runbook.
 
-**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · **6. Privacy, Security & GDPR** · [7. Migrating from PostHog](./migrating-from-posthog.md)
+**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · **6. Privacy, Security & GDPR** · [7. Migrating from PostHog](./migrating-from-posthog.md) · [8. Migrating from Mixpanel](./migrating-from-mixpanel.md)
 
 **On this page:** [1. IP & Geolocation](#1-ip-address--geolocation-policy) · [2. PII Hygiene](#2-pii--payload-hygiene-policy) · [3. Security Isolation](#3-security-architecture--isolation-boundaries) · [4. 365-Day Retention (TTL)](#4-data-retention-365-day-ttl) · [5. GDPR Deletion Runbook](#5-gdpr-user-deletion-runbook)
 
@@ -50,6 +50,7 @@ Hapsu minimizes incidental PII collection and exposure across ingestion, logging
 | **Segment RN `context.traits` always dropped, with no setting** | Segment React Native SDKs attach cached user `traits` onto every subsequent `track`/`screen` event under `context.traits`. Hapsu always drops `context.traits`, with no setting, so profile PII (email, name, phone) is stored only on explicit `identify`/`group` calls in the `traits` column. |
 | **PostHog `$snapshot` discarded** | Session replay events (`$snapshot`) are dropped immediately at ingestion and never written to R2. |
 | **RevenueCat webhook hygiene** | Dashboard `TEST` events are discarded (`200`, never stored). Push-token subscriber attributes (`$apnsTokens`, `$fcmTokens`) are stripped and never stored. `$ip` is removed from `traits` and stored in `context.ip` only when `PRIVACY_COLLECT_IP=true`. Other subscriber attributes (`$email`, `$phoneNumber`, `$idfa`, custom keys) are stored in `traits` as sent by RevenueCat — if you do not want them in Hapsu, stop setting them in RevenueCat. |
+| **Imported Mixpanel profiles** | `hapsu import mixpanel` imports user profiles by default. They usually hold names and email addresses, which land in `traits` on `$identify` rows. `$ip`, `ip` and push tokens (`$ios_devices`, `$android_devices`) are always removed. Pass `--no-profiles` to import events only. See [Migrating from Mixpanel — User Profiles](./migrating-from-mixpanel.md#5-user-profiles). |
 | **Credential stripping** | Body `writeKey` / `api_key` / Mixpanel `token` / `$token` fields are stripped before normalization, and neither write keys nor `Authorization` webhook headers are logged. Logs record only a non-secret 32-hex SHA-256 prefix (`key_id`). |
 | **Quarantine logs contain no user data** | `ingest.quarantine_sample` logs record only `(stage, stream, reason)`, schema column/issue codes, counts, `project_id`, and `key_id` — never event payloads, event names, user IDs, write keys, or IPs. |
 | **MCP `list_property_keys` PII redaction** | Over-redacts sensitive key names, all `traits` strings, PII-shaped values (email, JWT, UUID, IP, 9+ digit numbers, 24+ char tokens), and URL query strings. |
@@ -77,7 +78,7 @@ Hapsu isolates its three Workers by role, hostname, and credential scope:
 |---|---|---|---|
 | `<instance>-ingest` | Public HTTPS | `INGEST_WRITE_KEYS` + optional per-source `INGEST_WEBHOOK_<SOURCE>` secrets (**zero Cloudflare API tokens**) | Write keys and webhook tokens are strictly separated (write keys never work on `/webhooks/*`; webhook tokens are scoped to one source + optional HMAC), `WriteKeyQuota` DO spend bound, Rate Limiting (IP limit on failed webhook tokens only), streaming gzip & size caps |
 | `<instance>-mcp` | Private / restricted HTTPS (separate host) | `BASIN_SQL_TOKEN` (read-only Basin SQL + Catalog), `MCP_AUTH_TOKENS` | Bearer tokens (`>= 32` chars, fail-closed) and/or Cloudflare Access (`ACCESS_AUD` via runtime `ctx.access.aud`); read-only SQL static guard + `EXPLAIN` ceiling |
-| `<instance>-jobs` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write Secret) | Triggered only by the weekly Workflow schedule (`37 18 * * SUN`), `hapsu import posthog`, or authenticated `npx wrangler workflows trigger` |
+| `<instance>-jobs` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write Secret) | Triggered only by the weekly Workflow schedule (`37 18 * * SUN`), `hapsu import posthog`, `hapsu import mixpanel`, or authenticated `npx wrangler workflows trigger` |
 
 ### Multi-project is NOT a security boundary
 
@@ -103,7 +104,7 @@ Because Iceberg tables in Lean Basin are unsorted, deleting one active user acro
 
 ### Step 1: Stop Ingesting Events for the User in Your App
 
-Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally. Also call your SDK's **`reset()`** on logout and account deletion so a subsequent user on the same browser or device gets a fresh anonymous ID instead of sharing the previous user's anonymous ID. If you are migrating from PostHog, also delete the user in PostHog **before** running `hapsu queue-delete-user` so a later import does not re-introduce them — see [Migrating from PostHog — GDPR Deletions](./migrating-from-posthog.md#6-gdpr-deletions-during-migration-delete-in-posthog-first).
+Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally. Also call your SDK's **`reset()`** on logout and account deletion so a subsequent user on the same browser or device gets a fresh anonymous ID instead of sharing the previous user's anonymous ID. If you are migrating from PostHog, also delete the user in PostHog **before** running `hapsu queue-delete-user` so a later import does not re-introduce them — see [Migrating from PostHog — GDPR Deletions](./migrating-from-posthog.md#6-gdpr-deletions-during-migration-delete-in-posthog-first). The same applies to Mixpanel: delete the user in Mixpanel first, or a later `hapsu import mixpanel` brings back their events and profile ([Migrating from Mixpanel — GDPR](./migrating-from-mixpanel.md#7-gdpr-deletions-during-migration-delete-in-mixpanel-first)).
 
 ### Step 2: Queue the Deletion Request
 

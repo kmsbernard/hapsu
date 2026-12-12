@@ -7,7 +7,7 @@ If your app already sends events to PostHog (PostHog Cloud US/EU or self-hosted 
 
 Imported rows run through the live PostHog adapter's normalization code, carry their original receive times in `received_at` and `__ingest_ts`, populate `identity_edges` with original link timestamps, and obey every SQL pruning, TTL, and GDPR rule unchanged.
 
-**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · **7. Migrating from PostHog**
+**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · [5. Costs & Spend Bounds](./costs-and-quotas.md) · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · **7. Migrating from PostHog** · [8. Migrating from Mixpanel](./migrating-from-mixpanel.md)
 
 **On this page:** [1. What Is Migrated](#1-what-is-and-is-not-migrated) · [2. Cutover Sequence](#2-recommended-cutover-sequence) · [3. Why Not Dual-Send](#3-why-you-must-not-send-to-both-posthog-and-hapsu-at-the-same-time) · [4. Credentials & Safety](#4-credentials-permissions--safety-rules) · [5. Live vs Imported Rows](#5-how-imported-rows-compare-to-live-rows) · [6. GDPR During Migration](#6-gdpr-deletions-during-migration-delete-in-posthog-first) · [7. Verification & Recovery](#7-verification-recovery--troubleshooting)
 
@@ -25,7 +25,7 @@ Imported rows run through the live PostHog adapter's normalization code, carry t
 | **Dashboards, insights, funnels, actions** | **No** | Query `events` and `identity_edges` directly via MCP (`run_sql`) or SQL. |
 | **Feature flags, experiments, surveys** | **No** | `hapsu-ingest` returns empty/disabled stubs for SDK flag/survey endpoints so apps keep working; keep a dedicated provider if you need those features. |
 | **Live forwarding of third-party integrations** | **Manual cutover** | Events already stored in PostHog are imported. For live RevenueCat deliveries after cutover, connect Hapsu's native webhook (`hapsu webhook add revenuecat --name <instance> --project <id>`); `hapsu import posthog` detects RevenueCat event names during import and prints the exact command when complete. |
-| **Local / private-network PostHog & non-PostHog sources** | **No** | Because v0 imports run inside Cloudflare Containers, self-hosted PostHog must be reachable over public `https://` (no `localhost` or RFC 1918 addresses). Segment replays, local file dumps, and other analytics tools are out of scope for v0. |
+| **Local / private-network PostHog & non-PostHog sources** | **No** | Because v0 imports run inside Cloudflare Containers, self-hosted PostHog must be reachable over public `https://` (no `localhost` or RFC 1918 addresses). Segment replays, local file dumps, and other analytics tools are out of scope for v0. Mixpanel has its own importer: see [Migrating from Mixpanel](./migrating-from-mixpanel.md). |
 
 ---
 

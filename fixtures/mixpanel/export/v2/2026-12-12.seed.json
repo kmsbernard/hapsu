@@ -1,0 +1,11 @@
+{
+  "origin": "recorded",
+  "note": "Recorded live from the mixpanel/scratch test project on 2026-12-12 (sent at 03:36:07Z, export and engage polled 60 s later) by harness/services/mixpanel/record-scratch-fixture.ts, with the v2 seed slice, which carries no date-shaped string (Mixpanel rewrites YYYY-MM-DD values, design §3.8.1 row 3a). Events went to /track with ip=0 and the profile to /engage with $ip \"0\", so Mixpanel resolved no location. 2026-12-12.jsonl is the /api/2.0/export?time_in_ms=true answer filtered to the seed $insert_ids, unedited. 2026-12-12.engage.json is the /api/query/engage page for the seed distinct_id, unedited except that its vendor session_id is replaced by a placeholder. Every value is synthetic seed data (example.com email, seed UUIDs); projectId is the harness placeholder, not the Mixpanel project id.",
+  "redactedFields": ["engage:session_id"],
+  "service": "mixpanel",
+  "generatorVersion": "v2",
+  "seed": "hapsu-mixpanel-seed-v2",
+  "day": "2026-12-12",
+  "now": "2026-12-12T03:36:07.475Z",
+  "projectId": "proj_mixpanel_py"
+}

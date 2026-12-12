@@ -199,7 +199,7 @@ export async function runSeedCommand(
           generator_version: expected.generatorVersion,
           seed: expected.seed,
           event_count: expected.expectedEventIds.length,
-          request_count: expected.liveRequests.length,
+          request_count: expected.liveRequests.length + (expected.snapshotRequests?.length ?? 0),
           marker_event_id: expected.markerEventId,
         },
         null,
@@ -245,7 +245,11 @@ export async function runSeedCommand(
       return 2;
     }
 
-    const receipt = await spec.seed(expected.liveRequests, day);
+    // Profile writes go after the events, so a refused profile never hides a missing event day.
+    const receipt = await spec.seed(
+      [...expected.liveRequests, ...(expected.snapshotRequests ?? [])],
+      day,
+    );
     writeSeedLedgerRecord(state.stateDir, spec.service, {
       day: receipt.day,
       generator_version: receipt.generatorVersion,
