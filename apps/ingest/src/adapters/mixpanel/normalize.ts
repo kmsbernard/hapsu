@@ -7,8 +7,10 @@ import {
   formatTimestamp,
   ID_MAX_LENGTH,
   isMeaninglessId,
+  isSharedDistinctId,
   MAX_TIMESTAMP_US,
   MIN_TIMESTAMP_US,
+  MIXPANEL_EXEMPT_ID,
   NORMALIZATION_VERSION,
   normalizeId,
   normalizeOsName,
@@ -298,7 +300,7 @@ export async function normalizeMixpanelTrackRecord(
     }
   }
 
-  const distinctId =
+  const sentDistinctId =
     rawDistinctId.status === "ok"
       ? rawDistinctId.value
       : rawUserId.status === "ok"
@@ -306,9 +308,21 @@ export async function normalizeMixpanelTrackRecord(
         : eventKind === "identify" && rawIdentifiedId.status === "ok"
           ? rawIdentifiedId.value
           : devicePrefixed.value;
-  if (distinctId === null) {
+  // Exempt events (#252): mixpanel-js sends `$mp_exempt: true` events with no ID at all when
+  // persistence is off. They are stored under the shared constant `$mp_exempt` instead of being
+  // rejected. An identify or alias always names an ID, so those stay rejected.
+  const exemptFill =
+    sentDistinctId === null &&
+    rawProps.$mp_exempt === true &&
+    eventKind !== "identify" &&
+    eventKind !== "alias";
+  if (sentDistinctId === null && !exemptFill) {
     return reject(MIXPANEL_REJECT_REASONS.missingDistinctId);
   }
+  const distinctId = sentDistinctId ?? MIXPANEL_EXEMPT_ID;
+  // A shared ID (also one a client sent) is many visitors, never one person: the row is
+  // `shared`, and a shared ID is never a user_id or anonymous_id (so it links no one).
+  const sharedId = isSharedDistinctId(distinctId);
 
   // Coerce properties (non-object properties wrapped as `{ value: ... }`, matching common rule 1).
   const propsResult = coerceJsonObject(record.properties);
@@ -435,7 +449,9 @@ export async function normalizeMixpanelTrackRecord(
   // distinct_id_kind, user_id, anonymous_id (brief §6.3).
   const isDeviceDistinct = distinctId.startsWith(MIXPANEL_DEVICE_PREFIX);
   let distinctIdKind: EventsRow["distinct_id_kind"];
-  if (isDeviceDistinct) {
+  if (sharedId) {
+    distinctIdKind = "shared";
+  } else if (isDeviceDistinct) {
     distinctIdKind = "anonymous";
   } else if (
     eventKind === "identify" ||
@@ -446,7 +462,7 @@ export async function normalizeMixpanelTrackRecord(
     distinctIdKind = "unknown";
   }
 
-  const userId =
+  const sentUserId =
     eventKind === "identify"
       ? isDeviceDistinct
         ? null
@@ -454,6 +470,7 @@ export async function normalizeMixpanelTrackRecord(
       : rawUserId.status === "ok"
         ? rawUserId.value
         : null;
+  const userId = sharedId || isSharedDistinctId(sentUserId) ? null : sentUserId;
 
   let anonymousId: string | null;
   if (eventKind === "identify") {
@@ -475,6 +492,7 @@ export async function normalizeMixpanelTrackRecord(
   } else {
     anonymousId = devicePrefixed.value;
   }
+  if (sharedId || isSharedDistinctId(anonymousId)) anonymousId = null;
 
   const time = resolveMixpanelTime(rawTime, context.receivedAt, context.receivedAtMicros);
   const { eventId } = await resolveEventId({
@@ -484,7 +502,9 @@ export async function normalizeMixpanelTrackRecord(
     distinctId,
     eventKind,
     rawEventName: rawEvent,
-    hashTimestamp: time.hashTimestamp,
+    // A filled-in exempt event has no ID and an hour-rounded time, so two different events would
+    // hash alike: without `$insert_id` it gets a random `r1:` ID instead of `h1:`.
+    hashTimestamp: exemptFill ? null : time.hashTimestamp,
     properties,
     traits: null,
     about,
@@ -560,14 +580,19 @@ export async function normalizeMixpanelEngageRecord(
     return reject(MIXPANEL_REJECT_REASONS.missingDistinctId);
   }
 
-  const distinctIdKind: EventsRow["distinct_id_kind"] = distinctId.startsWith(
-    MIXPANEL_DEVICE_PREFIX,
-  )
-    ? "anonymous"
-    : rawUserId.status === "ok" && distinctId === rawUserId.value
-      ? "user"
-      : "unknown";
-  const userId = rawUserId.status === "ok" ? rawUserId.value : null;
+  // A shared ID (#252) is many visitors: `shared`, and never a user_id.
+  const sharedId = isSharedDistinctId(distinctId);
+  const distinctIdKind: EventsRow["distinct_id_kind"] = sharedId
+    ? "shared"
+    : distinctId.startsWith(MIXPANEL_DEVICE_PREFIX)
+      ? "anonymous"
+      : rawUserId.status === "ok" && distinctId === rawUserId.value
+        ? "user"
+        : "unknown";
+  const userId =
+    rawUserId.status === "ok" && !sharedId && !isSharedDistinctId(rawUserId.value)
+      ? rawUserId.value
+      : null;
 
   // `$set` → traits; remaining operations and other keys → properties.
   let traits: Json | null = null;

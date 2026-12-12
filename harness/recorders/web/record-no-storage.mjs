@@ -346,6 +346,8 @@ export async function runNoStorageRecorder({ outDir = null, writeCommitted = fal
     return events
       .filter((e) => {
         const p = e?.properties ?? {};
+        // `$mp_exempt: true` events without an ID are stored under `$mp_exempt` (#252).
+        if (p.$mp_exempt === true) return false;
         return [p.distinct_id, p.$user_id, p.$identified_id, p.$device_id].every(
           (v) => v === undefined || v === null || v === "",
         );

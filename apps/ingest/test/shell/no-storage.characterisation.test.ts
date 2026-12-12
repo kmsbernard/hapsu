@@ -5,10 +5,10 @@
 //   - mixpanel-browser 2.87.0 `disable_persistence: true`
 //   - @segment/analytics-next 1.84.4 `disableClientPersistence: true`
 //   - posthog-js 1.458.9 `persistence: 'memory'`
-// The exempt rows are the "class C" case of #252: today every exempt event is rejected as
-// `mixpanel.missing_distinct_id` while the request still answers 200 `1`, so the SDK treats it as
-// delivered and never retries. When #252's Mixpanel part is implemented, those rows change on
-// purpose; update this file with that change.
+// The exempt rows are the "class C" case of #252. Up to 0.1.0-rc.2 every exempt event was rejected
+// as `mixpanel.missing_distinct_id` while the request still answered 200 `1`, so the SDK treated it
+// as delivered and the event was lost. Now they are stored under the shared constant `$mp_exempt`
+// (`distinct_id_kind = 'shared'`).
 import { SELF } from "cloudflare:test";
 import type { Format2FixtureFile } from "@hapsu/harness/core";
 import { type EventsRow, eventsRowSchema } from "@hapsu/schema";
@@ -115,15 +115,6 @@ async function replayScenario(id: string): Promise<Outcome[]> {
   return out;
 }
 
-const MISSING = { "mixpanel.missing_distinct_id": 1 };
-const rejected = (step: string): Outcome => ({
-  step,
-  request: "POST /track/",
-  status: 200,
-  answer: "1",
-  rejected: MISSING,
-  rows: [],
-});
 const stored = (step: string, ...rows: string[]): Outcome => ({
   step,
   request: "POST /track/",
@@ -169,19 +160,19 @@ describe("CHARACTERISATION #252: browser SDK modes without client storage, as ha
     expect(new Set(before.map((e) => e.properties.$insert_id)).size).toBe(before.length);
   });
 
-  it("mixpanel-browser 2.87.0 consent_mode 'exempt': rejected before opt-in, anonymous after", async () => {
+  it("mixpanel-browser 2.87.0 consent_mode 'exempt': shared $mp_exempt before opt-in, anonymous after", async () => {
+    const exempt = (name: string) => `${name}|$mp_exempt|shared|null|null|no-session`;
     expect(await replayScenario("mixpanel-exempt")).toEqual([
-      // CLASS C (#252): every exempt event is quarantined, but the request answers 200 `1`, so
-      // mixpanel-browser counts it as delivered: no retry, no queue, the event is lost.
-      rejected("load"),
-      rejected("click"),
-      rejected("scroll"),
-      rejected("spa-navigation"),
-      rejected("spa-navigation"),
-      rejected("reload"),
-      rejected("reload"),
-      rejected("reload-again"),
-      rejected("reload-again"),
+      // CLASS C (#252): exempt events carry no ID; they are stored under the shared constant.
+      stored("load", exempt("$pageview")),
+      stored("click", exempt("$mp_click")),
+      stored("scroll", exempt("$mp_scroll")),
+      stored("spa-navigation", exempt("$pageview")),
+      stored("spa-navigation", exempt("$mp_page_leave")),
+      stored("reload", exempt("$mp_page_leave")),
+      stored("reload", exempt("$pageview")),
+      stored("reload-again", exempt("$mp_page_leave")),
+      stored("reload-again", exempt("$pageview")),
       // After opt_in_tracking(): an ordinary persisted $device: id (the same one after a reload).
       stored("opt-in", "$opt_in|$device:<id1>|anonymous|$device:<id1>|null|no-session"),
       stored(

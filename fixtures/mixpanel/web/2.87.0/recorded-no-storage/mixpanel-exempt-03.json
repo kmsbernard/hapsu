@@ -35,8 +35,5 @@
       "content-type": "application/json"
     },
     "body": 1
-  },
-  "expect": {
-    "rejected": ["mixpanel.missing_distinct_id"]
   }
 }

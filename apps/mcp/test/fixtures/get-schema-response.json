@@ -576,7 +576,7 @@
           "hapsu.events",
           "distinct_id_kind",
           "shared",
-          "distinct_id is a value many visitors share, so it does not identify one person: PostHog $posthog_cookieless (cookieless_mode), or $mp_exempt, which Hapsu fills in for Mixpanel events marked $mp_exempt = true that arrive without any ID (consent_mode 'exempt' before consent). The events count as events, but they are excluded from user counts, funnels, retention, identity resolution and identity_edges; user_id, anonymous_id and session_id are NULL. Rows stored before Hapsu knew this kind keep $posthog_cookieless under 'anonymous': exclude distinct_id = '$posthog_cookieless' as well."
+          "distinct_id is a value many visitors share, so it does not identify one person: PostHog $posthog_cookieless (cookieless_mode), or $mp_exempt, which Hapsu fills in for Mixpanel events marked $mp_exempt = true that arrive without any ID (consent_mode 'exempt' before consent). The events count as events, but they are excluded from user counts, funnels, retention, identity resolution and identity_edges; user_id and anonymous_id are NULL, and the SDK modes that send these IDs send no session ID. Rows stored before Hapsu knew this kind keep $posthog_cookieless under 'anonymous': exclude distinct_id = '$posthog_cookieless' as well."
         ],
         [
           "hapsu.events",

@@ -209,5 +209,15 @@
     "files_written": 6,
     "new_fixtures": 0,
     "summary": "anonymous_id: <string> → NULL #4cc2cf68, 6 row(s), senders [web], sample fixtures/posthog/web/1.458.9/recorded-cookieless/cookieless-always-02\ndistinct_id_kind: \"anonymous\" → \"shared\", 6 row(s), senders [web], sample fixtures/posthog/web/1.458.9/recorded-cookieless/cookieless-always-02"
+  },
+  {
+    "timestamp": "2026-12-12T14:26:01.940Z",
+    "first_generation": false,
+    "expect": ["distinct_id", "distinct_id_kind", "events.__row_count__"],
+    "reason": "#252: Mixpanel exempt events without an ID are stored under the shared constant $mp_exempt (distinct_id_kind shared) instead of being rejected",
+    "protocol": "mixpanel",
+    "files_written": 9,
+    "new_fixtures": 0,
+    "summary": "Updated 9 file(s)"
   }
 ]
