@@ -27,6 +27,7 @@
  * threshold in guarded.ts, which measures what the predicate actually prunes.
  */
 
+import { SHARED_DISTINCT_IDS } from "@hapsu/core";
 import { TABLES } from "@hapsu/schema";
 import {
   type Expr,
@@ -80,6 +81,7 @@ export type GuardErrorCode =
 
 export type GuardWarningCode =
   | "distinct_id_count_without_person_kinds"
+  | "distinct_id_count_without_shared_id_exclusion"
   | "identity_column_without_distinct_id"
   | "limit_applied"
   | "limit_clamped";
@@ -323,13 +325,24 @@ class Analyzer {
       );
     }
 
-    // Rule 4 (#252): counting distinct_id over events must keep person kinds only.
-    if (
+    // Rule 4 (#252): counting distinct_id over events must apply the complete person-row rule:
+    // person kinds only AND distinct_id not a shared ID. The second half is the query-time rule
+    // for rows stored before the `shared` kind (`$posthog_cookieless` under 'anonymous').
+    const filters = [...conjuncts, ...joinConditions.flatMap(flattenAnd)];
+    const countsPeople =
       sources.some((s) => s.kind === "events") &&
-      [...select.items, ...(select.having ? [select.having] : [])].some(countsDistinctId) &&
-      !conjuncts.some(keepsPersonKinds) &&
-      !joinConditions.flatMap(flattenAnd).some(keepsPersonKinds)
-    ) {
+      [...select.items, ...(select.having ? [select.having] : [])].some(countsDistinctId);
+    const hasPersonKinds = filters.some(keepsPersonKinds);
+    if (countsPeople && hasPersonKinds && !excludesSharedIds(filters)) {
+      this.warn(
+        "distinct_id_count_without_shared_id_exclusion",
+        `${DISTINCT_ID} is counted with person kinds but without ` +
+          `${DISTINCT_ID} NOT IN ('$posthog_cookieless', '$mp_exempt'). Rows stored by 0.1.0-rc.2 or ` +
+          `earlier keep $posthog_cookieless under ${DISTINCT_ID_KIND} = 'anonymous', so every cookieless ` +
+          `visitor of those rows would count as one person. Add the exclusion.`,
+      );
+    }
+    if (countsPeople && !hasPersonKinds) {
       this.warn(
         "distinct_id_count_without_person_kinds",
         `${DISTINCT_ID} is counted without keeping person kinds only. Add ` +
@@ -486,6 +499,36 @@ function keepsPersonKinds(conjunct: Expr): boolean {
     return isKindColumn(col) && v.kind === "string" && PERSON_KIND_VALUES.has(v.value);
   }
   return false;
+}
+
+function isDistinctIdColumn(expr: Expr): boolean {
+  const e = unparen(expr);
+  return e.kind === "column" && e.parts[e.parts.length - 1] === DISTINCT_ID;
+}
+
+/**
+ * True when the AND-ed filters exclude every shared ID from `distinct_id`: one
+ * `distinct_id NOT IN (...)` naming them, or `distinct_id <> '...'` (or `!=`) per ID, in any mix.
+ */
+function excludesSharedIds(filters: readonly Expr[]): boolean {
+  const excluded = new Set<string>();
+  for (const f of filters) {
+    const c = unparen(f);
+    if (c.kind === "unary" && c.op === "not") {
+      const inner = unparen(c.expr);
+      if (inner.kind === "in_list" && isDistinctIdColumn(inner.expr)) {
+        for (const v of inner.list) {
+          const u = unparen(v);
+          if (u.kind === "string") excluded.add(u.value);
+        }
+      }
+    } else if (c.kind === "binary" && (c.op === "<>" || c.op === "!=")) {
+      const [col, val] = isDistinctIdColumn(c.left) ? [c.left, c.right] : [c.right, c.left];
+      const v = unparen(val);
+      if (isDistinctIdColumn(col) && v.kind === "string") excluded.add(v.value);
+    }
+  }
+  return SHARED_DISTINCT_IDS.every((id) => excluded.has(id));
 }
 
 function flattenAnd(expr: Expr): Expr[] {

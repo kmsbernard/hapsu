@@ -370,7 +370,8 @@ describe("get_schema", () => {
       guard.warnings.filter(
         (w) =>
           w.code === "identity_column_without_distinct_id" ||
-          w.code === "distinct_id_count_without_person_kinds",
+          w.code === "distinct_id_count_without_person_kinds" ||
+          w.code === "distinct_id_count_without_shared_id_exclusion",
       ),
     ).toEqual([]);
   });

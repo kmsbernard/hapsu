@@ -652,6 +652,69 @@ describe("person-kinds warning for distinct_id counts (#252)", () => {
     expect(warns(sql)).toBe(false);
   });
 
+  describe("older rows: person kinds alone are not the complete rule", () => {
+    const legacy = (sql: string) =>
+      guardSql(sql).warnings.some(
+        (w) => w.code === "distinct_id_count_without_shared_id_exclusion",
+      );
+    const SHARED = "distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')";
+    it.each([
+      [
+        "person kinds without the exclusion",
+        `SELECT approx_distinct(distinct_id) FROM hapsu.events WHERE ${RECENT} AND ${PERSON}`,
+      ],
+      [
+        "one person kind without the exclusion",
+        `SELECT COUNT(DISTINCT distinct_id) FROM hapsu.events WHERE ${RECENT} AND distinct_id_kind = 'anonymous'`,
+      ],
+      [
+        "an exclusion of only one shared ID",
+        `SELECT COUNT(DISTINCT distinct_id) FROM hapsu.events WHERE ${RECENT} AND ${PERSON} AND distinct_id <> '$posthog_cookieless'`,
+      ],
+      [
+        "the exclusion OR-ed away",
+        `SELECT COUNT(DISTINCT distinct_id) FROM hapsu.events WHERE ${RECENT} AND ${PERSON} AND (${SHARED} OR event_name = 'x')`,
+      ],
+      [
+        "an IN instead of NOT IN",
+        `SELECT COUNT(DISTINCT distinct_id) FROM hapsu.events WHERE ${RECENT} AND ${PERSON} AND distinct_id IN ('$posthog_cookieless', '$mp_exempt')`,
+      ],
+    ])("warns: %s", (_name, sql) => {
+      expect(guardSql(sql).ok).toBe(true);
+      expect(legacy(sql)).toBe(true);
+      expect(warns(sql)).toBe(false);
+    });
+    it.each([
+      [
+        "the complete rule",
+        `SELECT approx_distinct(distinct_id) FROM hapsu.events WHERE ${RECENT} AND ${PERSON} AND ${SHARED}`,
+      ],
+      [
+        "qualified complete rule",
+        `SELECT approx_distinct(e.distinct_id) FROM hapsu.events e WHERE e.${RECENT} AND e.${PERSON} AND e.${SHARED}`,
+      ],
+      [
+        "one <> per shared ID",
+        `SELECT COUNT(DISTINCT distinct_id) FROM hapsu.events WHERE ${RECENT} AND ${PERSON} AND distinct_id <> '$posthog_cookieless' AND distinct_id != '$mp_exempt'`,
+      ],
+      ["counting events", `SELECT COUNT(*) FROM hapsu.events WHERE ${RECENT} AND ${PERSON}`],
+    ])("does not warn: %s", (_name, sql) => {
+      expect(legacy(sql)).toBe(false);
+    });
+    it("is not added on top of the person-kinds warning", () => {
+      const sql = `SELECT COUNT(DISTINCT distinct_id) FROM hapsu.events WHERE ${RECENT}`;
+      expect(warns(sql)).toBe(true);
+      expect(legacy(sql)).toBe(false);
+    });
+    it("names the exclusion and why", () => {
+      const w = guardSql(
+        `SELECT COUNT(DISTINCT distinct_id) FROM hapsu.events WHERE ${RECENT} AND ${PERSON}`,
+      ).warnings.find((x) => x.code === "distinct_id_count_without_shared_id_exclusion");
+      expect(w?.message).toContain("NOT IN ('$posthog_cookieless', '$mp_exempt')");
+      expect(w?.message).toContain("0.1.0-rc.2");
+    });
+  });
+
   it("names the rule and the older-rows exclusion", () => {
     const w = guardSql(
       `SELECT COUNT(DISTINCT distinct_id) FROM hapsu.events WHERE ${RECENT}`,
