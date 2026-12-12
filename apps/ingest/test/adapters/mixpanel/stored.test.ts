@@ -448,6 +448,32 @@ it("names a record the way its row would be named", () => {
 });
 
 describe("#252 shared IDs in history import", () => {
+  const exempt = () =>
+    stored(
+      {
+        distinct_id: undefined,
+        $user_id: undefined,
+        $device_id: undefined,
+        $insert_id: undefined,
+        $mp_exempt: true,
+        mp_lib: "web",
+      },
+      "$mp_web_page_view",
+    );
+
+  it("an exported exempt event without $insert_id gets the same h1: ID on every normalisation", async () => {
+    const first = await normalize(exempt());
+    const second = await normalize(exempt());
+    expect(first.kind).toBe("row");
+    expect(second.kind).toBe("row");
+    if (first.kind !== "row" || second.kind !== "row") return;
+    expect(first.row).toMatchObject({ distinct_id: "$mp_exempt", distinct_id_kind: "shared" });
+    expect(first.row.event_id).toMatch(/^h1:/);
+    expect(second.row.event_id).toBe(first.row.event_id);
+    expect(first.notes).toEqual([INSERT_ID_MISSING_NOTE]);
+    expect(first.edge).toBeNull();
+  });
+
   it.each([["$mp_exempt"], ["$posthog_cookieless"]])(
     "an imported $create_alias with %s on either side writes no edge",
     async (shared) => {

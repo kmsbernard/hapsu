@@ -237,11 +237,21 @@ export function trackEventKindAndName(rawName: string): { kind: EventKind; event
   }
 }
 
+/** Options of `normalizeMixpanelTrackRecord` that only history import sets. */
+export interface MixpanelTrackOptions {
+  /**
+   * Hash a filled-in `$mp_exempt` event without `$insert_id` into an `h1:` ID instead of the live
+   * random `r1:` (#252). History import must give the same rows on every run, so it sets this.
+   */
+  readonly deterministicExemptId?: boolean;
+}
+
 /** Normalizes one Mixpanel `/track` record (brief §6.3 "Mixpanel Mapping Table"). */
 export async function normalizeMixpanelTrackRecord(
   item: MixpanelRecordItem,
   disableRequestGeo: boolean,
   context: NormalizeContext,
+  options: MixpanelTrackOptions = {},
 ): Promise<MixpanelEventOutcome> {
   if (!isRecord(item.record)) return reject(MIXPANEL_REJECT_REASONS.recordNotObject);
   if (item.tokenStatus === "missing") return reject(MIXPANEL_REJECT_REASONS.tokenMissing);
@@ -509,9 +519,10 @@ export async function normalizeMixpanelTrackRecord(
     distinctId,
     eventKind,
     rawEventName: rawEvent,
-    // A filled-in exempt event has no ID and an hour-rounded time, so two different events would
-    // hash alike: without `$insert_id` it gets a random `r1:` ID instead of `h1:`.
-    hashTimestamp: exemptFill ? null : time.hashTimestamp,
+    // A filled-in exempt event has no ID and an hour-rounded time, so two different live events
+    // would hash alike: without `$insert_id` it gets a random `r1:` ID instead of `h1:`. History
+    // import keeps `h1:` (`deterministicExemptId`) so a re-import gives the same rows.
+    hashTimestamp: exemptFill && !options.deterministicExemptId ? null : time.hashTimestamp,
     properties,
     traits: null,
     about,
