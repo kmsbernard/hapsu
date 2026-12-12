@@ -528,28 +528,7 @@ describe("Workflow progress, error-code & saved-profile helpers", () => {
 });
 
 describe("hapsu import posthog remote-only CLI", () => {
-  it("rejects removed local-only flags and conflicting combinations cleanly", async () => {
-    const removedFlags = [
-      ["--from-files", "/tmp/a.jsonl"],
-      ["--stage-only"],
-      ["--load-staged", "r1"],
-      ["--work-dir", "/tmp/w"],
-      ["--keep-downloads"],
-      ["--keep-chunks"],
-      ["--local"],
-      ["--window-days", "7"],
-      ["--bucket", "b"],
-      ["--workflow", "w"],
-      ["--prefix", "import/"],
-      ["--namespace", "hapsu"],
-    ];
-    for (const extra of removedFlags) {
-      const { io, stderr } = makeIo(async () => new Response("unused", { status: 500 }));
-      const code = await main(["import", "posthog", ...extra], io);
-      expect(code, `flag ${extra[0]}`).toBe(EXIT_USAGE);
-      expect(stderr()).toContain("not supported");
-    }
-
+  it("rejects conflicting combinations cleanly", async () => {
     // Conflicting modes, --wait + --detach, future --now, open-partition --to, step-budget cap
     const badCombos: string[][] = [
       ["--attach", "--cancel"],

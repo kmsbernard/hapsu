@@ -9,9 +9,9 @@
 
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { appendFile, mkdir, mkdtemp, open, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createGunzip, gzipSync } from "node:zlib";
 import {
   type ImportedEventsRow,
@@ -21,7 +21,6 @@ import {
 } from "@hapsu/ingest/src/adapters/posthog/stored.ts";
 import type { PrivacySettings } from "@hapsu/ingest/src/adapters/types.ts";
 import type { ObjectStore } from "../gdpr/store.ts";
-import { UsageError } from "../io.ts";
 import type { ImportSource } from "./scope.ts";
 import type { AllowedDayWindow } from "./window.ts";
 
@@ -149,7 +148,6 @@ export interface StageOptions {
   readonly filterRange?: { readonly fromDay: string; readonly toDay: string };
   readonly privacy?: PrivacySettings;
   readonly store: ObjectStore | null;
-  readonly dryRun?: boolean;
   readonly maxChunkRows?: number;
   readonly maxChunkUncompressedBytes?: number;
   /** Switch from in-memory day sort to external merge-sort above this spool size (default: 64 MiB). */
@@ -175,46 +173,6 @@ interface SortEntry {
   readonly eventName: string;
   readonly json: string;
   readonly bytes: number;
-}
-
-/** Expands a list of file or directory paths into sorted `.jsonl` / `.jsonl.gz` files. */
-export async function resolveInputFiles(inputs: readonly string[]): Promise<string[]> {
-  if (inputs.length === 0) {
-    throw new UsageError("--from-files requires at least one file or directory path");
-  }
-  const files: string[] = [];
-  for (const rawPath of inputs) {
-    const abs = resolve(rawPath);
-    let info: Awaited<ReturnType<typeof stat>>;
-    try {
-      info = await stat(abs);
-    } catch {
-      throw new UsageError(`--from-files path does not exist: ${rawPath}`);
-    }
-    if (info.isFile()) {
-      files.push(abs);
-    } else if (info.isDirectory()) {
-      const entries = (await readdir(abs)).sort();
-      for (const name of entries) {
-        if (
-          name.endsWith(".jsonl") ||
-          name.endsWith(".jsonl.gz") ||
-          name.endsWith(".ndjson") ||
-          name.endsWith(".ndjson.gz")
-        ) {
-          const full = join(abs, name);
-          const entryStat = await stat(full);
-          if (entryStat.isFile()) files.push(full);
-        }
-      }
-    } else {
-      throw new UsageError(`--from-files path is neither a file nor directory: ${rawPath}`);
-    }
-  }
-  if (files.length === 0) {
-    throw new UsageError("no .jsonl / .jsonl.gz files found under the given --from-files paths");
-  }
-  return [...new Set(files)].sort();
 }
 
 /** Detects gzip magic bytes (`0x1f 0x8b`) on disk, matching Python `import_load.py`. */
@@ -428,7 +386,7 @@ export class ImportStager {
 
   /**
    * Globally sorts each spooled `(table, day)`, cuts order-independent chunks, uploads
-   * chunks + `<runId>/manifest.json` (unless `dryRun`), and removes all local spool files.
+   * chunks + `<runId>/manifest.json`, and removes all local spool files.
    */
   async finalize(): Promise<StagingResult> {
     try {
@@ -476,9 +434,9 @@ export class ImportStager {
       };
 
       const mKey = `${this.options.runId}/manifest.json`;
-      if (!this.options.dryRun && totalChunks > 0) {
+      if (totalChunks > 0) {
         if (!this.options.store) {
-          throw new Error("ImportStager requires an ObjectStore when dryRun is false");
+          throw new Error("ImportStager requires an ObjectStore");
         }
         const body = `${JSON.stringify(manifest, null, 2)}\n`;
         await this.options.store.put(mKey, body, { contentType: "application/json" });
@@ -506,7 +464,7 @@ export class ImportStager {
 
   /** Best-effort deletes any chunks/manifest uploaded so far if the run fails before handoff. */
   async cleanupUploaded(): Promise<number> {
-    if (!this.options.store?.delete || this.options.dryRun) return 0;
+    if (!this.options.store?.delete) return 0;
     let deleted = 0;
     for (const key of [...this.uploadedKeys].reverse()) {
       try {
@@ -693,16 +651,14 @@ export class ImportStager {
 
     const key = `${this.options.runId}/chunks/${chunkId}.jsonl.gz`;
     let compressedBytes = 0;
-    if (!this.options.dryRun) {
-      if (!this.options.store) {
-        throw new Error("ImportStager requires an ObjectStore when dryRun is false");
-      }
-      const gz = gzipSync(Buffer.from(ndjson, "utf-8"));
-      compressedBytes = gz.byteLength;
-      await this.options.store.put(key, gz, { contentType: "application/gzip" });
-      this.uploadedKeys.push(key);
-      this.uploadedBytes += compressedBytes;
+    if (!this.options.store) {
+      throw new Error("ImportStager requires an ObjectStore");
     }
+    const gz = gzipSync(Buffer.from(ndjson, "utf-8"));
+    compressedBytes = gz.byteLength;
+    await this.options.store.put(key, gz, { contentType: "application/gzip" });
+    this.uploadedKeys.push(key);
+    this.uploadedBytes += compressedBytes;
 
     let dayEntry = this.manifestDays.get(day);
     if (!dayEntry) {

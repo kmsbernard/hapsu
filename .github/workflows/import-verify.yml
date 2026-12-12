@@ -78,26 +78,21 @@ jobs:
           fi
 
       - name: Checkout repository
-        if: steps.creds.outputs.configured == 'true'
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        if: steps.creds.outputs.configured == 'true'
         uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
-        if: steps.creds.outputs.configured == 'true'
         uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
 
       - name: Verify Docker daemon (required by hapsu init for import container)
-        if: steps.creds.outputs.configured == 'true'
         run: docker info >/dev/null
 
       - name: Prepare ephemeral harness state directory
-        if: steps.creds.outputs.configured == 'true'
         env:
           IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
           HARNESS_PROJECTS_JSON: ${{ secrets.HARNESS_PROJECTS_JSON }}
@@ -130,13 +125,11 @@ jobs:
           chmod 600 "$STATE_DIR/credentials.env"
 
       - name: Install dependencies and build CLI
-        if: steps.creds.outputs.configured == 'true'
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @hapsu/cli build
 
       - name: Check seed age
-        if: steps.creds.outputs.configured == 'true'
         env:
           HAPSU_NO_STORED_AUTH: "1"
           HAPSU_HARNESS_STATE_DIR: ${{ runner.temp }}/hapsu-harness-state
@@ -145,7 +138,6 @@ jobs:
           pnpm harness seed-age --service "$IMPORT_SERVICE" --out "$RUNNER_TEMP/seed-age.json"
 
       - name: Restore seed observation log
-        if: steps.creds.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -181,7 +173,6 @@ jobs:
 
       - name: Run Check D seeded import verification
         id: checkd
-        if: steps.creds.outputs.configured == 'true'
         timeout-minutes: 25
         env:
           HAPSU_NO_STORED_AUTH: "1"

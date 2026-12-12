@@ -1338,7 +1338,6 @@ export async function runStageCli(
           spoolParentDir: workDir,
           privacy,
           store: stores.staging,
-          dryRun: false,
           trackVerifyCounts: true,
           ...(exporter.source === "mixpanel"
             ? { source: mixpanelStageSource(timezone, new MixpanelProjectTimezone(timezone)) }

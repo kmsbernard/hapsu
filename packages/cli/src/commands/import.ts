@@ -118,29 +118,6 @@ const SOURCES: Readonly<Record<ImportSource, AnySource>> = {
   mixpanel: mixpanelImport,
 };
 
-const REMOVED_LOCAL_FLAGS: Readonly<Record<string, string>> = {
-  "--from-files":
-    "v0 PostHog imports run remotely on Cloudflare (`hapsu-jobs`); local file staging (`--from-files`) was removed",
-  "--stage-only":
-    "v0 PostHog imports run remotely on Cloudflare (`hapsu-jobs`); `--stage-only` was removed (use `--dry-run` to preview)",
-  "--load-staged":
-    "v0 PostHog imports run remotely on Cloudflare (`hapsu-jobs`); `--load-staged` was removed (re-run `hapsu import posthog --name <instance>` — committed chunks are skipped automatically)",
-  "--work-dir":
-    "v0 PostHog imports run remotely on Cloudflare (`hapsu-jobs`); local `--work-dir` staging was removed",
-  "--keep-downloads":
-    "v0 PostHog imports run remotely on Cloudflare (`hapsu-jobs`); `--keep-downloads` was removed",
-  "--keep-chunks":
-    "v0 PostHog imports always clean up ephemeral staging chunks after loading; `--keep-chunks` was removed",
-  "--local": "v0 PostHog imports run remotely on Cloudflare (`hapsu-jobs`); `--local` was removed",
-  "--window-days": "renamed to `--batch-days <n>` (target UTC days per remote batch, 1-30)",
-  "--bucket":
-    "pass `--name <instance>` instead of `--bucket` (remote imports derive the instance bucket automatically)",
-  "--workflow":
-    "pass `--name <instance>` instead of `--workflow` (remote imports derive `<instance>-jobs-import` automatically)",
-  "--prefix": "remote imports always use the standard `import/` prefix on the instance bucket",
-  "--namespace": "remote imports always use the instance's configured catalog namespace (`hapsu`)",
-};
-
 export const IMPORT_HELP = `Usage:
   hapsu import posthog [options]
   hapsu import posthog --name <instance> --attach [instance-id]
@@ -259,15 +236,6 @@ function sourceFromRunId(wfInstanceId: string): AnySource | null {
   return Object.values(SOURCES).find((s) => wfInstanceId.startsWith(`${s.id}-`)) ?? null;
 }
 
-function removedFlagText(flagName: string, source: ImportSource = "posthog"): string {
-  const text = REMOVED_LOCAL_FLAGS[flagName] as string;
-  return source === "posthog"
-    ? text
-    : text
-        .replaceAll("v0 PostHog imports", `${SOURCES[source].label} imports`)
-        .replaceAll("import posthog", `import ${source}`);
-}
-
 /** Finds flags that mean nothing for this source, instead of silently ignoring them. */
 function rejectOtherSourceFlags(source: AnySource, flags: ImportFlags): void {
   for (const other of Object.values(SOURCES)) {
@@ -288,7 +256,6 @@ function parseImportArgs(args: readonly string[]): ParsedImportArgs {
   let cancelRequested = false;
   let cancelTarget: string | undefined;
   let seenSource = false;
-  const named = args.find(isImportSource);
   let afterDoubleDash = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -305,10 +272,6 @@ function parseImportArgs(args: readonly string[]): ParsedImportArgs {
 
     const eqIdx = arg.indexOf("=");
     const flagName = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
-    if (Object.hasOwn(REMOVED_LOCAL_FLAGS, flagName)) {
-      throw new UsageError(`${flagName} is not supported: ${removedFlagText(flagName, named)}`);
-    }
-
     if (flagName === "--attach" || flagName === "--cancel") {
       const isAttach = flagName === "--attach";
       if (isAttach) attachRequested = true;
