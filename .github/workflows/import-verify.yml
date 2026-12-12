@@ -1,4 +1,4 @@
-name: Nightly Import Verification (Check D)
+name: Nightly Import Verification
 
 on:
   schedule:

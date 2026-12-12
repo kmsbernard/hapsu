@@ -297,7 +297,7 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(stringList(trigger.types, "ops-alert types")).toEqual(["completed"]);
     expect(stringList(trigger.branches, "ops-alert branches")).toEqual([MAIN_BRANCH, "v*.*.*"]);
     expect(MAIN_BRANCH).toBe("main");
-    expect(RELEASE_WORKFLOW_NAME).toBe("Release (M3 Draft)");
+    expect(RELEASE_WORKFLOW_NAME).toBe("Release");
 
     expect(CI_FAILURE_LABEL).toBe("ci-failure");
     expect(opsRaw).toContain(CI_FAILURE_LABEL);

@@ -38,7 +38,7 @@ import { pathToFileURL } from "node:url";
 export const CI_FAILURE_LABEL = "ci-failure";
 export const DRILL_WORKFLOW_NAME = "Ops Alert Drill";
 export const MAIN_BRANCH = "main";
-export const RELEASE_WORKFLOW_NAME = "Release (M3 Draft)";
+export const RELEASE_WORKFLOW_NAME = "Release";
 
 /**
  * Artifacts of the watched workflows that hold a report this file reads. `workflows.test.ts` fails

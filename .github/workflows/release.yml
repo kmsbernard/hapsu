@@ -1,6 +1,6 @@
-name: Release (M3 Draft)
+name: Release
 
-# Pre-v0 release workflow draft (see docs/release-runbook.md).
+# Release workflow (see docs/release-runbook.md).
 #
 # Triggers:
 #   - `push` of a `v*.*.*` tag  -> full release (requires 1 approval in `release` Environment)
@@ -297,7 +297,7 @@ jobs:
           tags: ${{ needs.package.outputs.jobs_image }}
           labels: |
             org.opencontainers.image.title=hapsu-jobs
-            org.opencontainers.image.description=Hapsu background jobs container (TTL drop, GDPR delete, remote PostHog import)
+            org.opencontainers.image.description=Hapsu background jobs container (TTL drop, GDPR delete, remote PostHog and Mixpanel history import)
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}

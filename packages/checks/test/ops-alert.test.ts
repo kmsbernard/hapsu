@@ -249,7 +249,7 @@ describe("BLOCKED_* verdicts", () => {
     ]);
     const plan = planForInvocation({
       invocation: runInvocation({
-        workflowName: "Nightly Import Verification (Check D)",
+        workflowName: "Nightly Import Verification",
         conclusion: "success",
       }),
       inspection,
@@ -260,8 +260,8 @@ describe("BLOCKED_* verdicts", () => {
     const action = only(plan);
     expect(action.type).toBe("open");
     if (action.type !== "open") return;
-    expect(action.title).toBe("CI failure: Nightly Import Verification (Check D)");
-    expect(action.body).toContain("<!-- ops-alert:Nightly Import Verification (Check D) -->");
+    expect(action.title).toBe("CI failure: Nightly Import Verification");
+    expect(action.body).toContain("<!-- ops-alert:Nightly Import Verification -->");
     expect(action.body).toContain("`BLOCKED_APPROVAL`");
     expect(action.body).toContain(RUN);
     expect(action.body).toContain(`\`${SHA}\``);
@@ -273,7 +273,7 @@ describe("BLOCKED_* verdicts", () => {
     expect(suspected.verdict).toBe("BLOCKED_STALE_SEED_SUSPECTED");
     const suspectedPlan = planForInvocation({
       invocation: runInvocation({
-        workflowName: "Nightly Import Verification (Check D)",
+        workflowName: "Nightly Import Verification",
         conclusion: "failure",
       }),
       inspection: suspected,
@@ -291,7 +291,7 @@ describe("BLOCKED_* verdicts", () => {
     expect(generic.verdict).toBe("FAIL");
     const genericPlan = planForInvocation({
       invocation: runInvocation({
-        workflowName: "Nightly Import Verification (Check D)",
+        workflowName: "Nightly Import Verification",
         conclusion: "failure",
       }),
       inspection: generic,

@@ -1,8 +1,8 @@
-# M3 v0 Release Runbook (Draft)
+# Release Runbook
 
 > **Maintainer runbook:** For publishing the `@hapsu/cli` npm package and `hapsu-jobs` container image. Self-hosters do not need this file — see [Getting Started](./guides/getting-started.md).
 > **Status:** Pre-release (`v0.1.0-rc.1` published via OIDC on 2026-12-10; `packages/cli/package.json` bumped to `0.1.0-rc.2` on `main` for the `v0.1.0-rc.2` prerelease, whose tag the maintainer pushes after the bump merges; `v0.1.0` GA pending). G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09, recorded in [`docs/gates.json`](gates.json)). Stable `v0.1.0` publishing happens only after **M3 fresh-account verification and human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
-> **Workflow:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) · **Work tracking:** [issue tracking](issue-tracking.md)
+> **Workflow:** `Release` ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) · **Work tracking:** [issue tracking](issue-tracking.md)
 
 This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-jobs` container image** and **npm `@hapsu/cli` package**, which installs the `hapsu` command) and run the final fresh-account verification.
 
@@ -27,7 +27,8 @@ This runbook defines how to validate and publish the two Hapsu v0 release artifa
      git tag -a v0.1.0 -m "Release v0.1.0"   # RCs use v0.1.0-rc.N, e.g. v0.1.0-rc.2 (published only under npm `next`)
      git push origin v0.1.0
      ```
-  3. In GitHub Actions, after `prepare` → `ci` → `image` & `package` pass, **approve the `release` Environment once** → Docker Hub push, anonymous public pull check, npm OIDC publish, and GitHub Release creation complete automatically.
+  3. In GitHub Actions, after `prepare` → `ci` → `package` → `image` pass, **approve the `release` Environment once** → Docker Hub push, anonymous public pull check, npm OIDC publish, and GitHub Release creation complete automatically.
+  4. Edit the GitHub Release notes so they state what changed since the previous release (Section 5.1).
 
 ---
 
@@ -43,16 +44,21 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
    ▼
 [ci] ──────── reuse .github/workflows/ci.yml (workflow_call)
    │
-   ├──► [image]    local linux/amd64 build · uid=10001 · CLI/PyIceberg smoke test
-   └──► [package]  pnpm pack → read jobsImage from package-manifest.json → clean out-of-repo install check
-           │ (tag push && 1 human approval on GitHub Environment `release`)
-           ▼
+   ▼
+[package] ─── pnpm pack → read jobsImage from package-manifest.json → clean out-of-repo install check
+   │
+   ▼
+[image] ───── local linux/amd64 build · uid=10001 · CLI/PyIceberg smoke test
+   │ (tag push && 1 human approval on GitHub Environment `release`)
+   ▼
 [publish] ─── push linux/amd64 to Docker Hub → docker logout & anonymous public pull check
               → publish the exact verified .tgz via npm OIDC Trusted Publishing (--access public --provenance)
    │
    ▼
 [github-release] ─── create GitHub Release (--generate-notes + install/upgrade commands + digest)
 ```
+
+Job dependencies (`needs:` in `release.yml`): `ci` ← `prepare`; `package` ← `prepare`, `ci`; `image` ← `prepare`, `ci`, `package`; `publish` ← `prepare`, `image`, `package`; `github-release` ← `prepare`, `package`, `publish`. `image` waits for `package` because it builds from the Node stager bundle (`hapsu-jobs-stage-bundle`) that `package` builds and uploads. `publish` and `github-release` run only on a tag push.
 
 ### Key Design Decisions
 
@@ -153,7 +159,7 @@ The package is scoped because the npm registry rejected the unscoped name `hapsu
 
 ## 4. Dry-Run Rehearsal (No Publishing)
 
-Validates the entire `prepare` → `ci` → `image` & `package` pipeline with no tokens and no publishing.
+Validates the entire `prepare` → `ci` → `package` → `image` pipeline with no tokens and no publishing.
 
 ```bash
 gh workflow run release.yml
@@ -178,7 +184,7 @@ Check:
    git tag -a v0.1.0-rc.2 -m "Release v0.1.0-rc.2"
    git push origin v0.1.0-rc.2
    ```
-   - Once `prepare`, `ci`, `image`, and `package` pass, **approve once** in the `release` Environment.
+   - Once `prepare`, `ci`, `package`, and `image` pass, **approve once** in the `release` Environment.
    - RCs publish only to npm dist-tag `next` and Docker Hub `:<version>`, leaving `latest` untouched (for the initial bootstrap quirk where `latest` starts on `0.1.0-rc.0`, see Section 2.4).
    - Allow ~3–10 minutes after `+ @hapsu/cli@<version>` succeeds (`Your package is being processed and may take a few minutes to become available`) for npm's async indexing before verifying with `npm view` or `npx @hapsu/cli@<version>`.
 3. **Fresh Cloudflare account final check (M3 exit criteria, [M3 #107](https://github.com/kmsbernard/hapsu/issues/107))**:
@@ -207,6 +213,16 @@ Check:
    - `npx @hapsu/cli@0.1.0-rc.2 teardown --name <instance>` (confirm 0 leftovers)
 4. **Publish stable `v0.1.0` tag**:
    - Bump `packages/cli/package.json` to `0.1.0` and merge to `main` → push tag `v0.1.0` → approve `release` Environment once → verify Docker Hub (`0.1.0`), npm (`latest`), and GitHub Release.
+   - Write the release notes (Section 5.1).
+
+### 5.1 Release Notes
+
+Every prerelease and every GA release states what changed since the previous release. The GitHub Release is the changelog; there is no separate changelog file or tool.
+
+1. After `github-release` creates the release, open it: `gh release view <tag> --web`. Its notes hold the install and upgrade commands, the artifacts and digest, and GitHub's generated list of merged pull requests with a **Full Changelog** compare link.
+2. Check that the compare link starts at the previous release tag (for an RC, the previous RC; for `v0.1.0`, the last RC). If it starts elsewhere, regenerate the list for the right range in the release editor (**Previous tag**, then **Generate release notes**).
+3. Add a short **What changed since `<previous tag>`** section at the top, in plain words for operators: new features, behaviour changes, anything that needs action on upgrade (new secrets, `hapsu upgrade`, breaking changes), and known issues. Keep the generated list and the install, upgrade, and artifact sections below it.
+4. Save with **Update release** (or `gh release edit <tag> --notes-file <file>`). Do not change the tag, the title, or the prerelease flag.
 
 ---
 

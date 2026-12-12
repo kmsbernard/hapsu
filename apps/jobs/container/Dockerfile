@@ -1,4 +1,4 @@
-# hapsu-jobs job image (PyIceberg + bundled Node stager for remote PostHog import).
+# hapsu-jobs job image (PyIceberg + bundled Node stager for remote PostHog and Mixpanel history import).
 # Build context: apps/jobs/container (run `pnpm --filter @hapsu/jobs build:stage` first).
 #   docker build --platform linux/amd64 -t hapsu-jobs apps/jobs/container
 #   docker run --rm hapsu-jobs --help
