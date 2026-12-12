@@ -44,23 +44,23 @@ const FLOW = [
 // interval: "day". The numbers are made up. The last UTC day is still in progress, so the viewer
 // draws it dashed with a hollow point.
 const ONBOARDED = [
-  { day: "Nov 28", value: 43 },
-  { day: "Nov 29", value: 40 },
-  { day: "Nov 30", value: 64 },
-  { day: "Dec 1", value: 71 },
-  { day: "Dec 2", value: 69 },
-  { day: "Dec 3", value: 72 },
-  { day: "Dec 4", value: 66 },
-  { day: "Dec 5", value: 48 },
-  { day: "Dec 6", value: 45 },
-  { day: "Dec 7", value: 71 },
-  { day: "Dec 8", value: 74 },
-  { day: "Dec 9", value: 70 },
-  { day: "Dec 10", value: 78 },
-  { day: "Dec 11", value: 29 },
+  { day: "Nov 28", value: 432 },
+  { day: "Nov 29", value: 398 },
+  { day: "Nov 30", value: 641 },
+  { day: "Dec 1", value: 712 },
+  { day: "Dec 2", value: 689 },
+  { day: "Dec 3", value: 724 },
+  { day: "Dec 4", value: 663 },
+  { day: "Dec 5", value: 476 },
+  { day: "Dec 6", value: 451 },
+  { day: "Dec 7", value: 708 },
+  { day: "Dec 8", value: 739 },
+  { day: "Dec 9", value: 702 },
+  { day: "Dec 10", value: 781 },
+  { day: "Dec 11", value: 293 },
 ];
-// Chart.js picks these ticks for a 0 to 78 range with beginAtZero and maxTicksLimit 5.
-const AXIS = [0, 20, 40, 60, 80];
+// Chart.js picks these ticks for a 0 to 781 range with beginAtZero and maxTicksLimit 5.
+const AXIS = [0, 200, 400, 600, 800];
 const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
 
 // The viewer's number format for these values: plain integers with thousands separators.
@@ -218,13 +218,13 @@ const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
             </div>
           </div>
           <div class="hp-app-footer">
-            <span>Basin SQL · 2.6&nbsp;MB · &lt;$0.0001 · 1.1&nbsp;s</span>
+            <span>Basin SQL · 25.8&nbsp;MB · &lt;$0.0001 · 1.3&nbsp;s</span>
             <span class="hp-app-links"><span>Data</span><span>SQL</span></span>
           </div>
         </div>
         <p class="hp-say">
-          About <b>{Math.round(average)} users</b> finished onboarding on a typical day. Weekdays run in the
-          60s and 70s, weekends drop to the 40s, and {best.day} was the best day with {best.value}.
+          About <b>{Math.round(average)} users</b> finished onboarding on a typical day. Weekdays run from
+          about 640 to 780, weekends drop to 400 to 480, and {best.day} was the best day with {best.value}.
           Today is still filling in.
         </p>
       </div>
