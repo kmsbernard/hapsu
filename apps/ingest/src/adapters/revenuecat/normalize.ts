@@ -1,6 +1,7 @@
 import {
   coerceJsonObject,
   hasInvalidCharacters,
+  isSharedDistinctId,
   NORMALIZATION_VERSION,
   normalizeId,
   resolveEventId,
@@ -162,12 +163,17 @@ export async function normalizeRevenueCat(
   //    (or transferred_to[0] / redeemed_by[0]). An unusable optional $posthogUserId falls back
   //    to the RevenueCat ID rather than quarantining (and losing) a real purchase delivery.
   //    user_id / anonymous_id always reflect the RevenueCat ID regardless of $posthogUserId.
+  //    A shared ID (#252, #258) is many visitors, never one person: in $posthogUserId it is
+  //    ignored like an absent attribute; as the RevenueCat ID the row is `shared`, with no
+  //    user_id or anonymous_id. It is stored rather than quarantined so the purchase is kept.
   const rawAttrs = isRecord(event.subscriber_attributes) ? event.subscriber_attributes : null;
   const rawPhId = subscriberAttributeValue(rawAttrs, "$posthogUserId");
   let posthogUserId: string | null = null;
   if (!isAbsent(rawPhId)) {
     const phResult = normalizeId(rawPhId);
-    if (phResult.status === "ok") posthogUserId = phResult.value;
+    if (phResult.status === "ok" && !isSharedDistinctId(phResult.value)) {
+      posthogUserId = phResult.value;
+    }
   }
 
   const rawRc = rawRevenueCatId(event, eventType);
@@ -187,13 +193,19 @@ export async function normalizeRevenueCat(
     distinctIdKind = "unknown";
   } else if (rcId !== null) {
     distinctId = rcId;
-    distinctIdKind = rcId.startsWith(RC_ANONYMOUS_PREFIX) ? "anonymous" : "user";
+    distinctIdKind = isSharedDistinctId(rcId)
+      ? "shared"
+      : rcId.startsWith(RC_ANONYMOUS_PREFIX)
+        ? "anonymous"
+        : "user";
   } else {
     return reject(REVENUECAT_REJECT_REASONS.missingDistinctId);
   }
 
-  const userId = rcId !== null && !rcId.startsWith(RC_ANONYMOUS_PREFIX) ? rcId : null;
-  const anonymousId = rcId?.startsWith(RC_ANONYMOUS_PREFIX) ? rcId : null;
+  const personRcId = rcId !== null && !isSharedDistinctId(rcId) ? rcId : null;
+  const userId =
+    personRcId !== null && !personRcId.startsWith(RC_ANONYMOUS_PREFIX) ? personRcId : null;
+  const anonymousId = personRcId?.startsWith(RC_ANONYMOUS_PREFIX) ? personRcId : null;
 
   // 4. Time: event_timestamp_ms → original_at, sent_at = NULL.
   const time = resolveTime({

@@ -861,11 +861,11 @@ ORDER BY revenue DESC`,
         "charge, and commission_percentage / tax_percentage are estimates. Always reduce to one row per " +
         "(project_id, event_id) before summing price (topic at_least_once). Filter sandbox rows with " +
         "json_get_str(properties, 'environment') = 'PRODUCTION' unless inspecting sandbox purchases. " +
-        "distinct_id is subscriber_attributes.$posthogUserId when set and usable (distinct_id_kind = " +
-        "'unknown'), else app_user_id (or transferred_to[0] / redeemed_by[0]; distinct_id_kind is " +
-        "'anonymous' if it starts with '$RCAnonymousID:', else 'user'). Regardless of which value became " +
-        "distinct_id, the RevenueCat ID is always stored in anonymous_id (when '$RCAnonymousID:') or " +
-        "user_id (otherwise); no identity_edges are emitted for RevenueCat in v0. traits holds flattened " +
+        "distinct_id is subscriber_attributes.$posthogUserId when set, usable and not a shared ID " +
+        "(distinct_id_kind = 'unknown'), else app_user_id (or transferred_to[0] / redeemed_by[0]; " +
+        "distinct_id_kind is 'shared' for a shared ID, 'anonymous' if it starts with '$RCAnonymousID:', " +
+        "else 'user'). Regardless of which value became distinct_id, the RevenueCat ID is always stored " +
+        "in anonymous_id (when '$RCAnonymousID:') or user_id (otherwise), except a shared ID; no identity_edges are emitted for RevenueCat in v0. traits holds flattened " +
         "subscriber_attributes ({name: value}) without $ip (context.ip only when IP collection is on) or " +
         "push tokens ($apnsTokens, $fcmTokens); country_code is the store account's country.",
       sql: [
