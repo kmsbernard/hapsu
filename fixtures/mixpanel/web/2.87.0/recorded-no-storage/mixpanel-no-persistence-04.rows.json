@@ -1,0 +1,60 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "cbek57njk3wekpkv",
+      "received_at": "2026-12-12T13:45:58.774000Z",
+      "occurred_at": "2026-12-12T13:45:58.773000Z",
+      "original_at": "2026-12-12T13:45:58.773000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "Synthetic No Persistence",
+      "page_host": "127.0.0.1",
+      "page_path": "/nostorage",
+      "distinct_id": "$device:74427649-0bf0-45c7-8b73-07cbd28090d9",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:74427649-0bf0-45c7-8b73-07cbd28090d9",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "$insert_id": "cbek57njk3wekpkv",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "hapsu_step": "mp-np#2"
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "device": {
+          "id": "74427649-0bf0-45c7-8b73-07cbd28090d9"
+        },
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:52734/nostorage"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

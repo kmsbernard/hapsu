@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "segment-no-persistence",
+  "seq": 7,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "@segment/analytics-next",
+    "version": "1.84.4",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-12T13:46:03.478Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/v1/p",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:52734",
+      "referer": "http://127.0.0.1:52734/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "eyJ0aW1lc3RhbXAiOiIyMDI2LTEyLTEyVDEzOjQ2OjAzLjQ3N1oiLCJpbnRlZ3JhdGlvbnMiOnsiU2VnbWVudC5pbyI6dHJ1ZX0sInR5cGUiOiJwYWdlIiwicHJvcGVydGllcyI6eyJwYXRoIjoiL25vc3RvcmFnZSIsInJlZmVycmVyIjoiIiwic2VhcmNoIjoiIiwidGl0bGUiOiJGaXh0dXJlIC9ub3N0b3JhZ2UiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjUyNzM0L25vc3RvcmFnZSIsImhhcHN1X3N0ZXAiOiJzZWctbnAjMyJ9LCJjb250ZXh0Ijp7InBhZ2UiOnsicGF0aCI6Ii9ub3N0b3JhZ2UiLCJyZWZlcnJlciI6IiIsInNlYXJjaCI6IiIsInRpdGxlIjoiRml4dHVyZSAvbm9zdG9yYWdlIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMTo1MjczNC9ub3N0b3JhZ2UifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKFdpbmRvd3MgTlQgMTAuMDsgV2luNjQ7IHg2NCkgQXBwbGVXZWJLaXQvNTM3LjM2IChLSFRNTCwgbGlrZSBHZWNrbykgQ2hyb21lLzE1OS4wLjgxNTQuNiBTYWZhcmkvNTM3LjM2IiwidXNlckFnZW50RGF0YSI6eyJicmFuZHMiOlt7ImJyYW5kIjoiSGVhZGxlc3NDaHJvbWUiLCJ2ZXJzaW9uIjoiMTU5In0seyJicmFuZCI6Ik5vdC9BKUJyYW5kIiwidmVyc2lvbiI6IjgifSx7ImJyYW5kIjoiQ2hyb21pdW0iLCJ2ZXJzaW9uIjoiMTU5In1dLCJtb2JpbGUiOmZhbHNlLCJwbGF0Zm9ybSI6IldpbmRvd3MifSwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwidGltZXpvbmUiOiJVVEMifSwibWVzc2FnZUlkIjoiYWpzLW5leHQtMTc5NzA4MzE2MzQ3Ny0xOWY3ZjJmOS01NDdhLTQ2NTUtODYzMy04YjQxNzQ0YTA4MWIiLCJhbm9ueW1vdXNJZCI6ImY3ZjJmOTU0LTdhYzYtNDUwNi1iMzhiLTQxNzQ0YTA4MWJkMSIsIndyaXRlS2V5IjoiRkFLRV9XUklURV9LRVlfcm4iLCJ1c2VySWQiOm51bGwsInNlbnRBdCI6IjIwMjYtMTItMTJUMTM6NDY6MDMuNDc3WiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fQ==",
+    "body_text": "{\"timestamp\":\"2026-12-12T13:46:03.477Z\",\"integrations\":{\"Segment.io\":true},\"type\":\"page\",\"properties\":{\"path\":\"/nostorage\",\"referrer\":\"\",\"search\":\"\",\"title\":\"Fixture /nostorage\",\"url\":\"http://127.0.0.1:52734/nostorage\",\"hapsu_step\":\"seg-np#3\"},\"context\":{\"page\":{\"path\":\"/nostorage\",\"referrer\":\"\",\"search\":\"\",\"title\":\"Fixture /nostorage\",\"url\":\"http://127.0.0.1:52734/nostorage\"},\"userAgent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"userAgentData\":{\"brands\":[{\"brand\":\"HeadlessChrome\",\"version\":\"159\"},{\"brand\":\"Not/A)Brand\",\"version\":\"8\"},{\"brand\":\"Chromium\",\"version\":\"159\"}],\"mobile\":false,\"platform\":\"Windows\"},\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1797083163477-19f7f2f9-547a-4655-8633-8b41744a081b\",\"anonymousId\":\"f7f2f954-7ac6-4506-b38b-41744a081bd1\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"userId\":null,\"sentAt\":\"2026-12-12T13:46:03.477Z\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:52734",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "success": true
+    }
+  }
+}

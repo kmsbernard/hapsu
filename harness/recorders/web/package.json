@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "record": "playwright install chromium webkit && node --experimental-strip-types record.mjs",
-    "record:cookieless": "playwright install chromium && node --experimental-strip-types record-cookieless.mjs --write-committed"
+    "record:cookieless": "playwright install chromium && node --experimental-strip-types record-cookieless.mjs --write-committed",
+    "record:no-storage": "playwright install chromium && node --experimental-strip-types record-no-storage.mjs --write-committed"
   },
   "devDependencies": {
     "@segment/analytics-next": "1.84.4",

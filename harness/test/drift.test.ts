@@ -16,6 +16,7 @@ import {
 } from "../cli/drift.ts";
 import {
   buildScratchRecordPlan,
+  collectFormat2FixtureFiles,
   loadFaultOutcomesFromPaths,
   recordScratchAndBuildSnapshots,
   replayFixtureDirThroughWorker,
@@ -536,6 +537,17 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
       segWebSnap.requests.every((r) => typeof r.callType === "string" && !r.callType.includes("/")),
     ).toBe(true);
     expect(compareRecordingsNormalized(segWebSnap, segWebSnap).verdict).toBe("COMPATIBLE");
+
+    // A pinned version directory also holds side recording sets (#252) that a scratch
+    // re-recording never produces; drift reads only the journey set beside them.
+    const segPinDir = path.resolve(import.meta.dirname, "../../fixtures/segment/web/1.84.4");
+    expect(fs.existsSync(path.join(segPinDir, "recorded-no-storage"))).toBe(true);
+    const segPinFiles = collectFormat2FixtureFiles(segPinDir);
+    expect(segPinFiles.length).toBeGreaterThan(0);
+    expect(
+      segPinFiles.every((f) => path.basename(path.dirname(f)) === "recorded"),
+      "side recording sets are skipped",
+    ).toBe(true);
 
     // Per-call-type regression (§11): removing `context.page.url` from Segment desktop track calls
     // while retaining it on page/identify/group calls in the same journey MUST report BROKEN.

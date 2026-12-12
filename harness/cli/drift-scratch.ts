@@ -125,6 +125,14 @@ const NON_CAPTURE_COMPANION_FILENAMES = new Set([
 
 const NON_CAPTURE_SUBDIRS = new Set(["results"]);
 
+/**
+ * Side recording sets made by their own recorders (harness/recorders/web/record-cookieless.mjs
+ * and record-no-storage.mjs, #252) beside a pinned version's journey `recorded/` set. A scratch
+ * re-recording never produces them, so drift skips them; otherwise they would always show as
+ * scenarios missing from the candidate.
+ */
+const SIDE_RECORDING_SUBDIRS = new Set(["recorded-cookieless", "recorded-no-storage"]);
+
 export interface ExpectedFixtureProvenance {
   readonly protocol: string;
   readonly senderId: string;
@@ -141,7 +149,8 @@ export interface LoadedDiskFormat2Fixture {
  * Collects Format 2 capture fixture JSON files recursively in deterministic sorted order,
  * skipping known non-capture companion, report, and metadata files (`.rows.json`, `.calls.json`,
  * `.meta.json`, `meta.json`, `report.json`, `run.json`, `session.json`, `verification.json`,
- * and `results/` subdirectories).
+ * `results/` subdirectories, and the side recording sets `recorded-cookieless/` and
+ * `recorded-no-storage/`).
  */
 export function collectFormat2FixtureFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
@@ -149,7 +158,7 @@ export function collectFormat2FixtureFiles(dir: string): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (NON_CAPTURE_SUBDIRS.has(entry.name)) continue;
+      if (NON_CAPTURE_SUBDIRS.has(entry.name) || SIDE_RECORDING_SUBDIRS.has(entry.name)) continue;
       out.push(...collectFormat2FixtureFiles(full));
     } else if (
       entry.isFile() &&
