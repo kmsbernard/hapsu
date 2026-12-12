@@ -224,6 +224,26 @@ describe("measure mixpanel-import sanitizers", () => {
     expect(scrubbed.length).toBeLessThanOrEqual(300);
   });
 
+  it("redacts IPv6 addresses in free text and in identifier-shaped values", () => {
+    const addresses = [
+      "2001:db8::1",
+      "fe80::1ff:fe23:4567:890a",
+      "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+      "::1",
+      "::ffff:203.0.113.42",
+    ];
+    const scrubbed = scrubText(`peers ${addresses.join(", ")} end`, []);
+    for (const address of addresses) expect(scrubbed).not.toContain(address);
+    expect(scrubbed).not.toMatch(/db8|fe80|8a2e|ffff/i);
+    // An address that looks like a key name is not kept as one.
+    expect(sanitizeValue("fe80::1", [])).not.toContain("fe80");
+    expect(sanitizeValue({ "fe80::1": 1 }, [])).not.toHaveProperty("fe80::1");
+    // Times, scoped names and real key names are not addresses.
+    expect(scrubText("at 12:00:00 in std::string", [])).toBe("at 12:00:00 in std::string");
+    expect(sanitizeValue("$last_seen", [])).toBe("$last_seen");
+    expect(sanitizeValue("throws:Z_BUF_ERROR", [])).toBe("throws:Z_BUF_ERROR");
+  });
+
   it("redacts every service-account form, IPv4 addresses, and narrows numbers", () => {
     const forms = credentialForms(USER, SECRET);
     const basicToken = Buffer.from(`${USER}:${SECRET}`).toString("base64");

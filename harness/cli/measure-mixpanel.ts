@@ -199,6 +199,13 @@ export function distribution(values: readonly number[]): Distribution {
   };
 }
 
+/**
+ * IPv6 in full (8 groups) or compressed (`::`) form, not inside a longer word: `12:00:00` and
+ * `std::string` are not addresses, `2001:db8::1`, `fe80::1` and `::ffff:192.0.2.1` are.
+ */
+const IPV6 =
+  /(?<![\w:.])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?::\d{1,3}(?:\.\d{1,3}){3})?(?![\w:])/gi;
+
 /** Longest first, so `user:secret` and its Base64 form go before `user` alone. */
 function bySecretLength(secrets: readonly string[]): string[] {
   return [...new Set(secrets)].filter((v) => v.length >= 4).sort((a, b) => b.length - a.length);
@@ -214,6 +221,7 @@ export function scrubText(text: string, secrets: readonly string[]): string {
   for (const secret of bySecretLength(secrets)) out = out.split(secret).join("<redacted>");
   out = out
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "<email>")
+    .replace(IPV6, "<ip>")
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "<ip>")
     .replace(/\b\d{5,}\b/g, "<number>")
     .replace(/[A-Za-z0-9+/=_-]{24,}/g, "<opaque>");
@@ -258,7 +266,11 @@ export function sanitizeValue(value: unknown, secrets: readonly string[], depth 
 
 function sanitizeString(value: string, secrets: readonly string[]): string {
   const known = bySecretLength(secrets).some((secret) => value.includes(secret));
-  if (!known && SAFE_TOKEN.test(value) && !/\d{5,}/.test(value)) return value;
+  // An identifier-shaped IPv6 address (`fe80::1`) is still an address, not a key name.
+  IPV6.lastIndex = 0;
+  const address = IPV6.test(value);
+  IPV6.lastIndex = 0;
+  if (!known && !address && SAFE_TOKEN.test(value) && !/\d{5,}/.test(value)) return value;
   return scrubText(value, secrets);
 }
 
