@@ -30,6 +30,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build the docs site
+        # Page views are counted only in the build of main (issue #250): a manual run on another
+        # ref gets empty values, and the site then ships no analytics code. Both values are public.
+        env:
+          HAPSU_DOCS_INGEST_URL: ${{ github.ref == 'refs/heads/main' && vars.HAPSU_DOCS_INGEST_URL || '' }}
+          HAPSU_DOCS_WRITE_KEY: ${{ github.ref == 'refs/heads/main' && vars.HAPSU_DOCS_WRITE_KEY || '' }}
         run: pnpm --filter @hapsu/website build
       - uses: actions/upload-pages-artifact@v4
         with:

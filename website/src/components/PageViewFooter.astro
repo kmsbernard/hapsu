@@ -1,0 +1,48 @@
+---
+// biome-ignore-all lint/correctness/noUnusedImports: Biome does not see the template below the frontmatter.
+// biome-ignore-all lint/correctness/noUnusedVariables: Biome does not see the template below the frontmatter.
+/**
+ * Starlight's footer plus the page view counter (issue #250). astro.config.ts uses this
+ * override only when the build sets HAPSU_DOCS_INGEST_URL and HAPSU_DOCS_WRITE_KEY
+ * (src/page-views/config.ts); without them the site keeps Starlight's own footer and ships no
+ * analytics code.
+ */
+import Default from "@astrojs/starlight/components/Footer.astro";
+import { PAGE_VIEW_NOTE, PAGE_VIEW_NOTE_HREF, pageViewConfig } from "../page-views/config.ts";
+
+const config = pageViewConfig(process.env);
+---
+
+<Default />
+{
+  config && (
+    <p
+      class="hp-page-views"
+      data-hapsu-page-views
+      data-ingest-url={config.ingestUrl}
+      data-write-key={config.writeKey}
+    >
+      {PAGE_VIEW_NOTE} <a href={PAGE_VIEW_NOTE_HREF}>How it works</a>
+    </p>
+  )
+}
+
+<script>
+  import { configFromElement, countPageView } from "../page-views/client.ts";
+
+  const config = configFromElement(document.querySelector("[data-hapsu-page-views]"));
+  if (config) {
+    countPageView(config, { navigator, window }).catch(() => {
+      // A page view that cannot be sent is not worth an error in the visitor's console.
+    });
+  }
+</script>
+
+<style>
+  .hp-page-views {
+    margin-top: 1.5rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+    text-align: center;
+  }
+</style>
