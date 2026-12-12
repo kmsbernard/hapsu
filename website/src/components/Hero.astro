@@ -39,40 +39,38 @@ const FLOW = [
   { label: "Your agent", note: "Claude Code, Cursor, any client" },
 ];
 
-// Daily RevenueCat revenue in USD as metric_timeseries returns it for days: 14, interval: "day".
-// The last UTC day is still in progress, so the viewer draws it dashed with a hollow point.
-const REVENUE = [
-  { day: "Nov 28", value: 1042.18 },
-  { day: "Nov 29", value: 978.4 },
-  { day: "Nov 30", value: 1121.65 },
-  { day: "Dec 1", value: 1258.9 },
-  { day: "Dec 2", value: 1187.35 },
-  { day: "Dec 3", value: 1306.12 },
-  { day: "Dec 4", value: 1243.77 },
-  { day: "Dec 5", value: 1151.2 },
-  { day: "Dec 6", value: 1079.84 },
-  { day: "Dec 7", value: 1228.46 },
-  { day: "Dec 8", value: 1389.53 },
-  { day: "Dec 9", value: 1341.06 },
-  { day: "Dec 10", value: 1462.91 },
-  { day: "Dec 11", value: 618.25 },
+// Daily users who reached onboarding_completed, the last onboarding step, as metric_timeseries
+// returns them for metric: "active_users", event_name: "onboarding_completed", days: 14,
+// interval: "day". The numbers are made up. The last UTC day is still in progress, so the viewer
+// draws it dashed with a hollow point.
+const ONBOARDED = [
+  { day: "Nov 28", value: 43 },
+  { day: "Nov 29", value: 40 },
+  { day: "Nov 30", value: 64 },
+  { day: "Dec 1", value: 71 },
+  { day: "Dec 2", value: 69 },
+  { day: "Dec 3", value: 72 },
+  { day: "Dec 4", value: 66 },
+  { day: "Dec 5", value: 48 },
+  { day: "Dec 6", value: 45 },
+  { day: "Dec 7", value: 71 },
+  { day: "Dec 8", value: 74 },
+  { day: "Dec 9", value: 70 },
+  { day: "Dec 10", value: 78 },
+  { day: "Dec 11", value: 29 },
 ];
-const AXIS = [0, 500, 1000, 1500];
+// Chart.js picks these ticks for a 0 to 78 range with beginAtZero and maxTicksLimit 5.
+const AXIS = [0, 20, 40, 60, 80];
 const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
 
-// The viewer's currency format: whole thousands above $10K, otherwise dollars and cents.
-const usd = (value: number) =>
-  value >= 10_000
-    ? `$${(value / 1000).toFixed(1).replace(/\.0$/, "")}K`
-    : value === 0
-      ? "$0"
-      : `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// The viewer's number format for these values: plain integers with thousands separators.
+const count = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-// The stat strip as the viewer computes it: total over every bucket, the last completed day
-// against the one before it, and the average of the completed days.
-const completed = REVENUE.slice(0, -1);
-const total = REVENUE.reduce((sum, point) => sum + point.value, 0);
-const lastDay = completed[completed.length - 1] ?? REVENUE[0];
+// The stat strip as the viewer computes it for active_users, which it never sums across days:
+// the average of the completed days, the last completed day against the one before it, and the
+// peak over every bucket.
+const completed = ONBOARDED.slice(0, -1);
+const lastDay = completed[completed.length - 1] ?? ONBOARDED[0];
 const dayBefore = completed[completed.length - 2] ?? lastDay;
 const deltaPct = Number(
   (((lastDay.value - dayBefore.value) / Math.abs(dayBefore.value)) * 100).toFixed(1),
@@ -87,14 +85,16 @@ const deltaClass =
 const average = Number(
   (completed.reduce((sum, point) => sum + point.value, 0) / completed.length).toFixed(1),
 );
+const peak = Math.max(...ONBOARDED.map((point) => point.value));
 const best = completed.reduce((top, point) => (point.value > top.value ? point : top));
-const today = REVENUE[REVENUE.length - 1] ?? lastDay;
+const lowest = Math.min(...completed.map((point) => point.value));
+const today = ONBOARDED[ONBOARDED.length - 1] ?? lastDay;
 
 // Plot coordinates in a 100 by 100 box. Every other day carries an axis label, as Chart.js
 // skips labels with its 7-tick limit.
-const points = REVENUE.map((point, index) => ({
+const points = ONBOARDED.map((point, index) => ({
   ...point,
-  x: (index / (REVENUE.length - 1)) * 100,
+  x: (index / (ONBOARDED.length - 1)) * 100,
   y: 100 - (point.value / AXIS_MAX) * 100,
 }));
 const solid = points.slice(0, -1);
@@ -104,10 +104,6 @@ const linePath = solid
   .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
   .join(" ");
 const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
-
-// How the agent writes amounts in its answer: exact cents, or whole dollars when rounding.
-const dollars = (value: number, cents = true) =>
-  `$${value.toLocaleString("en-US", cents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`;
 ---
 
 <section class="hp-hero not-content" aria-labelledby="_top">
@@ -157,8 +153,8 @@ const dollars = (value: number, cents = true) =>
         <span class="hp-badge">example</span>
       </div>
       <div class="hp-session-body">
-        <p class="hp-ask">How has revenue looked over the last 14 days?</p>
-        <p class="hp-say">I'll plot daily revenue from your RevenueCat events.</p>
+        <p class="hp-ask">How many people finished onboarding each day over the last 2 weeks?</p>
+        <p class="hp-say">I'll count the users who reached <code>onboarding_completed</code>, your last onboarding step.</p>
         <div class="hp-toolcall">
           <svg class="hp-chev" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
           <span class="hp-toolname">metric_timeseries</span>
@@ -167,11 +163,11 @@ const dollars = (value: number, cents = true) =>
         <div
           class="hp-app"
           role="img"
-          aria-label={`Area chart of daily revenue in US dollars over the last 14 days, between ${usd(Math.min(...completed.map((point) => point.value)))} and ${usd(best.value)} a day, ${dollars(total)} in total. Today so far: ${usd(today.value)}.`}
+          aria-label={`Area chart of users who completed onboarding each day over the last 14 days, between ${lowest} and ${best.value} a day, ${average} on average. Today so far: ${today.value}.`}
         >
           <div class="hp-app-header">
             <div>
-              <div class="hp-app-title">Revenue (USD)</div>
+              <div class="hp-app-title">Active users · onboarding_completed</div>
               <div class="hp-app-subtitle">daily (UTC)</div>
             </div>
             <div class="hp-app-toolbar">
@@ -181,21 +177,21 @@ const dollars = (value: number, cents = true) =>
           </div>
           <div class="hp-stats">
             <div>
-              <div class="hp-stat">{usd(total)}</div>
-              <div class="hp-stat-label">total (14d)</div>
+              <div class="hp-stat">{count(average)}</div>
+              <div class="hp-stat-label">avg / day</div>
             </div>
             <div>
-              <div class="hp-stat">{usd(lastDay.value)} <span class={deltaClass}>{deltaText}</span></div>
+              <div class="hp-stat">{count(lastDay.value)} <span class={deltaClass}>{deltaText}</span></div>
               <div class="hp-stat-label">last day</div>
             </div>
             <div>
-              <div class="hp-stat">{usd(average)}</div>
-              <div class="hp-stat-label">avg / day</div>
+              <div class="hp-stat">{count(peak)}</div>
+              <div class="hp-stat-label">peak (day)</div>
             </div>
           </div>
           <div class="hp-chart" aria-hidden="true">
             <div class="hp-axis">
-              {AXIS.slice().reverse().map((tick) => <span>{usd(tick)}</span>)}
+              {AXIS.slice().reverse().map((tick) => <span>{count(tick)}</span>)}
             </div>
             <div class="hp-plot">
               {AXIS.map((tick) => <span class="hp-grid" style={`bottom: ${(tick / AXIS_MAX) * 100}%`} />)}
@@ -227,8 +223,9 @@ const dollars = (value: number, cents = true) =>
           </div>
         </div>
         <p class="hp-say">
-          Revenue over the last 14 days came to <b>{dollars(total)}</b>, and the 13 full days averaged about {dollars(average, false)}.
-          The best day was {best.day} at {dollars(best.value)}, and today is still filling in.
+          About <b>{Math.round(average)} people</b> finished onboarding on a typical day. Weekdays run in the
+          60s and 70s, weekends drop to the 40s, and {best.day} was the best day with {best.value}.
+          Today is still filling in.
         </p>
       </div>
     </figure>
@@ -525,6 +522,16 @@ const dollars = (value: number, cents = true) =>
     color: var(--sl-color-white);
   }
 
+  .hp-say code {
+    font-family: var(--__sl-font-mono);
+    font-size: 0.85em;
+    padding: 0.05rem 0.3rem;
+    border-radius: 0.3rem;
+    background-color: var(--hp-surface-2);
+    color: var(--sl-color-gray-1);
+    overflow-wrap: anywhere;
+  }
+
   /* A finished tool call is a single collapsed row; its arguments (the SQL) open only on click. */
   .hp-toolcall {
     align-self: flex-start;
@@ -574,6 +581,7 @@ const dollars = (value: number, cents = true) =>
     font-size: 0.9375rem;
     font-weight: 600;
     color: var(--sl-color-white);
+    overflow-wrap: anywhere;
   }
 
   .hp-app-header {
