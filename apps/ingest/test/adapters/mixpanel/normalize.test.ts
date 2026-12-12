@@ -194,6 +194,35 @@ describe("shared IDs sent by a client (#252)", () => {
     expect(res.identityEdges).toEqual([]);
   });
 
+  it.each([["$mp_exempt"], ["$posthog_cookieless"]])(
+    "a live $create_alias with %s on either side writes no edge",
+    async (shared) => {
+      const res = await run("track", [
+        {
+          event: "$create_alias",
+          properties: { distinct_id: "synthetic-user", alias: shared, time: RECEIVED_SEC },
+        },
+        {
+          event: "$create_alias",
+          properties: { distinct_id: shared, alias: "synthetic-user", time: RECEIVED_SEC },
+        },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.events).toHaveLength(2);
+      expect(res.identityEdges).toEqual([]);
+    },
+  );
+
+  it("control: a live $create_alias between two ordinary IDs writes an edge", async () => {
+    const res = await run("track", [
+      {
+        event: "$create_alias",
+        properties: { distinct_id: "synthetic-user", alias: "u2", time: RECEIVED_SEC },
+      },
+    ]);
+    expect(res.identityEdges).toHaveLength(1);
+  });
+
   it("a shared $user_id is never a user_id", async () => {
     const res = await run("track", [
       {

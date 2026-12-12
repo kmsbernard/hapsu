@@ -446,3 +446,34 @@ it("names a record the way its row would be named", () => {
   expect(storedMixpanelIdentity({ event: " " })).toEqual({ eventName: null, insertId: "" });
   expect(storedMixpanelIdentity(null)).toEqual({ eventName: null, insertId: "" });
 });
+
+describe("#252 shared IDs in history import", () => {
+  it.each([["$mp_exempt"], ["$posthog_cookieless"]])(
+    "an imported $create_alias with %s on either side writes no edge",
+    async (shared) => {
+      for (const [from, alias] of [
+        ["user-1", shared],
+        [shared, "user-1"],
+      ]) {
+        const out = await normalize(
+          stored(
+            { distinct_id: from, $user_id: undefined, $device_id: undefined, alias },
+            "$create_alias",
+          ),
+        );
+        expect(out.kind).toBe("row");
+        if (out.kind === "row") expect(out.edge, `${from} -> ${alias}`).toBeNull();
+      }
+    },
+  );
+
+  it("control: an imported $create_alias between two ordinary IDs writes an edge", async () => {
+    const out = await normalize(
+      stored(
+        { distinct_id: "user-1", $user_id: undefined, $device_id: undefined, alias: "user-2" },
+        "$create_alias",
+      ),
+    );
+    expect(out.kind === "row" && out.edge).toMatchObject({ from_id: "user-1", to_id: "user-2" });
+  });
+});

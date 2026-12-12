@@ -522,3 +522,65 @@ describe("deriveIdentityEdge discard filter (meaningless IDs)", () => {
     expect(deriveIdentityEdge({ ...rcRow, event_kind: "alias" }, { isServerSdk: true })).toBeNull();
   });
 });
+
+describe("deriveIdentityEdge discard filter (shared IDs, #252)", () => {
+  const aliasRow = (
+    protocol: "segment" | "posthog" | "mixpanel",
+    a: string,
+    b: string,
+  ): EventsRow => ({
+    ...base,
+    source_protocol: protocol,
+    event_kind: "alias",
+    event_name: "$create_alias",
+    distinct_id: a,
+    user_id: protocol === "segment" ? a : null,
+    anonymous_id: null,
+    properties: protocol === "segment" ? {} : { alias: b },
+    context: protocol === "segment" ? { previousId: b } : {},
+  });
+  it("control: an alias between two ordinary IDs writes an edge on every protocol", () => {
+    for (const p of ["segment", "posthog", "mixpanel"] as const) {
+      expect(deriveIdentityEdge(aliasRow(p, "u1", "u2"), { isServerSdk: false })).not.toBeNull();
+    }
+  });
+  it.each([["$posthog_cookieless"], ["$mp_exempt"]])(
+    "never writes an edge with %s on either side, on any protocol or edge type",
+    (shared) => {
+      for (const p of ["segment", "posthog", "mixpanel"] as const) {
+        expect(
+          deriveIdentityEdge(aliasRow(p, "u1", shared), { isServerSdk: false }),
+          `${p} alias to`,
+        ).toBeNull();
+        expect(
+          deriveIdentityEdge(aliasRow(p, shared, "u1"), { isServerSdk: false }),
+          `${p} alias from`,
+        ).toBeNull();
+      }
+      expect(
+        deriveIdentityEdge({ ...segmentIdentify, anonymous_id: shared }, { isServerSdk: false }),
+      ).toBeNull();
+      expect(
+        deriveIdentityEdge({ ...segmentIdentify, user_id: shared }, { isServerSdk: false }),
+      ).toBeNull();
+      expect(
+        deriveIdentityEdge({ ...base, anonymous_id: shared }, { isServerSdk: true }),
+      ).toBeNull();
+      expect(
+        deriveIdentityEdge({ ...posthogIdentify, anonymous_id: shared }, { isServerSdk: false }),
+      ).toBeNull();
+      expect(
+        deriveIdentityEdge({ ...posthogIdentify, distinct_id: shared }, { isServerSdk: false }),
+      ).toBeNull();
+      expect(
+        deriveIdentityEdge({ ...mixpanelIdentify, anonymous_id: shared }, { isServerSdk: true }),
+      ).toBeNull();
+      expect(
+        deriveIdentityEdge({ ...mixpanelIdentify, distinct_id: shared }, { isServerSdk: false }),
+      ).toBeNull();
+      expect(
+        deriveIdentityEdge({ ...mixpanelBase, user_id: shared }, { isServerSdk: true }),
+      ).toBeNull();
+    },
+  );
+});
