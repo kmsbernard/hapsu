@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   configFromElement,
   countPageView,
+  localStorageUsable,
   posthogOptions,
+  TOOLBAR_PARAMS_KEY,
   trackingRefused,
 } from "../src/page-views/client.ts";
 import type { PageViewConfig } from "../src/page-views/config.ts";
@@ -22,8 +24,26 @@ interface Sent {
   readonly body: unknown;
 }
 
+/** The real cookie accessor, for seeding and clearing the jar outside the watched setter. */
+const COOKIE = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+function cookieNames(): string[] {
+  const jar = String(COOKIE?.get?.call(document) ?? "");
+  return jar ? jar.split(";").map((part) => part.split("=")[0]?.trim() ?? "") : [];
+}
+function clearCookies() {
+  for (const name of cookieNames()) {
+    for (const domain of ["", "; domain=.kmsbernard.github.io"])
+      COOKIE?.set?.call(document, `${name}=; Max-Age=0; path=/${domain}`);
+  }
+}
+
+/** Makes localStorage writes fail as a full origin quota does, while `quota.full` is true. */
+interface QuotaSwitch {
+  full: boolean;
+}
+
 /** Every way the page could talk to the network or leave state in the browser, recorded. */
-function watchBrowser() {
+function watchBrowser(quota: QuotaSwitch = { full: false }) {
   const sent: Sent[] = [];
   const scripts: string[] = [];
   const storageWrites: string[] = [];
@@ -67,15 +87,17 @@ function watchBrowser() {
     value: string,
   ) {
     storageWrites.push(String(key));
+    if (quota.full && this === window.localStorage)
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
     setItem.call(this, String(key), String(value));
   });
-  const cookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+  // Every cookie setter call, probes included, goes through here.
   Object.defineProperty(document, "cookie", {
     configurable: true,
-    get: () => cookie?.get?.call(document) ?? "",
+    get: () => COOKIE?.get?.call(document) ?? "",
     set: (value: string) => {
       cookieWrites.push(value);
-      cookie?.set?.call(document, value);
+      COOKIE?.set?.call(document, value);
     },
   });
   return { sent, scripts, storageWrites, cookieWrites };
@@ -126,6 +148,8 @@ beforeEach(() => {
   });
   localStorage.clear();
   sessionStorage.clear();
+  clearCookies();
+  window.location.hash = "install";
   Object.defineProperty(document, "referrer", {
     configurable: true,
     value: "https://news.example.org/some/post",
@@ -189,11 +213,36 @@ describe("Do Not Track and Global Privacy Control", () => {
 });
 
 /** A page load in the same browser: fresh SDK module, same storage and cookie jar. */
-async function pageLoad() {
+async function pageLoad(signals: Partial<PrivacyNavigator> = {}) {
   const browser = watchBrowser();
-  const counted = await countPageView(CONFIG, { navigator, window, load: freshPosthog });
+  const load = vi.fn(freshPosthog);
+  const counted = await countPageView(CONFIG, {
+    navigator: { ...pick(navigator), ...signals },
+    window,
+    load,
+  });
   await settle();
-  return { browser, counted };
+  return { browser, counted, load };
+}
+
+/** Ends a page load's watch, as navigating away would. */
+function leavePage() {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(document, "cookie");
+}
+
+type PrivacyNavigator = { doNotTrack?: string | null; globalPrivacyControl?: boolean };
+function pick(nav: Navigator): PrivacyNavigator {
+  return {
+    doNotTrack: nav.doNotTrack,
+    globalPrivacyControl: Reflect.get(nav, "globalPrivacyControl"),
+  };
+}
+
+/** A toolbar authorization link, as PostHog's app opens it, carrying this site's write key. */
+function toolbarHash(token: string): string {
+  return `__posthog=${encodeURIComponent(btoa(JSON.stringify({ action: "ph_authorize", token, desiredHash: "#install" })))}`;
 }
 
 describe("one page view per page load", () => {
@@ -294,5 +343,140 @@ describe("configuration in the page", () => {
       advanced_disable_flags: true,
       respect_dnt: true,
     });
+  });
+});
+
+describe("no cookie when localStorage is not usable (posthog-js falls back to a cookie)", () => {
+  const PREFIX = `ph_${CONFIG.writeKey}_`;
+
+  it("checks localStorage with the SDK's own probe, which it removes at once", () => {
+    const browser = watchBrowser();
+    expect(localStorageUsable()).toBe(true);
+    expect(browser.storageWrites).toEqual(["__mplssupport__"]);
+    expect(localStorage.length).toBe(0);
+    expect(
+      localStorageUsable(() => {
+        throw new DOMException("denied", "SecurityError");
+      }),
+    ).toBe(false);
+  });
+
+  it("control: the real SDK, started without the check, writes cookies when the quota is full", async () => {
+    const browser = watchBrowser({ full: true });
+    const { default: posthog } = await freshPosthog();
+    posthog.init(CONFIG.writeKey, posthogOptions(CONFIG));
+    await settle();
+    // Support and domain probes, then the visitor cookie on .kmsbernard.github.io for a year.
+    expect(browser.cookieWrites.some((c) => c.startsWith("__ph_cookie_support_"))).toBe(true);
+    expect(browser.cookieWrites.some((c) => c.startsWith(`${PREFIX}posthog=`))).toBe(true);
+    expect(cookieNames()).toContain(`${PREFIX}posthog`);
+  });
+
+  it.each([
+    ["the origin's quota is used up", "quota"],
+    ["localStorage is blocked", "blocked"],
+  ])("does not download or start the SDK and writes no cookie when %s", async (_, failure) => {
+    const browser = watchBrowser({ full: failure === "quota" });
+    if (failure === "blocked")
+      vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      });
+    const load = vi.fn(freshPosthog);
+    const counted = await countPageView(CONFIG, {
+      navigator,
+      window,
+      load,
+      localStorage: () => window.localStorage,
+    });
+    await settle();
+    expect(counted).toBe(false);
+    expect(load).not.toHaveBeenCalled();
+    expect(browser.cookieWrites).toEqual([]);
+    expect(cookieNames()).toEqual([]);
+    expect(browser.sent).toEqual([]);
+    expect(browser.scripts).toEqual([]);
+  });
+
+  it("checks again after the download, so storage filling up meanwhile still starts nothing", async () => {
+    const quota = { full: false };
+    const browser = watchBrowser(quota);
+    let started = false;
+    const load = vi.fn(async () => {
+      const module = await freshPosthog();
+      const posthog = module.default;
+      vi.spyOn(posthog, "init").mockImplementation(() => {
+        started = true;
+        return posthog;
+      });
+      quota.full = true;
+      return module;
+    });
+    const counted = await countPageView(CONFIG, { navigator, window, load });
+    await settle();
+    expect(load).toHaveBeenCalledOnce();
+    expect(counted).toBe(false);
+    expect(started).toBe(false);
+    expect(browser.cookieWrites).toEqual([]);
+    expect(browser.sent).toEqual([]);
+  });
+});
+
+describe("Do Not Track and Global Privacy Control remove what an earlier visit left", () => {
+  const PREFIX = `ph_${CONFIG.writeKey}_`;
+
+  it.each([{ doNotTrack: "1" }, { globalPrivacyControl: true }])(
+    "removes a ph_<key>_posthog cookie, on .kmsbernard.github.io and host-only, with %j",
+    async (signals) => {
+      // A cookie the SDK set in its fallback (see the control above), and a host-only copy.
+      COOKIE?.set?.call(document, `${PREFIX}posthog=%7B%7D; path=/; domain=.kmsbernard.github.io`);
+      COOKIE?.set?.call(document, `${PREFIX}posthog_host=%7B%7D; path=/`);
+      COOKIE?.set?.call(document, "other_cookie=1; path=/");
+      const { browser, counted, load } = await pageLoad(signals);
+      expect(counted).toBe(false);
+      expect(load).not.toHaveBeenCalled();
+      expect(browser.sent).toEqual([]);
+      expect(cookieNames()).toEqual(["other_cookie"]);
+      // Only deletions, and only of this key's cookies.
+      expect(
+        browser.cookieWrites.every((c) => c.startsWith(PREFIX) && c.includes("Max-Age=0")),
+      ).toBe(true);
+      leavePage();
+    },
+  );
+
+  it.each([{ doNotTrack: "1" }, { globalPrivacyControl: true }])(
+    "removes the toolbar entry the real SDK stored from an authorization link, with %j",
+    async (signals) => {
+      // An ordinary visit opened through a toolbar authorization link.
+      window.location.hash = toolbarHash(CONFIG.writeKey);
+      const first = await pageLoad();
+      expect(first.counted).toBe(true);
+      leavePage();
+      const stored = JSON.parse(localStorage.getItem(TOOLBAR_PARAMS_KEY) ?? "null");
+      expect(stored).toMatchObject({ token: CONFIG.writeKey, action: "ph_authorize" });
+      expect(Object.keys(stored).sort()).toEqual(
+        expect.arrayContaining(["action", "apiURL", "token"]),
+      );
+      // Another Pages site's toolbar entry on the shared origin would carry its own key.
+      // The next visit has the signal on.
+      window.location.hash = "install";
+      const second = await pageLoad(signals);
+      expect(second.counted).toBe(false);
+      expect(second.load).not.toHaveBeenCalled();
+      expect(second.browser.sent).toEqual([]);
+      expect(localStorage.getItem(TOOLBAR_PARAMS_KEY)).toBeNull();
+      expect(Object.keys(localStorage).filter((k) => k.startsWith(PREFIX))).toEqual([]);
+      expect(Object.keys(sessionStorage).filter((k) => k.startsWith(PREFIX))).toEqual([]);
+      leavePage();
+    },
+  );
+
+  it("leaves a toolbar entry that carries another write key", async () => {
+    const other = JSON.stringify({ token: "hk_other_site", action: "ph_authorize", apiURL: "x" });
+    localStorage.setItem(TOOLBAR_PARAMS_KEY, other);
+    const { counted } = await pageLoad({ doNotTrack: "1" });
+    expect(counted).toBe(false);
+    expect(localStorage.getItem(TOOLBAR_PARAMS_KEY)).toBe(other);
+    leavePage();
   });
 });

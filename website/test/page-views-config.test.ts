@@ -51,6 +51,21 @@ describe("page view build switch", () => {
     expect(PAGE_VIEW_NOTE).toMatch(/no stored IP address/);
   });
 
+  it.each([
+    ["the anonymous ID in local storage", /anonymous random ID kept in the local storage/],
+    ["no cookie", /No cookie/],
+    ["no stored IP address", /no stored IP address/],
+    ["no session recording", /no session recording/],
+    ["no click or form tracking", /no click or form tracking/],
+    [
+      "Do Not Track and GPC: nothing sent",
+      /Do Not Track or Global Privacy Control on, nothing is sent/,
+    ],
+    ["Do Not Track and GPC: stored ID removed", /the stored ID is removed/],
+  ])("says %s in the visible note", (_, pattern) => {
+    expect(PAGE_VIEW_NOTE).toMatch(pattern);
+  });
+
   it("overrides Starlight's footer only while counting is on", () => {
     expect(starlightComponents(null)).toEqual({ Hero: "./src/components/Hero.astro" });
     expect(starlightComponents(CONFIG)).toEqual({
