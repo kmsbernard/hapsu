@@ -435,6 +435,83 @@ describe("identity_edges", () => {
   });
 });
 
+// spec: 6.3.identity-edges
+describe("cookieless sentinel $posthog_cookieless (#252)", () => {
+  const SENTINEL = "$posthog_cookieless";
+  it("6.3.segment-posthog#user-id-anonymous-id $identify with $anon_distinct_id = sentinel: anonymous_id NULL, no edge", async () => {
+    const result = await run([
+      {
+        event: "$identify",
+        distinct_id: "user-1",
+        properties: { $anon_distinct_id: SENTINEL, $cookieless_mode: true, $is_identified: true },
+      },
+    ]);
+    const row = result.events[0] as EventsRow;
+    expect([row.distinct_id, row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([
+      "user-1",
+      "user",
+      "user-1",
+      undefined,
+    ]);
+    // The raw value stays in properties, as for every $identify.
+    expect(row.properties.$anon_distinct_id).toBe(SENTINEL);
+    expect(result.identityEdges).toEqual([]);
+  });
+  it("6.3.segment-posthog#user-id-anonymous-id the sentinel rule needs no $cookieless_mode flag", async () => {
+    const result = await run([
+      { event: "$identify", distinct_id: "user-1", properties: { $anon_distinct_id: SENTINEL } },
+    ]);
+    expect(result.events[0]?.anonymous_id).toBeUndefined();
+    expect(result.identityEdges).toEqual([]);
+  });
+  it("6.3.segment-posthog#user-id-anonymous-id the match is exact: other $-prefixed or differently cased ids still link", async () => {
+    const result = await run([
+      {
+        event: "$identify",
+        distinct_id: "user-1",
+        properties: { $anon_distinct_id: "$POSTHOG_COOKIELESS" },
+      },
+      {
+        event: "$identify",
+        distinct_id: "user-2",
+        properties: { $anon_distinct_id: "$posthog_cookieless_x" },
+      },
+    ]);
+    expect(result.identityEdges.map((e) => [e.from_id, e.to_id])).toEqual([
+      ["$POSTHOG_COOKIELESS", "user-1"],
+      ["$posthog_cookieless_x", "user-2"],
+    ]);
+  });
+  it.each([
+    ["alias = sentinel", { distinct_id: "user-1", properties: { alias: SENTINEL } }],
+    ["distinct_id = sentinel", { distinct_id: SENTINEL, properties: { alias: "alias-1" } }],
+  ])("$create_alias with %s: row kept, no edge", async (_label, event) => {
+    const result = await run([{ event: "$create_alias", ...event }]);
+    expect(result.events).toHaveLength(1);
+    expect(result.identityEdges).toEqual([]);
+  });
+  it("$identify whose distinct_id is the sentinel: no edge to it", async () => {
+    const result = await run([
+      { event: "$identify", distinct_id: SENTINEL, properties: { $anon_distinct_id: "anon-1" } },
+    ]);
+    expect(result.events[0]?.anonymous_id).toBe("anon-1");
+    expect(result.identityEdges).toEqual([]);
+  });
+  it("6.3.segment-posthog#distinct-id-distinct-id-kind sentinel rows otherwise stay as today: anonymous, anonymous_id = sentinel", async () => {
+    const row = await one({
+      event: "$pageview",
+      distinct_id: SENTINEL,
+      properties: { $is_identified: false, $cookieless_mode: true },
+    });
+    expect([row.distinct_id, row.distinct_id_kind, row.anonymous_id]).toEqual([
+      SENTINEL,
+      "anonymous",
+      SENTINEL,
+    ]);
+    expect(row.properties.$cookieless_mode).toBe(true);
+  });
+});
+
 describe("time: timestamp, batch sent_at, offset, $ignore_sent_at", () => {
   it("6.3.segment-posthog#original-at-sent-at timestamp + batch sent_at → corrected", async () => {
     const row = await one(

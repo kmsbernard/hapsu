@@ -129,6 +129,17 @@ posthog.capture("order_completed", { amount: 49.99, currency: "USD" });
 
 The ingest host may be on a different origin from your site: every route answers CORS preflights and echoes the request's `Origin`. Web events get `platform = 'web'` on every device, and populate `page_host`, `page_path`, and `referrer_host` (see [Web pages & traffic sources](./sql-guide.md#web-pages--traffic-sources) for how protocols differ on the referrer).
 
+**`cookieless_mode`.** With `cookieless_mode: "always"`, or with `"on_reject"` after `opt_out_capturing()`, posthog-js sends one fixed `distinct_id`, `$posthog_cookieless`, for every visitor. It leaves counting visitors to PostHog's servers, which compute a daily visitor hash. Hapsu does not compute that hash ([#253](https://github.com/kmsbernard/hapsu/issues/253)). How Hapsu stores these events is still being decided in [#252](https://github.com/kmsbernard/hapsu/issues/252). These points already hold, recorded on posthog-js 1.458.9:
+
+- Unique visitors cannot be counted for events sent with the placeholder.
+- Hapsu never links the placeholder to an account. posthog-js still sends `$identify` with `$anon_distinct_id: "$posthog_cookieless"` when `identify()` is called in this mode. Hapsu stores that row with `anonymous_id` NULL and writes no identity edge. A `$create_alias` that involves the placeholder writes no edge either.
+- With `"on_reject"`, nothing is sent until the visitor opts in or out. After `opt_in_capturing()`, events carry an ordinary random ID and are counted as usual.
+
+Neither Segment nor Mixpanel has an equivalent placeholder mode:
+
+- **Segment.** In `@segment/analytics-next` 1.84.4, `disableClientPersistence: true` keeps a random `anonymousId` in memory, so each page load gets a new ID. This rests on the SDK source only, because Segment's documentation page could not be read when this was checked (2026-12-12).
+- **Mixpanel.** `mixpanel-browser` has an undocumented `consent_mode: 'exempt'` that sends no ID at all; see [Mixpanel — Web](#mixpanel--web-mixpanel-browser-2870).
+
 ### PostHog — Python (`posthog` 8.x Capture v1 / 7.x V0)
 
 ```python
@@ -217,6 +228,12 @@ mixpanel.get_group("company", "acme").set({ tier: "enterprise" });
 - Only `api_host` is required (uses credentialed XHR and `sendBeacon` on `pagehide`; Hapsu answers CORS preflights echoing `Origin` with credentials allowed).
 - **Session replay:** Keep replay disabled (`record_sessions_percent` unset). Hapsu accepts replay batches on `POST /record` and discards them unread (`200 {}`), but an enabled recorder still fetches its replay bundle from Mixpanel's CDN.
 - **Expected duplicates & `r1:` IDs:** `mixpanel-browser` resends events flushed with `sendBeacon` on the next page load. `/track` records include `$insert_id` and deduplicate cleanly by `(project_id, event_id)`. Web `/engage` (`people.*`) and `/groups` (`get_group(...).set(...)`) omit both `$insert_id` and `$time`, so Hapsu assigns `time_basis = 'received'` (`occurred_at = received_at`) and a fresh random `r1:` `event_id` on every delivery — select attributes with `QUALIFY ROW_NUMBER()` rather than counting profile/group rows, and note that delayed retries of untimed web updates receive a newer `received_at` and can reorder apparent latest values.
+- **`consent_mode: 'exempt'` (an undocumented option).** This was observed in the `mixpanel-browser` 2.87.0 source and has not been tested against Mixpanel. Mixpanel's documentation does not describe it (checked 2026-12-12).
+  - The source describes `'exempt'` as CNIL's audience-measurement exemption.
+  - Before consent, it sends only `$mp_web_page_view`, `$mp_click`, `$mp_scroll` and `$mp_page_leave`.
+  - Those events carry a fixed allowlist of properties (`src/exempt-events.js`). The list contains no `distinct_id` and no `$device_id`. The SDK adds `$mp_exempt: true` and rounds `time` down to the hour.
+  - Hapsu needs an ID for every row, so it quarantines these pre-consent events as `mixpanel.missing_distinct_id` and stores nothing for them. They are counted in `get_status`.
+  - Events sent after `opt_in_tracking()` carry the usual IDs and are stored normally.
 - **Batching vs unbatched retries:** Batching is enabled by default (`batch_requests: true`), with default `batch_flush_interval_ms: 5000` (first retry after ~10 s, exponential backoff thereafter, ignoring `Retry-After`) and batch halving on `413`. Setting `batch_requests: false` disables all retries.
 
 ### Mixpanel — Python (`mixpanel` 5.6.0)

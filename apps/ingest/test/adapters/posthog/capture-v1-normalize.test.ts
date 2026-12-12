@@ -573,6 +573,35 @@ describe("6.3.posthog-v1 row-by-row mapping contract", () => {
     expect(setRes.events[1]?.properties.$set_once).toEqual({ first_seen: "2026-12-09" });
   });
 
+  it("6.3.posthog-v1#distinct-id-identify-groupidentify-create-alias-set-set-once applies the cookieless sentinel rule (#252): no edge on either side, $identify anonymous_id NULL", async () => {
+    const sentinel = "$posthog_cookieless";
+    const res = await runV1([
+      {
+        event: "$identify",
+        uuid: "v1-cl-1",
+        distinct_id: "user-cl",
+        options: { cookieless_mode: "always" },
+        properties: { $anon_distinct_id: sentinel, ...RN_V1_LIB },
+      },
+      {
+        event: "$create_alias",
+        uuid: "v1-cl-2",
+        distinct_id: "user-cl",
+        properties: { alias: sentinel, ...RN_V1_LIB },
+      },
+      {
+        event: "$create_alias",
+        uuid: "v1-cl-3",
+        distinct_id: sentinel,
+        properties: { alias: "alias-cl", ...RN_V1_LIB },
+      },
+    ]);
+    expect(res.events).toHaveLength(3);
+    expect(res.events[0]).toMatchObject({ distinct_id_kind: "user", user_id: "user-cl" });
+    expect(res.events[0]?.anonymous_id).toBeUndefined();
+    expect(res.identityEdges).toEqual([]);
+  });
+
   it("6.3.posthog-v1#properties-context-platform-country-code-snapshot enforces context moves, Decision #19 sender classification, and $snapshot discard", async () => {
     // Python & Node server SDKs -> platform='server', NULL device columns, no Geo, $is_server stays in properties.
     const pyRow = await oneV1(

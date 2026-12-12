@@ -159,5 +159,15 @@
     "files_written": 20,
     "new_fixtures": 20,
     "summary": "First generation: 20 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-12T12:59:27.218Z",
+    "first_generation": false,
+    "expect": ["anonymous_id", "identity_edges.__row_count__"],
+    "reason": "#252: $posthog_cookieless never appears in identity_edges, and a $identify row whose $anon_distinct_id is the sentinel stores anonymous_id NULL",
+    "protocol": "posthog",
+    "files_written": 2,
+    "new_fixtures": 0,
+    "summary": "anonymous_id: <string> → NULL #4cc2cf68, 2 row(s), senders [web], sample fixtures/posthog/web/1.458.9/recorded-cookieless/cookieless-always-04"
   }
 ]

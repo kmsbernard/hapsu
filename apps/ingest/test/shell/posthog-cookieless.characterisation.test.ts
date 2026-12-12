@@ -1,8 +1,10 @@
 // CHARACTERISATION TEST (#252). It pins what Hapsu stores TODAY for posthog-js `cookieless_mode`
 // traffic, recorded from posthog-js 1.458.9 by harness/recorders/web/record-cookieless.mjs. It is
-// not the intended behaviour: today the fixed sentinel `$posthog_cookieless` is stored as an
-// ordinary anonymous visitor and an `identify` edge is emitted from it. When #252's handling is
-// implemented, the rows marked BUG below change on purpose; update this file with that change.
+// not the final behaviour: the fixed sentinel `$posthog_cookieless` is still stored as an ordinary
+// anonymous visitor (rows marked BUG). The two rules that hold under every #252 option are in
+// force (rows marked FIXED): no identity edge has the sentinel on either side, and a `$identify`
+// row whose `$anon_distinct_id` is the sentinel has `anonymous_id` NULL. When #252's handling is
+// implemented, the BUG rows change on purpose; update this file with that change.
 import { SELF } from "cloudflare:test";
 import type { Format2FixtureFile } from "@hapsu/harness/core";
 import { type EventsRow, eventsRowSchema } from "@hapsu/schema";
@@ -140,19 +142,10 @@ describe("CHARACTERISATION #252: posthog-js 1.458.9 cookieless_mode as stored to
       // BUG (#252): the fixed sentinel is stored as an ordinary anonymous visitor.
       row("pageview", "$pageview", SENTINEL, "anonymous", SENTINEL, null, null, true),
       row("track", "Synthetic Cookieless", SENTINEL, "anonymous", SENTINEL, null, null, true),
-      // BUG (#252): identify() in cookieless mode sends $anon_distinct_id = sentinel, and Hapsu
-      // emits an identify edge from the sentinel, so every cookieless visitor merges into USER.
-      row(
-        "identify",
-        "$identify",
-        USER,
-        "user",
-        SENTINEL,
-        USER,
-        null,
-        true,
-        `identify:${SENTINEL}->${USER}`,
-      ),
+      // FIXED (#252): identify() in cookieless mode sends $anon_distinct_id = sentinel. Hapsu used
+      // to store it as anonymous_id and emit an identify edge from it, merging every cookieless
+      // visitor into USER; now anonymous_id is NULL and no edge is emitted.
+      row("identify", "$identify", USER, "user", null, USER, null, true),
       row("track-after-identify", "Synthetic After Identify", USER, "user", null, USER, null, true),
       row(
         "alias",
@@ -212,19 +205,9 @@ describe("CHARACTERISATION #252: posthog-js 1.458.9 cookieless_mode as stored to
       // BUG (#252): as under "always".
       row("pageview", "$pageview", SENTINEL, "anonymous", SENTINEL, null, null, true),
       row("track", "Synthetic Opted Out", SENTINEL, "anonymous", SENTINEL, null, null, true),
-      // BUG (#252): identify() while opted out still sends $identify from the sentinel; the SDK
-      // keeps the sentinel afterwards, but Hapsu has already emitted the edge.
-      row(
-        "identify",
-        "$identify",
-        USER,
-        "user",
-        SENTINEL,
-        USER,
-        null,
-        true,
-        `identify:${SENTINEL}->${USER}`,
-      ),
+      // FIXED (#252): identify() while opted out still sends $identify from the sentinel (the SDK
+      // keeps the sentinel afterwards); Hapsu stores anonymous_id NULL and emits no edge.
+      row("identify", "$identify", USER, "user", null, USER, null, true),
       row(
         "track-after-identify",
         "Synthetic After Identify",

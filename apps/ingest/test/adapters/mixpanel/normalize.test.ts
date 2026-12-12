@@ -86,6 +86,32 @@ async function run(
   return result;
 }
 
+describe("mixpanel-browser 2.87.0 consent_mode 'exempt' records (observed in SDK source, #252)", () => {
+  it("a pre-consent exempt page view carries no distinct_id or $device_id and is quarantined as missing_distinct_id", async () => {
+    // The property allowlist of src/exempt-events.js, with $mp_exempt and time rounded to the hour.
+    const res = await run("track", [
+      {
+        event: "$mp_web_page_view",
+        properties: {
+          token: "proj-token",
+          time: 1796817600,
+          mp_lib: "web",
+          $lib_version: "2.87.0",
+          $insert_id: "exempt-1",
+          $os: "Windows",
+          $browser: "Chrome",
+          $browser_version: 159,
+          $current_url: "https://example.test/docs",
+          current_page_title: "Docs",
+          $mp_exempt: true,
+        },
+      },
+    ]);
+    expect(res.events).toEqual([]);
+    expect(res.rejected).toEqual([{ index: 0, reason: MIXPANEL_REJECT_REASONS.missingDistinctId }]);
+  });
+});
+
 describe("6.3.mixpanel row: event_kind / event_name", () => {
   it("6.3.mixpanel#event-kind-event-name maps /track special events and regular track events, quarantining missing/empty/non-string event", async () => {
     const res = await run("track", [

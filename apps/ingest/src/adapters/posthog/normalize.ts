@@ -82,6 +82,13 @@ export const POSTHOG_REJECT_REASONS = [
 
 export type PostHogRejectReason = (typeof POSTHOG_REJECT_REASONS)[number];
 
+/**
+ * The placeholder `distinct_id` posthog-js sends in `cookieless_mode` (`COOKIELESS_SENTINEL_VALUE`
+ * in the SDK), shared by every visitor (#252). It is never an identity: it is not stored as the
+ * `anonymous_id` of an `$identify` row and never appears on either side of an identity edge.
+ */
+export const POSTHOG_COOKIELESS_SENTINEL = "$posthog_cookieless";
+
 /** PostHog event names with a fixed `event_kind`. Every other name, `$` or not, is `track`. */
 const EVENT_KINDS: Readonly<Record<string, EventKind>> = {
   $screen: "screen",
@@ -533,7 +540,8 @@ export async function normalizePostHogEvent(
   if (eventKind === "identify") {
     distinctIdKind = "user";
     userId = distinctId.value;
-    anonymousId = anon.status === "ok" ? anon.value : null;
+    anonymousId =
+      anon.status === "ok" && anon.value !== POSTHOG_COOKIELESS_SENTINEL ? anon.value : null;
   } else if (syntheticGroupActor) {
     distinctIdKind = "group";
   } else if (isIdentified === true) {
@@ -597,7 +605,11 @@ export async function normalizePostHogEvent(
     normalization_version: NORMALIZATION_VERSION,
   });
 
-  return { kind: "row", row, edge: deriveIdentityEdge(row, { isServerSdk: isServer }) };
+  const edge = deriveIdentityEdge(row, { isServerSdk: isServer });
+  const sentinelEdge =
+    edge !== null &&
+    (edge.from_id === POSTHOG_COOKIELESS_SENTINEL || edge.to_id === POSTHOG_COOKIELESS_SENTINEL);
+  return { kind: "row", row, edge: sentinelEdge ? null : edge };
 }
 
 /** Normalizes the events of one PostHog capture request (brief 6.3, PostHog mapping column). */

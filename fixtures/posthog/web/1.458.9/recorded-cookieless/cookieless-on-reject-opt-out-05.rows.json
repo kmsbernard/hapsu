@@ -15,7 +15,6 @@
       "distinct_id": "synthetic-web-user",
       "distinct_id_kind": "user",
       "user_id": "synthetic-web-user",
-      "anonymous_id": "$posthog_cookieless",
       "platform": "web",
       "os_name": "windows",
       "os_version": "10",
@@ -86,17 +85,5 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": [
-    {
-      "project_id": "proj_posthog",
-      "from_id": "$posthog_cookieless",
-      "to_id": "synthetic-web-user",
-      "received_at": "2026-12-12T12:43:05.534000Z",
-      "occurred_at": "2026-12-12T12:43:05.533000Z",
-      "event_id": "01a26a47-45bb-7e6a-aa88-00eb57feb7a8",
-      "edge_type": "identify",
-      "source_protocol": "posthog",
-      "normalization_version": 2
-    }
-  ]
+  "identity_edges": []
 }
