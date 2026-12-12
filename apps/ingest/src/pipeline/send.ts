@@ -59,8 +59,6 @@ export interface DroppedEdge {
 export interface SendFailure {
   /** `name: message` of the error `send()` threw, truncated. */
   error: string;
-  /** Whether the client should retry the request (HTTP 503 rather than 200). */
-  retryable: boolean;
 }
 
 export interface StreamReport {
@@ -82,8 +80,6 @@ export interface SendRowsResult {
    * true: the HTTP layer answers 200 (brief 6.2 rule 2) and the operator sees the log line.
    */
   ok: boolean;
-  /** Meaningful when `ok` is false: answer 503 so the SDK retries the whole batch. */
-  retryable: boolean;
   events: StreamReport;
   identityEdges: StreamReport;
   quarantined: QuarantinedRow[];
@@ -169,7 +165,7 @@ async function sendChunks<Row>(
     } catch (error) {
       // Rows were validated against the stream schema, so a failure is the platform's.
       // Retrying is the safe answer: a 4xx makes the SDK drop good events (brief 6.2 rule 2).
-      report.failure = { error: describeError(error), retryable: true };
+      report.failure = { error: describeError(error) };
       for (const rest of chunks.slice(i)) for (const p of rest) report.unsent.push(p.index);
       break;
     }
@@ -399,7 +395,6 @@ export async function sendPreparedRows(
 
   return {
     ok: eventsReport.failure === null,
-    retryable: eventsReport.failure?.retryable ?? false,
     events: eventsReport,
     identityEdges: edgesReport,
     quarantined,

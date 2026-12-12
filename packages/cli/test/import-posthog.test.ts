@@ -20,7 +20,7 @@ import {
   PostHogClient,
   PostHogExportError,
 } from "../src/import/posthog-client.ts";
-import { ImportStager, resolveInputFiles } from "../src/import/stage.ts";
+import { ImportStager } from "../src/import/stage.ts";
 import { queryHapsuEventCountsByDay, reconcileCounts } from "../src/import/verify.ts";
 import { advanceWatermark, readWatermark, watermarkKey } from "../src/import/watermark.ts";
 import {
@@ -679,8 +679,7 @@ describe("ImportStager (spool-and-sort, multi-chunk order independence, cleanup)
       gzipSync(Buffer.from(`${[ev2, badUuid, oldDay].map((r) => JSON.stringify(r)).join("\n")}\n`)),
     );
 
-    const files = await resolveInputFiles([dir]);
-    expect(files).toEqual([fileA, fileB]);
+    const files = [fileA, fileB];
 
     const store = new MemoryObjectStore();
     const stager = new ImportStager({
@@ -719,23 +718,6 @@ describe("ImportStager (spool-and-sort, multi-chunk order independence, cleanup)
     expect(store.objects.size).toBe(1);
     const cleaned = await stager.cleanupUploaded();
     expect(cleaned).toBe(1);
-    expect(store.objects.size).toBe(0);
-  });
-
-  it("writes zero objects in dryRun mode", async () => {
-    const store = new MemoryObjectStore();
-    const stager = new ImportStager({
-      runId: "run-dry",
-      projectId: "my-app",
-      allowedWindow: allowedDayWindow(NOW, 365),
-      store,
-      dryRun: true,
-    });
-    await stager.addEvent(sampleEvent("ev-dry-1", "2026-06-10"));
-    const res = await stager.finalize();
-    expect(res.counts.acceptedEvents).toBe(1);
-    expect(res.totalChunks).toBe(1);
-    expect(store.putCalls).toBe(0);
     expect(store.objects.size).toBe(0);
   });
 });

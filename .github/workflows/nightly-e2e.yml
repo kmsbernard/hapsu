@@ -48,32 +48,26 @@ jobs:
           fi
 
       - name: Checkout repository
-        if: steps.creds.outputs.configured == 'true'
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        if: steps.creds.outputs.configured == 'true'
         uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
-        if: steps.creds.outputs.configured == 'true'
         uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
 
       - name: Verify Docker daemon (required by hapsu init for cleanup container)
-        if: steps.creds.outputs.configured == 'true'
         run: docker info >/dev/null
 
       - name: Install dependencies and build CLI
-        if: steps.creds.outputs.configured == 'true'
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @hapsu/cli build
 
       - name: Run nightly staging E2E
-        if: steps.creds.outputs.configured == 'true'
         timeout-minutes: 24
         env:
           HAPSU_NO_STORED_AUTH: "1"

@@ -230,7 +230,7 @@ describe("sendRows: failures", () => {
     return { maxSendBytes: bytes + 2, maxRowBytes: bytes };
   };
 
-  it("surfaces an events send failure as retryable and skips edges", async () => {
+  it("surfaces an events send failure and skips edges", async () => {
     const { streams, events: stream, identityEdges } = setup([1]);
     const rows = events(3);
 
@@ -241,14 +241,12 @@ describe("sendRows: failures", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.retryable).toBe(true);
     expect(result.events.sent).toEqual([0]);
     expect(result.events.unsent).toEqual([1, 2]);
     expect(result.events.chunksSent).toBe(1);
     expect(result.events.chunksTotal).toBe(3);
     expect(result.events.failure).toEqual({
       error: "Error: stream unavailable (call 1)",
-      retryable: true,
     });
     // Stops at the first failure.
     expect(stream.calls).toHaveLength(2);
@@ -272,7 +270,7 @@ describe("sendRows: failures", () => {
     expect(result.ok).toBe(true);
     expect(result.events.sent).toEqual([0, 1]);
     expect(stream.records).toEqual(rows);
-    expect(result.identityEdges.failure).toMatchObject({ retryable: true });
+    expect(result.identityEdges.failure).not.toBeNull();
     expect(result.identityEdges.unsent).toEqual([0, 1]);
     expect(result.log.outcome).toBe("edges_failed");
     expect(warn).toHaveBeenCalledTimes(1);

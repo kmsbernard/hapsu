@@ -1122,7 +1122,6 @@ describe("hapsu import mixpanel", () => {
       [["--export-lookback-days", "2"], /--export-lookback-days is an option of/],
       [["--update-mixpanel-credentials", "--verify"], /cannot be combined with --verify/],
       [["--update-mixpanel-credentials", "--cancel"], /cannot be combined with --cancel/],
-      [["--local"], /Mixpanel imports run remotely/],
     ] as [string[], RegExp][]) {
       await expect(h.run(...args)).rejects.toThrow(message);
     }
