@@ -309,6 +309,9 @@ export async function normalizeStoredMixpanelEvent(
       { record: { event: record.event, properties: props }, tokenStatus: "ok" },
       false,
       context,
+      // An exported exempt-shaped event without `$insert_id` gets the timestamp hash, never the
+      // live random ID, so a re-import is deterministic (#252).
+      { deterministicExemptId: true },
     );
 
   const outcome = await normalize(properties);

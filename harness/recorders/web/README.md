@@ -26,6 +26,26 @@ The recorder also exercises opt-in configurations for the existing batch routes.
 
 The recording fails on attempted external traffic. The browser uses a rejecting loopback proxy, a content security policy, passive request observation and blocked service workers. Passive observation preserves native CORS preflights. Only an explicit allowlist of headers is saved, excluding cookies. The server captures body bytes before decoding them and keeps the original base64 side by side with decoded JSON. The independent page URL, browser referrer and document title are stored outside the SDK payload under `pages`.
 
+## Cookieless mode recording (#252)
+
+A separate script records posthog-js `cookieless_mode` traffic with the current SDK, pinned as the `posthog-js-current` alias (`posthog-js@1.458.9`) so the journey fixtures above stay on 1.455.4.
+
+```sh
+(source ~/.nvm/nvm.sh && nvm use && cd harness/recorders/web && npm ci --no-audit --no-fund && npm run record:cookieless)
+```
+
+It uses Desktop Chrome only and the same loopback collector, guard proxy and content security policy as the journey recorder. Five scenarios each start a fresh context: `cookieless_mode: "always"`, and `"on_reject"` with consent pending, after `opt_in_capturing()`, after `opt_out_capturing()`, and switching between them. Each scenario calls pageview, track and, where relevant, identify and alias. The output is one Format 2 file per request under [fixtures/posthog/web/1.458.9/recorded-cookieless/](../../../fixtures/posthog/web/1.458.9/recorded-cookieless/), plus `<scenario>.meta.json` with the step that produced each request and the SDK identity and browser storage after each step. There is no `calls.json`, because these scenarios test consent and not the call-fact journey. The [characterisation test](../../../apps/ingest/test/shell/posthog-cookieless.characterisation.test.ts) replays them through the Worker and pins what Hapsu stores today.
+
+## No-storage modes recording (#252)
+
+A third script records the SDK modes that keep no client state, with the current releases of each SDK (mixpanel-browser 2.87.0, @segment/analytics-next 1.84.4, posthog-js 1.458.9 as `posthog-js-current`).
+
+```sh
+(source ~/.nvm/nvm.sh && nvm use && cd harness/recorders/web && npm ci --no-audit --no-fund && npm run record:no-storage)
+```
+
+It uses the same Desktop Chrome setup, loopback collector, guard proxy and content security policy. Four scenarios each start a fresh context: mixpanel-browser `consent_mode: 'exempt'` (autocapture page views, clicks, scrolls and page exits, an SPA navigation and two reloads before consent, then `opt_in_tracking()`, a track and a reload), mixpanel-browser `disable_persistence: true`, @segment/analytics-next `disableClientPersistence: true`, and posthog-js `persistence: 'memory'` (each a page view and a track, a reload, and both again). The output is one Format 2 file per request under `fixtures/<protocol>/web/<version>/recorded-no-storage/`, plus `<scenario>.meta.json` with the step of each request and the browser storage after each step. A Mixpanel request whose event has no `distinct_id`, `$user_id`, `$identified_id` or `$device_id` declares `expect.rejected: ["mixpanel.missing_distinct_id"]`, which is what Hapsu answers today. The [characterisation test](../../../apps/ingest/test/shell/no-storage.characterisation.test.ts) replays them through the Worker.
+
 ## Output
 
 - Format 2 fixture directories under [fixtures/posthog/web/1.455.4/recorded/](../../../fixtures/posthog/web/1.455.4/recorded/) and [fixtures/segment/web/1.84.4/recorded/](../../../fixtures/segment/web/1.84.4/recorded/) hold one Format 2 JSON per request (`<scenario>-<seq>.json`), sibling `<scenario>.calls.json` (on fresh recordings), and `<scenario>.meta.json` (captured `pages` DOM locations and per-request `checkpoints`).

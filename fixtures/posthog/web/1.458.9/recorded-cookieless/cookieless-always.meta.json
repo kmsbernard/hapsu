@@ -1,0 +1,107 @@
+{
+  "sdk": "posthog-js",
+  "version": "1.458.9",
+  "cookieless_mode": "always",
+  "device": "Desktop Chrome",
+  "steps": {
+    "01": "init",
+    "02": "pageview",
+    "03": "track",
+    "04": "identify",
+    "05": "identify",
+    "06": "track-after-identify",
+    "07": "alias",
+    "08": "track-after-opt-in"
+  },
+  "states": {
+    "init": {
+      "sdk": {
+        "distinct_id": "$posthog_cookieless",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "pageview": {
+      "sdk": {
+        "distinct_id": "$posthog_cookieless",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "track": {
+      "sdk": {
+        "distinct_id": "$posthog_cookieless",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "identify": {
+      "sdk": {
+        "distinct_id": "synthetic-web-user",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "track-after-identify": {
+      "sdk": {
+        "distinct_id": "synthetic-web-user",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "alias": {
+      "sdk": {
+        "distinct_id": "synthetic-web-user",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "opt-in-ignored": {
+      "sdk": {
+        "distinct_id": "synthetic-web-user",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "track-after-opt-in": {
+      "sdk": {
+        "distinct_id": "synthetic-web-user",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    }
+  },
+  "console": []
+}

@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from .shared_ids import is_shared_id
+
 QUEUE_FORMAT = "hapsu-gdpr-queue"
 INDEX_FORMAT = "hapsu-gdpr-index"
 FORMAT_VERSION = 1
@@ -74,10 +76,17 @@ def parse_request(raw: Any, where: str) -> DeleteRequest:
         raise QueueFormatError(f"{where}: requested_at is not ISO 8601") from None
     if parsed.tzinfo is None:
         raise QueueFormatError(f"{where}: requested_at needs a UTC offset (for example Z)")
+    user_id = _text(raw, "user_id", MAX_ID_LENGTH, where)
+    if is_shared_id(user_id):
+        # A shared ID names many visitors, not one person (#252): erasing it would delete every
+        # such visitor's events. queue-delete-user refuses it too; fail closed if one got here.
+        raise QueueFormatError(
+            f"{where}: user_id is an ID shared by many visitors (distinct_id_kind 'shared'), not one person"
+        )
     return DeleteRequest(
         request_id=_text(raw, "request_id", MAX_REQUEST_ID_LENGTH, where),
         project_id=_text(raw, "project_id", MAX_ID_LENGTH, where),
-        user_id=_text(raw, "user_id", MAX_ID_LENGTH, where),
+        user_id=user_id,
         requested_at=requested_at,
     )
 

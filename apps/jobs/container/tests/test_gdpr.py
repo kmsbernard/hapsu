@@ -1511,3 +1511,24 @@ def test_group_actor_scoping_end_to_end(tables, make_ctx):
     assert "ev-segment-real-person-group" not in remaining
     assert "ev-posthog-js-real-person-group" not in remaining
     assert untouched_group_only_files <= live_file_paths(events)
+
+
+@pytest.mark.parametrize("field", ["user_id", "anonymous_ids"])
+def test_commit_refuses_a_batch_whose_targets_name_a_shared_id(tables, make_ctx, store, field):
+    """#252 guard: only a batch planned by 0.1.0-rc.2 or earlier can still hold a shared ID as a
+    target or as a sole anonymous ID. Commit publishes nothing from it."""
+    ctx = make_ctx()
+    batch_id = run_units(ctx)
+    key = f"batches/{batch_id}/state.json"
+    state = json.loads(store.get(key).data)
+    target = state["targets"][0]
+    if field == "user_id":
+        target["user_id"] = "$posthog_cookieless"
+    else:
+        target["anonymous_ids"] = sorted([*target["anonymous_ids"], "$mp_exempt"])
+    store.put(key, json.dumps(state).encode())
+    snaps = snapshot_ids(tables)
+
+    with pytest.raises(gdpr.GdprError, match="targets a shared ID"):
+        gdpr.commit(make_ctx(), batch_id, "events")
+    assert snapshot_ids(tables) == snaps

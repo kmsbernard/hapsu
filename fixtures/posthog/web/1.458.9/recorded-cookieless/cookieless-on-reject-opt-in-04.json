@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "cookieless-on-reject-opt-in",
+  "seq": 4,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.458.9",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-12T12:42:55.641Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:59212",
+      "referer": "http://127.0.0.1:59212/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE51V227jNhD9FWGah13AkklZV+7TYntFdtuHZBEgRUFQ1MhiLZMCScV2gvx7QdtJnCDZditAD5qZw5k5mjm8AzEqvsIdMBh7yX/+eP7Tf3kJgRk0wsse2J93ME2qBQaEirQQWRlTJBiXXU3iRjY0zlKZU1HKOstSmAHeoPbA4GKnfY9eyeiP0WMb/aZhBqM1I1qv0AG7gzPjgMGV0q3ZOJiFb36D1imjgQENVZw11mwcWmDwqbdmjcHW4o2SyP1uRGDwI7qVN2NweLXGW6OD9evlp1MLN13n0AMjMziTk7WoPZ/sAAx670c2n9O0TEhCEsryOqXpXBqzUjig21fWGxeaehEUPKPwvRbrkPMFxooNnxxaLpYHSr6YWzUMYp4nJHp3bDv6/TKiJCEfoiuli+xDtC2y99HHcRzwCptz5ef5okwWRfTu/NfLL59n0aBWGP2CcmXeRwdK5jSvE5JUNM+SIroQnbDqiDph8IlZmtcn5kHo5SSWoX7U8dcLeMXHR4ud2u5Dgt9Ji6h5j2rZe2CUVOTJulGt74HROg3GG4Wb0Vj/GFw+Nz9Ep/sjBtUAgw02cPg4HYcky6ukDg6lHVrP91O5zf7edbhcSKX7frHtH346MFrWJSnrRZknizIP9bUr3irnueyF1hj+vR7XhwOVV2JQt8Iro/kBDylJi5imMU0vacqylOU0SYv8OiCk0Z1aThZb7tC5B5SZPF87YLQi4ZlByKe0PBb7uEIEySIuK1nFTZZmcVWVKNq2qGRenwz4d2H23WEzLTluPepQkuOhMb5G35twlNtp2VujzeS+jQitHPoIY4wdWrtfwbNWWZQeHq1KL3lr1kLpZ95ejG7izuMIDMzoY6V/CMvizQr1/xGjI9+8xU5Mgw+yMemwz6GNI/8vRCrtirhsaRaLsqZx21DEBaGya/dsbfbb96+YrsxEJbosP02E2tsdf52W12LeIOlF7HeI0XPg29L0PO4bQoXS2DaU6bzwU2C3VU40A7YPeygn582ah/vkmO/VSulBEZcY9vsluxXNw/xiXFVpF6cC66xBglSeCv2Dqjdmz5FyXLWoveoUtsA6MTgMKayR6Bwf0Tqj+WhNpwZ88oeSrfDIB7VWnlsM7IcG9xPogNX1/QzCmDsv1uOryx5kI7uG+79m4MJtIfwbYcWiuIb7fwCJ4ZvnbQcAAA==",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a26a47-1e0e-7f90-bcb1-42c51a7c9442\",\"event\":\"Synthetic Opted In\",\"properties\":{\"$os\":\"Windows\",\"$os_version\":\"10\",\"$browser\":\"Chrome\",\"$device_type\":\"Desktop\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:59212/cookieless\",\"$host\":\"127.0.0.1:59212\",\"$pathname\":\"/cookieless\",\"$raw_user_agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":1080,\"$screen_width\":1920,\"$viewport_height\":720,\"$viewport_width\":1280,\"$lib\":\"web\",\"$lib_version\":\"1.458.9\",\"$insert_id\":\"x4jyfeg3cinhh3xh\",\"$time\":1797079375.375,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-12T12:42:51.265Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"01a26a47-0e03-78c8-b424-887eadd68c59\",\"$device_id\":\"01a26a47-0e03-78c8-b424-887eadd68c59\",\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"$direct\",\"$referring_domain\":\"$direct\",\"hapsu_step\":\"opt-in#2\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a26a47-12f6-7d14-a791-db1ee301cfd9\",\"$window_id\":\"01a26a47-12f6-7d14-a791-db1f74a8af45\",\"$session_entry_referrer\":\"$direct\",\"$session_entry_referring_domain\":\"$direct\",\"$session_entry_url\":\"http://127.0.0.1:59212/cookieless\",\"$session_entry_host\":\"127.0.0.1:59212\",\"$session_entry_pathname\":\"/cookieless\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:59211\",\"$pageview_id\":\"01a26a47-1815-78ce-882f-2ae94be0e1c0\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-12T12:42:55.374Z\"}],\"sent_at\":\"2026-12-12T12:42:55.636Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:59212",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

@@ -222,6 +222,8 @@ describe("queue-delete-user: user ID validation", () => {
     ["placeholder null", "NULL", "placeholder"],
     ["placeholder 0", "0", "placeholder"],
     ["placeholder [object Object]", "[object Object]", "placeholder"],
+    ["PostHog cookieless sentinel", "$posthog_cookieless", "shared by many visitors"],
+    ["Mixpanel exempt constant", "$mp_exempt", "shared by many visitors"],
   ];
   it.each(invalid)("rejects %s before any request", async (_name, id, message) => {
     const r2 = new FakeR2();
@@ -239,6 +241,8 @@ describe("queue-delete-user: user ID validation", () => {
     ["-starts-with-dash"],
     ["x".repeat(200)],
     ["😀".repeat(200)],
+    ["$posthog_cookieless_2"],
+    ["$MP_EXEMPT"],
   ])("accepts %s exactly as typed", async (id) => {
     const r2 = new FakeR2();
     const res = await runQueue(r2, ["--project", "p", "--yes", "--json", "--", id]);
@@ -246,6 +250,19 @@ describe("queue-delete-user: user ID validation", () => {
     expect(parseQueue(r2.text(QUEUE) as string)[0]?.user_id).toBe(id);
     expect(JSON.parse(res.stdout).request.user_id).toBe(id);
   });
+
+  it.each([["$posthog_cookieless"], ["$mp_exempt"]])(
+    "accepts a project named %s (only a user ID must name one person)",
+    async (project) => {
+      const r2 = new FakeR2();
+      const res = await runQueue(r2, ["--project", project, "--yes", "--json", "--", "alice"]);
+      expect(res.code, res.stderr).toBe(0);
+      expect(parseQueue(r2.text(QUEUE) as string)[0]).toMatchObject({
+        project_id: project,
+        user_id: "alice",
+      });
+    },
+  );
 
   it("validates the project ID with the same rules", async () => {
     const res = await runQueue(new FakeR2(), ["u-1", "--project", "app ", "--yes"]);

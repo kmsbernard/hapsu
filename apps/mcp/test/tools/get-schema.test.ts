@@ -199,7 +199,7 @@ describe("get_schema", () => {
     expect(text("mixpanel")).toContain("/engage");
     expect(text("mixpanel")).toContain("/groups");
     expect(text("mixpanel")).toContain("distinct_id_kind = 'group'");
-    expect(text("mixpanel")).toContain("distinct_id_kind <> 'group'");
+    expect(text("mixpanel")).toContain("keep person kinds only");
     expect(text("mixpanel")).toContain("$device:<uuid>");
     expect(text("mixpanel")).toContain("$set moves into traits");
     expect(text("mixpanel")).toContain("$set_once");
@@ -226,14 +226,14 @@ describe("get_schema", () => {
   });
 
   it("the D14 fixed and added recipes exclude synthetic group actors and merge persons", () => {
-    const webTraffic = guide.find((g) => g.topic === "web")?.sql?.[1] ?? "";
+    const webTraffic = guide.find((g) => g.topic === "web")?.sql?.[2] ?? "";
     expect(webTraffic).toContain("LEFT JOIN first_edge");
     expect(webTraffic).toContain("approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS visitors");
-    expect(webTraffic).toContain("e.distinct_id_kind <> 'group'");
+    expect(webTraffic).toContain("e.distinct_id_kind IN ('user', 'anonymous', 'unknown')");
 
     const clientActive = guide.find((g) => g.topic === "active_users")?.sql?.[1] ?? "";
     expect(clientActive).toContain("e.platform <> 'server'");
-    expect(clientActive).toContain("e.distinct_id_kind <> 'group'");
+    expect(clientActive).toContain("e.distinct_id_kind IN ('user', 'anonymous', 'unknown')");
 
     const userTraits = guide.find((g) => g.topic === "user_traits")?.sql?.[0] ?? "";
     expect(userTraits).toContain("LEFT JOIN first_edge");
@@ -242,30 +242,36 @@ describe("get_schema", () => {
     expect(userTraits).toContain("e.__ingest_ts >= now() - INTERVAL '365 days'");
     expect(userTraits).not.toContain("30 days");
     expect(userTraits.match(/e\.occurred_at >=/g)).toBeNull();
-    expect(userTraits).toContain("e.distinct_id_kind <> 'group'");
+    expect(userTraits).toContain("e.distinct_id_kind IN ('user', 'anonymous', 'unknown')");
     expect(userTraits).toContain("e.event_kind <> 'group'");
     expect(userTraits).toContain("json_get_str(e.traits, 'plan') IS NOT NULL");
 
     const groupSqls = guide.find((g) => g.topic === "groups")?.sql ?? [];
     expect(groupSqls).toHaveLength(2);
     expect(groupSqls[0]).toContain("json_get_str(e.context, 'hapsu', 'groups', 'company')");
-    expect(groupSqls[0]).toContain("e.distinct_id_kind <> 'group'");
+    expect(groupSqls[0]).toContain("e.distinct_id_kind IN ('user', 'anonymous', 'unknown')");
     expect(groupSqls[1]).toContain("e.source_protocol = 'segment'");
     expect(groupSqls[1]).toContain("e.event_kind = 'group'");
     expect(groupSqls[1]).toContain("json_get_str(e.context, 'groupId')");
     expect(groupSqls[1]).toContain("MIN(e.occurred_at) AS joined_at");
-    expect(groupSqls[1]?.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
+    expect(
+      groupSqls[1]?.match(/e\.distinct_id_kind IN \('user', 'anonymous', 'unknown'\)/g),
+    ).toHaveLength(2);
 
     const attribution = guide.find((g) => g.topic === "attribution")?.sql?.[0] ?? "";
     expect(attribution).toContain("json_get_str(e.context, 'campaign', 'source')");
     expect(attribution).toContain("t.touch_at <= s.signup_at");
-    expect(attribution.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
+    expect(
+      attribution.match(/e\.distinct_id_kind IN \('user', 'anonymous', 'unknown'\)/g),
+    ).toHaveLength(2);
 
     const backendGeo = guide.find((g) => g.topic === "backend_geo")?.sql?.[0] ?? "";
     expect(backendGeo).toContain("e.platform = 'server'");
     expect(backendGeo).toContain("e.platform <> 'server'");
     expect(backendGeo).toContain("e.country_code IS NOT NULL");
-    expect(backendGeo.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
+    expect(
+      backendGeo.match(/e\.distinct_id_kind IN \('user', 'anonymous', 'unknown'\)/g),
+    ).toHaveLength(2);
   });
 
   it("the revenuecat examples filter on source_protocol, production environment, and deduplicate per event_id", () => {
@@ -288,7 +294,7 @@ describe("get_schema", () => {
     }
     // 1. User events & merged active persons.
     expect(sqls[0]).toContain("LEFT JOIN first_edge");
-    expect(sqls[0]).toContain("e.distinct_id_kind <> 'group'");
+    expect(sqls[0]).toContain("e.distinct_id_kind IN ('user', 'anonymous', 'unknown')");
     expect(sqls[0]).toContain("e.event_kind IN ('track', 'screen', 'page')");
     expect(sqls[0]).toContain("approx_distinct(e.event_id)");
     expect(sqls[0]).toContain("approx_distinct(COALESCE(fe.to_id, e.distinct_id))");
@@ -300,7 +306,7 @@ describe("get_schema", () => {
     expect(sqls[1]).toContain("QUALIFY ROW_NUMBER() OVER (");
     // 3. First-write-wins $set_once from /engage properties.$set_once on merged persons.
     expect(sqls[2]).toContain("LEFT JOIN first_edge");
-    expect(sqls[2]).toContain("e.distinct_id_kind <> 'group'");
+    expect(sqls[2]).toContain("e.distinct_id_kind IN ('user', 'anonymous', 'unknown')");
     expect(sqls[2]).toContain("e.event_kind = 'identify'");
     expect(sqls[2]).toContain("json_get_str(e.properties, '$set_once', 'first_seen')");
     expect(sqls[2]).toContain("ORDER BY e.occurred_at ASC, e.received_at ASC");
@@ -313,6 +319,17 @@ describe("get_schema", () => {
     expect(guardSql(funnel).tableScans).toBe(6);
     expect(funnel).not.toMatch(/OVER \(PARTITION BY (?!e1\.project_id)/);
     expect(funnel).not.toMatch(/COUNT\(DISTINCT/);
+  });
+
+  it("top pages count every view, shared rows included, and visitors over person rows only", () => {
+    // #252 review N7: a person filter in WHERE would drop every page view of a shared ID.
+    const [views, visitors] = guide.find((g) => g.topic === "web")?.sql ?? [];
+    expect(views).toContain("approx_distinct(event_id) AS views");
+    expect(views).not.toContain("distinct_id");
+    expect(visitors).toContain("approx_distinct(distinct_id) AS visitors");
+    expect(visitors).toContain("distinct_id_kind IN ('user', 'anonymous', 'unknown')");
+    expect(visitors).toContain("distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')");
+    expect(visitors).not.toContain("AS views");
   });
 
   it("the session examples follow the inference rule that ran on Basin SQL", () => {
@@ -329,9 +346,14 @@ describe("get_schema", () => {
       expect(sql).toContain(
         "ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1\n  ) deduped\n  WHERE session_id IS NULL\n    AND platform <> 'server'",
       );
-      // No filter on the copies before they are ranked, other than the time range.
+      // No filter on the copies before they are ranked, other than the time range and person
+      // rows (every copy of an event has the same distinct_id).
       const inner = (sql as string).slice(0, (sql as string).indexOf("QUALIFY"));
       expect(inner).not.toMatch(/AND (session_id IS NULL|platform <> 'server')/);
+      // A shared distinct_id has no device: never inferred as a session (#252 review N7).
+      expect(inner).toContain(
+        "AND distinct_id_kind IN ('user', 'anonymous', 'unknown')\n      AND distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')",
+      );
       // Per device, so one account on two devices stays two streams where the SDK allows.
       expect(sql).toContain("COALESCE(anonymous_id, distinct_id) AS device_id");
       expect(sql).toContain(
@@ -360,9 +382,14 @@ describe("get_schema", () => {
     const guard = guardSql(sql as string);
     expect(guard.errors).toEqual([]);
     expect(guard.ok).toBe(true);
-    expect(guard.warnings.filter((w) => w.code === "identity_column_without_distinct_id")).toEqual(
-      [],
-    );
+    expect(
+      guard.warnings.filter(
+        (w) =>
+          w.code === "identity_column_without_distinct_id" ||
+          w.code === "distinct_id_count_without_person_kinds" ||
+          w.code === "distinct_id_count_without_shared_id_exclusion",
+      ),
+    ).toEqual([]);
   });
 
   it("examples use the patterns the brief fixes", () => {

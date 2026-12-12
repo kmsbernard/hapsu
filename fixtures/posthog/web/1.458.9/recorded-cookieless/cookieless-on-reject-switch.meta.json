@@ -1,0 +1,130 @@
+{
+  "sdk": "posthog-js",
+  "version": "1.458.9",
+  "cookieless_mode": "on_reject",
+  "device": "Desktop Chrome",
+  "steps": {
+    "01": "init",
+    "02": "opt-in",
+    "03": "pageview-opted-in",
+    "04": "opt-out",
+    "05": "pageview-opted-out",
+    "06": "opt-in-again",
+    "07": "opt-in-again",
+    "08": "pageview-opted-in-again"
+  },
+  "states": {
+    "init": {
+      "sdk": {
+        "distinct_id": "01a26a47-5127-71cb-ace3-1e378a51d2e6",
+        "device_id": "01a26a47-5127-71cb-ace3-1e378a51d2e6",
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "opt-in": {
+      "sdk": {
+        "distinct_id": "01a26a47-5127-71cb-ace3-1e378a51d2e6",
+        "device_id": "01a26a47-5127-71cb-ace3-1e378a51d2e6",
+        "opted_in": true,
+        "opted_out": false
+      },
+      "local_storage_keys": [
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog"
+      ],
+      "session_storage_keys": [
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_session_registered_properties",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_window_id"
+      ],
+      "cookie_names": ["ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog"]
+    },
+    "pageview-opted-in": {
+      "sdk": {
+        "distinct_id": "01a26a47-5127-71cb-ace3-1e378a51d2e6",
+        "device_id": "01a26a47-5127-71cb-ace3-1e378a51d2e6",
+        "opted_in": true,
+        "opted_out": false
+      },
+      "local_storage_keys": [
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog"
+      ],
+      "session_storage_keys": [
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_session_registered_properties",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_window_id"
+      ],
+      "cookie_names": ["ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog"]
+    },
+    "opt-out": {
+      "sdk": {
+        "distinct_id": "$posthog_cookieless",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_out_at"
+      ],
+      "session_storage_keys": ["ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_window_id"],
+      "cookie_names": []
+    },
+    "pageview-opted-out": {
+      "sdk": {
+        "distinct_id": "$posthog_cookieless",
+        "device_id": null,
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_out_at"
+      ],
+      "session_storage_keys": ["ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_window_id"],
+      "cookie_names": []
+    },
+    "opt-in-again": {
+      "sdk": {
+        "distinct_id": "01a26a47-6c85-79fe-9d60-23c791a76828",
+        "device_id": "01a26a47-6c85-79fe-9d60-23c791a76828",
+        "opted_in": true,
+        "opted_out": false
+      },
+      "local_storage_keys": [
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_out_at",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog"
+      ],
+      "session_storage_keys": [
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_window_id"
+      ],
+      "cookie_names": ["ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog"]
+    },
+    "pageview-opted-in-again": {
+      "sdk": {
+        "distinct_id": "01a26a47-6c85-79fe-9d60-23c791a76828",
+        "device_id": "01a26a47-6c85-79fe-9d60-23c791a76828",
+        "opted_in": true,
+        "opted_out": false
+      },
+      "local_storage_keys": [
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+        "__ph_opt_in_out_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_out_at",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog"
+      ],
+      "session_storage_keys": [
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog",
+        "ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_window_id"
+      ],
+      "cookie_names": ["ph_phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00_posthog"]
+    }
+  },
+  "console": []
+}

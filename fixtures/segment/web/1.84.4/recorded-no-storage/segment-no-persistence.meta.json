@@ -1,0 +1,51 @@
+{
+  "sdk": "@segment/analytics-next",
+  "version": "1.84.4",
+  "mode": "no-persistence",
+  "device": "Desktop Chrome",
+  "steps": {
+    "01": "load",
+    "02": "load",
+    "03": "load",
+    "04": "track",
+    "05": "track",
+    "06": "reload",
+    "07": "reload",
+    "08": "track-after-reload"
+  },
+  "states": {
+    "load": {
+      "sdk": {
+        "anonymous_id": "77f56ddc-d28e-4e49-993c-59101f222dda"
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "track": {
+      "sdk": {
+        "anonymous_id": "77f56ddc-d28e-4e49-993c-59101f222dda"
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "reload": {
+      "sdk": {
+        "anonymous_id": "f7f2f954-7ac6-4506-b38b-41744a081bd1"
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "track-after-reload": {
+      "sdk": {
+        "anonymous_id": "f7f2f954-7ac6-4506-b38b-41744a081bd1"
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    }
+  },
+  "console": []
+}

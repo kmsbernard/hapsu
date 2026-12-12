@@ -1,0 +1,51 @@
+{
+  "sdk": "mixpanel-browser",
+  "version": "2.87.0",
+  "mode": "no-persistence",
+  "device": "Desktop Chrome",
+  "steps": {
+    "01": "load",
+    "02": "track",
+    "03": "reload",
+    "04": "track-after-reload"
+  },
+  "states": {
+    "load": {
+      "sdk": {
+        "distinct_id": "$device:9ea50506-0ca9-458a-8a5e-3fbfe0c7a251",
+        "device_id": "9ea50506-0ca9-458a-8a5e-3fbfe0c7a251"
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "track": {
+      "sdk": {
+        "distinct_id": "$device:9ea50506-0ca9-458a-8a5e-3fbfe0c7a251",
+        "device_id": "9ea50506-0ca9-458a-8a5e-3fbfe0c7a251"
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "reload": {
+      "sdk": {
+        "distinct_id": "$device:74427649-0bf0-45c7-8b73-07cbd28090d9",
+        "device_id": "74427649-0bf0-45c7-8b73-07cbd28090d9"
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "track-after-reload": {
+      "sdk": {
+        "distinct_id": "$device:74427649-0bf0-45c7-8b73-07cbd28090d9",
+        "device_id": "74427649-0bf0-45c7-8b73-07cbd28090d9"
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    }
+  },
+  "console": []
+}

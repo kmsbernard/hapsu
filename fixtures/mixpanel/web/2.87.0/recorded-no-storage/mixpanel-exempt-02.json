@@ -1,0 +1,39 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-exempt",
+  "seq": 2,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-12T13:45:39.834Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1&_=1797083139833",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:52734",
+      "referer": "http://127.0.0.1:52734/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1leUpsZG1WdWRDSTZJaVJ0Y0Y5amJHbGpheUlzSW5CeWIzQmxjblJwWlhNaU9uc2lkRzlyWlc0aU9pSkdRVXRGWDAxSldGQkJUa1ZNWDFSUFMwVk9YM2RsWWpBd01EQXdNREF3TVNJc0luUnBiV1VpT2pFM09UY3dPREEwTURBc0ltMXdYMnhwWWlJNkluZGxZaUlzSWlSc2FXSmZkbVZ5YzJsdmJpSTZJakl1T0RjdU1DSXNJaVJwYm5ObGNuUmZhV1FpT2lKdWVXSXlibmwxZFRsNlpERTRaWGw0SWl3aUpHMXdYMkYxZEc5allYQjBkWEpsSWpwMGNuVmxMQ0lrYjNNaU9pSlhhVzVrYjNkeklpd2lKR0p5YjNkelpYSWlPaUpEYUhKdmJXVWlMQ0lrWW5KdmQzTmxjbDkyWlhKemFXOXVJam94TlRrc0lpUmpkWEp5Wlc1MFgzVnliQ0k2SW1oMGRIQTZMeTh4TWpjdU1DNHdMakU2TlRJM016UXZibTl6ZEc5eVlXZGxJaXdpSkcxd1gyVjRaVzF3ZENJNmRISjFaWDE5",
+    "body_text": "data=eyJldmVudCI6IiRtcF9jbGljayIsInByb3BlcnRpZXMiOnsidG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3dlYjAwMDAwMDAwMSIsInRpbWUiOjE3OTcwODA0MDAsIm1wX2xpYiI6IndlYiIsIiRsaWJfdmVyc2lvbiI6IjIuODcuMCIsIiRpbnNlcnRfaWQiOiJueWIybnl1dTl6ZDE4ZXl4IiwiJG1wX2F1dG9jYXB0dXJlIjp0cnVlLCIkb3MiOiJXaW5kb3dzIiwiJGJyb3dzZXIiOiJDaHJvbWUiLCIkYnJvd3Nlcl92ZXJzaW9uIjoxNTksIiRjdXJyZW50X3VybCI6Imh0dHA6Ly8xMjcuMC4wLjE6NTI3MzQvbm9zdG9yYWdlIiwiJG1wX2V4ZW1wdCI6dHJ1ZX19"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:52734",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

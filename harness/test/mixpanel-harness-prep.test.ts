@@ -440,9 +440,9 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
   });
 
   describe("2. /engage and /groups defaultExpect (NULL sdk_name, no Geo, received time_basis) & overrides", () => {
-    it("resolves exact expectations across all 139 committed Mixpanel fixtures without altering /track or other protocols", async () => {
+    it("resolves exact expectations across all 157 committed Mixpanel fixtures without altering /track or other protocols", async () => {
       const files = walkFixtureFiles(path.join(REPO_ROOT, "fixtures/mixpanel"));
-      expect(files).toHaveLength(139);
+      expect(files).toHaveLength(157);
 
       let trackCount = 0;
       let timedProfileGroupCount = 0;
@@ -477,7 +477,7 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
         }
       }
 
-      expect(trackCount).toBe(89);
+      expect(trackCount).toBe(107);
       expect(timedProfileGroupCount).toBe(14);
       expect(untimedWebProfileGroupCount).toBe(36);
       expect(untimedWebRecordCount).toBe(42);

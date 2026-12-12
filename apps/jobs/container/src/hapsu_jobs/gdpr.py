@@ -106,6 +106,7 @@ from hapsu_jobs.gdpr_reports import (
     preview,
     status,
 )
+from hapsu_jobs.shared_ids import is_shared_id
 from hapsu_jobs.gdpr_state import (
     CLOSED_AFTER,
     EDGES,
@@ -510,6 +511,10 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
         return {**result, **commit_record, "status": "noop"}
     if batch.phase != "paused":
         raise GdprError(f"batch {batch_id} is {batch.phase}: run pause before commit")
+    # A shared ID names no one (#252); only a batch planned by 0.1.0-rc.2 or earlier can still
+    # resolve one. Publish nothing from such a batch (upgrade notes: no erase request in progress).
+    if any(is_shared_id(t.user_id) or any(map(is_shared_id, t.anonymous_ids)) for t in batch.targets()):
+        raise GdprError(f"batch {batch_id} targets a shared ID (planned before #252); nothing was committed")
     if table_name == EDGES and any(u["status"] != "committed" for u in batch.units_of(EVENTS) if u["status"] != "skipped"):
         raise GdprError("commit events before identity_edges")
     not_ready = [k for k, u in batch.units.items() if u["table"] == table_name and u["status"] == "pending"]

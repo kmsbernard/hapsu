@@ -156,6 +156,8 @@ keyed AS (
          CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node
   FROM hapsu.identity_edges e
   CROSS JOIN side s
+  WHERE e.from_id NOT IN ('$posthog_cookieless', '$mp_exempt')
+    AND e.to_id NOT IN ('$posthog_cookieless', '$mp_exempt')
 ),
 first_edge AS (
   SELECT project_id, from_id, to_id, received_at,
@@ -193,7 +195,7 @@ LIMIT 1001`,
   it("resolve_identity: project_id scopes the edges", async () => {
     const sql = await sqlOf("resolve_identity", { id: "u", project_id: "app" });
     expect(sql).toContain(
-      "FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'app'\n),",
+      "FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.from_id NOT IN ('$posthog_cookieless', '$mp_exempt')\n    AND e.to_id NOT IN ('$posthog_cookieless', '$mp_exempt')\n    AND e.project_id = 'app'\n),",
     );
   });
 

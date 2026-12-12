@@ -149,5 +149,75 @@
     "files_written": 2,
     "new_fixtures": 2,
     "summary": "First generation: 2 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-12T12:43:51.303Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "#252: characterise today's storage of posthog-js 1.458.9 cookieless_mode traffic (sentinel $posthog_cookieless); pins current behaviour before a handling is chosen",
+    "protocol": "posthog",
+    "files_written": 20,
+    "new_fixtures": 20,
+    "summary": "First generation: 20 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-12T12:59:27.218Z",
+    "first_generation": false,
+    "expect": ["anonymous_id", "identity_edges.__row_count__"],
+    "reason": "#252: $posthog_cookieless never appears in identity_edges, and a $identify row whose $anon_distinct_id is the sentinel stores anonymous_id NULL",
+    "protocol": "posthog",
+    "files_written": 2,
+    "new_fixtures": 0,
+    "summary": "anonymous_id: <string> → NULL #4cc2cf68, 2 row(s), senders [web], sample fixtures/posthog/web/1.458.9/recorded-cookieless/cookieless-always-04"
+  },
+  {
+    "timestamp": "2026-12-12T13:46:41.692Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "#252 wider reproduction: no-storage SDK modes recorded (synthetic)",
+    "protocol": "segment",
+    "files_written": 4,
+    "new_fixtures": 4,
+    "summary": "First generation: 4 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-12T13:46:48.589Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "#252 wider reproduction: no-storage SDK modes recorded (synthetic)",
+    "protocol": "posthog",
+    "files_written": 4,
+    "new_fixtures": 4,
+    "summary": "First generation: 4 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-12T13:47:59.280Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "#252 wider reproduction: no-storage SDK modes recorded (synthetic)",
+    "protocol": "mixpanel",
+    "files_written": 18,
+    "new_fixtures": 18,
+    "summary": "First generation: 18 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-12T14:02:05.543Z",
+    "first_generation": false,
+    "expect": ["distinct_id_kind", "anonymous_id"],
+    "reason": "#252: the cookieless sentinel $posthog_cookieless is stored as distinct_id_kind = 'shared' with anonymous_id NULL",
+    "protocol": "posthog",
+    "files_written": 6,
+    "new_fixtures": 0,
+    "summary": "anonymous_id: <string> → NULL #4cc2cf68, 6 row(s), senders [web], sample fixtures/posthog/web/1.458.9/recorded-cookieless/cookieless-always-02\ndistinct_id_kind: \"anonymous\" → \"shared\", 6 row(s), senders [web], sample fixtures/posthog/web/1.458.9/recorded-cookieless/cookieless-always-02"
+  },
+  {
+    "timestamp": "2026-12-12T14:26:01.940Z",
+    "first_generation": false,
+    "expect": ["distinct_id", "distinct_id_kind", "events.__row_count__"],
+    "reason": "#252: Mixpanel exempt events without an ID are stored under the shared constant $mp_exempt (distinct_id_kind shared) instead of being rejected",
+    "protocol": "mixpanel",
+    "files_written": 9,
+    "new_fixtures": 0,
+    "summary": "Updated 9 file(s)"
   }
 ]

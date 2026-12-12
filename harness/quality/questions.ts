@@ -304,7 +304,7 @@ FROM signup s LEFT JOIN touch t ON t.person_id = s.person_id AND t.rn = 1 GROUP 
     title: "Web visitors by external referrer host — the guide's traffic-source recipe as written",
     sql: (ctx) => `WITH ${FIRST_EDGE}
 SELECT e.referrer_host, approx_distinct(${PERSON}) FROM ${MERGED}
-WHERE ${scope(ctx)} AND e.distinct_id_kind <> 'group' AND e.event_kind = 'page' AND e.platform = 'web'
+WHERE ${scope(ctx)} AND e.distinct_id_kind IN ('user', 'anonymous', 'unknown') AND e.event_kind = 'page' AND e.platform = 'web'
   AND e.referrer_host IS NOT NULL AND e.referrer_host <> e.page_host GROUP BY 1`,
     expected: ({ scenario }) => visitorsByReferrer(scenario),
   },
@@ -440,7 +440,7 @@ FROM purchases p LEFT JOIN home h ON h.person_id = p.person_id AND h.rn = 1 GROU
     sql: (ctx) => `WITH ${FIRST_EDGE}
 SELECT COUNT(*) FROM (
   SELECT ${PERSON} AS person_id, json_get_str(e.traits, 'plan') AS plan FROM ${MERGED}
-  WHERE ${scope(ctx)} AND e.distinct_id_kind <> 'group' AND e.event_kind <> 'group'
+  WHERE ${scope(ctx)} AND e.distinct_id_kind IN ('user', 'anonymous', 'unknown') AND e.event_kind <> 'group'
     AND json_get_str(e.traits, 'plan') IS NOT NULL
   QUALIFY ROW_NUMBER() OVER (
     PARTITION BY e.project_id, ${PERSON} ORDER BY e.occurred_at DESC, e.received_at DESC

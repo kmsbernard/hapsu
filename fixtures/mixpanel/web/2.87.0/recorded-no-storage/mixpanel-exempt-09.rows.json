@@ -1,0 +1,55 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "snc8jh5bj4il9x3c",
+      "received_at": "2026-12-12T13:45:47.851000Z",
+      "occurred_at": "2026-12-12T13:00:00.000000Z",
+      "original_at": "2026-12-12T13:00:00.000000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/nostorage/next",
+      "distinct_id": "$mp_exempt",
+      "distinct_id_kind": "shared",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$insert_id": "snc8jh5bj4il9x3c",
+        "$mp_autocapture": true,
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "$mp_exempt": true
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:52734/nostorage/next",
+          "path": "/nostorage/next",
+          "title": "Fixture /nostorage"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

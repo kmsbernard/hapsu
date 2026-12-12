@@ -1,0 +1,59 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "qp5cgylvnbstm2vs",
+      "received_at": "2026-12-12T13:45:49.387000Z",
+      "occurred_at": "2026-12-12T13:45:49.386000Z",
+      "original_at": "2026-12-12T13:45:49.386000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "$opt_in",
+      "page_host": "127.0.0.1",
+      "page_path": "/nostorage/next",
+      "distinct_id": "$device:1333277d-9a3f-4cc4-b1f1-0329c10efa74",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:1333277d-9a3f-4cc4-b1f1-0329c10efa74",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "$insert_id": "qp5cgylvnbstm2vs",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct"
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "device": {
+          "id": "1333277d-9a3f-4cc4-b1f1-0329c10efa74"
+        },
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:52734/nostorage/next"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -25,8 +25,12 @@ export {
   type IdQuarantineReason,
   type IdResult,
   isMeaninglessId,
+  isSharedDistinctId,
   MEANINGLESS_IDS,
+  MIXPANEL_EXEMPT_ID,
   normalizeId,
+  POSTHOG_COOKIELESS_ID,
+  SHARED_DISTINCT_IDS,
 } from "./ids.ts";
 export {
   coerceJsonObject,

@@ -23,8 +23,11 @@ import {
   firstEdgeCte,
   INGEST_LOOKBACK_MS,
   INGEST_TS,
+  personRowsSql,
   projectFilter,
   projectIdField,
+  sharedExcludedNote,
+  sharedRowsSql,
 } from "./common.ts";
 import { parseEngineTimestamp } from "./get-status.ts";
 import { columnNames, executedQuery, failure, runToolQuery, success } from "./respond.ts";
@@ -175,7 +178,7 @@ function buildBaseGroupedSql(
 
   const extraFilters: string[] = [];
   if (input.metric === "active_users") {
-    extraFilters.push(`${qualifier}distinct_id_kind <> 'group'`);
+    extraFilters.push(personRowsSql(qualifier));
   }
   if (input.event_name)
     extraFilters.push(`${qualifier}event_name = ${sqlString(input.event_name)}`);
@@ -235,6 +238,37 @@ WHERE ${timeWhere}${projectFilter(project)}${extraSql}
 ${groupBy}`;
 }
 
+/**
+ * How many events `active_users` left out because their `distinct_id` is shared by many visitors
+ * (#252): the same range and event filters, over the shared rows only. Delivery is at-least-once,
+ * so events are counted once per (project_id, event_id), never per row.
+ */
+export function sharedEventsSql(
+  ctx: ToolContext,
+  input: MetricTimeseriesInput,
+  bucketStart: Date,
+): string {
+  const ev = qualifiedTable(ctx.namespace, EVENTS_TABLE);
+  const ingestFrom = new Date(bucketStart.getTime() - INGEST_LOOKBACK_MS);
+  const filters = [
+    `${INGEST_TS} >= ${sqlTimestamp(ingestFrom)}`,
+    `occurred_at >= ${sqlTimestamp(bucketStart)}`,
+    sharedRowsSql(),
+  ];
+  if (input.event_name) filters.push(`event_name = ${sqlString(input.event_name)}`);
+  filters.push(
+    input.event_kind
+      ? `event_kind = ${sqlString(input.event_kind)}`
+      : "event_kind IN ('track', 'screen', 'page')",
+  );
+  return `SELECT COUNT(*) AS shared_events
+FROM (
+  SELECT DISTINCT project_id, event_id
+  FROM ${ev}
+  WHERE ${filters.join("\n    AND ")}${projectFilter(effectiveProject(input, ctx))}
+) AS shared_deliveries`;
+}
+
 export function metricTimeseriesSql(
   ctx: ToolContext,
   input: MetricTimeseriesInput,
@@ -289,7 +323,8 @@ LIMIT ${sqlInteger(fetchLimit)}`;
 export const metricTimeseriesTool = defineTool({
   name: "metric_timeseries",
   description:
-    "Computes a UTC time-series for active_users (approx_distinct, excluding distinct_id_kind = 'group' and defaulting to event_kind IN ('track', 'screen', 'page')), events (approx_distinct event_id), or " +
+    "Computes a UTC time-series for active_users (approx_distinct over person kinds only, distinct_id_kind IN ('user', 'anonymous', 'unknown'), " +
+    "defaulting to event_kind IN ('track', 'screen', 'page'); events whose distinct_id is shared by many visitors are left out and counted in data.shared_events_excluded), events (approx_distinct event_id), or " +
     "RevenueCat revenue (source_protocol = 'revenuecat', deduplicated by event_id, PRODUCTION by default) " +
     "at hour/day/week granularity with empty UTC buckets zero-filled. Optional promoted-column breakdowns rank " +
     "the top 8 series in SQL (collapsing the tail into '(other)' for additive metrics). Renders an interactive " +
@@ -358,6 +393,30 @@ export const metricTimeseriesTool = defineTool({
 
     const warnings: Issue[] = [...result.warnings];
     const notes: string[] = [];
+
+    // active_users counts people only; say how many shared-ID events that left out (#252).
+    let sharedEventsExcluded: number | null = null;
+    if (input.metric === "active_users") {
+      const shared = await runToolQuery(
+        "metric_timeseries",
+        ctx,
+        sharedEventsSql(ctx, input, start),
+      );
+      if (shared.ok) {
+        const at = columnNames(shared.result).indexOf("shared_events");
+        const n = Number(shared.result.rows[0]?.[at] ?? 0);
+        sharedEventsExcluded = Number.isFinite(n) ? n : null;
+        if (sharedEventsExcluded !== null && sharedEventsExcluded > 0) {
+          notes.push(sharedExcludedNote(sharedEventsExcluded));
+        }
+      } else {
+        warnings.push({
+          code: "shared_events_count_failed",
+          message:
+            "Could not count the events left out because their distinct_id is shared by many visitors (distinct_id_kind = 'shared'); the active_users values are unaffected.",
+        });
+      }
+    }
 
     const additive = input.metric !== "active_users";
     const seriesTotals = new Map<string, number>();
@@ -555,6 +614,9 @@ export const metricTimeseriesTool = defineTool({
         bucket_count: labels.length,
         last_bucket_partial: lastBucketPartial,
         summary,
+        ...(input.metric === "active_users"
+          ? { shared_events_excluded: sharedEventsExcluded }
+          : {}),
       },
       warnings,
       notes,

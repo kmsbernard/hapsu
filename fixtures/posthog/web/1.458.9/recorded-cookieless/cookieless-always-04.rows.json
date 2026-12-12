@@ -1,0 +1,125 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a26a46-e2fe-78f1-9c68-2db86f68e32c",
+      "received_at": "2026-12-12T12:42:40.257000Z",
+      "sent_at": "2026-12-12T12:42:40.255000Z",
+      "occurred_at": "2026-12-12T12:42:40.256000Z",
+      "original_at": "2026-12-12T12:42:40.254000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "page_host": "127.0.0.1",
+      "page_path": "/cookieless",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "platform": "web",
+      "os_name": "windows",
+      "os_version": "10",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:59212",
+        "$browser_version": 159,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 720,
+        "$viewport_width": 1280,
+        "$insert_id": "5rl6dkunljtebcr7",
+        "$time": 1797079360.254,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-12-12T12:42:35.880Z",
+        "distinct_id": "synthetic-web-user",
+        "$user_id": "synthetic-web-user",
+        "$had_persisted_distinct_id": true,
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 1,
+        "$referrer": "$direct",
+        "$referring_domain": "$direct",
+        "$anon_distinct_id": "$posthog_cookieless",
+        "$config_defaults": "unset",
+        "$cookieless_mode": true,
+        "$lib_custom_api_host": "http://127.0.0.1:59211",
+        "$pageview_id": "01a26a46-d6f5-74e2-8e8d-974d820eb2bc",
+        "$browser_type": "bot",
+        "$is_identified": true,
+        "$process_person_profile": true,
+        "$lib_rate_limit_remaining_tokens": 99,
+        "$set_once": {
+          "$initial_referrer": "$direct",
+          "$initial_referring_domain": "$direct",
+          "$initial_current_url": "http://127.0.0.1:59212/cookieless",
+          "$initial_host": "127.0.0.1:59212",
+          "$initial_pathname": "/cookieless",
+          "$initial_utm_source": null,
+          "$initial_utm_medium": null,
+          "$initial_utm_campaign": null,
+          "$initial_utm_content": null,
+          "$initial_utm_term": null,
+          "$initial_gad_source": null,
+          "$initial_mc_cid": null,
+          "$initial_gclid": null,
+          "$initial_gclsrc": null,
+          "$initial_dclid": null,
+          "$initial_gbraid": null,
+          "$initial_wbraid": null,
+          "$initial_fbclid": null,
+          "$initial_msclkid": null,
+          "$initial_twclid": null,
+          "$initial_li_fat_id": null,
+          "$initial_igshid": null,
+          "$initial_ttclid": null,
+          "$initial_rdt_cid": null,
+          "$initial_epik": null,
+          "$initial_qclid": null,
+          "$initial_sccid": null,
+          "$initial_oppref": null,
+          "$initial_bfcid": null,
+          "$initial_irclid": null,
+          "$initial__kx": null
+        }
+      },
+      "traits": {
+        "tier": "example"
+      },
+      "context": {
+        "os": {
+          "name": "Windows",
+          "version": "10"
+        },
+        "device": {
+          "id": null
+        },
+        "hapsu": {
+          "device_class": "Desktop",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+        "library": {
+          "name": "web",
+          "version": "1.458.9"
+        },
+        "page": {
+          "url": "http://127.0.0.1:59212/cookieless",
+          "path": "/cookieless"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.458.9",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

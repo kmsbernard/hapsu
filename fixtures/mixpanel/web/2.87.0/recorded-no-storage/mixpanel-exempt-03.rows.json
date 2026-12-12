@@ -1,0 +1,53 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "n5n8s84239zw49sq",
+      "received_at": "2026-12-12T13:45:41.402000Z",
+      "occurred_at": "2026-12-12T13:00:00.000000Z",
+      "original_at": "2026-12-12T13:00:00.000000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "$mp_scroll",
+      "page_host": "127.0.0.1",
+      "page_path": "/nostorage",
+      "distinct_id": "$mp_exempt",
+      "distinct_id_kind": "shared",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$insert_id": "n5n8s84239zw49sq",
+        "$mp_autocapture": true,
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "$scroll_percentage": 100,
+        "$scroll_checkpoint": 100,
+        "$mp_exempt": true
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:52734/nostorage"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

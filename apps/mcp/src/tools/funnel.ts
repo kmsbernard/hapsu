@@ -17,8 +17,11 @@ import {
   firstEdgeCte,
   INGEST_LOOKBACK_MS,
   INGEST_TS,
+  personRowsSql,
   projectFilter,
   projectIdField,
+  sharedExcludedNote,
+  sharedRowsSql,
 } from "./common.ts";
 import { columnNames, executedQuery, failure, runToolQuery, success } from "./respond.ts";
 import {
@@ -30,7 +33,7 @@ import {
   sqlValue,
   startOfUtcDay,
 } from "./sql-text.ts";
-import { defineTool, type ToolContext } from "./types.ts";
+import { defineTool, type Issue, type ToolContext } from "./types.ts";
 import { UI_META_VERSION } from "./ui-meta.ts";
 
 export const MAX_FUNNEL_DAYS = 180;
@@ -130,7 +133,7 @@ export function funnelSql(ctx: ToolContext, input: FunnelInput): string {
   SELECT e.project_id, ${actorExpr} AS person_id, MIN(e.occurred_at) AS t1
   ${fromEvents("  ")}
   WHERE ${timeWhere("  ")}
-    AND e.distinct_id_kind <> 'group'
+    AND ${personRowsSql("e.", "    ")}
     AND ${stepPredicate(step1, "e.")}
   GROUP BY 1, 2
 )`);
@@ -148,7 +151,7 @@ export function funnelSql(ctx: ToolContext, input: FunnelInput): string {
     SELECT e.project_id, ${actorExpr} AS person_id, e.event_kind, e.event_name, e.occurred_at
     ${fromEvents("    ")}
     WHERE ${timeWhere("    ")}
-      AND e.distinct_id_kind <> 'group'
+      AND ${personRowsSql("e.", "      ")}
       AND ${downstreamFilter}
   ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
   GROUP BY s.project_id, s.person_id
@@ -166,11 +169,34 @@ FROM per_person
 LIMIT 1`;
 }
 
+/**
+ * How many step-1 events the funnel left out because their `distinct_id` is shared by many
+ * visitors (#252): same range, over the shared rows only, once per (project_id, event_id) since
+ * delivery is at-least-once.
+ */
+export function funnelSharedSql(ctx: ToolContext, input: FunnelInput): string {
+  const ev = qualifiedTable(ctx.namespace, EVENTS_TABLE);
+  const project = effectiveProject(input, ctx);
+  const fromDate = startOfUtcDay(new Date(ctx.now().getTime() - (input.days - 1) * DAY_MS));
+  const ingestFrom = new Date(fromDate.getTime() - INGEST_LOOKBACK_MS);
+  const step1 = input.steps[0] as FunnelInput["steps"][number];
+  return `SELECT COUNT(*) AS shared_events
+FROM (
+  SELECT DISTINCT e.project_id, e.event_id
+  FROM ${ev} e
+  WHERE e.${INGEST_TS} >= ${sqlTimestamp(ingestFrom)}
+    AND e.occurred_at >= ${sqlTimestamp(fromDate)}${projectFilter(project, "e.")}
+    AND ${sharedRowsSql("e.")}
+    AND ${stepPredicate(step1, "e.")}
+) AS shared_deliveries`;
+}
+
 export const funnelTool = defineTool({
   name: "funnel",
   description:
     "Computes an ordered 2- or 3-step conversion funnel using a verified 2-scan Basin SQL template " +
-    "with optional identity_edges merging (default true), excluding synthetic group actors (distinct_id_kind <> 'group'). " +
+    "with optional identity_edges merging (default true), over person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')); " +
+    "step-1 events whose distinct_id is shared by many visitors are left out and counted in data.shared_events_excluded. " +
     "Exact without conversion_window_hours; when " +
     "conversion_window_hours is set, the window is anchored to each person's first step-1 event in the range. " +
     "Steps must be distinct. Returns per-step users, conversion rates, and drop-off counts, and renders an " +
@@ -259,7 +285,26 @@ export const funnelTool = defineTool({
       s.drop_off_users,
     ]);
 
+    // The funnel counts people only; say how many shared-ID step-1 events that left out (#252).
+    let sharedEventsExcluded: number | null = null;
+    const warnings: Issue[] = [...result.warnings];
+    const shared = await runToolQuery("funnel", ctx, funnelSharedSql(ctx, input));
+    if (shared.ok) {
+      const at = columnNames(shared.result).indexOf("shared_events");
+      const n = Number(shared.result.rows[0]?.[at] ?? 0);
+      sharedEventsExcluded = Number.isFinite(n) ? n : null;
+    } else {
+      warnings.push({
+        code: "shared_events_count_failed",
+        message:
+          "Could not count the step-1 events left out because their distinct_id is shared by many visitors (distinct_id_kind = 'shared'); the funnel counts are unaffected.",
+      });
+    }
+
     const notes = [
+      ...(sharedEventsExcluded !== null && sharedEventsExcluded > 0
+        ? [sharedExcludedNote(sharedEventsExcluded)]
+        : []),
       input.merge_identity
         ? "Users are merged across anonymous and account IDs via identity_edges."
         : "Users are counted by raw distinct_id (merge_identity: false).",
@@ -294,8 +339,9 @@ export const funnelTool = defineTool({
         merge_identity: input.merge_identity,
         overall_conversion_pct: overallConversionPct,
         steps: stepStats,
+        shared_events_excluded: sharedEventsExcluded,
       },
-      warnings: result.warnings,
+      warnings,
       notes,
       query: executedQuery(result),
       uiMeta,

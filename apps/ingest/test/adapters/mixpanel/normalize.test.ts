@@ -5,6 +5,7 @@ import {
   deterministicIdInput,
   JSON_MAX_BYTES,
   MEANINGLESS_IDS,
+  MIXPANEL_EXEMPT_ID,
   NORMALIZATION_VERSION,
 } from "@hapsu/core";
 import { buildScenario, CI_PERSONS, deliver, QUALITY_RENDERERS } from "@hapsu/harness/quality";
@@ -85,6 +86,204 @@ async function run(
   expectSendable(result);
   return result;
 }
+
+describe("mixpanel-browser 2.87.0 consent_mode 'exempt' records (observed in SDK source, #252)", () => {
+  // The property allowlist of src/exempt-events.js, with $mp_exempt and time rounded to the hour.
+  const exemptProps = {
+    token: "proj-token",
+    time: 1796817600,
+    mp_lib: "web",
+    $lib_version: "2.87.0",
+    $os: "Windows",
+    $browser: "Chrome",
+    $browser_version: 159,
+    $current_url: "https://example.test/docs",
+    current_page_title: "Docs",
+    $mp_exempt: true,
+  };
+
+  it("a pre-consent exempt page view with no ID is stored under the shared constant $mp_exempt", async () => {
+    const res = await run("track", [
+      { event: "$mp_web_page_view", properties: { ...exemptProps, $insert_id: "exempt-1" } },
+    ]);
+    expect(res.rejected).toEqual([]);
+    expect(res.identityEdges).toEqual([]);
+    expect(res.events).toHaveLength(1);
+    expect(res.events[0]).toMatchObject({
+      event_id: "exempt-1",
+      event_kind: "page",
+      distinct_id: MIXPANEL_EXEMPT_ID,
+      distinct_id_kind: "shared",
+    });
+    expect(res.events[0]?.user_id ?? null).toBeNull();
+    expect(res.events[0]?.anonymous_id ?? null).toBeNull();
+    expect(res.events[0]?.properties).toMatchObject({ $mp_exempt: true });
+  });
+
+  it("without $insert_id two identical exempt events get distinct random r1: IDs, never one h1: hash", async () => {
+    const res = await run("track", [
+      { event: "$mp_web_page_view", properties: { ...exemptProps } },
+      { event: "$mp_web_page_view", properties: { ...exemptProps } },
+    ]);
+    const ids = res.events.map((e) => e.event_id);
+    expect(ids).toHaveLength(2);
+    for (const id of ids) expect(id).toMatch(/^r1:/);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it("an event with no ID and no $mp_exempt: true is still rejected as missing_distinct_id", async () => {
+    const { $mp_exempt: _drop, ...plain } = exemptProps;
+    const res = await run("track", [
+      { event: "$mp_web_page_view", properties: plain },
+      { event: "$mp_web_page_view", properties: { ...plain, $mp_exempt: "true" } },
+      { event: "$identify", properties: { ...exemptProps } },
+      { event: "$create_alias", properties: { ...exemptProps, alias: "a" } },
+    ]);
+    expect(res.events).toEqual([]);
+    expect(res.rejected).toEqual(
+      [0, 1, 2, 3].map((index) => ({ index, reason: MIXPANEL_REJECT_REASONS.missingDistinctId })),
+    );
+  });
+
+  it.each([
+    ["$device_id placeholder", { $device_id: "guest" }],
+    ["$device_id placeholder (case)", { $device_id: "NULL" }],
+    ["$identified_id on a page view", { $identified_id: "synthetic-user" }],
+  ])(
+    "$mp_exempt: true with an ID present (%s) follows the normal rules: rejected as before",
+    async (_name, ids) => {
+      const res = await run("track", [
+        { event: "$mp_web_page_view", properties: { ...exemptProps, ...ids } },
+      ]);
+      expect(res.events).toEqual([]);
+      expect(res.rejected).toEqual([
+        { index: 0, reason: MIXPANEL_REJECT_REASONS.missingDistinctId },
+      ]);
+    },
+  );
+
+  it.each([
+    ["distinct_id", "anonymous"],
+    ["$user_id", "undefined"],
+  ])(
+    "$mp_exempt: true with a placeholder %s follows the normal rules: stored under that ID, not shared",
+    async (key, id) => {
+      const res = await run("track", [
+        { event: "$mp_web_page_view", properties: { ...exemptProps, [key]: id } },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.events[0]?.distinct_id).toBe(id);
+      expect(res.events[0]?.distinct_id_kind).not.toBe("shared");
+    },
+  );
+
+  it.each([
+    ["missing keys", {}],
+    ["null IDs", { distinct_id: null, $user_id: null, $device_id: null, $identified_id: null }],
+    ["empty-string IDs", { distinct_id: "", $user_id: "", $device_id: "", $identified_id: "" }],
+  ])(
+    "null and empty-string ID fields count as absent (%s): stored as $mp_exempt",
+    async (_name, ids) => {
+      const res = await run("track", [
+        { event: "$mp_web_page_view", properties: { ...exemptProps, ...ids } },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.events[0]).toMatchObject({
+        distinct_id: MIXPANEL_EXEMPT_ID,
+        distinct_id_kind: "shared",
+      });
+    },
+  );
+
+  it("an exempt event that carries an ID keeps it", async () => {
+    const res = await run("track", [
+      { event: "Clicked", properties: { ...exemptProps, $device_id: "dev-1" } },
+    ]);
+    expect(res.events[0]).toMatchObject({
+      distinct_id: "$device:dev-1",
+      distinct_id_kind: "anonymous",
+      anonymous_id: "$device:dev-1",
+    });
+  });
+});
+
+describe("shared IDs sent by a client (#252)", () => {
+  it.each([["$mp_exempt"], ["$posthog_cookieless"]])(
+    "distinct_id %s is stored as shared with no user_id, anonymous_id or edge",
+    async (id) => {
+      const res = await run("track", [
+        { event: "Clicked", properties: { distinct_id: id, $user_id: id, time: RECEIVED_SEC } },
+        {
+          event: "$identify",
+          properties: { distinct_id: id, $anon_distinct_id: "$device:d1", time: RECEIVED_SEC },
+        },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.identityEdges).toEqual([]);
+      for (const row of res.events) {
+        expect(row).toMatchObject({ distinct_id: id, distinct_id_kind: "shared" });
+        expect(row.user_id ?? null).toBeNull();
+        expect(row.anonymous_id ?? null).toBeNull();
+      }
+    },
+  );
+
+  it("a shared $anon_distinct_id on an identify is no anonymous_id and links no one", async () => {
+    const res = await run("track", [
+      {
+        event: "$identify",
+        properties: { distinct_id: "u1", $anon_distinct_id: "$mp_exempt", time: RECEIVED_SEC },
+      },
+    ]);
+    expect(res.events[0]).toMatchObject({
+      distinct_id: "u1",
+      distinct_id_kind: "user",
+      user_id: "u1",
+    });
+    expect(res.events[0]?.anonymous_id ?? null).toBeNull();
+    expect(res.identityEdges).toEqual([]);
+  });
+
+  it.each([["$mp_exempt"], ["$posthog_cookieless"]])(
+    "a live $create_alias with %s on either side writes no edge",
+    async (shared) => {
+      const res = await run("track", [
+        {
+          event: "$create_alias",
+          properties: { distinct_id: "synthetic-user", alias: shared, time: RECEIVED_SEC },
+        },
+        {
+          event: "$create_alias",
+          properties: { distinct_id: shared, alias: "synthetic-user", time: RECEIVED_SEC },
+        },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.events).toHaveLength(2);
+      expect(res.identityEdges).toEqual([]);
+    },
+  );
+
+  it("control: a live $create_alias between two ordinary IDs writes an edge", async () => {
+    const res = await run("track", [
+      {
+        event: "$create_alias",
+        properties: { distinct_id: "synthetic-user", alias: "u2", time: RECEIVED_SEC },
+      },
+    ]);
+    expect(res.identityEdges).toHaveLength(1);
+  });
+
+  it("a shared $user_id is never a user_id", async () => {
+    const res = await run("track", [
+      {
+        event: "Clicked",
+        properties: { distinct_id: "x1", $user_id: "$posthog_cookieless", time: RECEIVED_SEC },
+      },
+    ]);
+    expect(res.events[0]).toMatchObject({ distinct_id: "x1", distinct_id_kind: "unknown" });
+    expect(res.events[0]?.user_id ?? null).toBeNull();
+  });
+});
 
 describe("6.3.mixpanel row: event_kind / event_name", () => {
   it("6.3.mixpanel#event-kind-event-name maps /track special events and regular track events, quarantining missing/empty/non-string event", async () => {

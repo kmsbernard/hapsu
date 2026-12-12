@@ -3,11 +3,13 @@ import {
   coerceJsonObject,
   deriveIdentityEdge,
   type EventKind,
+  isSharedDistinctId,
   NORMALIZATION_VERSION,
   normalizeId,
   normalizeOsName,
   normalizePlatform,
   type Platform,
+  POSTHOG_COOKIELESS_ID,
   resolveEventId,
   resolveTime,
 } from "@hapsu/core";
@@ -81,6 +83,14 @@ export const POSTHOG_REJECT_REASONS = [
 ] as const;
 
 export type PostHogRejectReason = (typeof POSTHOG_REJECT_REASONS)[number];
+
+/**
+ * The placeholder `distinct_id` posthog-js sends in `cookieless_mode` (`COOKIELESS_SENTINEL_VALUE`
+ * in the SDK), shared by every visitor (#252). A row with it is stored as `shared`; it is never
+ * stored as the `anonymous_id` of an `$identify` row and never appears on either side of an
+ * identity edge.
+ */
+export const POSTHOG_COOKIELESS_SENTINEL = POSTHOG_COOKIELESS_ID;
 
 /** PostHog event names with a fixed `event_kind`. Every other name, `$` or not, is `track`. */
 const EVENT_KINDS: Readonly<Record<string, EventKind>> = {
@@ -525,15 +535,20 @@ export async function normalizePostHogEvent(
   }
   const rowContext = contextResult.status === "ok" ? contextResult.value : {};
 
-  // Identity: `$identify` is always `user`; synthetic `$groupidentify` actors (`$<type>_<key>`)
-  // are `group` (not a person, even if `$is_identified` is present); other rows follow `$is_identified`.
+  // Identity: a shared ID (the cookieless sentinel, or any other of SHARED_DISTINCT_IDS) is
+  // `shared` whatever the event (#252); `$identify` is
+  // otherwise always `user`; synthetic `$groupidentify` actors (`$<type>_<key>`) are `group` (not
+  // a person, even if `$is_identified` is present); other rows follow `$is_identified`.
+  const shared = isSharedDistinctId(distinctId.value);
   let distinctIdKind: Row["distinct_id_kind"] = "unknown";
   let userId: string | null = null;
   let anonymousId: string | null = null;
-  if (eventKind === "identify") {
+  if (shared) {
+    distinctIdKind = "shared";
+  } else if (eventKind === "identify") {
     distinctIdKind = "user";
     userId = distinctId.value;
-    anonymousId = anon.status === "ok" ? anon.value : null;
+    anonymousId = anon.status === "ok" && !isSharedDistinctId(anon.value) ? anon.value : null;
   } else if (syntheticGroupActor) {
     distinctIdKind = "group";
   } else if (isIdentified === true) {
@@ -597,7 +612,10 @@ export async function normalizePostHogEvent(
     normalization_version: NORMALIZATION_VERSION,
   });
 
-  return { kind: "row", row, edge: deriveIdentityEdge(row, { isServerSdk: isServer }) };
+  const edge = shared ? null : deriveIdentityEdge(row, { isServerSdk: isServer });
+  const sentinelEdge =
+    edge !== null && (isSharedDistinctId(edge.from_id) || isSharedDistinctId(edge.to_id));
+  return { kind: "row", row, edge: sentinelEdge ? null : edge };
 }
 
 /** Normalizes the events of one PostHog capture request (brief 6.3, PostHog mapping column). */

@@ -113,7 +113,7 @@ export async function queueDeleteUser(args: readonly string[], rawIo: Io): Promi
           : `expected one <user-id>, got ${positionals.length} arguments`,
       );
     }
-    const u = checkId(positionals[0] as string, "user ID");
+    const u = checkId(positionals[0] as string, "user ID", { person: true });
     if (!u.ok) throw new UsageError(u.reason);
     userId = u.value;
     if (projectId === undefined)

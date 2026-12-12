@@ -145,22 +145,23 @@
       "maxLength": 200,
       "pii": "identifier",
       "example": "user-42",
-      "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor with distinct_id_kind = 'group' (as do PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). Exclude distinct_id_kind = 'group' when filtering or counting users. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
+      "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor with distinct_id_kind = 'group' (as do PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). PostHog cookieless_mode sends the one value $posthog_cookieless for every visitor, and Mixpanel consent_mode 'exempt' events before consent carry no ID, so Hapsu fills in $mp_exempt; both are stored with distinct_id_kind = 'shared' (a client sending either value itself is stored the same way). Keep person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')) when filtering, counting or following people. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
     },
     {
       "name": "distinct_id_kind",
       "type": "string",
       "required": true,
-      "enum": ["user", "anonymous", "unknown", "group"],
+      "enum": ["user", "anonymous", "unknown", "group", "shared"],
       "enumDescriptions": {
         "user": "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true (other than synthetic group actors), a Mixpanel non-$device: ID on $identify or matching $user_id, or a webhook source identified an account ID.",
         "anonymous": "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false (other than synthetic group actors), a Mixpanel $device: ID, or a webhook source's anonymous ID.",
         "unknown": "A PostHog event without $is_identified (other than synthetic group actors), a Mixpanel non-$device: ID that is neither $identify nor $user_id (and not a /groups row), or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows.",
-        "group": "distinct_id is a synthetic group actor, not a person: a Mixpanel /groups row ($group:[\"<$group_key>\",\"<$group_id>\"]) or a PostHog $groupidentify row whose distinct_id equals \"$\" + $group_type + \"_\" + $group_key (with non-empty $group_type and $group_key). Exclude distinct_id_kind = 'group' when filtering, counting, or erasing users; Segment group rows and PostHog $groupidentify rows carrying a real person's distinct_id keep their person distinct_id_kind."
+        "group": "distinct_id is a synthetic group actor, not a person: a Mixpanel /groups row ($group:[\"<$group_key>\",\"<$group_id>\"]) or a PostHog $groupidentify row whose distinct_id equals \"$\" + $group_type + \"_\" + $group_key (with non-empty $group_type and $group_key). Keep person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')) when filtering, counting, or erasing users; Segment group rows and PostHog $groupidentify rows carrying a real person's distinct_id keep their person distinct_id_kind.",
+        "shared": "distinct_id is a value many visitors share, so it does not identify one person: PostHog $posthog_cookieless (cookieless_mode), or $mp_exempt, which Hapsu fills in for Mixpanel events marked $mp_exempt = true that arrive without any ID (consent_mode 'exempt' before consent). The events count as events, but they are excluded from user counts, funnels, retention, identity resolution and identity_edges; user_id and anonymous_id are NULL, and the SDK modes that send these IDs send no session ID. Rows stored before Hapsu knew this kind keep $posthog_cookieless under 'anonymous': exclude distinct_id = '$posthog_cookieless' as well."
       },
       "pii": "none",
       "example": "user",
-      "description": "Whether distinct_id is an account ID, an anonymous ID, an unknown person ID, or a synthetic group actor. Use it to split logged-in from logged-out activity and to exclude synthetic group actors (distinct_id_kind <> 'group') from user queries."
+      "description": "Whether distinct_id is an account ID, an anonymous ID, an unknown person ID (the person kinds), a synthetic group actor, or a value many visitors share. Use it to split logged-in from logged-out activity and keep person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')) in user queries, so neither group actors nor shared IDs count as people."
     },
     {
       "name": "user_id",

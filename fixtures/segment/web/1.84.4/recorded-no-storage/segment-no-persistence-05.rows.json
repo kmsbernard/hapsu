@@ -1,0 +1,69 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "ajs-next-1797083161918-6ddcd28e-de49-493c-9910-1f222dda8434",
+      "received_at": "2026-12-12T13:46:01.920000Z",
+      "sent_at": "2026-12-12T13:46:01.919000Z",
+      "occurred_at": "2026-12-12T13:46:01.919000Z",
+      "original_at": "2026-12-12T13:46:01.918000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Synthetic No Persistence",
+      "page_host": "127.0.0.1",
+      "page_path": "/nostorage",
+      "distinct_id": "77f56ddc-d28e-4e49-993c-59101f222dda",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "77f56ddc-d28e-4e49-993c-59101f222dda",
+      "platform": "web",
+      "country_code": "KR",
+      "properties": {
+        "hapsu_step": "seg-np#2"
+      },
+      "context": {
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+        "userAgentData": {
+          "brands": [
+            {
+              "brand": "HeadlessChrome",
+              "version": "159"
+            },
+            {
+              "brand": "Not/A)Brand",
+              "version": "8"
+            },
+            {
+              "brand": "Chromium",
+              "version": "159"
+            }
+          ],
+          "mobile": false,
+          "platform": "Windows"
+        },
+        "locale": "en-US",
+        "library": {
+          "name": "analytics.js",
+          "version": "next-1.84.4"
+        },
+        "timezone": "UTC",
+        "page": {
+          "url": "http://127.0.0.1:52734/nostorage",
+          "path": "/nostorage",
+          "search": "",
+          "title": "Fixture /nostorage"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics.js",
+      "sdk_version": "next-1.84.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

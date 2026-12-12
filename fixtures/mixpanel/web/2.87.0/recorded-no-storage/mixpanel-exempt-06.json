@@ -1,0 +1,39 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-exempt",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-12T13:45:46.253Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1&_=1797083146252",
+    "headers": {
+      "content-type": "text/plain;charset=UTF-8",
+      "origin": "http://127.0.0.1:52734",
+      "referer": "http://127.0.0.1:52734/",
+      "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1leUpsZG1WdWRDSTZJaVJ0Y0Y5d1lXZGxYMnhsWVhabElpd2ljSEp2Y0dWeWRHbGxjeUk2ZXlKMGIydGxiaUk2SWtaQlMwVmZUVWxZVUVGT1JVeGZWRTlMUlU1ZmQyVmlNREF3TURBd01EQXhJaXdpZEdsdFpTSTZNVGM1TnpBNE1EUXdNQ3dpYlhCZmJHbGlJam9pZDJWaUlpd2lKR3hwWWw5MlpYSnphVzl1SWpvaU1pNDROeTR3SWl3aUpHbHVjMlZ5ZEY5cFpDSTZJbmt3Y25ObWVuQXdlWGc0YkRWc04zQWlMQ0lrYlhCZllYVjBiMk5oY0hSMWNtVWlPblJ5ZFdVc0lpUnZjeUk2SWxkcGJtUnZkM01pTENJa1luSnZkM05sY2lJNklrTm9jbTl0WlNJc0lpUmljbTkzYzJWeVgzWmxjbk5wYjI0aU9qRTFPU3dpSkdOMWNuSmxiblJmZFhKc0lqb2lhSFIwY0Rvdkx6RXlOeTR3TGpBdU1UbzFNamN6TkM5dWIzTjBiM0poWjJVdmJtVjRkQ0lzSWlSdFlYaGZjMk55YjJ4c1gzQmxjbU5sYm5SaFoyVWlPakFzSWlSdGNGOWxlR1Z0Y0hRaU9uUnlkV1Y5ZlElM0QlM0Q=",
+    "body_text": "data=eyJldmVudCI6IiRtcF9wYWdlX2xlYXZlIiwicHJvcGVydGllcyI6eyJ0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fd2ViMDAwMDAwMDAxIiwidGltZSI6MTc5NzA4MDQwMCwibXBfbGliIjoid2ViIiwiJGxpYl92ZXJzaW9uIjoiMi44Ny4wIiwiJGluc2VydF9pZCI6InkwcnNmenAweXg4bDVsN3AiLCIkbXBfYXV0b2NhcHR1cmUiOnRydWUsIiRvcyI6IldpbmRvd3MiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRicm93c2VyX3ZlcnNpb24iOjE1OSwiJGN1cnJlbnRfdXJsIjoiaHR0cDovLzEyNy4wLjAuMTo1MjczNC9ub3N0b3JhZ2UvbmV4dCIsIiRtYXhfc2Nyb2xsX3BlcmNlbnRhZ2UiOjAsIiRtcF9leGVtcHQiOnRydWV9fQ%3D%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:52734",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

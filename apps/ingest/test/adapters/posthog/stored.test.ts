@@ -170,6 +170,27 @@ function simulatePostHogIngestion(
 }
 
 // spec: 6.9.rows
+describe("cookieless sentinel in history import (#252)", () => {
+  it("an imported $identify from $posthog_cookieless keeps the row, anonymous_id NULL, no edge", async () => {
+    const stored = await normalizeStoredPostHogEvent(
+      {
+        uuid: "imp-cl-1",
+        event: "$identify",
+        distinct_id: "user-cl",
+        timestamp: "2026-06-15T12:00:00.000000Z",
+        created_at: "2026-06-15T12:00:02.000000Z",
+        properties: JSON.stringify({ $anon_distinct_id: "$posthog_cookieless" }),
+      },
+      { projectId: PROJECT },
+    );
+    expect(stored.kind).toBe("row");
+    if (stored.kind !== "row") return;
+    expect(stored.row.user_id).toBe("user-cl");
+    expect(stored.row.anonymous_id).toBeUndefined();
+    expect(stored.edge).toBeNull();
+  });
+});
+
 describe("PostHog stored-event normalization (brief 6.9)", () => {
   describe("row 1: live PostHog adapter parity under realistic PostHog ingestion", () => {
     it("6.9.rows#everything-not-listed-below matches the live PostHog adapter on RN 4.x after full PostHog server enrichment", async () => {

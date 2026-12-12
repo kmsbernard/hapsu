@@ -1,5 +1,5 @@
 import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
-import { isMeaninglessId, normalizeId } from "./ids.ts";
+import { isMeaninglessId, isSharedDistinctId, normalizeId } from "./ids.ts";
 
 /** Values of the `edge_type` column. */
 export type EdgeType = IdentityEdgesRow["edge_type"];
@@ -138,8 +138,9 @@ function edgeEnds(
  *   with both `anonymous_id` and `user_id` → `observed`. `/engage` and `/groups` emit no edge.
  * - Protocols outside `identity_edges.source_protocol` (such as webhook sources) emit no edge.
  *
- * Discarded (null): a missing end, `from_id === to_id`, or either end `isMeaninglessId`
- * (including a Mixpanel `$device:` ID whose remainder is meaningless).
+ * Discarded (null): a missing end, `from_id === to_id`, either end `isMeaninglessId`
+ * (including a Mixpanel `$device:` ID whose remainder is meaningless), or either end a shared ID
+ * (`isSharedDistinctId`: many visitors, never one person; #252), for every protocol.
  * Time, event ID, protocol and normalization version are copied from the row.
  */
 export function deriveIdentityEdge(
@@ -153,6 +154,8 @@ export function deriveIdentityEdge(
   if (
     isMeaninglessEdgeId(from, row.source_protocol) ||
     isMeaninglessEdgeId(to, row.source_protocol) ||
+    isSharedDistinctId(from) ||
+    isSharedDistinctId(to) ||
     from === to
   ) {
     return null;

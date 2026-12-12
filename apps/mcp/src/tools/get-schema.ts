@@ -11,7 +11,9 @@ import {
   EDGES_TABLE,
   EVENTS_TABLE,
   EXPECTED_VISIBILITY_SECONDS,
+  edgeHasNoSharedIdSql,
   INGEST_TS,
+  personRowsSql,
   TTL_DAYS,
 } from "./common.ts";
 import { success } from "./respond.ts";
@@ -121,10 +123,12 @@ export function schemaGuide(namespace: string): GuideTopic[] {
            ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn
     FROM ${ed} e1
     WHERE e1.edge_type IN ('identify', 'observed')
+      AND ${edgeHasNoSharedIdSql("e1.", "      ")}
       AND NOT EXISTS (
         SELECT 1 FROM ${ed} e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
           AND e2.edge_type IN ('identify', 'observed')
+          AND ${edgeHasNoSharedIdSql("e2.", "          ")}
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
@@ -180,20 +184,26 @@ ORDER BY events DESC`,
         "across projects. Within a project, distinct_id is the only user key. user_id and " +
         "anonymous_id are filled only when the payload states them (PostHog rows often leave both NULL), so " +
         "filtering on them alone silently drops rows; the server warns when you do. distinct_id_kind tells " +
-        "whether a distinct_id is a user, anonymous, unknown person ID, or a synthetic group actor ('group', " +
-        "used by Mixpanel /groups rows and PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). " +
-        "Always add distinct_id_kind <> 'group' when filtering or counting users so synthetic group actors never " +
-        "collide with user accounts. Ordinary backend PostHog events without $is_identified (such as " +
+        "whether a distinct_id is a user, anonymous or unknown person ID (the person kinds), a synthetic group actor ('group', " +
+        "used by Mixpanel /groups rows and PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>), " +
+        "or a value many visitors share ('shared': PostHog cookieless_mode's $posthog_cookieless, and $mp_exempt, which " +
+        "Hapsu fills in for Mixpanel consent_mode 'exempt' events sent before consent without any ID). Always keep " +
+        "person kinds only when filtering, counting or following users: distinct_id_kind IN ('user', 'anonymous', 'unknown') " +
+        "AND distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt'). The second condition is the rule for rows stored " +
+        "before the 'shared' kind existed, which keep $posthog_cookieless under 'anonymous'; edges stored then may also " +
+        "have it as from_id, so the identity_merge reading skips edges with a shared ID. Shared rows count as events, " +
+        "but unique users, funnels, retention and sessions are not available for them: answer such a question as " +
+        "'not available for these events' and report how many there are. Ordinary backend PostHog events without $is_identified (such as " +
         "posthog-python capture() and set()) have distinct_id_kind = 'unknown' (with user_id and anonymous_id " +
         "NULL), while $identify explicitly gets 'user' and synthetic $groupidentify gets 'group': never filter " +
-        "distinct_id_kind = 'user' when you want backend events — filter distinct_id_kind <> 'group' instead. " +
+        "distinct_id_kind = 'user' when you want backend events — keep person kinds only instead. " +
         `To see one person across anonymous and account IDs, merge through ${ed} ` +
         "(topic identity_merge) or call resolve_identity.",
       sql: [
         `SELECT project_id, COUNT(DISTINCT distinct_id) AS users
 FROM ${ev}
 WHERE ${last30}
-  AND distinct_id_kind <> 'group'
+  AND ${personRowsSql("", "  ")}
 GROUP BY project_id`,
       ],
     },
@@ -261,7 +271,7 @@ LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE e.${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '7 days'
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
 GROUP BY 1, 2
 ORDER BY events DESC`,
       ],
@@ -287,7 +297,7 @@ FROM (
   SELECT project_id, approx_distinct(distinct_id) AS n
   FROM ${ev}
   WHERE ${last30.replaceAll("\n", "\n  ")}
-    AND distinct_id_kind <> 'group'
+    AND ${personRowsSql("", "    ")}
     AND event_name = 'product_viewed'
   GROUP BY project_id
 ) c1
@@ -295,7 +305,7 @@ FULL JOIN (
   SELECT project_id, approx_distinct(distinct_id) AS n
   FROM ${ev}
   WHERE ${last30.replaceAll("\n", "\n  ")}
-    AND distinct_id_kind <> 'group'
+    AND ${personRowsSql("", "    ")}
     AND event_name = 'order_completed'
   GROUP BY project_id
 ) c2 ON c1.project_id = c2.project_id`,
@@ -318,7 +328,7 @@ step1 AS (
   SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1
   ${merged("  ")}
   WHERE ${e30("  ")}
-    AND e.distinct_id_kind <> 'group'
+    AND ${personRowsSql("e.", "    ")}
     AND e.event_name = 'product_viewed'
     AND json_get_str(e.properties, 'category') = 'electronics'
   GROUP BY 1, 2
@@ -332,7 +342,7 @@ per_person AS (
     SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at
     ${merged("    ")}
     WHERE ${e30("    ")}
-      AND e.distinct_id_kind <> 'group'
+      AND ${personRowsSql("e.", "      ")}
       AND e.event_name IN ('product_added', 'order_completed')
   ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
   GROUP BY s.project_id, s.person_id
@@ -361,7 +371,7 @@ FROM ${ev} e
 LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE ${e30("")}
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
 GROUP BY e.project_id`,
       ],
     },
@@ -377,7 +387,7 @@ FROM ${ev}
 WHERE ${last7}
   AND project_id = 'your-project'
   AND distinct_id IN ('anon-123', 'user-42')
-  AND distinct_id_kind <> 'group'
+  AND ${personRowsSql("", "  ")}
 ORDER BY occurred_at
 LIMIT 200`,
       ],
@@ -426,7 +436,7 @@ LIMIT 20`,
        COUNT(DISTINCT distinct_id) AS users
 FROM ${ev}
 WHERE ${last7}
-  AND distinct_id_kind <> 'group'
+  AND ${personRowsSql("", "  ")}
 GROUP BY 1, 2
 ORDER BY users DESC`,
       ],
@@ -444,7 +454,7 @@ ORDER BY users DESC`,
         "repeats that arrival referrer after a visitor signs up during the same visit, counting raw distinct_id " +
         "double-counts signed-up visitors (once under the anonymous ID and again under the account ID). For " +
         "external traffic sources, keep rows where referrer_host IS NOT NULL AND referrer_host <> page_host " +
-        "and count merged persons (topic identity_merge, with distinct_id_kind <> 'group'), not raw events or " +
+        "and count merged persons (topic identity_merge, person kinds only), not raw events or " +
         "raw distinct_id. NULL referrer_host means a direct " +
         "visit or a browser that sent no referrer. The columns are the normalized page: host and path " +
         "both come from the page URL. context.page.path is the path as the SDK reports it and can differ " +
@@ -452,23 +462,32 @@ ORDER BY users DESC`,
         "pages by the columns, never by context.page.path. The full URL, referrer, title and UTM values are in " +
         "context (page.url, page.referrer, page.title, campaign.source, campaign.medium, campaign.name). " +
         "platform = 'web' means a browser SDK on any device. PostHog's web SDK reports the device OS in os_name; " +
-        "Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os.",
+        "Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os. " +
+        "Count page views and visitors in separate queries, as the first two examples do: views count every " +
+        "page view, also those whose distinct_id is shared by many visitors (topic distinct_id), while " +
+        "visitors count person rows only. One query with the person filter in WHERE would drop those views.",
       sql: [
-        `SELECT project_id, page_host, page_path,
-       approx_distinct(event_id) AS views, approx_distinct(distinct_id) AS visitors
+        `SELECT project_id, page_host, page_path, approx_distinct(event_id) AS views
 FROM ${ev}
 WHERE ${last7}
-  AND distinct_id_kind <> 'group'
   AND event_kind = 'page'
   AND platform = 'web'
 GROUP BY 1, 2, 3
 ORDER BY views DESC`,
+        `SELECT project_id, page_host, page_path, approx_distinct(distinct_id) AS visitors
+FROM ${ev}
+WHERE ${last7}
+  AND ${personRowsSql("", "  ")}
+  AND event_kind = 'page'
+  AND platform = 'web'
+GROUP BY 1, 2, 3
+ORDER BY visitors DESC`,
         `WITH ${firstEdge}
 SELECT e.project_id, e.referrer_host, json_get_str(e.context, 'campaign', 'source') AS utm_source,
        approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS visitors
 ${merged("")}
 WHERE ${e7("")}
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
   AND e.event_kind = 'page'
   AND e.platform = 'web'
   AND e.referrer_host IS NOT NULL
@@ -490,7 +509,9 @@ ORDER BY visitors DESC`,
         "the copies disagree, otherwise a copy that is not from a server. Only then leave out the events that " +
         "have a session_id and the ones that came from a server. Within one device order by " +
         "occurred_at then event_id and start a new session when the gap to the previous event exceeds 30 " +
-        "minutes (a gap of exactly 30 minutes continues the session). The device is COALESCE(anonymous_id, " +
+        "minutes (a gap of exactly 30 minutes continues the session). Rows whose distinct_id is shared by " +
+        "many visitors (distinct_id_kind 'shared', topic distinct_id) have no device and are left out, like every non-person row. " +
+        "The device is COALESCE(anonymous_id, " +
         "distinct_id): Segment keeps sending the device's anonymous_id after login, so two devices of one " +
         "account stay apart; where a row has no anonymous_id the account ID is all there is, and two devices " +
         "of one account active in the same half hour merge into one inferred session. Server events are " +
@@ -516,6 +537,7 @@ GROUP BY 1, 2, 3`,
     SELECT project_id, COALESCE(anonymous_id, distinct_id) AS device_id, event_id, occurred_at, session_id, platform
     FROM ${ev}
     WHERE ${last7.replaceAll("\n", "\n    ")}
+      AND ${personRowsSql("", "      ")}
     QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1
   ) deduped
   WHERE session_id IS NULL
@@ -534,6 +556,7 @@ ORDER BY inferred_sessions DESC`,
     SELECT project_id, COALESCE(anonymous_id, distinct_id) AS device_id, event_id, occurred_at, session_id, platform
     FROM ${ev}
     WHERE ${last7.replaceAll("\n", "\n    ")}
+      AND ${personRowsSql("", "      ")}
     QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1
   ) deduped
   WHERE session_id IS NULL
@@ -556,7 +579,7 @@ ORDER BY project_id, device_id, occurred_at, event_id`,
         "lifecycle events such as 'Application Opened' have no prefix), and identify, group and alias rows " +
         "are bookkeeping. Server SDK events and webhooks carry platform = 'server' and can fire when a user " +
         "never opened the app: add platform <> 'server' for client-only activity (second example). Always " +
-        "exclude synthetic group actors (distinct_id_kind <> 'group'). The '$' prefix is a hint, not a rule: " +
+        "keep person kinds only (topic distinct_id), so neither group actors nor shared IDs count. The '$' prefix is a hint, not a rule: " +
         "an app may use it too. Count merged people (topic identity_merge), per project, over the whole range " +
         "at once (topic unique_counts).",
       sql: [
@@ -564,7 +587,7 @@ ORDER BY project_id, device_id, occurred_at, event_id`,
 SELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons
 ${merged("")}
 WHERE ${e30("")}
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
   AND e.event_kind IN ('track', 'screen', 'page')
   AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
 GROUP BY e.project_id`,
@@ -573,7 +596,7 @@ SELECT e.project_id, DATE_TRUNC('day', e.occurred_at) AS utc_day,
        approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS client_active_persons
 ${merged("")}
 WHERE ${e30("")}
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
   AND e.platform <> 'server'
   AND e.event_kind IN ('track', 'screen', 'page')
   AND e.event_name NOT IN ('$feature_flag_called', 'Application Opened')
@@ -586,8 +609,8 @@ ORDER BY 1, 2`,
       text:
         "Hapsu is append-only (no mutable profile table), and each row's traits JSON contains only the keys " +
         "sent in that call. Never filter only on traits IS NOT NULL: a later login identify sending {name} " +
-        "without plan hides an earlier plan. Instead, merge persons through first_edge, exclude synthetic group " +
-        "actors (distinct_id_kind <> 'group') and group events (event_kind <> 'group', whose traits hold group " +
+        "without plan hides an earlier plan. Instead, merge persons through first_edge, keep person kinds only " +
+        "(topic distinct_id) and exclude group events (event_kind <> 'group', whose traits hold group " +
         "attributes), filter on the specific key being non-null with its typed getter (e.g. " +
         "json_get_str(e.traits, 'plan') IS NOT NULL), and keep the latest row per merged person with QUALIFY " +
         `ROW_NUMBER(). Look back over the full ${TTL_DAYS}-day retention window, not 30 days: a trait is often ` +
@@ -609,7 +632,7 @@ SELECT e.project_id,
        json_get_str(e.traits, 'plan') AS plan
 ${merged("")}
 WHERE e.__ingest_ts >= now() - INTERVAL '${TTL_DAYS} days'
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
   AND e.event_kind <> 'group'
   AND json_get_str(e.traits, 'plan') IS NOT NULL
 QUALIFY ROW_NUMBER() OVER (
@@ -633,8 +656,8 @@ ORDER BY traits_updated_at DESC`,
         "company_id) with MIN(occurred_at) AS joined_at and join with a.occurred_at >= m.joined_at (second " +
         "example; widen the memberships window if users joined earlier). A user belonging to multiple accounts " +
         "contributes to each account they joined before the event; for single-company-per-user models, pick " +
-        "only the latest membership at or before a.occurred_at instead. Keep e.distinct_id_kind <> 'group' on " +
-        "person scans so synthetic group actors (PostHog server $groupidentify and Mixpanel /groups rows) are " +
+        "only the latest membership at or before a.occurred_at instead. Keep person kinds only on " +
+        "person scans so synthetic group actors (PostHog server $groupidentify and Mixpanel /groups rows) and shared IDs are " +
         "excluded from person counts. Group attributes live in traits on event_kind = 'group' rows keyed by " +
         "(project_id, json_get_str(context, 'groupId')) on Segment, plus json_get_str(context, 'hapsu', " +
         "'group_type') on PostHog and Mixpanel when multiple group types can share the same key.",
@@ -646,7 +669,7 @@ SELECT e.project_id,
        approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons
 ${merged("")}
 WHERE ${e30("")}
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
   AND e.event_kind = 'track'
   AND e.event_name = 'Note Created'
 GROUP BY 1, 2
@@ -660,7 +683,7 @@ memberships AS (
   ${merged("  ")}
   WHERE ${e30("  ")}
     AND e.source_protocol = 'segment'
-    AND e.distinct_id_kind <> 'group'
+    AND ${personRowsSql("e.", "    ")}
     AND e.event_kind = 'group'
     AND json_get_str(e.context, 'groupId') IS NOT NULL
   GROUP BY 1, 2, 3
@@ -672,7 +695,7 @@ actions AS (
          MIN(e.occurred_at) AS occurred_at
   ${merged("  ")}
   WHERE ${e30("  ")}
-    AND e.distinct_id_kind <> 'group'
+    AND ${personRowsSql("e.", "    ")}
     AND e.event_kind = 'track'
     AND e.event_name = 'Note Created'
   GROUP BY 1, 2, 3
@@ -701,7 +724,7 @@ ORDER BY events DESC`,
         "at or before conversion (t.touch_at <= s.signup_at), and pick each person's earliest matching external " +
         "touch with QUALIFY ROW_NUMBER(). Conversions with no preceding external touch (including signups " +
         "followed by a later campaign visit, or direct/self-referring visits only) remain in the output as " +
-        "'(none)'. Keep e.distinct_id_kind <> 'group' on both scans.",
+        "'(none)'. Keep person kinds only on both scans.",
       sql: [
         `WITH ${firstEdge},
 signups AS (
@@ -710,7 +733,7 @@ signups AS (
          MIN(e.occurred_at) AS signup_at
   ${merged("  ")}
   WHERE ${e30("  ")}
-    AND e.distinct_id_kind <> 'group'
+    AND ${personRowsSql("e.", "    ")}
     AND e.event_kind = 'track'
     AND e.event_name = 'Signed Up'
   GROUP BY 1, 2
@@ -733,7 +756,7 @@ external_touches AS (
          END AS external_referrer
   ${merged("  ")}
   WHERE ${e30("  ")}
-    AND e.distinct_id_kind <> 'group'
+    AND ${personRowsSql("e.", "    ")}
     AND e.event_kind = 'page'
     AND e.platform = 'web'
     AND (
@@ -777,7 +800,7 @@ ORDER BY signed_up_persons DESC`,
         "e.platform = 'server' before deduplicating by (project_id, event_id) on merged persons (so client " +
         "events with the same business name are not counted as backend revenue) and LEFT JOIN to each person's " +
         "client events where platform <> 'server' AND country_code IS NOT NULL (ORDER BY occurred_at ASC for " +
-        "first observed country, or DESC for most recent). Keep e.distinct_id_kind <> 'group' on both scans.",
+        "first observed country, or DESC for most recent). Keep person kinds only on both scans.",
       sql: [
         `WITH ${firstEdge},
 purchases AS (
@@ -787,7 +810,7 @@ purchases AS (
          json_get_float(e.properties, 'revenue') AS revenue
   ${merged("  ")}
   WHERE ${e30("  ")}
-    AND e.distinct_id_kind <> 'group'
+    AND ${personRowsSql("e.", "    ")}
     AND e.platform = 'server'
     AND e.event_kind = 'track'
     AND e.event_name = 'Subscription Started'
@@ -803,7 +826,7 @@ person_country AS (
          ) AS rn
   ${merged("  ")}
   WHERE ${e30("  ")}
-    AND e.distinct_id_kind <> 'group'
+    AND ${personRowsSql("e.", "    ")}
     AND e.platform <> 'server'
     AND e.country_code IS NOT NULL
 )
@@ -895,8 +918,8 @@ ORDER BY net_usd DESC`,
         "(never emits an identity edge; device ID moves to context.device.id). /groups (group profile updates) " +
         "becomes append-only event_kind = 'group' ('$groupidentify') rows with platform = 'unknown', sdk_name NULL, " +
         "context.hapsu.group_type = $group_key, context.groupId = $group_id, and a synthetic actor distinct_id = " +
-        "'$group:[\"<group_key>\",\"<group_id>\"]' with distinct_id_kind = 'group'. Always filter " +
-        "distinct_id_kind <> 'group' on user queries so synthetic group actors never count as people or collide with " +
+        "'$group:[\"<group_key>\",\"<group_id>\"]' with distinct_id_kind = 'group'. Always keep person kinds only " +
+        "on user queries (topic distinct_id) so synthetic group actors never count as people or collide with " +
         "user accounts; group keys attached to /track events stay as ordinary keys in properties (not " +
         "context.hapsu.groups). Anonymous client events use distinct_id = '$device:<uuid>' (distinct_id_kind = " +
         "'anonymous'); post-identify events carry the account ID (distinct_id_kind = 'user' when matching $user_id " +
@@ -926,7 +949,7 @@ SELECT e.project_id,
 ${merged("")}
 WHERE ${e30("")}
   AND e.source_protocol = 'mixpanel'
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
   AND e.event_kind IN ('track', 'screen', 'page')
 GROUP BY 1, 2, 3
 ORDER BY events DESC`,
@@ -955,7 +978,7 @@ SELECT e.project_id,
 ${merged("")}
 WHERE ${e30("")}
   AND e.source_protocol = 'mixpanel'
-  AND e.distinct_id_kind <> 'group'
+  AND ${personRowsSql("e.", "  ")}
   AND e.event_kind = 'identify'
   AND json_get_str(e.properties, '$set_once', 'first_seen') IS NOT NULL
 QUALIFY ROW_NUMBER() OVER (

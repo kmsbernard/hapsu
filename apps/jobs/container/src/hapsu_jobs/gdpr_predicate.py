@@ -2,10 +2,23 @@
 
 Brief 6.4 ("Deletion predicate & shared-device protection"), per request (project P, user U):
 
-    events:  project_id = P AND distinct_id_kind <> 'group' AND (
+    events:  project_id = P
+             AND distinct_id_kind IS DISTINCT FROM 'group'
+             AND distinct_id_kind IS DISTINCT FROM 'shared'
+                 (NULL and unknown kinds are erased; for validated rows this is the person kinds)
+             AND distinct_id NOT IN SHARED_DISTINCT_IDS
+             AND (
                  distinct_id = U
               OR user_id = U
               OR (distinct_id IN sole_anonymous_ids(P, U) AND user_id IS NULL))
+
+Person kinds only (#252): `shared` rows (a distinct_id many visitors share, such as PostHog
+cookieless_mode's `$posthog_cookieless`) belong to no one and are never deleted by a user's
+erasure, and neither are rows stored before that kind existed, which keep `$posthog_cookieless`
+under 'anonymous'. Edges with a shared ID on either side (stored by 0.1.0-rc.2 or earlier) are
+ignored when resolving targets, so a shared ID is never a sole anonymous ID or a tombstoned
+conflict; an erased user's own such edge is still deleted with the user's other edges. A queued
+request naming a shared ID is refused when the queue is read (gdpr_queue), so the job fails closed.
 
 Synthetic group actors (`distinct_id_kind = 'group'`, i.e., Mixpanel `/groups` rows and PostHog
 `$groupidentify` rows whose `distinct_id` is `$<group_type>_<group_key>`) are excluded so
@@ -64,6 +77,8 @@ from typing import Any, NamedTuple
 
 import pyarrow as pa
 import pyarrow.compute as pc
+
+from .shared_ids import NON_PERSON_KINDS, SHARED_DISTINCT_IDS, is_shared_id
 
 ATTRIBUTING_EDGE_TYPES = frozenset({"identify", "observed"})
 TOMBSTONE_PREFIX = "hapsu:erased:"
@@ -178,6 +193,8 @@ def resolve_targets(
     for e in edges:
         if e.project_id not in projects:
             continue
+        if is_shared_id(e.from_id) or is_shared_id(e.to_id):
+            continue  # a shared ID links no one (#252)
         owners[(e.project_id, e.from_id)].add(e.to_id)
         if e.edge_type not in ATTRIBUTING_EDGE_TYPES:
             owners[(e.project_id, e.to_id)].add(e.from_id)
@@ -230,6 +247,8 @@ def resolve_targets(
                     return existing
             return tombstone()
 
+        candidates = {a for a in candidates if not is_shared_id(a)}
+        conflicts = {a: t for a, t in conflicts.items() if not is_shared_id(a)}
         for anon in sorted(candidates):
             if anon in conflicts:
                 continue
@@ -302,9 +321,16 @@ def _false(n: int) -> pa.ChunkedArray:
 def events_match(table: pa.Table, sets: dict[str, ProjectSets]) -> pa.ChunkedArray:
     """Boolean mask of the `events` rows to delete. Never null."""
     mask = _false(table.num_rows)
-    not_group = pc.fill_null(
-        pc.not_equal(table["distinct_id_kind"].cast(pa.string()), "group"),
-        True,
+    # Never a group actor or a shared ID (also when stored under 'anonymous' before #252).
+    # Erasure deliberately uses the exclusion form (spec 6.4, PM decision on #252 review F5): a
+    # matching row whose distinct_id_kind is NULL or a value outside the schema's list is erased,
+    # because under-deletion is the worse error. Counting and timeline tools keep the strict
+    # person-kind allowlist instead. The stream column is a plain string; the row validators allow
+    # only the schema's listed values before send(), so for validated rows both forms agree.
+    # Pinned by tests/test_person_rule_matrix.py against tests/person_rule_matrix.json.
+    person = pc.and_(
+        pc.invert(_is_in(table["distinct_id_kind"], NON_PERSON_KINDS)),
+        pc.invert(_is_in(table["distinct_id"], SHARED_DISTINCT_IDS)),
     )
     for project_id, s in sets.items():
         in_project = pc.fill_null(pc.equal(table["project_id"], project_id), False)
@@ -313,7 +339,7 @@ def events_match(table: pa.Table, sets: dict[str, ProjectSets]) -> pa.ChunkedArr
             pc.or_(_is_in(table["distinct_id"], s.user_ids), _is_in(table["user_id"], s.user_ids)),
             pc.and_(_is_in(table["distinct_id"], s.anonymous_ids), user_null),
         )
-        mask = pc.or_(mask, pc.and_(pc.and_(in_project, not_group), row))
+        mask = pc.or_(mask, pc.and_(pc.and_(in_project, person), row))
     return mask
 
 
