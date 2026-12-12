@@ -63,7 +63,7 @@ export const MIXPANEL_SEED_HORIZON_ASSUMPTION: SeedHorizonAssumption = {
   days: 365,
   measured: false,
   source:
-    "No Mixpanel seeded day has been imported yet (issue #233 phase 2). Raw Data Export reads any day inside the project's data retention, so 365 is an assumption, not a measured window.",
+    "No Mixpanel seeded day has been imported yet (live Check B and D, issue #246). Raw Data Export reads any day inside the project's data retention, so 365 is an assumption, not a measured window.",
 };
 
 /**

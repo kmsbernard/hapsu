@@ -1,6 +1,6 @@
 # Design: Remote Mixpanel History Import (`hapsu import mixpanel`)
 
-> **Architecture design record (v0 approved, implementation in progress):** Approved via Brief Amendment 17 ([project brief](../hapsu-project-brief.md)) and tracked in `#229`–`#233`. Normative `[Proposed]` row contracts live in [spec §6.9](../spec/6.9-posthog-import.md) (`6.9.mixpanel` and `6.9.mixpanel-profiles`) and freeze to `[Confirmed]` in PR 5 (`#233`) after the §3.8 live scratch measurements and Check D pass. Related design: [remote-posthog-import.md](./remote-posthog-import.md).
+> **Architecture design record (v0 approved, implementation in progress):** Approved via Brief Amendment 17 ([project brief](../hapsu-project-brief.md)) and tracked in `#229`–`#233`. Normative `[Proposed]` row contracts live in [spec §6.9](../spec/6.9-posthog-import.md) (`6.9.mixpanel` and `6.9.mixpanel-profiles`) and freeze to `[Confirmed]` after live Check D on a seeded day passes, tracked in `#246`; the §3.8 live scratch measurements ran on 2026-12-12 (§3.8.1) in PR 5 (`#233`). Related design: [remote-posthog-import.md](./remote-posthog-import.md).
 
 Read-only discovery originally conducted on `origin/main` `222233f`, 2026-12-12. Revision 2 added `/engage` user profiles and the owner's three answers (§6); PR 1 (`#229`, based on `888114f` after `#227` and `#228`) locks in the PM decisions in §6 and records the 5-PR issue map (`#229`–`#233`).
 
@@ -208,7 +208,7 @@ Limits: 60 requests/hour, 3/second, 100 concurrent; over that, 429 [docs]. A 365
 
 ### 3.8 Measure before freezing the spec rows
 
-To be completed on `mixpanel/scratch` (synthetic data only) before freezing `6.9.mixpanel` and `6.9.mixpanel-profiles` from `[Proposed]` to `[Confirmed]` in PR 5 (`#233`):
+Measured on `mixpanel/scratch` (synthetic data only) on 2026-12-12 in PR 5 (`#233`); results in §3.8.1. Freezing `6.9.mixpanel` and `6.9.mixpanel-profiles` from `[Proposed]` to `[Confirmed]` waits for live Check D (`#246`). The questions were:
 
 1. Are `$create_alias` and `$merge` exported?
 2. Under Original ID Merge, is an anonymous `distinct_id` the bare `$device_id`? The live code then stores it as `unknown`, and the `$device:` edge would not match it [run].
@@ -266,7 +266,7 @@ Other §3 items:
 | `$import` (row 3) | Dropped. The three unconfirmed keys stay unstripped, clause open | Spec `6.9.mixpanel` server keys; `MIXPANEL_SERVER_ADDED_KEYS` |
 | `$last_seen` in project time (row 9) | No new input. `--mixpanel-timezone` stays event time; under default `UTC` profile `occurred_at` can be off by the project offset (≤ ±14 h); raw value kept in `traits.$last_seen`; the 48-hour incremental margin absorbs any offset with ≥ 34 h to spare | Spec `6.9.mixpanel-profiles` `occurred_at`, incremental rule; migration guide §5 |
 | `total` on page 0 only (row 8) | Read `total` and `page_size` from page 0 only; reworded the short-total restart rule | Spec operational rules, profile paging; `mixpanel-client.ts`, `mixpanel-profiles.ts` |
-| Freeze | Both tables stay `[Proposed]`; each freezes only after live Check D passes, with unmeasured sub-clauses marked `[unverified]` | Spec 6.9 table headers |
+| Freeze | Both tables stay `[Proposed]`; each freezes only after live Check D passes (`#246`), with unmeasured sub-clauses marked `[unverified]` | Spec 6.9 table headers |
 | Unmeasured items (`$merge` export, Original ID Merge, throughput, page quota, session expiry beyond 15 min and result-set freezing, `Consumer` role, dense-day memory, empty-day export, run-guard floor, probe override, filter reliability) | Left open and documented; they do not block PR 5 | This section; `[unverified]` in spec 6.9 |
 
 ### 3.9 User profiles (`/engage`)
@@ -435,14 +435,15 @@ Four PRs no longer fit well. PR 2 was already the largest, and profiles add a se
 | **2. Event engine** | `#230` | Source descriptor, scope and stager generalization, `stored.ts`, export client, container and Workflow branch, secret injection and redaction, REL-5 rules, `HAPSU_IMPORT_SOURCES` | **Existing PostHog tests pass**; only the REL-5 error-class cases may change. A test pins PostHog scope hashes and chunk IDs. Row-by-row `6.9.mixpanel` tests. Tests for truncated stream, mid-body reset, 429 wait, timezone, edge deduplication, no secret in params or output |
 | **3. Profile engine** | `#231` | `stored-profile.ts`, `/engage` paging, fetch steps, snapshot marker, profile baseline and verify, `user_traits` recipe | Row-by-row `6.9.mixpanel-profiles` tests. Tests for expired session, 429 mid-session, short page, restart limit, **live value beats older snapshot**, stable `event_id` across two values of `S`, profile-only resume |
 | **4. CLI** | `#232` | `runImport(source)`, probes, flags including `--no-profiles`, all modes, time estimate, status/upgrade/blocker text | CLI tests for both sources (including `6.9.mixpanel#timezone-probe-guard` row coverage); skew blocker fires before any secret write |
-| **5. Live proof and launch text** | `#233` | Complete §3.8 live scratch measurements, freeze `6.9.mixpanel*` `[Proposed]` → `[Confirmed]`, Mixpanel `ImportSpec`, seed (events and profiles), Check B/C/D, Check D workflow credentials, `get_status`, guides | Check D passes on a disposable instance; only then do user-facing docs say it is available |
+| **5. Live proof and launch text** | `#233` | §3.8 live scratch measurements, Mixpanel `ImportSpec`, seed (events and profiles), Check B/C/D wiring, Check C on a sanitized live recording, Check D workflow credentials, `get_status`, guides | Check C passes; user-facing docs say live Check B and Check D are not done yet |
+| **Follow-up: live checks and freeze** | `#246` | Live Check B and Check D on seeded day `2026-12-12`, then freeze `6.9.mixpanel*` `[Proposed]` → `[Confirmed]` | Check D passes on a disposable instance |
 
 - PRs 3 and 4 both build on PR 2 and can be written in parallel. Merge 3 first, so the CLI never offers profiles the engine cannot import.
 - If PR 2 needs to be smaller, split the pure PostHog refactor out first.
 - **Seeding events is easier than PostHog's.** `/import` accepts old events, so a seed dated 10 days back is readable at once under §3.2, with no 3-day wait. The `/import` auth for the seeded project still needs setting up.
 - **Seeded profiles are mutable**, so the seed job must own a fixed set of synthetic profiles and nothing else may write them. A paging check needs more than 1,000.
 - **Check D is red now** (`#200`). The audit traced it to an invalid staging Cloudflare token. Fix it before PR 5, or a Mixpanel failure cannot be told apart.
-- PR 5 creates Cloudflare resources and needs the PM's cost approval first.
+- Live Check D (`#246`) creates Cloudflare resources and needs a recorded cost approval first.
 - PR `#228` (CLI protected-instances refactor) has merged on `main` (`888114f`); PR 4 starts on top of it.
 
 ## 6. Decisions
