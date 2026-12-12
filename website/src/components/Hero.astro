@@ -154,7 +154,7 @@ const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
       </div>
       <div class="hp-session-body">
         <p class="hp-ask">How many people finished onboarding each day over the last 2 weeks?</p>
-        <p class="hp-say">I'll count the users who reached <code>onboarding_completed</code>, your last onboarding step.</p>
+        <p class="hp-say">I'll count the users who sent <code>onboarding_completed</code> each day.</p>
         <div class="hp-toolcall">
           <svg class="hp-chev" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
           <span class="hp-toolname">metric_timeseries</span>
@@ -223,7 +223,7 @@ const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
           </div>
         </div>
         <p class="hp-say">
-          About <b>{Math.round(average)} people</b> finished onboarding on a typical day. Weekdays run in the
+          About <b>{Math.round(average)} users</b> finished onboarding on a typical day. Weekdays run in the
           60s and 70s, weekends drop to the 40s, and {best.day} was the best day with {best.value}.
           Today is still filling in.
         </p>
