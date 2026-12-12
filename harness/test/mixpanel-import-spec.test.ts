@@ -3,10 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OracleBlockedError } from "../core/index.ts";
+import { markerDay } from "../import/check-b.ts";
 import { mixpanelService } from "../services/index.ts";
 import {
   createMixpanelImportSpec,
+  MIXPANEL_DEFAULT_SEED_V2,
   MIXPANEL_IMPORT_GENERATOR_V1,
+  MIXPANEL_IMPORT_GENERATOR_V2,
   mixpanelRegionFromHost,
 } from "../services/mixpanel/import.ts";
 
@@ -191,5 +194,65 @@ describe("Mixpanel ImportSpec (Node wrapper, issue #233)", () => {
       }
     })();
     await expect(blocked).rejects.toMatchObject({ verdict: "BLOCKED_RATE_LIMIT" });
+  });
+});
+
+describe("Mixpanel seed generator v2 and coerced marker days (design §3.8.1 row 3a)", () => {
+  const DATE_STRING = /"\d{4}-\d{2}-\d{2}"/;
+  const sent = (generatorVersion: string) => {
+    const spec = createMixpanelImportSpec();
+    const slice = spec.computeExpectedSlice({
+      generatorVersion,
+      seed: spec.defaultSeed,
+      day: "2026-12-12",
+    });
+    return [...slice.liveRequests, ...(slice.snapshotRequests ?? [])]
+      .map((r) => new TextDecoder().decode(r.body ?? new Uint8Array(0)))
+      .join("\n");
+  };
+
+  it("seeds v2 from now on and still reads days seeded with v1", () => {
+    const spec = createMixpanelImportSpec();
+    expect(spec.currentGeneratorVersion).toBe(MIXPANEL_IMPORT_GENERATOR_V2);
+    expect(spec.defaultSeed).toBe(MIXPANEL_DEFAULT_SEED_V2);
+    expect(spec.supportedGeneratorVersions).toEqual([
+      MIXPANEL_IMPORT_GENERATOR_V1,
+      MIXPANEL_IMPORT_GENERATOR_V2,
+    ]);
+    expect(() =>
+      spec.computeExpectedSlice({ generatorVersion: "v9", seed: "s", day: "2026-12-12" }),
+    ).toThrow(/Unsupported/);
+  });
+
+  it("sends no date-shaped string in v2, which Mixpanel would rewrite", () => {
+    expect(sent(MIXPANEL_IMPORT_GENERATOR_V1)).toMatch(DATE_STRING);
+    const v2 = sent(MIXPANEL_IMPORT_GENERATOR_V2);
+    expect(v2).not.toMatch(DATE_STRING);
+    expect(v2).toContain('"day":"2026-12-12#day"');
+    expect(v2).not.toContain("seed_day");
+  });
+
+  it("still sends v1's seed_day but does not assert its coerced value", () => {
+    const profiles = createMixpanelImportSpec().profiles;
+    const v1 = profiles?.computeExpectedProfiles({
+      generatorVersion: MIXPANEL_IMPORT_GENERATOR_V1,
+      seed: "hapsu-mixpanel-seed-v1",
+      day: "2026-12-12",
+    });
+    expect(new TextDecoder().decode(v1?.liveRequests[0]?.body)).toContain(
+      '"seed_day":"2026-12-12"',
+    );
+    expect(v1?.profiles[0]?.traits).not.toHaveProperty("seed_day");
+  });
+
+  it("reads a marker day as sent, as Mixpanel coerces it, and in the v2 form", () => {
+    expect(markerDay("2026-12-12")).toBe("2026-12-12");
+    expect(markerDay("2026-12-12T00:00:00")).toBe("2026-12-12");
+    expect(markerDay("2026-12-12T00:00:00.000")).toBe("2026-12-12");
+    expect(markerDay("2026-12-12#day")).toBe("2026-12-12");
+    // Any other time, or another suffix, is not the same day and must still mismatch.
+    for (const other of ["2026-12-12T16:00:00", "2026-12-11T16:00:00", "2026-12-12#x", "x"]) {
+      expect(markerDay(other)).toBe(other);
+    }
   });
 });

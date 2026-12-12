@@ -1,0 +1,26 @@
+{
+  "results": [
+    {
+      "$distinct_id": "seed-user-v2-2026-12-12",
+      "$properties": {
+        "$email": "seed-user-v2-2026-12-12@example.com",
+        "$name": "Seed User 2026-12-12",
+        "$user_id": "seed-user-v2-2026-12-12",
+        "hapsu_step": "2026-12-12#profile",
+        "plan": "pro",
+        "seed_name": "hapsu-mixpanel-seed-v2",
+        "$last_seen": "2026-12-11T19:36:07"
+      }
+    }
+  ],
+  "page": 0,
+  "session_id": "1700000000-RECORDED-SESSION-REDACTED",
+  "metadata": {
+    "min_sampling_factor": 1,
+    "starting_priority": "INVOCATION_PRIORITY_HIGH"
+  },
+  "page_size": 1000,
+  "total": 1,
+  "status": "ok",
+  "computed_at": "2026-12-12T03:37:10.251728+00:00"
+}

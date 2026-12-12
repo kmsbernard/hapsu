@@ -100,8 +100,12 @@ export async function fetchProfilePages(options: {
     pausedAlready = false;
     await onPage(page.profiles);
     read++;
+    // Both come from page 0; later pages leave them out, which is not a short result.
     const total = position.total ?? page.total ?? 0;
     const pageSize = position.pageSize ?? page.pageSize;
+    if (pageSize === null) {
+      throw new MixpanelExportError("Mixpanel profiles: no page size from page 0", "failed");
+    }
     position = {
       page: position.page + 1,
       sessionId: page.sessionId,

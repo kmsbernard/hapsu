@@ -34,8 +34,14 @@ export interface StoredMixpanelEvent {
   readonly [key: string]: unknown;
 }
 
-/** Keys Mixpanel adds on its servers. Read where a column needs them, then dropped. */
+/**
+ * Keys Mixpanel adds on its servers. Read where a column needs them, then dropped. `$import` marks
+ * rows sent to `/import` (measured on scratch, design §3.8.1). Mixpanel also fills `$user_id` on
+ * exported events the client sent without one; that key is kept (spec `6.9.mixpanel`
+ * `distinct_id_kind`).
+ */
 export const MIXPANEL_SERVER_ADDED_KEYS: ReadonlySet<string> = new Set([
+  "$import",
   "$mp_api_endpoint",
   "$mp_api_timestamp_ms",
   "$mp_event_size",

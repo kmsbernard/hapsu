@@ -21,8 +21,8 @@ import { bytesToUtf8, type RawRequest } from "../../core/index.ts";
 import { mixpanelManifest } from "../../protocols/index.ts";
 import {
   createPureMixpanelImportSpec,
-  MIXPANEL_DEFAULT_SEED_V1,
-  MIXPANEL_IMPORT_GENERATOR_V1,
+  MIXPANEL_DEFAULT_SEED_CURRENT,
+  MIXPANEL_IMPORT_GENERATOR_CURRENT,
 } from "./import-spec.ts";
 
 const QUERY_HOSTS: Readonly<Record<string, string>> = {
@@ -141,8 +141,8 @@ async function main(argv: readonly string[]): Promise<number> {
   const day = now.toISOString().slice(0, 10);
   const spec = createPureMixpanelImportSpec();
   const slice = spec.computeExpectedSlice({
-    generatorVersion: MIXPANEL_IMPORT_GENERATOR_V1,
-    seed: MIXPANEL_DEFAULT_SEED_V1,
+    generatorVersion: MIXPANEL_IMPORT_GENERATOR_CURRENT,
+    seed: MIXPANEL_DEFAULT_SEED_CURRENT,
     day,
     now,
   });
@@ -171,7 +171,9 @@ async function main(argv: readonly string[]): Promise<number> {
     }
   };
   for (const req of [...slice.liveRequests, ...(slice.snapshotRequests ?? [])]) await send(req);
-  console.log(`sent v1 slice for ${day} to mixpanel/scratch at ${now.toISOString()}`);
+  console.log(
+    `sent ${MIXPANEL_IMPORT_GENERATOR_CURRENT} slice for ${day} to mixpanel/scratch at ${now.toISOString()}`,
+  );
 
   const exportHost = (project.export_host ?? "https://data.mixpanel.com").replace(/\/$/, "");
   const wanted = new Set(slice.expectedEventIds);
@@ -205,8 +207,8 @@ async function main(argv: readonly string[]): Promise<number> {
 
   const region = exportHost.includes("-eu") ? "eu" : exportHost.includes("-in") ? "in" : "us";
   const expectedProfile = spec.profiles?.computeExpectedProfiles({
-    generatorVersion: MIXPANEL_IMPORT_GENERATOR_V1,
-    seed: MIXPANEL_DEFAULT_SEED_V1,
+    generatorVersion: MIXPANEL_IMPORT_GENERATOR_CURRENT,
+    seed: MIXPANEL_DEFAULT_SEED_CURRENT,
     day,
     now,
   });
@@ -274,8 +276,8 @@ async function main(argv: readonly string[]): Promise<number> {
     note: "",
     redactedFields: [...replaced].sort(),
     service: "mixpanel",
-    generatorVersion: MIXPANEL_IMPORT_GENERATOR_V1,
-    seed: MIXPANEL_DEFAULT_SEED_V1,
+    generatorVersion: MIXPANEL_IMPORT_GENERATOR_CURRENT,
+    seed: MIXPANEL_DEFAULT_SEED_CURRENT,
     day,
     now: now.toISOString(),
     projectId: "proj_mixpanel_py",

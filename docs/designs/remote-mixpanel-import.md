@@ -178,7 +178,7 @@ Anything not listed follows the live `/track` mapping (spec 6.3) through the sam
 | `context.ip` | NULL; no sampled or probed row carried an IP |
 | `source_protocol` | `mixpanel` |
 
-**Strip after use** (otherwise they stay in `properties` [run]): `$mp_api_endpoint`, `$mp_api_timestamp_ms`, `$mp_event_size`, `$mp_raw_user_agent`, `mp_processing_time_ms`, `mp_country_code`, `$region`, `$city`. The sample also shows `$distinct_id_before_identity`, `$is_reshuffled` and `$preshuffle_distinct_id`; strip them once confirmed to be server-added.
+**Strip after use** (otherwise they stay in `properties` [run]): `$import` (on `/import` rows, measured §3.8.1), `$mp_api_endpoint`, `$mp_api_timestamp_ms`, `$mp_event_size`, `$mp_raw_user_agent`, `mp_processing_time_ms`, `mp_country_code`, `$region`, `$city`. The sample also shows `$distinct_id_before_identity`, `$is_reshuffled` and `$preshuffle_distinct_id`; strip them once confirmed to be server-added.
 
 **Deduplication limits**
 - React Native SDKs send no `$insert_id`, so live rows get `h1:` IDs while exported rows carry Mixpanel's ID. An event sent to **both** systems does not collapse. As with PostHog, the guide must say: no dual sending.
@@ -228,7 +228,7 @@ For profiles, also on `mixpanel/scratch` (needs more than 1,000 synthetic profil
 
 #### 3.8.1 Results, 2026-12-12 (`mixpanel/scratch`, US region)
 
-Measured with `pnpm harness measure mixpanel-import` (02:34Z to 03:15Z) and one capture with `harness/services/mixpanel/record-scratch-fixture.ts` (03:16Z). Synthetic data only, sent with `ip=0` and `$ip: "0"`. The sanitized report stays in the harness state directory. These results do **not** freeze the spec rows: Check D has not run, and the findings marked **differs** below need a decision first.
+Measured with `pnpm harness measure mixpanel-import` (02:34Z to 03:15Z) and one capture with `harness/services/mixpanel/record-scratch-fixture.ts` (03:16Z). Synthetic data only, sent with `ip=0` and `$ip: "0"`. The sanitized report stays in the harness state directory. These results do **not** freeze the spec rows: Check D has not run. The findings marked **differs** were decided by the PM on 2026-12-12 (§3.8.2) and are written into spec 6.9.
 
 | # | Question | Measured | Effect |
 |---|---|---|---|
@@ -251,8 +251,23 @@ Other §3 items:
 - **Empty gzip body:** `/export` for a future day answered HTTP 400, 73 bytes, no `Content-Encoding`. An empty **past** day was not tested, so how an empty successful export looks is still **inconclusive**.
 - **Run-guard floor (§3.3):** 14 rows with both stamps, none with `t` ahead of `s`. Too few rows to set a minimum-row floor; **inconclusive**.
 - **Probe guard 30-minute threshold:** the observed `s − t` median (3.8 s) is far inside 30 minutes; the override was not exercised.
-- **Seeded day 2026-12-12:** it was seeded with the same generator, so its marker's `hapsu_harness.day` will come back as `"2026-12-12T00:00:00"` too; Check B and Check D on that day are expected to fail the marker check until row 3a is decided.
-- **Live recording for Check C:** the capture is clean (synthetic values, no IP, no location, session handle replaced) but does not pass Check C, because of rows 3 and 3a and the profile `$user_id`. The synthetic fixture and its recording waiver stay until those are decided.
+- **Seeded day 2026-12-12:** seeded with generator v1, so its marker's `hapsu_harness.day` comes back as `"2026-12-12T00:00:00"`. The harness marker parser now reads that form as the same day, and the v1 profile check no longer asserts `seed_day` (returned shifted to project time). Replaying both scratch captures through the Check B event verifier and the profile snapshot check passes, so the day stays usable for Check B and D without re-seeding.
+- **Live recording for Check C:** the first capture (03:16Z, v1) failed Check C on rows 3 and 3a and the profile `$user_id`. After the decisions below, a second capture (03:36Z, v2 seed, no date-shaped string) passes Check C and replaced the synthetic fixture: `fixtures/mixpanel/export/v2/2026-12-12.*`. Its one remaining live-vs-import difference, the marker's server-filled `$user_id`, is a documented parity waiver (`MIXPANEL_IMPORT_PARITY_WAIVERS`, spec `6.9.mixpanel` `distinct_id_kind`).
+- **Pager (row 8):** the `/engage` client required `page_size` on every page, so the live page-1 shape (no `total`, no `page_size`) would have raised `session_lost` and a false `profiles_restart`. Fixed: both are read from page 0 only, with a test.
+- **Optional empty-day probe:** skipped; no empty closed past day on scratch was evident.
+
+#### 3.8.2 Decisions on the measurements (PM, 2026-12-12)
+
+| Finding | Decision | Where |
+|---|---|---|
+| Date-string coercion (row 3a) | Not reversed in the importer; documented. Future seeds use generator v2, which sends no date-shaped string; the harness marker parser accepts `YYYY-MM-DD`, `YYYY-MM-DDT00:00:00` and the v2 `YYYY-MM-DD#day` | Spec `6.9.mixpanel` "Everything not listed below", `6.9.mixpanel-profiles` `traits`, migration guide §6; `harness/import/check-b.ts` `markerDay`, `harness/services/mixpanel/import-spec.ts` |
+| Server-filled `$user_id` on events (row 3) | Kept. Such rows carry `user_id`, `distinct_id_kind = user`, and may emit an import-only `observed` edge when `$device_id` is present | Spec `6.9.mixpanel` `distinct_id_kind`, `identity_edges` |
+| Server-added `$user_id`, `$device_id` on profiles (row 10) | Dropped | Spec `6.9.mixpanel-profiles` removed keys; `MIXPANEL_PROFILE_REMOVED_KEYS` |
+| `$import` (row 3) | Dropped. The three unconfirmed keys stay unstripped, clause open | Spec `6.9.mixpanel` server keys; `MIXPANEL_SERVER_ADDED_KEYS` |
+| `$last_seen` in project time (row 9) | No new input. `--mixpanel-timezone` stays event time; under default `UTC` profile `occurred_at` can be off by the project offset (≤ ±14 h); raw value kept in `traits.$last_seen`; the 48-hour incremental margin absorbs any offset with ≥ 34 h to spare | Spec `6.9.mixpanel-profiles` `occurred_at`, incremental rule; migration guide §5 |
+| `total` on page 0 only (row 8) | Read `total` and `page_size` from page 0 only; reworded the short-total restart rule | Spec operational rules, profile paging; `mixpanel-client.ts`, `mixpanel-profiles.ts` |
+| Freeze | Both tables stay `[Proposed]`; each freezes only after live Check D passes, with unmeasured sub-clauses marked `[unverified]` | Spec 6.9 table headers |
+| Unmeasured items (`$merge` export, Original ID Merge, throughput, page quota, session expiry beyond 15 min and result-set freezing, `Consumer` role, dense-day memory, empty-day export, run-guard floor, probe override, filter reliability) | Left open and documented; they do not block PR 5 | This section; `[unverified]` in spec 6.9 |
 
 ### 3.9 User profiles (`/engage`)
 

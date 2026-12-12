@@ -131,6 +131,8 @@ const ROW_TESTS: Record<(typeof COVERED_ROWS)[number], () => Promise<void>> = {
       ip: "203.0.113.8",
       $ios_devices: ["apns-token"],
       $android_devices: ["fcm-token"],
+      $user_id: "server-user",
+      $device_id: "server-device",
       $initial_referrer: "https://a.example/x?q=1",
       $referrer: "https://b.example/y?q=2",
       $current_url: "https://c.example/z?q=3",
@@ -138,6 +140,10 @@ const ROW_TESTS: Record<(typeof COVERED_ROWS)[number], () => Promise<void>> = {
     const privacy = { collectIp: true, collectUserAgent: true, stripUrlQuery: false };
     const kept = await row(value, { privacy });
     expect(JSON.stringify(kept)).not.toMatch(/203\.0\.113|apns-token|fcm-token/);
+    // Mixpanel adds `$user_id` and `$device_id` to profiles on its servers; both are dropped.
+    expect(kept.traits).not.toHaveProperty("$user_id");
+    expect(kept.traits).not.toHaveProperty("$device_id");
+    expect(JSON.stringify(kept)).not.toMatch(/server-user|server-device/);
     expect(Object.keys(kept.traits as Props)).not.toEqual(
       expect.arrayContaining([expect.stringMatching(/^\$?ip$|_devices$/)]),
     );

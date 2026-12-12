@@ -25,13 +25,5 @@
     "reason": "The 2026-12-10 live captures (#129) recorded INITIAL_PURCHASE (unsigned and HMAC-signed) and the dashboard TEST event (HMAC-signed) from a throwaway project. The other types were not captured: the purchases had no trial period, no RENEWAL arrived before teardown (the recorded period is 5 minutes), and the sessions did not produce TRANSFER, PURCHASE_REDEEMED, INVOICE_ISSUANCE or a refund CANCELLATION; unknown-type is a synthetic forward-compatibility case. The constructed TEST stays next to the recorded one because the vendor signing secret is never committed, so only the constructed fixture exercises TEST with a signature CI can verify. The fixtures are rendered from RevenueCat published sample events, cross-checked against the official webhook, sample-event and event-field docs and an independent Python HMAC vector.",
     "approved_by": "maintainer",
     "approved_on": "2026-12-10"
-  },
-  {
-    "id": "mixpanel-import-export-v1-synthetic",
-    "scope": "mixpanel/export",
-    "fixtures": ["fixtures/mixpanel/export/v1/2026-12-07.seed.json"],
-    "reason": "The Mixpanel import Check C fixture (2026-12-07.jsonl events and 2026-12-07.engage.json profiles, described by this seed file) is built from the v1 seed slice and the documented /api/2.0/export and /api/query/engage response shapes, because no Mixpanel seeded day had been captured when the harness ImportSpec landed (#233). Live measurements on mixpanel/seeded are not yet authorized. Replace it with a sanitized capture of a closed seeded day and remove this waiver once that capture exists.",
-    "approved_by": "pending maintainer approval (#233)",
-    "approved_on": "2026-12-12"
   }
 ]

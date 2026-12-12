@@ -38,6 +38,19 @@ function parseJsonObject(val: unknown): Record<string, unknown> | null {
   return null;
 }
 
+/**
+ * The UTC day a marker's `hapsu_harness.day` names, in any form a vendor returns it:
+ * - `YYYY-MM-DD` as sent;
+ * - `YYYY-MM-DDT00:00:00` (optionally with zero fractional seconds), which is how Mixpanel's export
+ *   returns a date-shaped string it parsed (design §3.8.1 row 3a; the v1 Mixpanel seed);
+ * - `YYYY-MM-DD#day`, the Mixpanel v2 seed form, which no vendor parses as a date.
+ * Anything else comes back unchanged, so a wrong day still mismatches.
+ */
+export function markerDay(value: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.0+)?|#day)?$/.exec(value);
+  return m ? (m[1] as string) : value;
+}
+
 /** Extracts the seed marker metadata from normalized imported events (§9.2). */
 export function findSeedMarker(events: readonly EventsRow[]): MarkerInfo | null {
   for (const row of events) {
@@ -59,7 +72,7 @@ export function findSeedMarker(events: readonly EventsRow[]): MarkerInfo | null 
         return {
           generatorVersion: tag.generator_version,
           seed: tag.seed,
-          day: tag.day,
+          day: markerDay(tag.day),
           eventId: row.event_id,
         };
       }

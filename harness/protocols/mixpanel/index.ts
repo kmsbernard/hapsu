@@ -604,12 +604,5 @@ export const mixpanelManifest: ProtocolHarness = {
       reason:
         "Refused in v0 per spec 6.2 decision 15 (#109) with 400 import_not_supported (covered by mixpanel-auxiliary.test.ts). History comes in through `hapsu import mixpanel` (Raw Data Export, spec 6.9.mixpanel), whose Check C replays fixtures/mixpanel/export/",
     },
-    {
-      kind: "other",
-      target: "import:export-v1",
-      reason:
-        "The Mixpanel import Check C fixture (fixtures/mixpanel/export/v1) is synthetic until a closed seeded day is captured",
-      recordingWaiverId: "mixpanel-import-export-v1-synthetic",
-    },
   ],
 };

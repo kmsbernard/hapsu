@@ -18,11 +18,17 @@ export interface StoredMixpanelProfile {
   readonly [key: string]: unknown;
 }
 
-/** Never imported: addresses, and push tokens, which are credentials. */
+/**
+ * Never imported: addresses; push tokens, which are credentials; and the `$user_id` and
+ * `$device_id` that Mixpanel adds to `/engage` profiles on its servers (measured on scratch, design
+ * §3.8.1), which a live `/engage` update does not carry.
+ */
 export const MIXPANEL_PROFILE_REMOVED_KEYS: ReadonlySet<string> = new Set([
   ...IP_KEYS,
   "$ios_devices",
   "$android_devices",
+  "$user_id",
+  "$device_id",
 ]);
 
 /** A profile without any property to store. Skipped and counted, not an error. */

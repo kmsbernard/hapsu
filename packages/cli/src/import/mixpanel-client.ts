@@ -122,8 +122,12 @@ export interface ProfilePageRequest {
 
 export interface ProfilePage {
   readonly sessionId: string | null;
-  readonly pageSize: number;
-  /** Profiles in the whole result. Mixpanel may send it only with the first page. */
+  /**
+   * `total` and `page_size` come with page 0 only: Mixpanel leaves both out of later pages
+   * (measured on scratch, design §3.8.1). Read them from page 0; null on a page without them.
+   */
+  readonly pageSize: number | null;
+  /** Profiles in the whole result. */
   readonly total: number | null;
   readonly profiles: readonly unknown[];
 }
@@ -233,8 +237,9 @@ export class MixpanelClient {
       unknown
     >;
     const session = typeof body.session_id === "string" && body.session_id ? body.session_id : null;
+    const pageSize = isCount(body.page_size) && body.page_size > 0 ? body.page_size : null;
     const problem =
-      !Array.isArray(body.results) || !isCount(body.page_size) || body.page_size === 0
+      !Array.isArray(body.results) || (page === 0 && pageSize === null)
         ? "unexpected response"
         : page === 0 && !isCount(body.total)
           ? "the response has no total"
@@ -248,7 +253,7 @@ export class MixpanelClient {
     }
     return {
       sessionId: session ?? sessionId,
-      pageSize: body.page_size as number,
+      pageSize,
       total: isCount(body.total) ? body.total : null,
       profiles: body.results as unknown[],
     };
@@ -257,7 +262,7 @@ export class MixpanelClient {
   /** How many profiles a full import would fetch. One request. */
   async countProfiles(): Promise<{ readonly total: number; readonly pageSize: number }> {
     const { total, pageSize } = await this.fetchProfilePage({ page: 0 });
-    return { total: total as number, pageSize };
+    return { total: total as number, pageSize: pageSize as number };
   }
 
   /** Sends one request and streams its decompressed body. */

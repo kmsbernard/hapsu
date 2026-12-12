@@ -28,6 +28,33 @@ import { deterministicUuidPure } from "../posthog/import-spec.ts";
 
 export const MIXPANEL_IMPORT_GENERATOR_V1 = "v1";
 export const MIXPANEL_DEFAULT_SEED_V1 = "hapsu-mixpanel-seed-v1";
+/**
+ * v2 carries no date-shaped string. Mixpanel rewrites a `YYYY-MM-DD` property value as
+ * `YYYY-MM-DDT00:00:00` on export, and on profiles also shifts it to project time (design §3.8.1
+ * row 3a), so v1's `hapsu_harness.day` and `seed_day` do not come back as sent. v2 writes the day
+ * as `YYYY-MM-DD#day`, like `hapsu_step`, which Mixpanel leaves alone, and sends no `seed_day`.
+ */
+export const MIXPANEL_IMPORT_GENERATOR_V2 = "v2";
+export const MIXPANEL_DEFAULT_SEED_V2 = "hapsu-mixpanel-seed-v2";
+/** What a new seed or capture uses. v1 stays readable for days already seeded with it. */
+export const MIXPANEL_IMPORT_GENERATOR_CURRENT = MIXPANEL_IMPORT_GENERATOR_V2;
+export const MIXPANEL_DEFAULT_SEED_CURRENT = MIXPANEL_DEFAULT_SEED_V2;
+const MIXPANEL_GENERATOR_VERSIONS: readonly string[] = [
+  MIXPANEL_IMPORT_GENERATOR_V1,
+  MIXPANEL_IMPORT_GENERATOR_V2,
+];
+
+function supportedGenerator(version: string): string {
+  if (!MIXPANEL_GENERATOR_VERSIONS.includes(version)) {
+    throw new Error(`Unsupported Mixpanel seed generator version: "${version}"`);
+  }
+  return version;
+}
+
+/** The `hapsu_harness.day` value a generator writes. */
+function taggedDay(version: string, day: string): string {
+  return version === MIXPANEL_IMPORT_GENERATOR_V1 ? day : `${day}#day`;
+}
 
 /** Seeded projects are created after 2023, so Mixpanel stores and exports their times in UTC. */
 const SEEDED_PROJECT_TIMEZONE = new MixpanelProjectTimezone("UTC");
@@ -35,10 +62,25 @@ const SEEDED_PROJECT_TIMEZONE = new MixpanelProjectTimezone("UTC");
 /**
  * Documented live-vs-import differences for Mixpanel events (spec `6.9.mixpanel`).
  * The seed slice sends no `$identify` (the export leaves it out) and gives every event an
- * `$insert_id`, so no column needs a waiver. Phase 2 live captures may add entries here; each must
- * name the spec row that allows it.
+ * `$insert_id`. The marker is the one seed event sent without `$user_id`: Mixpanel fills it in
+ * (equal to `distinct_id`) on export, and the import keeps it, so only the imported row is `user`.
  */
-export const MIXPANEL_IMPORT_PARITY_WAIVERS: readonly ImportParityWaiver[] = [];
+const SERVER_FILLED_USER_ID =
+  "Mixpanel fills $user_id (equal to distinct_id) on exported events the client sent without one; the import keeps it, so the row carries user_id and distinct_id_kind = user where live /track has neither (measured on scratch 2026-12-12, design §3.8.1 row 3)";
+export const MIXPANEL_IMPORT_PARITY_WAIVERS: readonly ImportParityWaiver[] = [
+  {
+    field: "user_id",
+    eventName: "hapsu_seed_marker",
+    reason: SERVER_FILLED_USER_ID,
+    briefRef: "spec 6.9.mixpanel distinct_id_kind",
+  },
+  {
+    field: "distinct_id_kind",
+    eventName: "hapsu_seed_marker",
+    reason: SERVER_FILLED_USER_ID,
+    briefRef: "spec 6.9.mixpanel distinct_id_kind",
+  },
+];
 
 /**
  * Traits only the `/engage` snapshot carries: Mixpanel sets `$last_seen` itself. Confirm the full
@@ -53,13 +95,18 @@ interface SeedIds {
   readonly markerUser: string;
 }
 
-function seedIds(day: string): SeedIds {
-  const deviceId = `seed-device-${day}`;
+/**
+ * v2 IDs carry a `v2-` infix, so a v2 slice sent to a project that already holds the v1 profile for
+ * the same day (scratch captures) does not merge into it and inherit v1's `seed_day`.
+ */
+function seedIds(version: string, day: string): SeedIds {
+  const tag = version === MIXPANEL_IMPORT_GENERATOR_V1 ? "" : `${version}-`;
+  const deviceId = `seed-device-${tag}${day}`;
   return {
     deviceId,
     anonDistinctId: `$device:${deviceId}`,
-    userId: `seed-user-${day}`,
-    markerUser: `seed-marker-${day}`,
+    userId: `seed-user-${tag}${day}`,
+    markerUser: `seed-marker-${tag}${day}`,
   };
 }
 
@@ -85,24 +132,26 @@ function renderSync(
 }
 
 /**
- * The v1 seed slice: five `/track` events from the Python sender (anonymous, identified with both
- * IDs, page view, non-ASCII, marker) and one `/engage` `$set` profile.
+ * The seed slice (v1 and v2): five `/track` events from the Python sender (anonymous, identified
+ * with both IDs, page view, non-ASCII, marker) and one `/engage` `$set` profile. v2 differs only in
+ * carrying no date-shaped string (see `MIXPANEL_IMPORT_GENERATOR_V2`).
  *
  * Left out on purpose: `$identify` (the export leaves it out, H5) and `$create_alias` (whether the
  * export keeps it is design §3.8 item 1, still unmeasured).
  */
-function buildV1Slice(options: {
+function buildSlice(options: {
+  readonly generatorVersion: string;
   readonly seed: string;
   readonly day: string;
   readonly now?: Date | undefined;
 }): ExpectedSeedSlice {
   const { seed, day } = options;
+  const version = supportedGenerator(options.generatorVersion);
   const now = options.now ?? new Date(`${day}T12:00:00.000Z`);
   const { sender, fakeKey } = pythonSender();
-  const ids = seedIds(day);
-  const id = (label: string) =>
-    deterministicUuidPure(`mixpanel-${MIXPANEL_IMPORT_GENERATOR_V1}`, seed, day, label);
-  const baseTag = { kind: "seed", generator_version: MIXPANEL_IMPORT_GENERATOR_V1, seed, day };
+  const ids = seedIds(version, day);
+  const id = (label: string) => deterministicUuidPure(`mixpanel-${version}`, seed, day, label);
+  const baseTag = { kind: "seed", generator_version: version, seed, day: taggedDay(version, day) };
 
   const eventSpecs: { label: string; call: Call }[] = [
     {
@@ -174,10 +223,10 @@ function buildV1Slice(options: {
   const calls = eventSpecs.map((s) => s.call);
   const eventIds = eventSpecs.map((s) => id(s.label));
   const track = renderSync(calls, { key: fakeKey, now, eventIds });
-  const profiles = buildV1Profiles({ seed, day, now });
+  const profiles = buildProfiles({ generatorVersion: version, seed, day, now });
 
   return {
-    generatorVersion: MIXPANEL_IMPORT_GENERATOR_V1,
+    generatorVersion: version,
     seed,
     day,
     markerEventId: id("seed_marker"),
@@ -200,20 +249,23 @@ function withoutRequestGeo(req: RawRequest): RawRequest {
   return { ...req, query: query.toString() };
 }
 
-function buildV1Profiles(options: {
+function buildProfiles(options: {
+  readonly generatorVersion: string;
   readonly seed: string;
   readonly day: string;
   readonly now?: Date | undefined;
 }): { readonly profiles: readonly ExpectedProfile[]; readonly liveRequests: RawRequest[] } {
   const { seed, day } = options;
+  const version = supportedGenerator(options.generatorVersion);
   const now = options.now ?? new Date(`${day}T12:00:00.000Z`);
   const { fakeKey } = pythonSender();
-  const ids = seedIds(day);
+  const ids = seedIds(version, day);
   const traits = {
     $email: `${ids.userId}@example.com`,
     $name: `Seed User ${day}`,
     plan: "pro",
-    seed_day: day,
+    // v1 only: a date-shaped string, which `/engage` returns shifted to project time.
+    ...(version === MIXPANEL_IMPORT_GENERATOR_V1 ? { seed_day: day } : {}),
     seed_name: seed,
   };
   const marker = `${day}#profile`;
@@ -228,8 +280,11 @@ function buildV1Profiles(options: {
     unknown
   >[];
   const withoutGeo = records.map((r) => ({ ...r, $ip: "0" }));
+  // v1's `seed_day` is sent but not asserted: `/engage` returns it as a datetime shifted to the
+  // project's timezone (design §3.8.1 row 3a), whose offset the harness does not know.
+  const { seed_day: _unasserted, ...asserted } = traits as typeof traits & { seed_day?: string };
   return {
-    profiles: [{ distinctId: ids.userId, traits: { ...traits, hapsu_step: marker } }],
+    profiles: [{ distinctId: ids.userId, traits: { ...asserted, hapsu_step: marker } }],
     liveRequests: [{ ...engage, body: utf8ToBytes(JSON.stringify(withoutGeo)) }],
   };
 }
@@ -349,10 +404,7 @@ export const MIXPANEL_PROFILE_SNAPSHOT: ProfileSnapshotSpec = {
   },
 
   computeExpectedProfiles(args) {
-    if (args.generatorVersion !== MIXPANEL_IMPORT_GENERATOR_V1) {
-      throw new Error(`Unsupported Mixpanel seed generator version: "${args.generatorVersion}"`);
-    }
-    return buildV1Profiles(args);
+    return buildProfiles(args);
   },
 
   isSnapshotRow(row, snapshotDay) {
@@ -372,9 +424,9 @@ export function createPureMixpanelImportSpec(): Omit<
     service: "mixpanel",
     protocol: "mixpanel",
     stagingPrefix: "import/staging/",
-    currentGeneratorVersion: MIXPANEL_IMPORT_GENERATOR_V1,
-    defaultSeed: MIXPANEL_DEFAULT_SEED_V1,
-    supportedGeneratorVersions: [MIXPANEL_IMPORT_GENERATOR_V1],
+    currentGeneratorVersion: MIXPANEL_IMPORT_GENERATOR_CURRENT,
+    defaultSeed: MIXPANEL_DEFAULT_SEED_CURRENT,
+    supportedGeneratorVersions: MIXPANEL_GENERATOR_VERSIONS,
     liveParityWaivers: MIXPANEL_IMPORT_PARITY_WAIVERS,
     profiles: MIXPANEL_PROFILE_SNAPSHOT,
 
@@ -404,10 +456,7 @@ export function createPureMixpanelImportSpec(): Omit<
     },
 
     computeExpectedSlice(args): ExpectedSeedSlice {
-      if (args.generatorVersion === MIXPANEL_IMPORT_GENERATOR_V1) {
-        return buildV1Slice(args);
-      }
-      throw new Error(`Unsupported Mixpanel seed generator version: "${args.generatorVersion}"`);
+      return buildSlice(args);
     },
 
     readableDays(): DayRange {

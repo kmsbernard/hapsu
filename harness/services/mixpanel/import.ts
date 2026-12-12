@@ -33,15 +33,23 @@ import {
   buildSyntheticMixpanelEngageRecords,
   buildSyntheticMixpanelExportLines,
   createPureMixpanelImportSpec,
+  MIXPANEL_DEFAULT_SEED_CURRENT,
   MIXPANEL_DEFAULT_SEED_V1,
+  MIXPANEL_DEFAULT_SEED_V2,
+  MIXPANEL_IMPORT_GENERATOR_CURRENT,
   MIXPANEL_IMPORT_GENERATOR_V1,
+  MIXPANEL_IMPORT_GENERATOR_V2,
 } from "./import-spec.ts";
 
 export {
   buildSyntheticMixpanelEngageRecords,
   buildSyntheticMixpanelExportLines,
+  MIXPANEL_DEFAULT_SEED_CURRENT,
   MIXPANEL_DEFAULT_SEED_V1,
+  MIXPANEL_DEFAULT_SEED_V2,
+  MIXPANEL_IMPORT_GENERATOR_CURRENT,
   MIXPANEL_IMPORT_GENERATOR_V1,
+  MIXPANEL_IMPORT_GENERATOR_V2,
 };
 
 /**
@@ -308,7 +316,7 @@ export function createMixpanelImportSpec(): CheckableImportSpec {
         }
         eventCount += trackRecordCount(req);
       }
-      return { day, generatorVersion: MIXPANEL_IMPORT_GENERATOR_V1, eventCount };
+      return { day, generatorVersion: MIXPANEL_IMPORT_GENERATOR_CURRENT, eventCount };
     },
 
     async *exportDay(day: string): AsyncIterable<unknown> {

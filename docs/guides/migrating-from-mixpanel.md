@@ -1,7 +1,7 @@
 # Migrating from Mixpanel
 
 > [!NOTE]
-> **Verification status:** `hapsu import mixpanel` is implemented and tested offline: unit tests, contract tests, container tests, and the verification harness's offline import checks, which replay synthetic `/export` and `/engage` responses. **Two things are still pending:** the live Mixpanel measurements (design §3.8) and a live end-to-end import check (Check D) on a temporary instance. Until both pass, the Mixpanel row rules in spec 6.9 (`6.9.mixpanel`, `6.9.mixpanel-profiles`) stay **[Proposed]**, and details on this page may still change, such as the server-added keys Hapsu drops, the `$last_seen` format, and profile paging limits. Progress is tracked in [#233](https://github.com/kmsbernard/hapsu/issues/233).
+> **Verification status:** `hapsu import mixpanel` is implemented and tested offline: unit tests, contract tests, container tests, and the verification harness's offline import checks, which replay `/export` and `/engage` responses recorded live from a Mixpanel test project. The live Mixpanel measurements (design §3.8.1) are done, and their results are on this page. **Still pending:** a live end-to-end import check (Check D) on a temporary instance. Until it passes, the Mixpanel row rules in spec 6.9 (`6.9.mixpanel`, `6.9.mixpanel-profiles`) stay **[Proposed]**, and details on this page may still change. Some details were not measured yet, such as whether the read-only `Consumer` role can read profiles and how large a profile import can be. Progress is tracked in [#233](https://github.com/kmsbernard/hapsu/issues/233).
 
 If your app already sends events to Mixpanel, you can move to Hapsu without rewriting tracking calls:
 
@@ -100,12 +100,13 @@ By default, each run imports a snapshot of your Mixpanel user profiles, as they 
 
 - Each profile becomes one `$identify` row. All profile properties keep their names in `traits` (`$email`, `$name`, `$created`, `$last_seen`, custom keys).
 - `received_at` and `__ingest_ts` are the run's last closed day `S` at `00:00` UTC. `occurred_at` is `$last_seen`, clamped to `[S - 30 days, S]`.
+- **`$last_seen` is in project time.** Mixpanel's `/engage` returns `$last_seen` and date-valued traits in your project's timezone, without an offset, even on projects created after 2023 whose events are in UTC. `--mixpanel-timezone` describes event time only (pass it for pre-2023 projects, where it also converts `$last_seen`); there is no separate profile timezone option. With the default `UTC`, a profile's `occurred_at` can therefore be off from true UTC by up to your project's UTC offset (at most ±14 hours). The raw value stays unchanged in `traits.$last_seen`.
 - An unchanged profile keeps the same `event_id` across runs. A changed profile gets a new one.
-- `$ip`, `ip`, and push tokens (`$ios_devices`, `$android_devices`) are always removed.
+- `$ip`, `ip`, push tokens (`$ios_devices`, `$android_devices`), and the `$user_id` and `$device_id` that Mixpanel adds to profiles on its servers are always removed.
 
 **Profiles usually contain personal data** such as names and email addresses. Pass `--no-profiles` to leave them out. If an earlier run of the project used `--no-profiles` and this one does not, the CLI asks you to confirm.
 
-**Incremental profile runs.** After the first snapshot, later runs fetch only profiles whose `$last_seen` is no more than 2 days older than the previous snapshot. A profile changed in Mixpanel without updating `$last_seen` (for example, by a server-side `$set`) is not picked up again. To take a full snapshot, run with `--no-watermark` or an explicit `--from`. Live Mixpanel measurements still have to confirm that `$last_seen` filtering is reliable. If they show it is not, incremental runs will be changed to fetch all profiles. Today, use `--no-watermark` when you need a full snapshot.
+**Incremental profile runs.** After the first snapshot, later runs fetch only profiles whose `$last_seen` is no more than 2 days older than the previous snapshot. A profile changed in Mixpanel without updating `$last_seen` (for example, by a server-side `$set`) is not picked up again. To take a full snapshot, run with `--no-watermark` or an explicit `--from`. Mixpanel evaluates this filter in project time; the 2-day (48-hour) margin covers every timezone offset (at most 14 hours) with at least 34 hours to spare. Live Mixpanel measurements still have to confirm that `$last_seen` filtering is reliable. If they show it is not, incremental runs will be changed to fetch all profiles. Today, use `--no-watermark` when you need a full snapshot.
 
 **Reading traits.** Use the full retention window in trait queries, not just the last 30 days, so that profiles stamped at `S - 30 days` stay visible. `get_schema`'s `user_traits` recipe and the [SQL guide](./sql-guide.md#latest-user-traits-per-user) already do this.
 
@@ -122,7 +123,12 @@ By default, each run imports a snapshot of your Mixpanel user profiles, as they 
 | `context.ip` | `NULL` | Not set |
 | `country_code` | From Mixpanel's geo keys, client senders only | `NULL` (`$country_code` stays in `traits`) |
 
-Keys that Mixpanel adds on its servers (`$mp_api_endpoint`, `$mp_api_timestamp_ms`, `mp_processing_time_ms`, `mp_country_code`, `$region`, `$city`, and similar) are used and then dropped, so they never stay in `properties`. Spec 6.9 has the authoritative tables. They stay **[Proposed]** until the live checks in the note at the top pass.
+Keys that Mixpanel adds on its servers (`$import`, `$mp_api_endpoint`, `$mp_api_timestamp_ms`, `mp_processing_time_ms`, `mp_country_code`, `$region`, `$city`, and similar) are used and then dropped, so they never stay in `properties`.
+
+Two more differences come from Mixpanel itself, and the import keeps what Mixpanel exports:
+
+- **Date strings become datetimes.** A property whose value looks like a date (`"2026-12-12"`) is exported as `"2026-12-12T00:00:00"`. On profiles, `/engage` also shifts it to project time (for example `"2026-12-11T16:00:00"` on a UTC−8 project). The import does not reverse this, so such a value differs from the one Hapsu stored live.
+- **`$user_id` is filled in.** Mixpanel adds `$user_id` (equal to `distinct_id`) to exported events that your app sent without one. Those imported events therefore have `user_id` set and `distinct_id_kind = user`, where the live row would be `unknown`, and an event that also carries `$device_id` adds an `observed` device-to-user edge. Spec 6.9 has the authoritative tables. They stay **[Proposed]** until the live checks in the note at the top pass.
 
 ---
 

@@ -105,12 +105,12 @@ function fakeMixpanel(
     if (answer instanceof Response) return answer;
     const page = Number(form.get("page") ?? 0);
     if (page === 0) sessions++;
+    // As measured live: `page_size` and `total` come with page 0 only.
     return Response.json({
       page,
-      page_size: pageSize,
+      ...(page === 0 ? { page_size: pageSize, total: profiles.length } : {}),
       session_id: form.get("session_id") ?? `-session-${sessions}`,
       status: "ok",
-      total: profiles.length,
       results: profiles.slice(page * pageSize, (page + 1) * pageSize),
       ...answer,
     });
@@ -167,6 +167,21 @@ describe("MixpanelClient.fetchProfilePage", () => {
       eu: "eu.mixpanel.com",
       in: "in.mixpanel.com",
     });
+  });
+
+  it("reads total and page_size from page 0 only, as Mixpanel sends them", async () => {
+    // Live answer shape (design §3.8.1): page 1 has neither `total` nor `page_size`.
+    const api = fakeMixpanel(many(3));
+    const first = await client(api.fetch).fetchProfilePage({ page: 0 });
+    expect(first).toMatchObject({ pageSize: 2, total: 3 });
+    const later = await client(api.fetch).fetchProfilePage({ page: 1, sessionId: "-session-1" });
+    expect(later).toMatchObject({ pageSize: null, total: null, profiles: [profile("user-2")] });
+    // Page 0 without either is still refused.
+    for (const missing of [{ total: undefined }, { page_size: undefined }]) {
+      const refuse = fakeMixpanel(many(3), { intercept: () => missing });
+      const err = await failure(client(refuse.fetch).fetchProfilePage({ page: 0 }));
+      expect(err.kind).toBe("failed");
+    }
   });
 
   it("sends the form over a real connection and reads a compressed answer", async () => {
