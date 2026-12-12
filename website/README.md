@@ -29,7 +29,7 @@ The build also writes `/hapsu/llms.txt`, `/hapsu/llms-full.txt` and `/hapsu/llms
 
 ## Visitor counts
 
-The published site counts its own page views with Hapsu: each page load sends one `$pageview` through the unmodified PostHog web SDK ([`posthog-js`](https://www.npmjs.com/package/posthog-js)) to a Hapsu instance kept for this site ([#250](https://github.com/kmsbernard/hapsu/issues/250)). There is no dashboard. The numbers are read by asking an agent connected to that instance's Remote MCP.
+The published site counts its own page views with Hapsu: each page load sends one `$pageview` through the unmodified PostHog web SDK ([`posthog-js`](https://www.npmjs.com/package/posthog-js)) to `hapsu-docs`, a standing Hapsu instance kept for this site (label `docs`, project `docs`; see [Standing Instances](../docs/guides/operations.md#standing-instances), [#250](https://github.com/kmsbernard/hapsu/issues/250)). There is no dashboard. The numbers are read by asking an agent connected to that instance's Remote MCP.
 
 - **Only the Pages deploy counts.** Counting is on only when the build sets both `HAPSU_DOCS_INGEST_URL` (the instance's `hapsu-ingest` origin) and `HAPSU_DOCS_WRITE_KEY` (its ingest-only write key, public by design). Local `dev`, `preview` and the pull request build in CI set neither, so they keep Starlight's own footer and ship no analytics code. `scripts/check-page-views.ts` checks the built site for exactly that after every build.
 - **What is sent:** the page URL and title, the referrer, the browser's user agent, language, time zone and screen size, and a random ID made for that page load only. Hapsu adds the country from the request and stores no IP address (its default).
