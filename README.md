@@ -232,7 +232,7 @@ Browse the live documentation site at **[kmsbernard.github.io/hapsu](https://kms
 | **5** | [Costs, Spend Bounds & Scaling](./docs/guides/costs-and-quotas.md) | Rough monthly cost, unit prices, per-key and per-query spend caps, Data Studio SQL, and scaling beyond v0. |
 | **6** | [Privacy, Security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md) | Privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR runbook. |
 | **7** | [Migrating from PostHog](./docs/guides/migrating-from-posthog.md) | Remote historical backfill (`hapsu import posthog`), zero-loss SDK cutover, incremental imports, remote `--verify`, and credential cleanup. |
-| **8** | [Migrating from Mixpanel](./docs/guides/migrating-from-mixpanel.md) | `hapsu import mixpanel`: Service Account setup, EU/IN residency, pre-2023 project timezones, user profiles (`--no-profiles`), cutover with `--to`, and GDPR ordering. Live verification pending. |
+| **8** | [Migrating from Mixpanel](./docs/guides/migrating-from-mixpanel.md) | `hapsu import mixpanel`: Service Account setup, EU/IN residency, pre-2023 project timezones, user profiles (`--no-profiles`), cutover with `--to`, and GDPR ordering. Measured live on a Mixpanel test project; the seeded-day live check is tracked in [#246](https://github.com/kmsbernard/hapsu/issues/246). |
 
 ### Contributing, Security & Architecture Specs
 

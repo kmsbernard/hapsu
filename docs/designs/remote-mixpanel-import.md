@@ -228,7 +228,7 @@ For profiles, also on `mixpanel/scratch` (needs more than 1,000 synthetic profil
 
 #### 3.8.1 Results, 2026-12-12 (`mixpanel/scratch`, US region)
 
-Measured with `pnpm harness measure mixpanel-import` (02:34Z to 03:15Z) and one capture with `harness/services/mixpanel/record-scratch-fixture.ts` (03:16Z). Synthetic data only, sent with `ip=0` and `$ip: "0"`. The sanitized report stays in the harness state directory. These results do **not** freeze the spec rows: Check D has not run. The findings marked **differs** were decided by the PM on 2026-12-12 (§3.8.2) and are written into spec 6.9.
+Measured with `pnpm harness measure mixpanel-import` (02:34Z to 03:15Z) and one capture with `harness/services/mixpanel/record-scratch-fixture.ts` (03:16Z). Synthetic data only, sent with `ip=0` and `$ip: "0"`. The sanitized report stays in the harness state directory. These results do **not** freeze the spec rows: Check D has not run (tracked in [#246](https://github.com/kmsbernard/hapsu/issues/246)). The findings marked **differs** were decided by the maintainer on 2026-12-12 (§3.8.2) and are written into spec 6.9.
 
 | # | Question | Measured | Effect |
 |---|---|---|---|
@@ -256,7 +256,7 @@ Other §3 items:
 - **Pager (row 8):** the `/engage` client required `page_size` on every page, so the live page-1 shape (no `total`, no `page_size`) would have raised `session_lost` and a false `profiles_restart`. Fixed: both are read from page 0 only, with a test.
 - **Optional empty-day probe:** skipped; no empty closed past day on scratch was evident.
 
-#### 3.8.2 Decisions on the measurements (PM, 2026-12-12)
+#### 3.8.2 Decisions on the measurements (maintainer, 2026-12-12)
 
 | Finding | Decision | Where |
 |---|---|---|
