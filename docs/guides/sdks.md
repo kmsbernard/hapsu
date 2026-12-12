@@ -133,6 +133,7 @@ The ingest host may be on a different origin from your site: every route answers
 
 - Unique visitors cannot be counted for events sent with the placeholder.
 - Hapsu never links the placeholder to an account. posthog-js still sends `$identify` with `$anon_distinct_id: "$posthog_cookieless"` when `identify()` is called in this mode. Hapsu stores that row with `anonymous_id` NULL and writes no identity edge. A `$create_alias` that involves the placeholder writes no edge either.
+- Rows stored by Hapsu `0.1.0-rc.2` or earlier still have the placeholder in `anonymous_id` (on `$identify`) and may have identity edges from or to it. To leave them out, add `distinct_id <> '$posthog_cookieless' AND COALESCE(anonymous_id, '') <> '$posthog_cookieless'` on `events` and `from_id <> '$posthog_cookieless' AND to_id <> '$posthog_cookieless'` on `identity_edges`.
 - With `"on_reject"`, nothing is sent until the visitor opts in or out. After `opt_in_capturing()`, events carry an ordinary random ID and are counted as usual.
 
 Neither Segment nor Mixpanel has an equivalent placeholder mode:
