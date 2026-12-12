@@ -165,13 +165,20 @@ For each queued `(project_id = P, user_id = U)`:
 
 - **`events`:** Deletes rows where:
   ```sql
-  project_id = P AND distinct_id_kind <> 'group' AND (
+  project_id = P
+  AND distinct_id_kind IN ('user', 'anonymous', 'unknown')
+  AND distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')
+  AND (
     distinct_id = U
     OR user_id = U
     OR (distinct_id IN sole(P, U) AND user_id IS NULL)
   )
   ```
   Including `user_id IS NULL` for solely owned anonymous IDs ensures PostHog events captured after identification (which frequently omit `user_id`) are completely removed.
+- **IDs shared by many visitors (`distinct_id_kind = 'shared'`):** PostHog `cookieless_mode` sends every visitor as `$posthog_cookieless`, and Hapsu stores Mixpanel exempt events that arrive without an ID as `$mp_exempt`. These rows belong to no one, so a user's erasure never deletes them, also when they were stored before the `shared` kind existed (0.1.0-rc.2 and earlier kept `$posthog_cookieless` under `anonymous`).
+  - A shared ID links no one: `identity_edges` rows with a shared ID on either side are never used to find a user's sole anonymous IDs or conflicts. An erased user's own such edge (for example `$posthog_cookieless → U` from an identify in cookieless mode) is deleted with the user's other edges, not tombstoned.
+  - `hapsu queue-delete-user` refuses a shared ID as the target, and the job refuses a queue entry that names one, so the batch fails closed instead of deleting every visitor's rows.
+  - An identified user's own rows (`distinct_id = U` or `user_id = U`) are erased as usual. Events sent before identification under the shared ID cannot be told apart from other visitors' and stay; they carry no ID that names the user.
 - **Group actors (`distinct_id_kind = 'group'`):**
   - **Synthetic group actors are excluded from individual user erasure:** Mixpanel `/groups` rows (synthetic `$group:["<$group_key>","<$group_id>"]` actor) and PostHog `$groupidentify` rows whose `distinct_id` is `$<group_type>_<group_key>` (such as PostHog server SDK `group_identify` calls) are marked `distinct_id_kind = 'group'` at write time. Excluding `distinct_id_kind = 'group'` ensures that erasing a user account whose `distinct_id` happens to match a synthetic group actor never deletes the group's row.
   - **Real-person group calls ARE erased:** Segment `group` rows and PostHog JS/RN `$groupidentify` rows carry a real person's `distinct_id`, keep a person `distinct_id_kind` (`user`, `anonymous`, or `unknown`), and are deleted alongside the user's other events.

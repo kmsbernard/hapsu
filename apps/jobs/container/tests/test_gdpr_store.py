@@ -47,6 +47,9 @@ GOOD = {"request_id": "r1", "project_id": "p1", "user_id": "u1", "requested_at":
         ({"requested_at": "2026-11-29T10:00:00"}, "UTC offset"),
         ({"requested_at": "yesterday"}, "ISO 8601"),
         ({"project_id": 7}, "non-empty string"),
+        # #252: a shared ID names many visitors, not one person; the job fails closed.
+        ({"user_id": "$posthog_cookieless"}, "shared by many visitors"),
+        ({"user_id": "$mp_exempt"}, "shared by many visitors"),
     ],
 )
 def test_queue_requests_are_validated(change, message):

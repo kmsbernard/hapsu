@@ -687,3 +687,101 @@ def test_resolve_targets_cross_target_prior_evidence_keeps_explicit_anon_overrid
         assert "device" not in t.anonymous_ids
         assert "device" not in t.conflicts
         assert t.skipped_user_ids == 1
+
+
+# --- #252: IDs many visitors share are never erased through a user, nor erased themselves ---
+
+COOKIELESS = "$posthog_cookieless"
+
+
+def shared_events() -> pa.Table:
+    return pa.table(
+        {
+            "project_id": ["p1"] * 7,
+            "distinct_id": [COOKIELESS, COOKIELESS, COOKIELESS, "alice", "bob", "v-1", "$mp_exempt"],
+            "distinct_id_kind": ["anonymous", "anonymous", "shared", "user", "user", "anonymous", "shared"],
+            "user_id": pa.array([None, None, None, "alice", "bob", None, None], type=pa.string()),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("edges", "expected"),
+    [
+        pytest.param([], [False, False, False, True, False, False, False], id="no sentinel edge"),
+        # Rows stored by 0.1.0-rc.2 or earlier: exactly one user identified in cookieless mode.
+        # Before #252 the sentinel resolved as alice's sole anonymous ID and every cookieless
+        # visitor's events were deleted with alice's.
+        pytest.param(
+            [Edge("p1", COOKIELESS, "alice", "identify")],
+            [False, False, False, True, False, False, False],
+            id="one pre-fix sentinel edge",
+        ),
+        pytest.param(
+            [Edge("p1", COOKIELESS, "alice", "identify"), Edge("p1", COOKIELESS, "bob", "identify")],
+            [False, False, False, True, False, False, False],
+            id="two pre-fix sentinel edges",
+        ),
+        pytest.param(
+            [Edge("p1", "alice", COOKIELESS, "alias")],
+            [False, False, False, True, False, False, False],
+            id="pre-fix alias to the sentinel",
+        ),
+    ],
+)
+def test_erasing_a_user_never_deletes_shared_rows(edges, expected):
+    targets = resolve_targets([("r1", "p1", "alice")], edges, tombstone=counter_tombstones())
+    assert targets[0].anonymous_ids == []
+    assert targets[0].conflicts == {}
+    assert events_match(shared_events(), project_sets(targets)).to_pylist() == expected
+
+
+def test_a_shared_id_never_becomes_a_sole_anonymous_id_or_conflict_even_when_carried():
+    carried = Target("p1", "alice", ["r0"], anonymous_ids=[COOKIELESS], conflicts={COOKIELESS: "hapsu:erased:x"})
+    targets = resolve_targets(
+        [("r1", "p1", "alice")],
+        [Edge("p1", COOKIELESS, "alice", "identify")],
+        carried=[carried],
+        tombstone=counter_tombstones(),
+        prior_anonymous={("p1", "alice"): [COOKIELESS]},
+        prior_conflicts={("p1", "alice"): {COOKIELESS: "hapsu:erased:y"}},
+    )
+    assert targets[0].anonymous_ids == []
+    assert targets[0].conflicts == {}
+    # Even a target whose sets still named it (a plan from before #252) deletes no shared row.
+    stale = Target("p1", "alice", ["r0"], anonymous_ids=[COOKIELESS])
+    assert events_match(shared_events(), project_sets([stale])).to_pylist() == [
+        False,
+        False,
+        False,
+        True,
+        False,
+        False,
+        False,
+    ]
+
+
+def test_an_erased_users_own_sentinel_edge_is_deleted_not_tombstoned():
+    targets = resolve_targets(
+        [("r1", "p1", "alice")],
+        [Edge("p1", COOKIELESS, "alice", "identify"), Edge("p1", COOKIELESS, "bob", "identify")],
+        tombstone=counter_tombstones(),
+    )
+    table = pa.table(
+        {
+            "project_id": ["p1", "p1"],
+            "from_id": [COOKIELESS, COOKIELESS],
+            "to_id": ["alice", "bob"],
+            "edge_type": ["identify", "identify"],
+            "event_id": ["e1", "e2"],
+        }
+    )
+    actions = edges_actions(table, project_sets(targets))
+    assert actions.delete.to_pylist() == [True, False]
+    assert actions.stone.to_pylist() == [False, False]
+
+
+def test_a_shared_id_as_the_target_deletes_nothing():
+    # The queue refuses it (gdpr_queue); if a target were built anyway, no shared row matches.
+    targets = resolve_targets([("r1", "p1", COOKIELESS)], [], tombstone=counter_tombstones())
+    assert events_match(shared_events(), project_sets(targets)).to_pylist() == [False] * 7

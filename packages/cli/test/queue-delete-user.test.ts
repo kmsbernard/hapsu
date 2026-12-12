@@ -222,6 +222,8 @@ describe("queue-delete-user: user ID validation", () => {
     ["placeholder null", "NULL", "placeholder"],
     ["placeholder 0", "0", "placeholder"],
     ["placeholder [object Object]", "[object Object]", "placeholder"],
+    ["PostHog cookieless sentinel", "$posthog_cookieless", "shared by many visitors"],
+    ["Mixpanel exempt constant", "$mp_exempt", "shared by many visitors"],
   ];
   it.each(invalid)("rejects %s before any request", async (_name, id, message) => {
     const r2 = new FakeR2();
@@ -239,6 +241,8 @@ describe("queue-delete-user: user ID validation", () => {
     ["-starts-with-dash"],
     ["x".repeat(200)],
     ["😀".repeat(200)],
+    ["$posthog_cookieless_2"],
+    ["$MP_EXEMPT"],
   ])("accepts %s exactly as typed", async (id) => {
     const r2 = new FakeR2();
     const res = await runQueue(r2, ["--project", "p", "--yes", "--json", "--", id]);

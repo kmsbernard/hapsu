@@ -7,10 +7,12 @@
  * refuses everything that is valid for the collector but ambiguous when typed into a terminal:
  * surrounding whitespace (the job refuses it too), control and invisible format characters,
  * and the placeholder IDs the collector never links (`anonymous`, `null`, `0`, ...), which
- * would match many people's rows or none.
+ * would match many people's rows or none. It also refuses the shared IDs (`$posthog_cookieless`,
+ * `$mp_exempt`; `distinct_id_kind = 'shared'`, #252): many visitors send them, so they name no
+ * one, and the job refuses a queued shared ID too.
  */
 
-import { ID_MAX_LENGTH, isMeaninglessId, normalizeId } from "@hapsu/core";
+import { ID_MAX_LENGTH, isMeaninglessId, isSharedDistinctId, normalizeId } from "@hapsu/core";
 import { PY_WHITESPACE_CLASS } from "./queue.ts";
 
 export type IdCheck =
@@ -56,6 +58,12 @@ export function checkId(raw: string, what: string): IdCheck {
     return {
       ok: false,
       reason: `${what} ${JSON.stringify(value)} is a placeholder the collector treats as no ID; it does not name one person`,
+    };
+  }
+  if (isSharedDistinctId(value)) {
+    return {
+      ok: false,
+      reason: `${what} ${JSON.stringify(value)} is an ID shared by many visitors (distinct_id_kind 'shared'); it does not name one person, and erasing a user never deletes these rows`,
     };
   }
   return { ok: true, value };
