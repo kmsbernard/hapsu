@@ -371,7 +371,7 @@ export function resolveRnDriftTarget(
     return {
       ok: false,
       status: "BLOCKED_NEEDS_HUMAN",
-      error: `BLOCKED_NEEDS_HUMAN: ${manifest.protocol}/${sender.id} (${sender.package ?? "legacy"}@${sender.version}) is a pinned legacy sender (${sender.pinnedLegacyReason}). Do not downgrade the sample app by hand; request a Q4 waiver from the PM (brief amendment 15).`,
+      error: `BLOCKED_NEEDS_HUMAN: ${manifest.protocol}/${sender.id} (${sender.package ?? "legacy"}@${sender.version}) is a pinned legacy sender (${sender.pinnedLegacyReason}). Do not downgrade the sample app by hand; request a Q4 waiver from a maintainer (brief amendment 15).`,
       exitCode: 2,
     };
   }
