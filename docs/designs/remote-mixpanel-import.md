@@ -226,6 +226,34 @@ For profiles, also on `mixpanel/scratch` (needs more than 1,000 synthetic profil
 11. Can the read-only `Consumer` role call `/engage`?
 12. Load, compaction and GDPR-rewrite memory for a day holding 1 million profiles. An early dense-day rewrite peaked at 4,083.9 of 4,096 MiB; the streaming rewrite since then uses far less, but dense days have not been re-measured live (privacy guide). This sets the supported maximum.
 
+#### 3.8.1 Results, 2026-12-12 (`mixpanel/scratch`, US region)
+
+Measured with `pnpm harness measure mixpanel-import` (02:34Z to 03:15Z) and one capture with `harness/services/mixpanel/record-scratch-fixture.ts` (03:16Z). Synthetic data only, sent with `ip=0` and `$ip: "0"`. The sanitized report stays in the harness state directory. These results do **not** freeze the spec rows: Check D has not run, and the findings marked **differs** below need a decision first.
+
+| # | Question | Measured | Effect |
+|---|---|---|---|
+| 1 | `$create_alias`, `$merge` exported? | `$identify` and `$create_alias` sent to `/track` were **not** exported. `$merge` was rejected by `/import?strict=1` (400, "some data points in the request failed validation"), so it is **inconclusive** | §3.4 row for `$create_alias` can say "No"; `$merge` stays [unverified] |
+| 2 | Anonymous `distinct_id` | `$device:<$device_id>`, not the bare `$device_id`. The ID merge mode of scratch was not read, so Original ID Merge specifically is not confirmed | Live mapping applies |
+| 3 | Server-added keys | `$mp_api_endpoint`, `$mp_api_timestamp_ms`, `$mp_event_size`, `$mp_raw_user_agent`, `mp_processing_time_ms` on every row; `$import: true` on `/import` rows only. **differs:** Mixpanel also adds `$user_id` (equal to `distinct_id`) to events sent without one, including the seed marker. `$distinct_id_before_identity`, `$is_reshuffled` and `$preshuffle_distinct_id` did **not** appear, so they cannot be confirmed as server-added here and stay unstripped | `$import` is not in the strip list; a server-added `$user_id` makes the import set `user_id` and `distinct_id_kind = user` where live ingest has neither |
+| 3a | **differs:** date-shaped strings | A property value `"2026-12-12"` (also nested, e.g. `hapsu_harness.day`) is exported as `"2026-12-12T00:00:00"`. On a profile the same `$set` value comes back as `"2026-12-11T16:00:00"`, i.e. shifted to project time (UTC−8 here) | Imported rows differ from live rows for any date-shaped string. Not covered by §3.5 or the spec rows |
+| 4 | `$mp_api_timestamp_ms` | Present on 14/14 exported rows; `s` minus the send time 0.19 to 0.55 s; `s − t` median 3.8 s, p95 10.0 s, max 10.9 s. Consistent with true UTC on a post-2023 project | Pre-2023 behavior still unmeasured |
+| 5 | Throughput | 14 rows, 6,196 bytes in 1.6 s. Too small to judge; no rate-limit headers | 5-day batches and the 30-minute limit unchanged, **inconclusive** |
+| 6 | `session_id` idle life | Page 1 still answered 200 with 52 results after 60, 300 and 900 s idle. No expiry observed; whether the result set is frozen was not tested | The 61-second pacing is safe; keep the restart-on-expiry path untested live |
+| 7 | Page quota | No rate-limit headers on `/engage` or `/export`; counters not separable from outside | **inconclusive** |
+| 8 | `total` | **differs:** `total` (1,052, the whole result count) and `page_size` are sent on page 0 only, not on later pages | Read `total` from the first page |
+| 9 | `$last_seen` | ISO without offset for all 1,052 profiles. **differs:** it is in **project time**, not UTC: a profile set at 03:16Z showed `2026-12-11T19:16:13`. The filter `$last_seen >= <UTC now − 1 h>` returned 0, matching a client-side count, so the filter compares in the same (project) clock | §3.9.3's `L` must convert `$last_seen` from project time on every project, not only pre-2023 ones |
+| 10 | `$distinct_id`, server keys | 1,051 plain IDs, 1 `$device:`. Server-added profile keys: `$last_seen`, `$user_id`, `$device_id`, `$ios_devices`, `$android_devices`. No IP key. Push-token keys are named `$ios_devices` and `$android_devices` | Push-token names confirmed; server-added `$user_id` lands in `traits` |
+| 11 | `Consumer` role | **NOT RUN**: no Consumer service account is configured for scratch | Unblocked by adding `HAPSU_HARNESS_MIXPANEL_SCRATCH_CONSUMER_USER` and `_SECRET` |
+| 12 | Profile memory | Local normalizer only: 100,000 profiles in 3.5 s, heap +80 MiB, RSS +181 MiB. Load, compaction and GDPR rewrite were not run (no Cloudflare in this round) | Keep the 100,000-profile warning |
+
+Other §3 items:
+
+- **Empty gzip body:** `/export` for a future day answered HTTP 400, 73 bytes, no `Content-Encoding`. An empty **past** day was not tested, so how an empty successful export looks is still **inconclusive**.
+- **Run-guard floor (§3.3):** 14 rows with both stamps, none with `t` ahead of `s`. Too few rows to set a minimum-row floor; **inconclusive**.
+- **Probe guard 30-minute threshold:** the observed `s − t` median (3.8 s) is far inside 30 minutes; the override was not exercised.
+- **Seeded day 2026-12-12:** it was seeded with the same generator, so its marker's `hapsu_harness.day` will come back as `"2026-12-12T00:00:00"` too; Check B and Check D on that day are expected to fail the marker check until row 3a is decided.
+- **Live recording for Check C:** the capture is clean (synthetic values, no IP, no location, session handle replaced) but does not pass Check C, because of rows 3 and 3a and the profile `$user_id`. The synthetic fixture and its recording waiver stay until those are decided.
+
 ### 3.9 User profiles (`/engage`)
 
 #### 3.9.1 API contract
