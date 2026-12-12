@@ -1,5 +1,5 @@
 /**
- * Closed-partition retention window and PostHog export interval math (brief 6.9).
+ * Closed-partition retention window and export interval math (brief 6.9).
  *
  * Matches `apps/jobs/container/src/hapsu_jobs/import_load.py` and `gdpr_iceberg.py`
  * identically:
@@ -16,6 +16,15 @@ export const DEFAULT_IMPORT_PREFIX = "import/";
 export const MAX_EXPORT_WINDOW_DAYS = 7;
 export const DEFAULT_BATCH_DAYS = 5;
 export const DEFAULT_EXPORT_LOOKBACK_DAYS = 1;
+/**
+ * A Mixpanel batch `[F, T]` requests `[F - 6, T + 1]` (spec `6.9.mixpanel` `__ingest_ts`): the 5-day
+ * lateness the `received_at` rule accepts, plus one day each side for project-timezone day
+ * boundaries. Tied to that rule, so it is not an option.
+ */
+export const MIXPANEL_EXPORT_LOOKBACK_DAYS = 6;
+export const MIXPANEL_EXPORT_LOOKAHEAD_DAYS = 1;
+/** Maximum Mixpanel `rate_limited` waits per batch. Matches `apps/jobs/src/import-commands.ts`. */
+export const MAX_RATE_LIMIT_WAITS = 8;
 /** Maximum `export-status` poll steps per batch before timing out (~45 min at 15s→30s→60s backoff). */
 export const MAX_POLLS_PER_BATCH = 45;
 /** Conservative Workflows step budget cap (default limit 10,000; leave headroom for retries). */
@@ -195,6 +204,11 @@ export function batchRunBase(runId: string): string {
   return runId.length > maxBase ? runId.slice(0, maxBase) : runId;
 }
 
+/** Sub-run ID of the 1-based batch `index` of a run: `<batchRunBase(runId)>-b<NNN>`. */
+export function targetBatchRunId(runId: string, index: number): string {
+  return `${batchRunBase(runId)}-b${String(index).padStart(3, "0")}`;
+}
+
 /** True when a staging key belongs to a batch of `runId` (`<batchRunBase(runId)>-bNNN/...`). */
 export function isStagingKeyForRun(key: string, runId: string): boolean {
   const prefix = `${batchRunBase(runId)}-b`;
@@ -218,7 +232,6 @@ export function splitIntoTargetBatches(
   }
   if (fromDay > toDay) return [];
   const batches: TargetBatch[] = [];
-  const base = batchRunBase(runId);
   let cursor = fromDay;
   let index = 1;
   while (cursor <= toDay) {
@@ -228,10 +241,9 @@ export function splitIntoTargetBatches(
     const dayCount = Math.round(
       (Date.parse(`${exclusiveNext}T00:00:00Z`) - Date.parse(`${cursor}T00:00:00Z`)) / DAY_MS,
     );
-    const suffix = `-b${String(index).padStart(3, "0")}`;
     batches.push({
       index,
-      batchRunId: `${base}${suffix}`,
+      batchRunId: targetBatchRunId(runId, index),
       fromDay: cursor,
       toDay: end,
       dayCount,
@@ -265,6 +277,31 @@ export function estimateWorstCaseImportSteps(
   return steps;
 }
 
+/**
+ * Steps set aside for a profile snapshot, whose size is not known before its first request: 1 million
+ * profiles (40 fetch steps) read three times, 8 rate-limit waits each time (a lock refresh and another
+ * fetch), then stage, plan, load, finalize and marker.
+ */
+export const PROFILE_STEP_ALLOWANCE = 3 * (40 + 2 * MAX_RATE_LIMIT_WAITS) + 5;
+
+/**
+ * The same estimate `hapsu-jobs` makes in `prepare-run` (`apps/jobs/container/src/stage/cli.ts`):
+ * a Mixpanel batch has no export polls, but each of its rate-limit waits adds a lock refresh and
+ * another `stage`; a run that imports profiles adds {@link PROFILE_STEP_ALLOWANCE}.
+ */
+export function estimateImportRunSteps(
+  source: "posthog" | "mixpanel",
+  batches: readonly TargetBatch[],
+  profiles: boolean,
+): number {
+  return (
+    estimateWorstCaseImportSteps(
+      batches,
+      source === "mixpanel" ? 2 * MAX_RATE_LIMIT_WAITS : MAX_POLLS_PER_BATCH,
+    ) + (source === "mixpanel" && profiles ? PROFILE_STEP_ALLOWANCE : 0)
+  );
+}
+
 /** Validates a Hapsu `project_id` or scope token against X2's `SCOPE_TOKEN_PATTERN`. */
 export function validateImportProjectId(raw: string, label = "--project"): string {
   const value = raw.trim();
@@ -288,13 +325,13 @@ export function validateImportRunId(raw: string, label = "--run-id"): string {
 }
 
 /** Generates a valid X2 `run_id` (`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$`). */
-export function newImportRunId(now: Date): string {
+export function newImportRunId(now: Date, source: "posthog" | "mixpanel" = "posthog"): string {
   const stamp = now
     .toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}Z$/, "Z");
   const suffix = randomBytes(4).toString("hex");
-  return `posthog-${stamp}-${suffix}`;
+  return `${source}-${stamp}-${suffix}`;
 }
 
 /**

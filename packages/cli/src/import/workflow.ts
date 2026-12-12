@@ -2,8 +2,9 @@
  * Triggers, follows, and formats progress for remote `hapsu-jobs` `ImportWorkflow` instances
  * via Cloudflare's Workflows REST API (brief 6.9, docs/designs/remote-posthog-import.md).
  *
- * - Never sends `POSTHOG_API_KEY` or any other secret in Workflow `params` (Workflows persists
- *   params; the Worker injects `POSTHOG_API_KEY` only into `node-stage` container exec calls).
+ * - Never sends `POSTHOG_API_KEY`, `MIXPANEL_SERVICE_ACCOUNT` or any other secret in Workflow
+ *   `params` (Workflows persists params; the Worker injects the selected source's secret only into
+ *   `node-stage` container exec calls).
  * - Uses a fresh Workflow instance ID per run attempt so retries never hit HTTP 409 on an old
  *   errored instance.
  * - Supports `followImportWorkflow()` for non-TTY `--wait` / `--attach` polling and
@@ -16,24 +17,48 @@ import {
   type WorkflowInstanceInfo,
   type WorkflowStepInfo,
 } from "../cf/api.ts";
-import type { ImportPrivacySnapshot } from "./scope.ts";
+import {
+  type ImportPrivacySnapshot,
+  type ImportSource,
+  MIXPANEL_REGIONS,
+  type MixpanelRegion,
+} from "./scope.ts";
 
 export const WORKFLOW_TERMINAL_STATUSES: ReadonlySet<string> = TERMINAL_WORKFLOW_STATUSES;
 
 export const DEFAULT_WORKFLOW_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 hours
 
-/** Remote `ImportWorkflow` params matching `apps/jobs/src/import-commands.ts` (`ImportParams`). */
-export interface ImportWorkflowParams {
-  readonly action?: "import" | "verify";
-  readonly runId: string;
+export interface PostHogWorkflowOrigin {
+  /** Absent means PostHog, as in the params of every run before there was a second source. */
+  readonly source?: undefined;
   readonly posthogHost: string;
   readonly posthogProjectId: string;
+  readonly exportLookbackDays?: number;
+}
+
+export interface MixpanelWorkflowOrigin {
+  readonly source: "mixpanel";
+  readonly mixpanelRegion: MixpanelRegion;
+  readonly mixpanelProjectId: string;
+  readonly mixpanelTimezone: string;
+  /** Absent imports user profiles. */
+  readonly noProfiles?: true;
+}
+
+/** The params that name the source project. `hapsu-jobs` rejects a param of the other source. */
+export type ImportWorkflowOrigin = PostHogWorkflowOrigin | MixpanelWorkflowOrigin;
+
+/** Remote `ImportWorkflow` params matching `apps/jobs/src/import-commands.ts` (`ImportParams`). */
+export type ImportWorkflowParams = ImportWorkflowOrigin & CommonWorkflowParams;
+
+interface CommonWorkflowParams {
+  readonly action?: "import" | "verify";
+  readonly runId: string;
   readonly projectId: string;
   readonly privacy?: ImportPrivacySnapshot;
   readonly fromDay?: string;
   readonly toDay?: string;
   readonly batchDays?: number;
-  readonly exportLookbackDays?: number;
   readonly noWatermark?: boolean;
   readonly retentionDays?: number;
   readonly now?: string;
@@ -45,6 +70,8 @@ export interface FollowImportWorkflowOptions {
   readonly instanceId: string;
   /** Hapsu instance name used in timeout / attach hints. */
   readonly instanceName?: string;
+  /** Source of the run, for the same hints. Default: PostHog. */
+  readonly source?: ImportSource;
   readonly sleep: (ms: number) => Promise<void>;
   readonly pollIntervalMs?: number;
   /** Max wait in ms (`0` disables timeout). Default: 24 hours. */
@@ -92,8 +119,15 @@ export function buildImportWorkflowPayload(params: ImportWorkflowParams): Record
   const payload: Record<string, unknown> = {
     action: params.action ?? "import",
     runId: params.runId,
-    posthogHost: params.posthogHost,
-    posthogProjectId: params.posthogProjectId,
+    ...(params.source === "mixpanel"
+      ? {
+          source: params.source,
+          mixpanelRegion: params.mixpanelRegion,
+          mixpanelProjectId: params.mixpanelProjectId,
+          mixpanelTimezone: params.mixpanelTimezone,
+          ...(params.noProfiles ? { noProfiles: true } : {}),
+        }
+      : { posthogHost: params.posthogHost, posthogProjectId: params.posthogProjectId }),
     projectId: params.projectId,
   };
   if (params.privacy !== undefined) {
@@ -106,7 +140,7 @@ export function buildImportWorkflowPayload(params: ImportWorkflowParams): Record
   if (params.fromDay !== undefined) payload.fromDay = params.fromDay;
   if (params.toDay !== undefined) payload.toDay = params.toDay;
   if (params.batchDays !== undefined) payload.batchDays = params.batchDays;
-  if (params.exportLookbackDays !== undefined) {
+  if (params.source !== "mixpanel" && params.exportLookbackDays !== undefined) {
     payload.exportLookbackDays = params.exportLookbackDays;
   }
   if (params.noWatermark !== undefined) payload.noWatermark = params.noWatermark;
@@ -167,9 +201,10 @@ export async function followImportWorkflow(
     }
 
     if (now() >= deadline) {
+      const command = `npx @hapsu/cli import ${options.source ?? "posthog"}`;
       const attachCmd = options.instanceName
-        ? `npx @hapsu/cli import posthog --name ${options.instanceName} --attach ${options.instanceId}`
-        : `npx @hapsu/cli import posthog --attach ${options.instanceId}`;
+        ? `${command} --name ${options.instanceName} --attach ${options.instanceId}`
+        : `${command} --attach ${options.instanceId}`;
       throw new ImportWorkflowError(
         `ImportWorkflow ${options.workflowName}/${options.instanceId} did not finish within ${Math.round(timeoutMs / 1000)}s (last status: ${status}); re-attach with: ${attachCmd}`,
         status,
@@ -212,6 +247,20 @@ export function extractWorkflowErrorCode(err: unknown): string | undefined {
   const text = formatWorkflowError(err);
   const match = /\[([a-z][a-z0-9_]{1,63})\]/.exec(text);
   return match?.[1];
+}
+
+/**
+ * Which source a run imports from. Both share one Workflow, so text about a run must come from the
+ * run and not from the command that looks at it. Runs list without params; their IDs start with the
+ * source unless the operator chose `--run-id`.
+ */
+export function importSourceOfRun(run: {
+  readonly id?: string;
+  readonly params?: Readonly<Record<string, unknown>> | undefined;
+}): ImportSource {
+  if (run.params?.source === "mixpanel") return "mixpanel";
+  if (typeof run.params?.posthogHost === "string") return "posthog";
+  return run.id?.startsWith("mixpanel-") ? "mixpanel" : "posthog";
 }
 
 /**
@@ -307,12 +356,17 @@ export function formatWorkflowProgress(info: WorkflowInstanceInfo): string {
   const name = stripWorkflowStepCounter(latest?.name ?? "");
 
   if (name === "prepare-run") {
+    if (totalBatches === 0 && importSourceOfRun(info) === "mixpanel") {
+      return "Prepared · no new event days, user profiles only";
+    }
     return totalBatches !== null
       ? `Prepared ${totalBatches} batch${totalBatches === 1 ? "" : "es"}`
       : "Preparing import plan on Cloudflare...";
   }
   if (name === "verify") {
-    return "Verifying counts against PostHog & Basin SQL...";
+    return importSourceOfRun(info) === "mixpanel"
+      ? "Verifying staged counts against Basin SQL..."
+      : "Verifying counts against PostHog & Basin SQL...";
   }
   if (name === "cleanup-run") {
     return "Cleaning up staging files and releasing run lock...";
@@ -321,16 +375,31 @@ export function formatWorkflowProgress(info: WorkflowInstanceInfo): string {
     return "Stopping import container...";
   }
 
+  const profileStep = /^(fetch-profiles|stage-profiles|profile-marker) b\d{3}(?:\s+(.*))?$/.exec(
+    name,
+  );
+  if (profileStep) {
+    if (profileStep[1] === "stage-profiles") return "Profiles · normalizing";
+    if (profileStep[1] === "profile-marker") return "Profiles · saving the snapshot marker";
+    const page = /\bp(\d+)/.exec(profileStep[2] ?? "");
+    return `Profiles · downloading${page ? ` (page ${page[1]})` : ""}`;
+  }
+
   const batchVerb =
-    /^(export-start|export-status|export-wait|stage|plan|refresh-lock|lease-wait|load|finalize|watermark) b(\d{3})(?:\s+(.*))?$/.exec(
+    /^(export-start|export-status|export-wait|stage|plan|refresh-lock|lease-wait|rate-limit-wait|load|finalize|watermark) b(\d{3})(?:\s+(.*))?$/.exec(
       name,
     );
   if (batchVerb) {
     const verb = batchVerb[1] as string;
     const batchNum = Number.parseInt(batchVerb[2] as string, 10);
     const tail = (batchVerb[3] ?? "").trim();
+    // Profiles load as one more batch after the last event batch.
     const prefix =
-      totalBatches !== null ? `Batch ${batchNum}/${totalBatches}` : `Batch ${batchNum}`;
+      totalBatches === null
+        ? `Batch ${batchNum}`
+        : batchNum > totalBatches && importSourceOfRun(info) === "mixpanel"
+          ? "Profiles"
+          : `Batch ${batchNum}/${totalBatches}`;
 
     switch (verb) {
       case "export-start": {
@@ -374,6 +443,10 @@ export function formatWorkflowProgress(info: WorkflowInstanceInfo): string {
         return `${prefix} · advancing watermark`;
       case "refresh-lock":
         return `${prefix} · renewing run lock`;
+      case "rate-limit-wait": {
+        const wait = /^w(\d+)$/.exec(tail);
+        return `${prefix} · waiting for the Mixpanel rate limit${wait ? ` (wait ${wait[1]})` : ""}`;
+      }
       case "lease-wait": {
         const wait = /^w(\d+)$/.exec(tail);
         return wait
@@ -440,5 +513,33 @@ export function extractSavedProfileFromWorkflow(
       : {}),
     ...(privacy ? { privacy } : {}),
     source: "workflow",
+  };
+}
+
+export interface SavedMixpanelSource {
+  readonly mixpanelRegion: MixpanelRegion;
+  readonly mixpanelProjectId: string;
+  readonly mixpanelTimezone: string;
+  readonly noProfiles: boolean;
+  readonly projectId: string;
+  readonly batchDays?: number;
+}
+
+/** The Mixpanel counterpart of `extractSavedProfileFromWorkflow`. */
+export function extractSavedMixpanelSource(info: WorkflowInstanceInfo): SavedMixpanelSource | null {
+  const params = info.params;
+  if (params?.source !== "mixpanel") return null;
+  const region = MIXPANEL_REGIONS.find((r) => r === params.mixpanelRegion);
+  const { mixpanelProjectId, mixpanelTimezone, projectId, batchDays } = params;
+  if (!region || typeof mixpanelProjectId !== "string" || typeof projectId !== "string")
+    return null;
+  if (!mixpanelProjectId || !projectId) return null;
+  return {
+    mixpanelRegion: region,
+    mixpanelProjectId,
+    mixpanelTimezone: typeof mixpanelTimezone === "string" ? mixpanelTimezone : "UTC",
+    noProfiles: params.noProfiles === true,
+    projectId,
+    ...(typeof batchDays === "number" && Number.isInteger(batchDays) ? { batchDays } : {}),
   };
 }

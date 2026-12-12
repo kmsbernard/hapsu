@@ -24,7 +24,7 @@ The suffix makes all four safe almost for free: a random 6-character tail is unl
 
 ## 2. What Breaks With `hapsu-<label>`
 
-1. **A new instance captures old ones by prefix.** `hapsu-p6` owns everything that starts with `hapsu-p6-`, which includes `hapsu-p6-q1upzm-ingest` and every other old-form instance with that label. On the shared account today that reaches the PoC 5 instance, the PoC 1 stack `hapsu-p2-wejnc9` (100M rows) and the Segment receiver `hapsu-seg-rx-f62435`. The CLI's teardown deletes container applications and registry images by this rule; `provision.py` and the e2e leftover check list buckets and Pipelines resources by it.
+1. **A new instance captures old ones by prefix.** `hapsu-p6` owns everything that starts with `hapsu-p6-`, which includes `hapsu-p6-q1upzm-ingest` and every other old-form instance with that label. On the shared account today that reaches the PoC 5 instance, the PoC 1 stack `hapsu-p2-wejnc9` (100M rows) and the standing Segment receiver Worker. The CLI's teardown deletes container applications and registry images by this rule; `provision.py` and the e2e leftover check list buckets and Pipelines resources by it.
 2. **Fixed names become instance names.** The Workers' own configs are named `hapsu-ingest`, `hapsu-mcp`, `hapsu-jobs`, and their staging deployments `hapsu-<app>-staging`. With the label `ingest`, the instance `hapsu-ingest` would own `hapsu-ingest-staging` by prefix.
 3. **A person's own resources match the shape.** Any bucket named `hapsu-<word>` (say `hapsu-backup`) is now listed as a partial instance, and `teardown` would empty and delete it. The shape no longer says anything about who made the resource.
 4. **`init --label x` can land on an existing instance.** Since every step is skipped when its resource exists, a second `init --label prod` on the same account would silently continue into the first one's instance and redeploy its Workers with fresh credentials.
@@ -101,7 +101,7 @@ Rules that follow:
 
 Proposed replacement for the first bullet of "Cloudflare Account Safety" in `AGENTS.md`:
 
-> Create instances only with `hapsu init --disposable` (or `provision.py`), and delete only the instance your own run created, by the name in its state file. Never pass `--allow-non-disposable`. Everything else in the account belongs to someone else's run; `docs/account-resources.md` lists what is protected.
+> Create instances only with `hapsu init --disposable` (or `provision.py`), and delete only the instance your own run created, by the name in its state file. Never pass `--allow-non-disposable`. Everything else in the account belongs to someone else's run; `HAPSU_PROTECTED_INSTANCES` and `protected-instances.json` in the Hapsu config directory list what is protected.
 
 ## 4. What Changes
 
@@ -113,7 +113,7 @@ Proposed replacement for the first bullet of "Cloudflare Account Safety" in `AGE
 | `apps/*/wrangler.jsonc` | `HAPSU_INSTANCE` var (empty in the checked-in config, set at deploy) |
 | `harness/tools/provision/provision.py` | New form, exact-name `leftovers()`, the state-file rule for old names |
 | `e2e/src/`, `.github/workflows/nightly-e2e.yml`, `import-verify.yml`, PoC 5 and PoC 6 harnesses | `--disposable`, narrowed shape checks |
-| Docs | `AGENTS.md` (the bullet above and "Production resource names exist only after G2"), spec 6.6, `docs/guides/getting-started.md`, `docs/release-runbook.md`, GitHub issues and `docs/account-resources.md` |
+| Docs | `AGENTS.md` (the bullet above and "Production resource names exist only after G2"), spec 6.6, `docs/guides/getting-started.md`, `docs/release-runbook.md` and GitHub issues |
 
 No stream schema, table file or public interface of `packages/core` changes. Stream *names* are part of what G2 freezes for a production instance, so N1 has to land before the first production `init`.
 
@@ -174,6 +174,6 @@ Run on 2026-12-09 from 17:09 to 18:48 UTC with the PR #158 CLI built from the br
 | Snapshot expiration | Enabled (`max_snapshot_age` 1 d, keep 5). Its schedule moved from 18:11 to 19:43 UTC with compaction, so the pass ran. No snapshot was older than a day, so none was expired (see §8) |
 | Marker after all of the above | Present, unchanged (same ETag). The bucket held only `__r2_data_catalog/`, `_hapsu/` and `hapsu-jobs/`, and `_hapsu/` held only `instance.json` |
 | `teardown --name hapsu-n1checkxmbwam --yes` | `ok: true`, `leftovers: []`, in 49 s, without `--allow-non-disposable` |
-| Leftovers, checked separately | The account's R2 buckets, Workers, Pipelines streams, sinks and pipelines, Workflows, Durable Object namespaces and container applications matched the listing taken before `init`, and no `hapsu-n1checkxmbwam` registry image remained. The protected bucket `hapsu-p2-wejnc9` and the protected Worker `hapsu-seg-rx-f62435` (and its Durable Object namespace) were untouched |
+| Leftovers, checked separately | The account's R2 buckets, Workers, Pipelines streams, sinks and pipelines, Workflows, Durable Object namespaces and container applications matched the listing taken before `init`, and no `hapsu-n1checkxmbwam` registry image remained. The protected bucket `hapsu-p2-wejnc9` and the protected Segment receiver Worker (and its Durable Object namespace) were untouched |
 
 The live verifiers expect a `provision.py` stack with the stream HTTP endpoints on. The CLI instance keeps them off, so a wrapper pointed the verifiers' own stream sends at a local stub returning 200, and the real Pipelines traffic came from the 20-second heartbeat through `-ingest`. A GDPR request queued with `queue-delete-user` just before the deployed GDPR Workflow ran was still queued at teardown, because that run first resumed the batch the verifier had left. This does not affect the marker result.

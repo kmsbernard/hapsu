@@ -17,11 +17,11 @@ The human tap list in [harness/recorders/rn/CHECKLIST.md](../../../harness/recor
 | mixpanel | `rn-android` | Android Emulator |
 | mixpanel | `rn-js` | Simulator or emulator, with `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` |
 
-`rn-legacy` is Segment React Native 2.20.5. The current sample app is pinned to 2.24.2. Do not change the pin in the sample app. iOS: build the app from [app/variants/segment-legacy](../../../harness/recorders/rn/app/variants/segment-legacy/README.md) in a copy outside the worktree and record `startup` and `baseline-segment` with `pnpm harness record segment rn-legacy`; captures land in `fixtures/segment/rn-legacy/2.20.5/recorded-ios/`. Android: 2.20.5's native module does not compile on React Native 0.88 (see that README). Stop `BLOCKED_NEEDS_HUMAN`. The report asks the PM for a waiver or for a sample app on an older React Native (Q4, brief amendment 15). Do not delete `batch-android`.
+`rn-legacy` is Segment React Native 2.20.5. The current sample app is pinned to 2.24.2. Do not change the pin in the sample app. iOS: build the app from [app/variants/segment-legacy](../../../harness/recorders/rn/app/variants/segment-legacy/README.md) in a copy outside the worktree and record `startup` and `baseline-segment` with `pnpm harness record segment rn-legacy`; captures land in `fixtures/segment/rn-legacy/2.20.5/recorded-ios/`. Android: 2.20.5's native module does not compile on React Native 0.88 (see that README). Stop `BLOCKED_NEEDS_HUMAN`. The report asks for a waiver or for a sample app on an older React Native. Do not delete `batch-android`.
 
 ## What a device recording does not include
 
-Do not construct these into a device recording. They stay constructed, and the waiver text is the PM's (Q2, brief amendment 15). Stop `BLOCKED_NEEDS_HUMAN` if a scenario needs one of them and no waiver is already recorded. Do not edit a manifest.
+Do not construct these into a device recording. They stay constructed, and a maintainer approves the waiver text. Stop `BLOCKED_NEEDS_HUMAN` if a scenario needs one of them and no waiver is already recorded. Do not edit a manifest.
 
 - IDFA and other ad IDs
 - push tokens
@@ -32,7 +32,7 @@ Do not construct these into a device recording. They stay constructed, and the w
 
 Offline and retry cases do not need a radio switch. The recorder answers planned failures and drops.
 
-Session replay is waived (Q3). Do not record a PostHog `$snapshot` or `misc` replay payload. Do not install a replay plugin.
+Session replay is waived. Do not record a PostHog `$snapshot` or `misc` replay payload. Do not install a replay plugin.
 
 ## Worktree
 
@@ -43,7 +43,7 @@ git worktree add -b rec/<protocol>-<sender>-<YYYYMMDD> \
   <sibling-of-the-checkout> origin/main
 ```
 
-The worktree is not inside the main checkout. On the Mac observed on 2026-12-09 the checkout is `~/Development/hapsu`; a sibling directory is the right shape. That path is an example, not a requirement. The date is the session date on the Mac.
+The worktree is not inside the main checkout; a sibling directory is the right shape. The date is the session date on the Mac.
 
 Set `HAPSU_NO_STORED_AUTH=1` for every harness command.
 
@@ -60,8 +60,8 @@ HAPSU_NO_STORED_AUTH=1 pnpm harness record <protocol> <sender> \
   --mode payloads --upstream stub --unattended [--scenario <id>] --out <scratch>
 ```
 
-`--unattended` runs `env-check.sh` first, starts [harness/recorders/rn/recorder/recorder.ts](../../../harness/recorders/rn/recorder/recorder.ts) with `--unattended --fail-closed-keys` (auto-starting `--scenario <id>` or the protocol's default scenario for `--mode`, failing fast with exit `2` / `BLOCKED_ENV` before listening if no compatible scenario exists in `scenarios.json`, and shutting down with exit `0` only after saving when the in-app driver posts `driver-finished` / `h3-driver-finished`), and enforces a session timeout (`--timeout SEC`, default 600s). Fault mode uses `--mode faults` only when the prompt for this session says so.
-   - If the CLI exits `2` with `BLOCKED_ENV` naming a missing or mismatched required tool whose fix requires installing or downloading software (or running `bootstrap.sh --apply`), stop and escalate as `BLOCKED_APPROVAL` per [approvals.md](./approvals.md) and [environment.md](./environment.md) — do not install anything without approval.
+`--unattended` runs `env-check.sh` first, starts [harness/recorders/rn/recorder/recorder.ts](../../../harness/recorders/rn/recorder/recorder.ts) with `--unattended --fail-closed-keys` (auto-starting `--scenario <id>` or the protocol's default scenario for `--mode`, failing fast with exit `2` / `BLOCKED_ENV` before listening if no compatible scenario exists in `scenarios.json`, and shutting down with exit `0` only after saving when the in-app driver posts `driver-finished` / `h3-driver-finished`), and enforces a session timeout (`--timeout SEC`, default 600s). Fault mode is `--mode faults`; run it only when the session is meant to record faults.
+   - If the CLI exits `2` with `BLOCKED_ENV` naming a missing or mismatched required tool whose fix requires installing or downloading software (or running `bootstrap.sh --apply`), stop and report `BLOCKED_APPROVAL` per [README.md](./README.md#stopping-and-reporting) and [environment.md](./environment.md) — do not install anything without approval.
    - For any other CLI `BLOCKED_ENV` exit (non-macOS host, no GUI `console_user`, session timeout / hung simulator after two repairs), stop `BLOCKED_ENV` and quote the error line.
    - Do not pass `--interactive`, and do not start [harness/recorders/rn/recorder/recorder.ts](../../../harness/recorders/rn/recorder/recorder.ts) by hand to bypass `--unattended`.
 
@@ -89,7 +89,7 @@ adb shell monkey -p dev.hapsu.rnrecorder -c android.intent.category.LAUNCHER 1
 
 The sample app posts React Native's AppState to `POST /_rec/appstate` on the recorder. That write shows up as an `appstate` line in the session `timeline.jsonl`. There is no GET for that route. After the background command, the new line's state is `background` or `inactive`. After the foreground command, the new line's state is `active`. If either line is missing, the proposal failed. Stop `BLOCKED_ENV`. Do not retry the same session with Maestro.
 
-Maestro is a fallback only for a tap the in-app driver cannot make, such as a purchase modal or a permission dialog that `xcrun simctl privacy booted grant` cannot cover. The observed Mac has Maestro 2.2.0. That version is not a requirement. The check only cares that `maestro` is present, and it is optional. Segment, PostHog, and Mixpanel journeys are not this fallback.
+Maestro is a fallback only for a tap the in-app driver cannot make, such as a purchase modal or a permission dialog that `xcrun simctl privacy booted grant` cannot cover. The check only cares that `maestro` is present, and it is optional. Segment, PostHog, and Mixpanel journeys are not this fallback.
 
 Permission prompts: `xcrun simctl privacy booted grant <service> dev.hapsu.rnrecorder` for the service the scenario names. Do not grant contacts, photos, or location "to be safe".
 
@@ -125,9 +125,9 @@ Then:
 git push -u origin HEAD
 ```
 
-That uses the Mac's existing `gh` login. Do not pass a token. Do not run `gh pr create`. Do not merge. Mul opens the pull request. The PM merges when CI is green and the diff stays inside the list above (brief amendment 15).
+That uses the Mac's existing `gh` login. Do not pass a token. Open a pull request whose diff stays inside the list above; it is reviewed and merged like any other.
 
-The report lists the branch, the sender, verify's one-line result, the files committed, and any reencoded-wire line left for Mul. No raw request bodies.
+The report lists the branch, the sender, verify's one-line result, the files committed, and any reencoded-wire line left for the reviewer. No raw request bodies.
 
 ## Hung simulator
 

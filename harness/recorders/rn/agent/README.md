@@ -1,6 +1,6 @@
-# Mac agent scripts
+# Mac recording scripts
 
-Read-only environment check and a Node/pnpm bootstrap for the Mac recording agent. The procedure is [docs/runbooks/mac-recording/README.md](../../../../docs/runbooks/mac-recording/README.md). Approvals are [docs/runbooks/mac-recording/approvals.md](../../../../docs/runbooks/mac-recording/approvals.md).
+Read-only environment check and a Node/pnpm bootstrap for the Mac that records. The procedure is [docs/runbooks/mac-recording/README.md](../../../../docs/runbooks/mac-recording/README.md).
 
 | File | Role |
 |---|---|
@@ -46,7 +46,7 @@ A Node switch always prepares pnpm afterwards, because the new Node's corepack h
 
 It will not install nvm, fnm, Xcode, an Android image, Maestro, cloudflared, or CocoaPods. If neither version manager is installed, dry-run prints both command lists and says `--apply` would stop. `--apply` then exits 1 without running `corepack`. If `.nvmrc` cannot satisfy `engines.node`, the script exits 1 and installs nothing.
 
-`--apply` is a tool install. The Mac agent runs it only after the PM's approval block is in the prompt (brief amendment 15). See [docs/runbooks/mac-recording/approvals.md](../../../../docs/runbooks/mac-recording/approvals.md). The script does not check that block and does not record it.
+`--apply` is a tool install. It needs maintainer approval first ([docs/runbooks/mac-recording/README.md](../../../../docs/runbooks/mac-recording/README.md#stopping-and-reporting)). The script does not check or record that approval.
 
 ## rn-drift-candidate.ts
 

@@ -1,7 +1,7 @@
 /**
- * Streams stored PostHog export files (`.jsonl` or `.jsonl.gz`), normalizes every event
- * through `@hapsu/ingest`'s `normalizeStoredPostHogEvent`, enforces the closed retention
- * window, spools normalized rows per `(table, day)` on disk, sorts each day globally
+ * Streams stored vendor export records (NDJSON streams, or `.jsonl` / `.jsonl.gz` files),
+ * normalizes every event through the source's stored-event adapter (PostHog unless a
+ * `StageSource` is injected), enforces the closed retention window, spools normalized rows per `(table, day)` on disk, sorts each day globally
  * (using external merge-sort for large days), cuts deterministic order-independent
  * gzipped NDJSON chunks, uploads them to the import store, and emits `manifest.json`
  * matching `apps/jobs/container/src/hapsu_jobs/import_load.py`.
@@ -15,12 +15,14 @@ import { join, resolve } from "node:path";
 import { createGunzip, gzipSync } from "node:zlib";
 import {
   type ImportedEventsRow,
+  type ImportedIdentityEdgesRow,
   normalizeStoredPostHogEvent,
   type StoredPostHogEvent,
 } from "@hapsu/ingest/src/adapters/posthog/stored.ts";
 import type { PrivacySettings } from "@hapsu/ingest/src/adapters/types.ts";
 import type { ObjectStore } from "../gdpr/store.ts";
 import { UsageError } from "../io.ts";
+import type { ImportSource } from "./scope.ts";
 import type { AllowedDayWindow } from "./window.ts";
 
 export const MANIFEST_FORMAT = "hapsu-import-manifest";
@@ -48,9 +50,57 @@ export interface ImportManifest {
   readonly format: typeof MANIFEST_FORMAT;
   readonly version: typeof MANIFEST_VERSION;
   readonly run_id: string;
-  readonly source: "posthog";
+  readonly source: ImportSource;
   readonly project_id: string;
   readonly days: Readonly<Record<string, ManifestDayEntry>>;
+}
+
+/** What a source's stored-event adapter returns for one record. */
+export type StageOutcome =
+  | {
+      readonly kind: "row";
+      readonly row: ImportedEventsRow;
+      readonly edge: ImportedIdentityEdgesRow | null;
+      readonly droppedEdgeReason?: string;
+      /** Conditions worth counting on an accepted row, for example `insert_id_missing`. */
+      readonly notes?: readonly string[];
+    }
+  | { readonly kind: "rejected"; readonly reason: string }
+  | { readonly kind: "discarded"; readonly reason: string };
+
+/** Everything the stager needs to know about where the records come from. */
+export interface StageSource {
+  /** Written to the manifest. */
+  readonly source: ImportSource;
+  normalize(
+    event: Record<string, unknown>,
+    options: { readonly projectId: string; readonly privacy?: PrivacySettings },
+  ): Promise<StageOutcome>;
+  /**
+   * Where a discarded or rejected record counts for `--verify`: its receive day, its event name in
+   * Hapsu, and the source's unique ID ("" when it has none). Null when it cannot be placed.
+   */
+  lossKey(
+    event: Record<string, unknown>,
+  ): { readonly day: string; readonly eventName: string; readonly dedupeKey: string } | null;
+  /**
+   * Cheap receive day, so a record outside the window is dropped before full normalization.
+   * Null means "not known", which falls through to `normalize`.
+   */
+  receiveDay?(event: Record<string, unknown>): string | null;
+  /** Sees every record, in or out of the window, before anything else happens to it. */
+  observe?(event: Record<string, unknown>): void;
+  /** Throws when the whole batch must not be staged. Runs before the first upload. */
+  assertBatch?(): void;
+  /** Rows of one `key` on one day are versions of one thing: only the highest `rank` is kept. */
+  collapse?(row: ImportedEventsRow): { readonly key: string; readonly rank: string };
+}
+
+export interface AddStreamOptions {
+  /** Builds the error for a line that is not a record. `problem` can quote the line's content. */
+  readonly invalidLine: (lineNo: number, problem: string) => Error;
+  /** False for a JSON object that is not an event, which then counts as an invalid line. */
+  readonly isRecord?: (value: Record<string, unknown>) => boolean;
 }
 
 export interface StagingCounts {
@@ -61,6 +111,12 @@ export interface StagingCounts {
   rejected: Record<string, number>;
   outOfWindow: Record<string, number>;
   droppedEdges: Record<string, number>;
+  /** Accepted rows per `StageOutcome` note. */
+  notes: Record<string, number>;
+  /** Repeats of an import-only `observed` edge for the same (from, to) and UTC day. */
+  deduplicatedEdges: number;
+  /** Rows replaced by a higher-ranked one of the same `StageSource.collapse` key. */
+  collapsedRows: number;
   /** Number of duplicate `chunk_id`s skipped during staging (identical chunk content). */
   deduplicatedChunks: number;
 }
@@ -86,6 +142,8 @@ export interface StagingResult {
 export interface StageOptions {
   readonly runId: string;
   readonly projectId: string;
+  /** Default: stored PostHog events. */
+  readonly source?: StageSource;
   readonly allowedWindow: AllowedDayWindow;
   /** Optional narrower `[fromDay, toDay]` range (inclusive) to select rows by `__ingest_ts` UTC day. */
   readonly filterRange?: { readonly fromDay: string; readonly toDay: string };
@@ -108,6 +166,9 @@ export interface StageOptions {
     compressedBytes: number;
   }) => void;
 }
+
+/** Cannot occur in a JSON string, so the text before the first one is the whole key. */
+const COLLAPSE_SEPARATOR = "\x1f";
 
 interface SortEntry {
   readonly sortKey: string;
@@ -219,6 +280,9 @@ export class ImportStager {
     rejected: {},
     outOfWindow: {},
     droppedEdges: {},
+    notes: {},
+    deduplicatedEdges: 0,
+    collapsedRows: 0,
     deduplicatedChunks: 0,
   };
   uploadedBytes = 0;
@@ -226,10 +290,12 @@ export class ImportStager {
   readonly acceptedCountsByDayEvent = new Map<string, number>();
   readonly explainedLossByDayEvent = new Map<string, number>();
   readonly expectedDistinctByDayEvent = new Map<string, number>();
+  private readonly source: StageSource;
   /** Compact 64-bit hashes of discarded/rejected UUIDs to avoid double-counting duplicates. */
   private readonly seenLossHashes = new Set<string>();
 
   constructor(private readonly options: StageOptions) {
+    this.source = options.source ?? POSTHOG_STAGE_SOURCE;
     this.maxChunkRows = options.maxChunkRows ?? DEFAULT_MAX_CHUNK_ROWS;
     this.maxChunkBytes = options.maxChunkUncompressedBytes ?? DEFAULT_MAX_CHUNK_UNCOMPRESSED_BYTES;
     this.maxInMemorySortBytes = options.maxInMemorySortBytes ?? DEFAULT_MAX_IN_MEMORY_SORT_BYTES;
@@ -240,38 +306,64 @@ export class ImportStager {
     const gzip = await isGzipFile(filePath);
     const fileStream = createReadStream(filePath);
     const stream = gzip ? fileStream.pipe(createGunzip()) : fileStream;
-
-    let lineNo = 0;
-    let rowsRead = 0;
     try {
-      for await (const rawLine of readLinesByNewline(stream)) {
-        lineNo++;
-        const line = rawLine.trim();
-        if (!line) continue;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(line);
-        } catch (err) {
-          throw new Error(
-            `${filePath}:${lineNo}: invalid JSON (${err instanceof Error ? err.message : String(err)})`,
-          );
-        }
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new Error(`${filePath}:${lineNo}: expected a JSON object`);
-        }
-        rowsRead++;
-        await this.addEvent(parsed as StoredPostHogEvent);
-      }
-      return rowsRead;
+      return await this.addStream(stream, {
+        invalidLine: (lineNo, problem) => new Error(`${filePath}:${lineNo}: ${problem}`),
+      });
     } finally {
       fileStream.destroy();
     }
   }
 
-  /** Normalizes one stored PostHog event and spools valid in-window rows to disk. */
-  async addEvent(event: StoredPostHogEvent): Promise<void> {
+  /**
+   * Streams decompressed NDJSON straight into the spool; returns the number of rows read. Nothing
+   * is uploaded before `finalize()`, so a stream that breaks part-way leaves nothing behind.
+   */
+  async addStream(
+    stream: AsyncIterable<Buffer | Uint8Array | string>,
+    options: AddStreamOptions,
+  ): Promise<number> {
+    let lineNo = 0;
+    let rowsRead = 0;
+    for await (const rawLine of readLinesByNewline(stream)) {
+      lineNo++;
+      const line = rawLine.trim();
+      if (!line) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch (err) {
+        throw options.invalidLine(
+          lineNo,
+          `invalid JSON (${err instanceof Error ? err.message : String(err)})`,
+        );
+      }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw options.invalidLine(lineNo, "expected a JSON object");
+      }
+      const record = parsed as Record<string, unknown>;
+      if (options.isRecord && !options.isRecord(record)) {
+        throw options.invalidLine(lineNo, "expected an event record");
+      }
+      rowsRead++;
+      await this.addEvent(record);
+    }
+    return rowsRead;
+  }
+
+  /** Normalizes one stored event and spools valid in-window rows to disk. */
+  async addEvent(event: Record<string, unknown>): Promise<void> {
     this.counts.totalInputRows++;
-    const outcome = await normalizeStoredPostHogEvent(event, {
+    this.source.observe?.(event);
+
+    const receiveDay = this.source.receiveDay?.(event) ?? null;
+    const earlyFailure = receiveDay === null ? null : this.checkDayWindow(receiveDay);
+    if (earlyFailure !== null) {
+      bump(this.counts.outOfWindow, earlyFailure);
+      return;
+    }
+
+    const outcome = await this.source.normalize(event, {
       projectId: this.options.projectId,
       ...(this.options.privacy ? { privacy: this.options.privacy } : {}),
     });
@@ -300,8 +392,13 @@ export class ImportStager {
     bumpMap(this.acceptedCountsByDayEvent, deKey);
 
     this.counts.acceptedEvents++;
-    await this.spoolRow("events", day, row.event_id, row.event_name, serializeEventRow(row));
+    const version = this.source.collapse?.(row);
+    const sortKey = version
+      ? [JSON.stringify(version.key), version.rank, row.event_id].join(COLLAPSE_SEPARATOR)
+      : row.event_id;
+    await this.spoolRow("events", day, sortKey, row.event_name, serializeEventRow(row));
 
+    for (const note of outcome.notes ?? []) bump(this.counts.notes, note);
     if (outcome.droppedEdgeReason) {
       bump(this.counts.droppedEdges, outcome.droppedEdgeReason);
     }
@@ -313,7 +410,8 @@ export class ImportStager {
         "identity_edges",
         edgeDay,
         `${edge.from_id}\x1f${edge.to_id}\x1f${edge.received_at}\x1f${edge.edge_type}`,
-        "",
+        // Edges have no event name, so the slot carries the pair that `emitSortedDay` deduplicates.
+        edge.edge_type === "observed" ? JSON.stringify([edge.from_id, edge.to_id]) : "",
         JSON.stringify(edge),
       );
     }
@@ -334,6 +432,7 @@ export class ImportStager {
    */
   async finalize(): Promise<StagingResult> {
     try {
+      this.source.assertBatch?.();
       await this.flushSpoolBuffers();
 
       for (const table of ["events", "identity_edges"] as const) {
@@ -371,7 +470,7 @@ export class ImportStager {
         format: MANIFEST_FORMAT,
         version: MANIFEST_VERSION,
         run_id: this.options.runId,
-        source: "posthog",
+        source: this.source.source,
         project_id: this.options.projectId,
         days: daysObj,
       };
@@ -497,7 +596,7 @@ export class ImportStager {
     spoolPath: string,
   ): Promise<void> {
     const uncompressedSize = this.spoolUncompressedBytes[table].get(day) ?? 0;
-    const stream =
+    const sorted =
       uncompressedSize <= this.maxInMemorySortBytes
         ? sortSpoolInMemory(spoolPath)
         : externalMergeSortSpool(
@@ -505,6 +604,8 @@ export class ImportStager {
             await this.ensureSpoolDir(),
             Math.max(1024, Math.floor(this.maxInMemorySortBytes / 2)),
           );
+    const stream =
+      table === "events" && this.source.collapse ? this.keepHighestRank(sorted) : sorted;
 
     const chunkLines: string[] = [];
     let chunkBytes = 0;
@@ -513,6 +614,9 @@ export class ImportStager {
     // counting per `(day, event_name)` takes O(1) memory (`lastEventId`).
     let lastEventId: string | null = null;
     const seenNamesForLastId = new Set<string>();
+    // Edges are sorted by (from, to, received_at), so the first `observed` edge of a pair is the
+    // earliest one and its repeats follow. Live edge types are never dropped.
+    let lastObservedPair: string | null = null;
 
     const flushChunk = async () => {
       if (chunkLines.length === 0) return;
@@ -535,6 +639,15 @@ export class ImportStager {
         }
       }
 
+      if (table === "identity_edges" && entry.eventName !== "") {
+        if (entry.eventName === lastObservedPair) {
+          this.counts.acceptedEdges--;
+          this.counts.deduplicatedEdges++;
+          continue;
+        }
+        lastObservedPair = entry.eventName;
+      }
+
       chunkLines.push(entry.json);
       chunkBytes += entry.bytes;
       if (chunkLines.length >= this.maxChunkRows || chunkBytes >= this.maxChunkBytes) {
@@ -542,6 +655,24 @@ export class ImportStager {
       }
     }
     await flushChunk();
+  }
+
+  /** Entries of one key are adjacent and sorted by rank, so the last one of each key wins. */
+  private async *keepHighestRank(sorted: AsyncGenerator<SortEntry>): AsyncGenerator<SortEntry> {
+    const keyOf = ({ sortKey }: SortEntry) => sortKey.slice(0, sortKey.indexOf(COLLAPSE_SEPARATOR));
+    let last: SortEntry | null = null;
+    for await (const entry of sorted) {
+      if (last !== null) {
+        if (keyOf(last) === keyOf(entry)) {
+          this.counts.collapsedRows++;
+          this.counts.acceptedEvents--;
+        } else {
+          yield last;
+        }
+      }
+      last = entry;
+    }
+    if (last !== null) yield last;
   }
 
   private async uploadChunk(
@@ -600,21 +731,18 @@ export class ImportStager {
     return null;
   }
 
-  private recordRawLoss(event: StoredPostHogEvent): void {
-    const rawDay = extractBestEffortUtcDay(event);
-    const rawName = typeof event.event === "string" ? event.event : "";
-    if (!rawDay || !rawName) return;
-    if (this.checkDayWindow(rawDay) !== null) return;
+  private recordRawLoss(event: Record<string, unknown>): void {
+    const loss = this.source.lossKey(event);
+    if (!loss || this.checkDayWindow(loss.day) !== null) return;
 
-    const key = `${rawDay}\0${rawName}`;
+    const key = `${loss.day}\0${loss.eventName}`;
     bumpMap(this.sourceCountsByDayEvent, key);
 
-    // Deduplicate discarded/rejected rows by UUID when present so duplicate discarded rows
-    // never over-explain a missing distinct UUID in `--verify`.
-    const rawUuid = typeof event.uuid === "string" ? event.uuid.trim() : "";
-    if (rawUuid) {
+    // Deduplicate discarded/rejected rows by source ID when present so duplicate discarded rows
+    // never over-explain a missing distinct ID in `--verify`.
+    if (loss.dedupeKey) {
       const h = createHash("sha256")
-        .update(`${key}\0${rawUuid}`, "utf-8")
+        .update(`${key}\0${loss.dedupeKey}`, "utf-8")
         .digest("hex")
         .slice(0, 16);
       if (this.seenLossHashes.has(h)) return;
@@ -824,6 +952,18 @@ function extractBestEffortUtcDay(event: StoredPostHogEvent): string | null {
   }
   return null;
 }
+
+/** Stored PostHog export rows (spec `6.9.rows`). */
+export const POSTHOG_STAGE_SOURCE: StageSource = {
+  source: "posthog",
+  normalize: (event, options) => normalizeStoredPostHogEvent(event, options),
+  lossKey(event) {
+    const day = extractBestEffortUtcDay(event);
+    const eventName = typeof event.event === "string" ? event.event : "";
+    if (!day || !eventName) return null;
+    return { day, eventName, dedupeKey: typeof event.uuid === "string" ? event.uuid.trim() : "" };
+  },
+};
 
 function bump(record: Record<string, number>, key: string): void {
   record[key] = (record[key] ?? 0) + 1;

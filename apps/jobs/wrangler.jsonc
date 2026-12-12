@@ -96,11 +96,16 @@
   // Set with `wrangler secret put <NAME> [--env staging]`; never in this file. The token is the
   // R2 Admin Read & Write token; URI and warehouse contain the account ID. GDPR also uses the
   // token for the compaction API (Workers R2 Data Catalog Write) and derives its R2 S3
-  // credentials from it (container/README.md "Environment").
+  // credentials from it (container/README.md "Environment"). Optional secrets, stored by
+  // `hapsu import`: POSTHOG_API_KEY and MIXPANEL_SERVICE_ACCOUNT (`username:secret`).
   "secrets": {
     "required": ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"]
   },
-  "vars": { "HAPSU_INSTANCE": "", "HAPSU_NAMESPACE": "hapsu" },
+  "vars": {
+    "HAPSU_INSTANCE": "",
+    "HAPSU_NAMESPACE": "hapsu",
+    "HAPSU_IMPORT_SOURCES": "posthog,mixpanel,mixpanel-profiles"
+  },
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
   // Bindings are not inherited, so each environment lists its own.
   "env": {
@@ -165,7 +170,11 @@
       "secrets": {
         "required": ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"]
       },
-      "vars": { "HAPSU_INSTANCE": "", "HAPSU_NAMESPACE": "hapsu" }
+      "vars": {
+        "HAPSU_INSTANCE": "",
+        "HAPSU_NAMESPACE": "hapsu",
+        "HAPSU_IMPORT_SOURCES": "posthog,mixpanel,mixpanel-profiles"
+      }
     }
   }
 }

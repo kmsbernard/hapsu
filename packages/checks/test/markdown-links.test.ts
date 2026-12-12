@@ -3,7 +3,7 @@ import path from "node:path";
 import GithubSlugger from "github-slugger";
 import { describe, expect, it } from "vitest";
 import { BASE, REFERENCE_PAGES, SITE_URL, SYNCED_PAGES } from "../../../website/scripts/pages.ts";
-import { isHistoricalFile, markdownFiles, repoRoot } from "./repo.ts";
+import { markdownFiles, repoRoot } from "./repo.ts";
 
 function plainHeading(raw: string): string {
   return raw
@@ -133,8 +133,8 @@ describe("internal markdown links", () => {
         const target = filePart.length === 0 ? abs : path.resolve(path.dirname(abs), filePart);
         if (
           target === path.join(repoRoot, "docs/work-plan.md") &&
-          (isHistoricalFile(rel) ||
-            (rel.startsWith("docs/reviews/") && rel !== "docs/reviews/README.md"))
+          rel.startsWith("docs/reviews/") &&
+          rel !== "docs/reviews/README.md"
         )
           continue;
         if (!existsSync(target)) {

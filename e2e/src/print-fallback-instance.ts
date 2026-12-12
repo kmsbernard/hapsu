@@ -2,7 +2,8 @@
  * Prints the instance name a CI fallback may tear down, or nothing.
  * Nightly E2E passes `e2e`; Check D passes `import`. A protected name, a name
  * that fails the instance pattern, and a name this job did not create print nothing,
- * so the workflow does not call teardown.
+ * so the workflow does not call teardown. Unreadable protection configuration prints nothing
+ * and fails with the reason on stderr.
  */
 import { readFileSync } from "node:fs";
 import { fallbackTeardownTarget } from "@hapsu/cli/src/cf/instance-guard.ts";
@@ -23,5 +24,5 @@ try {
   process.exit(0);
 }
 
-const name = fallbackTeardownTarget(instance, kind);
+const name = fallbackTeardownTarget(instance, kind, { env: process.env });
 if (name !== null) process.stdout.write(name);

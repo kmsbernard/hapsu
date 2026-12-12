@@ -6,6 +6,11 @@
  * it can be tested without a container.
  */
 
+import { mixpanelSecretForms } from "../../../packages/cli/src/import/mixpanel-secret.ts";
+
+/** Where an import reads from. Absent means PostHog, as in params written before Mixpanel. */
+export type ImportSource = "posthog" | "mixpanel";
+
 /** Which container executable runs a job command. Defaults to Python `hapsu-jobs`. */
 export type JobRunnerKind = "python" | "node-stage";
 
@@ -14,6 +19,8 @@ export interface JobCommand {
   job: string;
   args: string[];
   runner?: JobRunnerKind;
+  /** Decides which vendor credential a `node-stage` process gets. */
+  source?: ImportSource;
 }
 
 /** What the Workflow asks the container's Durable Object to run. */
@@ -25,6 +32,8 @@ export interface JobRunRequest {
   freshContainer: boolean;
   /** Container runtime binary: Python `hapsu-jobs` (default) or bundled Node `stage.mjs`. */
   runner?: JobRunnerKind;
+  /** Import source of a `node-stage` command (default PostHog). */
+  source?: ImportSource;
 }
 
 /** What came back from one process. Output is already redacted. */
@@ -192,6 +201,7 @@ export function redactions(env: {
   HAPSU_CATALOG_URI?: string | undefined;
   HAPSU_CATALOG_WAREHOUSE?: string | undefined;
   POSTHOG_API_KEY?: string | undefined;
+  MIXPANEL_SERVICE_ACCOUNT?: string | undefined;
 }): [string, string][] {
   const pairs: [string, string][] = [];
   const add = (value: string | undefined, placeholder: string) => {
@@ -199,6 +209,9 @@ export function redactions(env: {
     if (v) pairs.push([v, placeholder]);
   };
   add(env.POSTHOG_API_KEY, "<posthog-key>");
+  for (const form of mixpanelSecretForms(env.MIXPANEL_SERVICE_ACCOUNT)) {
+    add(form, "<mixpanel-service-account>");
+  }
   add(env.HAPSU_CATALOG_TOKEN, "<token>");
   add(env.HAPSU_CATALOG_URI, "<catalog-uri>");
   add(env.HAPSU_CATALOG_WAREHOUSE, "<warehouse>");

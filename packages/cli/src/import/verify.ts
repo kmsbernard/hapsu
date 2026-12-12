@@ -1,7 +1,7 @@
 /**
  * `--verify` count comparison (brief 6.9):
- * Compares per-day, per-event-name counts in PostHog (HogQL API or local export files)
- * against `COUNT(DISTINCT event_id)` in Hapsu via Basin SQL, reconciling differences
+ * Compares per-day, per-event-name counts in PostHog (HogQL API or local export files), or the
+ * baselines written while staging a Mixpanel export, against `COUNT(DISTINCT event_id)` in Hapsu via Basin SQL, reconciling differences
  * against the run's counted discards and rejections.
  */
 
@@ -37,9 +37,16 @@ export interface VerifySurplus {
   readonly extra: number;
 }
 
+/**
+ * Where the source counts come from. `staged-export` has no second source to ask: the counts are
+ * the ones recorded while staging, so it proves that everything exported arrived, not that the
+ * vendor exported everything.
+ */
+export type VerifySourceKind = "posthog-hogql" | "local-files" | "staged-export";
+
 export interface VerifyReport {
   readonly ok: boolean;
-  readonly sourceKind: "posthog-hogql" | "local-files";
+  readonly sourceKind: VerifySourceKind;
   readonly fromDay: string;
   readonly toDay: string;
   readonly checkedPairs: number;
@@ -54,6 +61,40 @@ export interface VerifyReport {
   readonly exportOmissions: readonly VerifyMismatch[];
   readonly surpluses: readonly VerifySurplus[];
   readonly truncatedSlices: readonly string[];
+}
+
+/** Printed with every profile check, because the counts cannot show it. */
+export const PROFILE_SNAPSHOT_NOTE =
+  "User profiles reflect Mixpanel's state when the import ran. Earlier values of a profile are not available and were not imported.";
+
+export interface ProfileVerifyDay {
+  /** Snapshot day `S`. */
+  readonly day: string;
+  readonly expected: number;
+  readonly hapsuCount: number;
+}
+
+export interface ProfileVerifyReport {
+  /** False when Hapsu holds fewer profiles of any snapshot day than were staged. */
+  readonly ok: boolean;
+  readonly days: readonly ProfileVerifyDay[];
+  readonly totalExpected: number;
+  readonly totalHapsu: number;
+  readonly missing: readonly ProfileVerifyDay[];
+  /** More than expected, for example after a second import onto the same day. Never a failure. */
+  readonly surpluses: readonly ProfileVerifyDay[];
+  readonly note: string;
+}
+
+/** A failed Basin SQL count query. `retryable` is the engine's own judgment. */
+export class VerifyQueryError extends Error {
+  override name = "VerifyQueryError";
+  constructor(
+    message: string,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+  }
 }
 
 export interface QueryHapsuCountsOptions {
@@ -98,8 +139,9 @@ export async function queryHapsuEventCountsByDay(
 
     const res = await options.engine.query(sql);
     if (!res.ok) {
-      throw new Error(
+      throw new VerifyQueryError(
         `Basin SQL verify query failed (${cursor}..${sliceEnd}): ${res.error.message}`,
+        res.error.retryable,
       );
     }
     const cols = res.value.columns.map((c) => c.name.toLowerCase());
@@ -129,8 +171,78 @@ export async function queryHapsuEventCountsByDay(
   return { counts, truncatedSlices };
 }
 
+/**
+ * Imported Mixpanel profiles per snapshot day. The exact `__ingest_ts` separates them from live
+ * `$identify` rows of the same day, which would otherwise hide missing ones.
+ */
+export async function queryHapsuProfileCounts(
+  options: Pick<QueryHapsuCountsOptions, "engine" | "namespace" | "projectId"> & {
+    readonly days: readonly string[];
+  },
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  for (let i = 0; i < options.days.length; i += VERIFY_SLICE_DAYS) {
+    const days = options.days.slice(i, i + VERIFY_SLICE_DAYS);
+    const sql = [
+      "SELECT",
+      "  CAST(__ingest_ts AS DATE) AS day,",
+      "  COUNT(DISTINCT event_id) AS profiles",
+      `FROM ${qualifiedTable(options.namespace, "events")}`,
+      `WHERE project_id = ${sqlString(options.projectId)}`,
+      "  AND source_protocol = 'mixpanel'",
+      "  AND event_name = '$identify'",
+      // The bounds repeat what `IN` says, for partition pruning.
+      `  AND __ingest_ts >= TIMESTAMP '${days[0]} 00:00:00'`,
+      `  AND __ingest_ts <= TIMESTAMP '${days.at(-1)} 00:00:00'`,
+      `  AND __ingest_ts IN (${days.map((day) => `TIMESTAMP '${day} 00:00:00'`).join(", ")})`,
+      "GROUP BY 1",
+    ].join("\n");
+    const res = await options.engine.query(sql);
+    if (!res.ok) {
+      throw new VerifyQueryError(
+        `Basin SQL profile verify query failed: ${res.error.message}`,
+        res.error.retryable,
+      );
+    }
+    const names = res.value.columns.map((c) => c.name.toLowerCase());
+    const dayIdx = names.indexOf("day");
+    const countIdx = names.indexOf("profiles");
+    if (dayIdx === -1 || countIdx === -1) {
+      throw new Error(
+        `Basin SQL profile verify query returned unexpected columns: ${names.join(", ")}`,
+      );
+    }
+    for (const row of res.value.rows) {
+      const day = normalizeSqlDate(row[dayIdx]);
+      if (day) counts.set(day, Number(row[countIdx] ?? 0));
+    }
+  }
+  return counts;
+}
+
+export function reconcileProfiles(
+  expected: ReadonlyMap<string, number>,
+  hapsu: ReadonlyMap<string, number>,
+): ProfileVerifyReport {
+  const days = [...expected].map(([day, count]) => ({
+    day,
+    expected: count,
+    hapsuCount: hapsu.get(day) ?? 0,
+  }));
+  const missing = days.filter((d) => d.hapsuCount < d.expected);
+  return {
+    ok: missing.length === 0,
+    days,
+    totalExpected: days.reduce((sum, d) => sum + d.expected, 0),
+    totalHapsu: days.reduce((sum, d) => sum + d.hapsuCount, 0),
+    missing,
+    surpluses: days.filter((d) => d.hapsuCount > d.expected),
+    note: PROFILE_SNAPSHOT_NOTE,
+  };
+}
+
 export interface ReconcileInput {
-  readonly sourceKind: "posthog-hogql" | "local-files";
+  readonly sourceKind: VerifySourceKind;
   readonly fromDay: string;
   readonly toDay: string;
   readonly sourceCounts: ReadonlyMap<string, number>;

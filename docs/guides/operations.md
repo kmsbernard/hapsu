@@ -139,7 +139,7 @@ With only the setup above, Access answers a client that has no credentials with 
     }
   }
   ```
-  **Tested live on 2026-12-10** with the API method and the Claude Desktop app on macOS: the login worked and all four MCP Apps tools showed interactive views ([details](../completed-work.md#9-mcp-apps-over-access-managed-oauth-2026-12-10)). **NOT OBSERVED**: renewing the login after the access token expires.
+  **Tested live on 2026-12-10** with the API method and the Claude Desktop app on macOS: the login worked and all four MCP Apps tools showed interactive views ([details](../evidence/mcp-apps-managed-oauth.md)). **NOT OBSERVED**: renewing the login after the access token expires.
 
   > **Fixed ([#192](https://github.com/kmsbernard/hapsu/issues/192), [PR #195](https://github.com/kmsbernard/hapsu/pull/195)):** With Managed OAuth on, Access answers requests without credentials with HTTP `401` instead of `302`. `hapsu init`, `hapsu status` and `hapsu upgrade` now recognize that `401` when its `WWW-Authenticate` header has a `Bearer` challenge whose `resource_metadata` URL is Access's own and on the probed hostname. `hapsu status` then shows `HTTP 401 (Access-protected)`. CLI builds without this fix show a plain `/healthz HTTP 401` for `<instance>-mcp` even though the instance is healthy. The fix was tested offline only; it has **not** been re-run against a live instance with Managed OAuth.
 - **Option C — Cloudflare Zero Trust MCP Server Portal (NOT OBSERVED):**
@@ -409,6 +409,21 @@ hapsu teardown --name <disposable-instance> --yes
 ```
 
 Non-interactive teardown (`--yes` or non-TTY without `--dry-run`) never uses stored keychain credentials, always requires `CLOUDFLARE_API_TOKEN` in the environment plus `--name <instance>`, and refuses instances not marked `"disposable": true` unless `--allow-non-disposable` is also passed.
+
+### Protecting an Instance from Teardown
+
+List the instances you never want to lose by full name. Either source works, and both apply when both are set:
+
+- **Environment variable:** `HAPSU_PROTECTED_INSTANCES="hapsu-prod,hapsu-eu"`
+- **Local file:** `protected-instances.json` in the Hapsu config directory: `~/.config/hapsu/` on macOS and Linux (or `$XDG_CONFIG_HOME/hapsu/`), `%APPDATA%\hapsu\` on Windows, or `$HAPSU_CONFIG_DIR` when set.
+
+```bash
+mkdir -p ~/.config/hapsu
+echo '{ "protectedInstances": ["hapsu-prod"] }' > ~/.config/hapsu/protected-instances.json
+chmod 600 ~/.config/hapsu/protected-instances.json
+```
+
+`hapsu teardown`, `hapsu init`, and `hapsu upgrade` refuse a protected instance, including with `--dry-run`, and say which source lists it. Take the name off the list while you upgrade or reconfigure that instance, then put it back. If the list is malformed, a symbolic link, or readable by other users, these commands refuse every instance until you fix it. A missing file protects nothing. Protection is local to the computer or CI job that has the setting.
 
 ---
 

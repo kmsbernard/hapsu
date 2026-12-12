@@ -205,7 +205,7 @@ export async function runTeardown(
   options: { yes?: boolean; dryRun?: boolean; allowNonDisposable?: boolean } = {},
 ): Promise<number> {
   // Before any account call, including a dry run. Init's failure path comes through here too.
-  assertTeardownAllowed(o.names.instance);
+  assertTeardownAllowed(o.names.instance, rawIo);
   const d = deps(rawIo);
   const io = redacting(rawIo, {
     deploy: o.tokens.deploy,

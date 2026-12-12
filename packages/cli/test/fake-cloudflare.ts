@@ -161,11 +161,11 @@ export class FakeCloudflare {
   readonly workerRequests: Request[] = [];
 
   seedForeign(): void {
-    this.buckets.set("hapsu-p2-wejnc9", new Set(["data/1.parquet"]));
-    this.catalogs.set("hapsu-p2-wejnc9", { status: "active", tables: new Set(["events"]) });
-    this.streams.set("hapsu_p2_wejnc9_events_stream", id());
+    this.buckets.set("hapsu-p2-abc123", new Set(["data/1.parquet"]));
+    this.catalogs.set("hapsu-p2-abc123", { status: "active", tables: new Set(["events"]) });
+    this.streams.set("hapsu_p2_abc123_events_stream", id());
     this.streams.set("events_stream", id());
-    this.pipelines.set("hapsu_p2_wejnc9_events_pipeline", id());
+    this.pipelines.set("hapsu_p2_abc123_events_pipeline", id());
     for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-jobs-staging"]) {
       this.workers.set(w, {
         secrets: { X: "y" },

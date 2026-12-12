@@ -104,6 +104,23 @@ function claimPath(target: Json, path: readonly string[], value: unknown): boole
 }
 
 /**
+ * Epoch microseconds of a numeric Mixpanel time, truncated (not rounded): Unix seconds or Unix
+ * milliseconds in `[2000, 2200)`. Null for any other number.
+ */
+export function mixpanelEpochMicros(rawTime: number): number | null {
+  const [intPart = "0", fracPart = ""] = String(rawTime).split(".");
+  let epochMicros: number;
+  if (rawTime >= MIN_TIMESTAMP_SEC && rawTime < MAX_TIMESTAMP_SEC) {
+    epochMicros = Number(intPart) * 1_000_000 + Number(fracPart.padEnd(6, "0").slice(0, 6));
+  } else if (rawTime >= MIN_TIMESTAMP_MS && rawTime < MAX_TIMESTAMP_MS) {
+    epochMicros = Number(intPart) * 1_000 + Number(fracPart.padEnd(3, "0").slice(0, 3));
+  } else {
+    return null;
+  }
+  return epochMicros >= MIN_TIMESTAMP_US && epochMicros < MAX_TIMESTAMP_US ? epochMicros : null;
+}
+
+/**
  * Resolves a Mixpanel timestamp (`properties.time` on `/track` or `$time` on `/engage`/`/groups`)
  * per brief §6.3:
  *
@@ -132,23 +149,15 @@ export function resolveMixpanelTime(
         sentAt: undefined,
       });
     }
-    const rawStr = String(rawTime);
-    let epochMicros: number | null = null;
-    if (rawTime >= MIN_TIMESTAMP_SEC && rawTime < MAX_TIMESTAMP_SEC) {
-      const [intPart = "0", fracPart = ""] = rawStr.split(".");
-      epochMicros = Number(intPart) * 1_000_000 + Number(fracPart.padEnd(6, "0").slice(0, 6));
-    } else if (rawTime >= MIN_TIMESTAMP_MS && rawTime < MAX_TIMESTAMP_MS) {
-      const [intPart = "0", fracPart = ""] = rawStr.split(".");
-      epochMicros = Number(intPart) * 1_000 + Number(fracPart.padEnd(3, "0").slice(0, 3));
-    }
-    if (epochMicros !== null && epochMicros >= MIN_TIMESTAMP_US && epochMicros < MAX_TIMESTAMP_US) {
+    const epochMicros = mixpanelEpochMicros(rawTime);
+    if (epochMicros !== null) {
       const resolved = resolveTime({
         receivedAt,
         receivedAtMicros,
         originalAt: formatTimestamp(epochMicros),
         sentAt: undefined,
       });
-      return { columns: resolved.columns, hashTimestamp: rawStr };
+      return { columns: resolved.columns, hashTimestamp: String(rawTime) };
     }
     return resolveTime({
       receivedAt,
@@ -210,7 +219,8 @@ function reject(reason: string): MixpanelEventOutcome {
   return { ok: false, reason };
 }
 
-function trackEventKindAndName(rawName: string): { kind: EventKind; eventName: string } {
+/** The row's `event_kind` and `event_name` for a cleaned `/track` event name. */
+export function trackEventKindAndName(rawName: string): { kind: EventKind; eventName: string } {
   switch (rawName) {
     case "$identify":
       return { kind: "identify", eventName: "$identify" };
@@ -513,10 +523,14 @@ export async function normalizeMixpanelTrackRecord(
   return { ok: true, row, edge: deriveIdentityEdge(row, { isServerSdk: isServer }) };
 }
 
-/** Normalizes one Mixpanel `/engage` profile-update record (brief §6.3). */
+/**
+ * Normalizes one Mixpanel `/engage` profile-update record (brief §6.3). A profile import passes
+ * `hashTimestamp`, because its `$time` moves with the snapshot day and must not change `event_id`.
+ */
 export async function normalizeMixpanelEngageRecord(
   item: MixpanelRecordItem,
   context: NormalizeContext,
+  options: { readonly hashTimestamp?: string } = {},
 ): Promise<MixpanelEventOutcome> {
   if (!isRecord(item.record)) return reject(MIXPANEL_REJECT_REASONS.recordNotObject);
   if (item.tokenStatus === "missing") return reject(MIXPANEL_REJECT_REASONS.tokenMissing);
@@ -614,7 +628,7 @@ export async function normalizeMixpanelEngageRecord(
     distinctId,
     eventKind: "identify",
     rawEventName: null,
-    hashTimestamp: time.hashTimestamp,
+    hashTimestamp: options.hashTimestamp ?? time.hashTimestamp,
     properties,
     traits,
     about,

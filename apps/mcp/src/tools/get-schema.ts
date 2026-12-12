@@ -270,7 +270,7 @@ ORDER BY events DESC`,
       topic: "query_cost",
       text:
         "Cost is bytes scanned ($0.0025 per GB). Basin SQL inlines CTEs: a CTE is scanned again every time it is " +
-        "referenced, and every subquery over a table is its own scan. Measured (PoC 1, six-month three-step funnel): " +
+        "referenced, and every subquery over a table is its own scan. Measured on a six-month three-step funnel: " +
         "a CTE over events referenced three times read 24.2 GB at 100M rows and 142.5 GB ($0.36) at 600M rows; the " +
         "same answer in two scans read 8.1 GB and 47.5 GB ($0.12). Reference a large-range CTE once; compute " +
         "several steps from one scan with CASE inside aggregates (topic funnels). A scalar subquery that reads a " +
@@ -305,7 +305,7 @@ FULL JOIN (
       topic: "funnels",
       text:
         "Ordered funnel (step 1, then step 2 at or after it, then step 3 at or after step 2) in two scans of events, " +
-        "with no window functions and no DISTINCT, the form PoC 1 verified exact against ground truth: one scan for " +
+        "with no window functions and no DISTINCT, a form verified exact against ground truth: one scan for " +
         "step 1 (the only one reading properties) gives each person's first step-1 time t1; one narrow scan for " +
         "steps 2 and 3 together gives t2 = the first step-2 time at or after t1 and the latest step-3 time; a " +
         "person reached step 3 when that latest time is at or after t2. Six months at 600M rows: 47.5 GB, $0.12, " +
@@ -349,10 +349,11 @@ FROM per_person`,
         "A single COUNT(DISTINCT distinct_id) or COUNT(DISTINCT event_id) over six months runs. The engine refuses " +
         "with budget_rejected (HTTP 422, 'scan budget exceeded') before running: COUNT(DISTINCT) over the " +
         "identity-merge join, several COUNT(DISTINCT) in one SELECT, and unbounded window functions over long " +
-        "ranges. Use approx_distinct for those (PoC 1: 0.3 to 1.0% error, never refused), or add a GROUP BY. " +
-        "Unique users from separate time ranges cannot be added together: a person active in two months is " +
-        "counted twice, and a funnel split by month misses steps that cross a month boundary (PoC 1: the summed " +
-        "monthly funnel was +43% at step 1 and -30% at step 3). Query the whole range at once.",
+        "ranges. Use approx_distinct for those (measured at 100M rows: 0.3 to 1.0% error, never refused), or add " +
+        "a GROUP BY. Unique users from separate time ranges cannot be added together: a person active in two " +
+        "months is counted twice, and a funnel split by month misses steps that cross a month boundary (measured " +
+        "at 100M rows: the summed monthly funnel was +43% at step 1 and -30% at step 3). Query the whole range at " +
+        "once.",
       sql: [
         `WITH ${firstEdge}
 SELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons
@@ -589,7 +590,9 @@ ORDER BY 1, 2`,
         "actors (distinct_id_kind <> 'group') and group events (event_kind <> 'group', whose traits hold group " +
         "attributes), filter on the specific key being non-null with its typed getter (e.g. " +
         "json_get_str(e.traits, 'plan') IS NOT NULL), and keep the latest row per merged person with QUALIFY " +
-        "ROW_NUMBER(). Do not filter event_kind = 'identify': posthog-python set() stores a track row named " +
+        `ROW_NUMBER(). Look back over the full ${TTL_DAYS}-day retention window, not 30 days: a trait is often ` +
+        "sent only once, and a shorter window loses it for everyone who has been quiet since. " +
+        "Do not filter event_kind = 'identify': posthog-python set() stores a track row named " +
         "'$set' (with platform = 'server' and distinct_id_kind = 'unknown'), PostHog capture(..., $set=...) " +
         "writes traits on track rows, and RevenueCat puts subscriber_attributes in traits on track rows. " +
         "traits holds only overwrite-semantics updates ($set / Segment identify traits). PostHog and Mixpanel " +
@@ -605,7 +608,7 @@ SELECT e.project_id,
        e.occurred_at AS traits_updated_at,
        json_get_str(e.traits, 'plan') AS plan
 ${merged("")}
-WHERE ${e30("")}
+WHERE e.__ingest_ts >= now() - INTERVAL '${TTL_DAYS} days'
   AND e.distinct_id_kind <> 'group'
   AND e.event_kind <> 'group'
   AND json_get_str(e.traits, 'plan') IS NOT NULL

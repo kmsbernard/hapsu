@@ -15,7 +15,13 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { UsageError } from "../io.ts";
-import { fetchWithRetry, NetworkRetryError, type RetryDeps, redactSecrets } from "../net.ts";
+import {
+  describeNetworkError,
+  fetchWithRetry,
+  NetworkRetryError,
+  type RetryDeps,
+  redactSecrets,
+} from "../net.ts";
 import { addUtcDays, type ExportWindow, minUtcDay } from "./window.ts";
 
 export const DEFAULT_POSTHOG_HOST = "https://us.posthog.com";
@@ -346,7 +352,16 @@ export class PostHogClient {
       throw new PostHogExportError(`PostHog ${method} ${path} failed: ${msg}`);
     }
 
-    const text = await res.text();
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (err) {
+      // A connection lost mid-body says nothing about the request, so keep `status` unset: that is
+      // what marks the error as a network failure (REL-5).
+      throw new PostHogExportError(
+        `PostHog ${method} ${path} failed while reading the response: ${describeNetworkError(err, this.secrets)}`,
+      );
+    }
     if (!res.ok) {
       const safeDetail = redactSecrets(extractErrorDetail(text), this.secrets);
       throw new PostHogExportError(

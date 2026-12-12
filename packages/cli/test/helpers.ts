@@ -36,9 +36,14 @@ export function fakeIo(options: FakeIoOptions = {}) {
     options.cf?.configDir !== undefined ||
     options.env?.HAPSU_CONFIG_DIR !== undefined ||
     (options.env !== undefined && "HAPSU_NO_STORED_AUTH" in options.env);
+  // Protected instances are read from the config directory even when stored auth is off.
   const env: Record<string, string | undefined> = usesExplicitStoredAuth
     ? { ...(options.env ?? {}) }
-    : { HAPSU_NO_STORED_AUTH: "1", ...(options.env ?? {}) };
+    : {
+        HAPSU_NO_STORED_AUTH: "1",
+        HAPSU_CONFIG_DIR: "/nonexistent/hapsu-test-config",
+        ...(options.env ?? {}),
+      };
   const io: Io = {
     env,
     stdout: (t) => out.push(t),

@@ -189,9 +189,9 @@ export interface GuidedInitInput {
 export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<number> {
   // A name that is already known is refused before the intro, token prompts, or account calls.
   if (input.preparedName !== undefined) {
-    assertInstanceOperationAllowed(input.preparedName, "init");
+    assertInstanceOperationAllowed(input.preparedName, "init", rawIo);
   } else if (input.nameFlag !== undefined) {
-    assertInstanceOperationAllowed(input.nameFlag, "init");
+    assertInstanceOperationAllowed(input.nameFlag, "init", rawIo);
   }
   const d = deps(rawIo);
   const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
@@ -489,7 +489,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         const promptedName = input.disposable
           ? generateInstanceName(selectedLabel, d.randomBytes)
           : `hapsu-${selectedLabel}`;
-        const checkedName = assertInstanceOperationAllowed(promptedName, "init");
+        const checkedName = assertInstanceOperationAllowed(promptedName, "init", rawIo);
         const probeNames = instanceNames(checkedName);
         const probeSnapshot = await withSpinner(
           ui,

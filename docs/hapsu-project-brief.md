@@ -1,6 +1,6 @@
 # Hapsu Project Brief
 
-> **Status:** v5 (2026-12-07), amended 2026-12-08 and 2026-12-09 (Decision History). Condensed from Draft v4.6 and its amendments, which are merged into the text below. The detailed contracts (§6.2–6.9, §7, §9) moved to [`docs/spec/`](./spec/) under the same section numbers, so `brief §6.3` in code, tests and reports still resolves. Earlier wording: `git show bf49732:docs/hapsu-project-brief.md`.
+> **Status:** v5 (2026-12-07), amended 2026-12-08, 2026-12-09 and 2026-12-12 (Decision History). Condensed from Draft v4.6 and its amendments, which are merged into the text below. The detailed contracts (§6.2–6.9, §7, §9) moved to [`docs/spec/`](./spec/) under the same section numbers, so `brief §6.3` in code, tests and reports still resolves. Earlier wording: `git show bf49732:docs/hapsu-project-brief.md`.
 > **Reading order:** this brief says what Hapsu is and what was decided. The spec files say exactly how each part must behave. [GitHub issues](https://github.com/kmsbernard/hapsu/issues) say what is left to do.
 
 ## 1. Name and License
@@ -26,7 +26,7 @@ An open-source, serverless, self-hosted event collector built for AI agents to a
 5. **Zero-ops self-hosting.** Cloudflare managed components only: no custom stateful code except the per-write-key byte quota Durable Object, no always-on containers, no external cron, no KV. One `npx @hapsu/cli` path deploys, upgrades and tears down.
 6. **Low cost.** $5.51/month at 10M events/month, $8.07–$14.71/month at 50M, and $17.86–$32.65/month at 100M (confirmed at G2; §6.8).
 7. **Incremental scale-up.** v0 handles millions to tens of millions of events per month. Beyond that, a curation module is added next to the existing tables without touching the ingest path.
-8. **Keep history when moving off PostHog.** Change the SDK `host`, then one CLI command copies the events the PostHog project already holds into the same tables.
+8. **Keep history when moving off PostHog or Mixpanel.** Change the SDK `host`, then one CLI command (`hapsu import posthog` or `hapsu import mixpanel`) copies the project's history into the same tables (including current Mixpanel `/engage` user profile snapshots).
 
 ## 5. Non-Goals
 
@@ -37,8 +37,8 @@ An open-source, serverless, self-hosted event collector built for AI agents to a
 - Terraform in v0. `npx @hapsu/cli` is the only deployment path; full-stack Terraform is reconsidered in v1.
 - Sub-10-second freshness, zero physical duplicates, and sorted tables.
 - Security isolation between projects. Multi-project is an organizational label only.
-- History backfill from anything other than a PostHog project. A webhook source stores only what it delivers after it is connected.
-- Migrating PostHog state other than events (persons, cohorts, insights, flags, recordings). Third-party integrations that send to PostHog are not redirected by the import.
+- History backfill from anything other than a PostHog or Mixpanel project (Segment history backfill stays out of v0). A webhook source stores only what it delivers after it is connected.
+- Migrating vendor state other than PostHog events and Mixpanel events plus current `/engage` user profile snapshots (PostHog persons, Mixpanel `/groups` profiles and past profile revisions, cohorts, lookup tables, insights, flags, recordings). Third-party integrations that send to PostHog or Mixpanel are not redirected by the import.
 - Being the system of record for subscription or entitlement state. Hapsu never calls a service back and must not be used to grant access.
 - Materialized latest-user-properties views and group analytics.
 - Transitive user-to-user merging through `alias`. Custom client SDKs. A self-managed message broker.
@@ -59,14 +59,14 @@ R2 + Basin Catalog (Iceberg v2)     events · identity_edges, partitioned by day
         ▲                                   ▲
         │ read-only Basin SQL               │ changes the tables directly
 hapsu-mcp   private Worker          hapsu-jobs   Cron → Workflows → Containers (scale to zero)
-  Remote MCP · SQL guard            weekly TTL drop · weekly GDPR rewrite · PostHog import
+  Remote MCP · SQL guard            weekly TTL drop · weekly GDPR rewrite · history import (PostHog · Mixpanel)
   EXPLAIN pre-block · cache         the only holder of the R2 Admin token
 ```
 
 - **Four always-on components** (`hapsu-ingest`, two Pipelines sets writing two Iceberg tables, `hapsu-mcp`, Basin SQL) and **one periodic job** (`hapsu-jobs`).
 - **No contracts between components**: no two-table split, watermark, `UNION ALL`, metadata Durable Object, KV or external scheduler. Agents query the two real tables.
 - **Ingest and MCP are separate Workers, hosts and tokens.** The public Worker holds no R2 token.
-- **Sorting and physical deduplication are not done**, so automatic compaction stays on. Only TTL, GDPR deletion and the PostHog import change the tables, all inside `hapsu-jobs`.
+- **Sorting and physical deduplication are not done**, so automatic compaction stays on. Only TTL, GDPR deletion and history imports (PostHog and Mixpanel) change the tables, all inside `hapsu-jobs`.
 
 ### Decisions and accepted trade-offs
 
@@ -82,7 +82,7 @@ hapsu-mcp   private Worker          hapsu-jobs   Cron → Workflows → Containe
 | Identity | `distinct_id` is the one column for user filters, aggregation and joins. `identity_edges` holds anonymous-to-user links |
 | Spend | Cloudflare has no hard spend cap. The per-key byte quota (default 100 GB/day, 12 GB/hour) bounds what a leaked write key can cost. An isolate reserves in proportion to what it spends (64 KB first, doubling), up to a chunk that is the smaller of the hourly budget / 1,500 and the daily budget / 12,500, at most 8 MB, so that a lowered budget or traffic spread thinly over many isolates is not refused for reservations nobody spends |
 | Error responses | A revoked or unregistered write key gets `401`. A key over its quota gets `429 quota_exceeded` with `Retry-After` capped at 60 s; SDKs that give up before the window resets (PostHog RN and Python, after 4 attempts) lose those events, and the docs say so. Mixpanel routes are the exception: an unknown token gets `200` with `{"status": 0, "error": "invalid token"}` and every non-5xx error body has that shape, because Mixpanel's mobile SDKs resend on `401` and its Python SDK fails on any other body. A body that cannot be decoded gets the same `200` with `status: 0`, and success is `1`, or `{"status": 1, "error": null}` for a `verbose=1` request, as Mixpanel answers |
-| Mixpanel scope | Live ingestion from the web, Python and React Native SDKs. Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks; they have no separate sender, fixture, or recording, and no version pin of their own (amendment 13). Profile and group updates (`/engage`, `/groups`) are stored as `identify` and `group` rows. `/import` is refused with a clear error; history comes later through an import |
+| Mixpanel scope | Live ingestion from the web, Python and React Native SDKs. Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks; they have no separate sender, fixture, or recording, and no version pin of their own (amendment 13). Profile and group updates (`/engage`, `/groups`) are stored as `identify` and `group` rows. Live `POST /import` remains refused with a clear error; history import of `/export` events, event-inferred `observed` device-to-user edges, and current `/engage` user profile snapshots is in v0 through `hapsu import mixpanel` (amendment 17, §6.9) |
 | Cost table | A model (confirmed at G2, 2026-12-09): bytes per event, batch sizes, compression and usage counts are measured (PoC 5, `docs/evidence/poc-5.json`), and the dollar amounts are list prices applied to them ($5.51/mo at 10M, $8.07–$14.71/mo at 50M, $17.86–$32.65/mo at 100M). A week of PoC 5 traffic stays inside the free allowances, so no invoice confirms the amounts |
 | Instance names | One form for every instance, `hapsu-<label>`. A disposable instance puts a random string in its label. Not in force until issue N1 (#57) lands; until then every instance is `hapsu-<label>-<6 chars>` (`AGENTS.md`) |
 | MCP auth | v0 ships Bearer tokens with an optional Cloudflare Access check. No OAuth server inside the Worker |
@@ -101,7 +101,7 @@ hapsu-mcp   private Worker          hapsu-jobs   Cron → Workflows → Containe
 | 6.6 | Deployment and upgrade through the `hapsu` CLI | [spec/6.6-deployment.md](./spec/6.6-deployment.md) |
 | 6.7 | Security, privacy settings, observability, portability | [spec/6.7-non-functional.md](./spec/6.7-non-functional.md) |
 | 6.8 | Known risks, monthly cost table, scale triggers, Day 0 and PoC 1–5 criteria | [spec/6.8-cost-and-gates.md](./spec/6.8-cost-and-gates.md) |
-| 6.9 | PostHog history import | [spec/6.9-posthog-import.md](./spec/6.9-posthog-import.md) |
+| 6.9 | History import (PostHog & Mixpanel) | [spec/6.9-posthog-import.md](./spec/6.9-posthog-import.md) |
 
 Column names, types, nullability and allowed values have one source: `packages/schema/tables/*.json`. Where a spec table and that file differ, the file is what runs; report the difference.
 
@@ -111,7 +111,7 @@ Column names, types, nullability and allowed values have one source: `packages/s
 
 ## 8. Open Questions and Gates
 
-They live in the [issue tracker](https://github.com/kmsbernard/hapsu/issues): Gate G2 is approved (2026-12-09); remaining open work includes the Mixpanel adapter, the RevenueCat mapping rows that wait for recorded deliveries, the PostHog import rehearsal, and the OAuth path for web MCP connectors.
+They live in the [issue tracker](https://github.com/kmsbernard/hapsu/issues): Gate G2 is approved (2026-12-09); remaining open work includes the Mixpanel history import (`#229`–`#233`), the PostHog import rehearsal (`#73`), the RevenueCat mapping rows that wait for recorded deliveries, and the OAuth path for web MCP connectors.
 
 ## 9. References
 
@@ -147,3 +147,4 @@ They live in the [issue tracker](https://github.com/kmsbernard/hapsu/issues): Ga
 | 2026-12-09 | The maintainer keeps approval of recording waivers and golden-row reasons, and the repo uses role names, not people. The reasons live in `harness/recording-waivers.json` and `fixtures/rows-changelog.json`, approved by the maintainer with the decision recorded in the relevant issue or PR (the approval-label mechanism was retired by amendment 16). |
 | 2026-12-09 (amendment 16) | Human decision: remove the automated PR merge gate, its SHA-bound approval labels and gate-only code. Retain the full CI check and independent review by an agent or model other than the implementer before merging. Record reviews in the PR or a review note; re-review substantive changes, without requiring exact-SHA front matter or renewed labels for routine follow-ups. The PM review role and existing approvals for G2, M3, cost-bearing work, production resource changes and maintainer decisions on waiver/golden-row reasons remain. |
 | 2026-12-09 | Gate G2 approved by the maintainer (`docs/gates.json`: `"G2": "done"`): freeze production stream schemas as-is (`events` 30 columns + `__ingest_ts`, keeping all 7 core promoted columns `session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code` and freezing all 3 web promoted columns `page_host`, `page_path`, `referrer_host`; `identity_edges` 9 columns) and confirm the final §6.8 monthly cost table from `docs/evidence/poc-5.json` ($5.51/mo at 10M, $8.07–$14.71/mo at 50M, $17.86–$32.65/mo at 100M). |
+| 2026-12-12 (amendment 17) | Human decision (Item 67) and PM lock-in: Mixpanel history import (`hapsu import mixpanel`) is in v0, running on the existing `hapsu-jobs` `ImportWorkflow` and `ImportContainer` with zero new Workers, containers, Workflows, tables, or columns ([design](./designs/remote-mixpanel-import.md), §6.9, `#229`–`#233`). Scope covers `/api/2.0/export` events (US/EU/India, service account auth only), import-only event-inferred `observed` device-to-user identity edges (`$device:<$device_id>` → `$user_id`) because `/export` omits `$identify`, pre-2023 project timezone support (`--mixpanel-timezone` with probe and run guards), and current `/api/query/engage` user profile snapshots stored as ordinary append-only `$identify` rows in `events.traits` (imported by default with `--no-profiles` opt-out; pre-confirmation plan notes profiles usually hold names and email addresses; push tokens `$ios_devices` / `$android_devices` dropped; warn above 100,000 profiles until dense-day memory is measured live). Live `POST /import` on `hapsu-ingest` remains refused, PostHog import stays event-only, and Segment history backfill remains out of v0 (`#109`). |

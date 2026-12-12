@@ -1,10 +1,10 @@
 # Drift candidate
 
-Record a candidate only when the weekly drift job reports a new SDK version for a React Native sender (Q6). The prompt must quote that verdict, the package, the pinned version, and the reported version. If the prompt does not include the weekly job's report, stop `BLOCKED_ENV`. Do not query the registry to decide that a version is new. Do not run this on a timer of your own.
+Record a candidate only when the weekly drift job reports a new SDK version for a React Native sender. Start from that report: the verdict, the package, the pinned version, and the reported version. Do not query the registry to decide that a version is new, and do not run this on a separate timer.
 
-The weekly drift job reports `NATIVE_UPDATE_DUE` for React Native senders because they run on macOS simulators and emulators rather than Linux CI. Whether that verdict opens an issue is not this agent's decision.
+The weekly drift job reports `NATIVE_UPDATE_DUE` for React Native senders because they run on macOS simulators and emulators rather than Linux CI.
 
-The candidate is a scratch recording. It does not replace the committed fixtures. A version bump is a separate change, and this agent does not make it.
+The candidate is a scratch recording. It does not replace the committed fixtures. A version bump is a separate change.
 
 ## Script
 
@@ -34,7 +34,7 @@ The Mac scratch runner is [harness/recorders/rn/agent/rn-drift-candidate.ts](../
 Use the same worktree, environment check, and headless rules as [rn-ios-android.md](./rn-ios-android.md):
 
 1. Work in a git worktree on `rec/<protocol>-<sender>-<YYYYMMDD>` cut from `origin/main` outside the main checkout.
-2. Run [env-check.sh](../../../harness/recorders/rn/agent/env-check.sh) with no flags. Do not start a simulator while `required_ok` is false. Follow [environment.md](./environment.md) and [approvals.md](./approvals.md) if a required tool is missing.
+2. Run [env-check.sh](../../../harness/recorders/rn/agent/env-check.sh) with no flags. Do not start a simulator while `required_ok` is false. Follow [environment.md](./environment.md) if a required tool is missing.
 3. Hold `caffeinate -dimsu` for the length of the session and stop it when done (including on failure).
 4. Boot one iOS Simulator (`xcrun simctl boot <udid>`) or one headless Android Emulator (`emulator -avd <name> -no-window -no-snapshot`, `adb wait-for-device`, `adb reverse tcp:8787 tcp:8787`).
 5. Run `HAPSU_NO_STORED_AUTH=1 pnpm harness preflight`.
@@ -57,7 +57,7 @@ HAPSU_NO_STORED_AUTH=1 node --experimental-strip-types \
   --protocol <protocol> --sender <sender> --sdk-version <reported-version>
 ```
 
-For an ad-hoc developer check resolving the latest published version directly from npm (not used by the Mac agent when following Q6 weekly-report prompts), pass `--latest` (or omit `--sdk-version`):
+For an ad-hoc developer check resolving the latest published version directly from npm (not used when following a weekly drift report), pass `--latest` (or omit `--sdk-version`):
 
 ```bash
 HAPSU_NO_STORED_AUTH=1 node --experimental-strip-types \
@@ -106,17 +106,17 @@ The script enforces these invariants programmatically on every run:
 - **Authoritative local stub endpoint & no live Cloudflare:** Every child command sets `HAPSU_NO_STORED_AUTH=1`, records strictly against `--upstream stub`, and launches the scratch app with `EXPO_PUBLIC_HAPSU_RECORDER_FORCE=1` so `resolveRecorderUrl()` ignores and clears any stale saved AsyncStorage `hapsu.recorderUrl` override before SDK clients initialize.
 - **Signal cancellation & clean teardown:** Every active subprocess across all phases (`npm install`, `expo prebuild`, recorder readiness/execution, Expo/Metro launch, and `harness drift`) is tracked. On `SIGINT` (exit `130`) or `SIGTERM` (exit `143`), the script terminates every active child process group, halts all remaining phases, removes `<scratch>` unless `--keep-scratch` is passed, and verifies protected paths remained unchanged.
 - **Explicit target version alignment:** Passes `--candidate-version <target-version>` to `pnpm harness drift` alongside `--candidate-dir` so explicit weekly-report versions are compared without redundant npm lookups while strict Format 2 provenance validation still rejects mismatched capture versions.
-- **Legacy sender guard (Q4):** Passing a pinned legacy sender such as `segment/rn-legacy` stops immediately with exit `2` (`BLOCKED_NEEDS_HUMAN`) without copying the app or installing packages.
+- **Legacy sender guard:** Passing a pinned legacy sender such as `segment/rn-legacy` stops immediately with exit `2` (`BLOCKED_NEEDS_HUMAN`) without copying the app or installing packages.
 
 ## Commit scope
 
 Do not copy the scratch tree into `fixtures/`. Do not commit a pin change, a lockfile, or any edit under `fixtures/`, [harness/reencoded-wire.json](../../../harness/reencoded-wire.json), or [fixtures/rows-changelog.json](../../../fixtures/rows-changelog.json).
 
-Commit the run report only (`harness/recorders/rn/results/runs/<run-id>/report.md`): the weekly verdict you were given, the candidate version, the drift verdict, and the scratch path. Scan and push as in [rn-ios-android.md](./rn-ios-android.md). Mul opens the pull request. The agent does not.
+Commit the run report only (`harness/recorders/rn/results/runs/<run-id>/report.md`): the weekly verdict, the candidate version, the drift verdict, and the scratch path. Scan and push as in [rn-ios-android.md](./rn-ios-android.md).
 
 ## Backgrounding and waivers
 
-A candidate session follows the same unverified backgrounding check, the same Q2 constructed fields, and the same Q3 replay waiver as a normal session. A legacy 2.20.5 candidate is not a reason to build the old SDK by hand. Q4 still ends in a waiver request to the PM (brief amendment 15), status `BLOCKED_NEEDS_HUMAN`.
+A candidate session follows the same unverified backgrounding check, the same constructed fields, and the same replay waiver as a normal session. A legacy 2.20.5 candidate is not a reason to build the old SDK by hand. It still ends in a waiver request, status `BLOCKED_NEEDS_HUMAN`.
 
 ## Troubleshooting
 
@@ -124,10 +124,10 @@ A candidate session follows the same unverified backgrounding check, the same Q2
 |---|---|
 | Exit `0` (completed drift report) | Under the `pnpm harness drift` CLI convention, exit `0` means the comparison completed without `CHECK_ERROR` — it covers **both** `COMPATIBLE` and completed drift verdicts (`COMPATIBLE_WITH_ADDITIONS`, `NEEDS_REVIEW`, `BROKEN`, `NO_NEW_VERSION`). Always inspect the drift report's `verdict` and `needsIssue` fields rather than assuming exit `0` means no drift. |
 | Exit `2` with `BLOCKED_ENV` (non-macOS host) | Live recording requires macOS (`darwin`). Use `--dry-run` on Linux, or run on the Mac recording host. |
-| Exit `2` with `BLOCKED_ENV` from `env-check.sh` | If fixing the missing/mismatched required tool requires installing software or running `bootstrap.sh --apply`, escalate as `BLOCKED_APPROVAL` per [approvals.md](./approvals.md) and [environment.md](./environment.md). Otherwise stop `BLOCKED_ENV` and quote the error line. |
+| Exit `2` with `BLOCKED_ENV` from `env-check.sh` | If fixing the missing/mismatched required tool requires installing software or running `bootstrap.sh --apply`, report `BLOCKED_APPROVAL` per [README.md](./README.md#stopping-and-reporting) and [environment.md](./environment.md). Otherwise stop `BLOCKED_ENV` and quote the error line. |
 | Exit `2` with `BLOCKED_ENV` (session timeout) | Follow the simulator/emulator repair procedure in [environment.md](./environment.md) (at most two repairs), then stop `BLOCKED_ENV`. |
 | Exit `2` with `BLOCKED_ENV` (`NATIVE_UPDATE_DUE`) | `pnpm harness drift` still returned `NATIVE_UPDATE_DUE` despite `--candidate-dir`. Stop `BLOCKED_ENV`; do not copy scratch files into `fixtures/`. |
-| Exit `2` with `BLOCKED_NEEDS_HUMAN` | Script-enforced refusal for pinned legacy senders (`segment/rn-legacy`, Q4). Request a PM waiver per [approvals.md](./approvals.md). (If an Expo build fails due to an Apple signing prompt, the script exits `1` with Expo's error output; the operator still escalates as `BLOCKED_NEEDS_HUMAN` per [environment.md](./environment.md).) |
+| Exit `2` with `BLOCKED_NEEDS_HUMAN` | Script-enforced refusal for pinned legacy senders (`segment/rn-legacy`; the message calls the waiver request "Q4"). Ask a maintainer for a waiver. (If an Expo build fails due to an Apple signing prompt, the script exits `1` with Expo's error output; report it as `BLOCKED_NEEDS_HUMAN` per [environment.md](./environment.md).) |
 | Exit `1` with `Installed <pkg> version mismatch` | npm resolved a different version than `--sdk-version` in `<scratch>/app`. Re-run with `--keep-scratch` and inspect `<scratch>/app/package.json` and `npm` logs. |
 | Exit `1` with `CHECK_ERROR` in drift report | Drift comparison could not complete (e.g., missing/malformed candidate fixtures, provenance mismatch against `--candidate-version`, offline Worker replay failure, or registry error). Inspect stderr/stdout and fix the underlying error; never treat `CHECK_ERROR` as green. |
 | Exit `1` with `SAFETY_VIOLATION` | A protected path under `fixtures/`, `harness/reencoded-wire.json`, or `harness/recorders/rn/app/` changed during the run. Inspect `git status` and stop immediately without committing. |

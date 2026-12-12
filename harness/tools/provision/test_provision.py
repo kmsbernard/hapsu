@@ -25,12 +25,34 @@ def cf():
     return client
 
 
-def test_stack_refuses_protected_and_untracked_old_prefixes(monkeypatch, tmp_path):
+@pytest.fixture(autouse=True)
+def config_dir(monkeypatch, tmp_path):
+    """Never read the developer's own protection configuration."""
+    directory = tmp_path / "hapsu-config"
+    directory.mkdir()
+    monkeypatch.setenv("HAPSU_CONFIG_DIR", str(directory))
+    monkeypatch.delenv("HAPSU_PROTECTED_INSTANCES", raising=False)
+    return directory
+
+
+def _protect(config_dir, text, mode=0o600):
+    file = config_dir / "protected-instances.json"
+    file.write_text(text)
+    file.chmod(mode)
+    return file
+
+
+def test_stack_refuses_protected_and_untracked_old_prefixes(monkeypatch, tmp_path, config_dir):
     monkeypatch.setattr(p, "STATE_DIR", tmp_path)
+    assert p.protected_instance_names() == frozenset()
+    monkeypatch.setenv("HAPSU_PROTECTED_INSTANCES", " HAPSU-Prod ,, hapsu-aa-abc123,")
+    _protect(config_dir, '{"protectedInstances": ["hapsu-bb-abc123"]}')
     names = p.protected_instance_names()
-    assert names == {"hapsu-p6-q1upzm", "hapsu-p2-wejnc9", "hapsu-seg-rx-f62435"}
+    assert names == {"hapsu-prod", "hapsu-aa-abc123", "hapsu-bb-abc123"}
     for prefix in names:
-        with pytest.raises(SystemExit, match="protected account resources"):
+        # Protected names stay refused even if a state file exists.
+        (tmp_path / f"{prefix}.json").write_text("{}")
+        with pytest.raises(SystemExit, match="protected instance"):
             p.Stack(prefix, "test-account")
     # Reserved labels and untracked old-form names are refused.
     for bad in ("hapsu-ingest", "hapsu-mcp", "hapsu-jobs", "hapsu-p2-abc123"):
@@ -41,10 +63,35 @@ def test_stack_refuses_protected_and_untracked_old_prefixes(monkeypatch, tmp_pat
     # An old-form non-protected name is accepted ONLY when its own state file exists (§3.5).
     (tmp_path / "hapsu-p2-abc123.json").write_text("{}")
     p.Stack("hapsu-p2-abc123", "test-account")
-    # Protected names stay refused even if a state file exists.
-    (tmp_path / "hapsu-p2-wejnc9.json").write_text("{}")
-    with pytest.raises(SystemExit, match="protected account resources"):
-        p.Stack("hapsu-p2-wejnc9", "test-account")
+
+
+@pytest.mark.parametrize(
+    ("text", "mode"),
+    [
+        ("", 0o600),
+        ("{", 0o600),
+        ('["hapsu-prod"]', 0o600),
+        ('{"protectedInstance": ["hapsu-prod"]}', 0o600),
+        ('{"protectedInstances": ["prod"]}', 0o600),
+        ('{"protectedInstances": [1]}', 0o600),
+        ('{"protectedInstances": ["hapsu-prod"]}', 0o644),
+    ],
+)
+def test_unreadable_protection_refuses_every_prefix(config_dir, text, mode):
+    _protect(config_dir, text, mode)
+    with pytest.raises(SystemExit, match="could not be checked"):
+        p.Stack("hapsu-p2abc123", "test-account")
+
+
+def test_symlinked_protection_and_invalid_env_refuse_every_prefix(monkeypatch, config_dir):
+    link = config_dir / "protected-instances.json"
+    link.symlink_to(config_dir / "missing.json")
+    with pytest.raises(SystemExit, match="could not be checked"):
+        p.Stack("hapsu-p2abc123", "test-account")
+    link.unlink()
+    monkeypatch.setenv("HAPSU_PROTECTED_INSTANCES", "prod")
+    with pytest.raises(SystemExit, match="HAPSU_PROTECTED_INSTANCES"):
+        p.Stack("hapsu-p2abc123", "test-account")
 
 
 def _marker_body(instance: str, *, disposable: bool = True) -> dict[str, object]:
@@ -183,11 +230,11 @@ def test_up_bucket_create_collision_does_not_delete_existing_bucket(cf, monkeypa
 
 
 def test_leftovers_uses_exact_names_for_instance_and_never_captures_other_instances(cf):
-    cf.list_buckets = Mock(return_value=["hapsu-p6", "hapsu-p6-q1upzm", "hapsu-p6x"])
+    cf.list_buckets = Mock(return_value=["hapsu-p6", "hapsu-p6-abc123", "hapsu-p6x"])
     cf.list_pipeline_resources = Mock(
         side_effect=lambda kind: [
             {"name": f"hapsu_p6_events_{kind[:-1]}"},
-            {"name": f"hapsu_p6_q1upzm_events_{kind[:-1]}"},
+            {"name": f"hapsu_p6_abc123_events_{kind[:-1]}"},
             {"name": f"hapsu_p6x_events_{kind[:-1]}"},
         ]
     )

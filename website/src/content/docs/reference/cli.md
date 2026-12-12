@@ -22,7 +22,7 @@ Commands:
   status             Inspect health, domains, Access, webhooks, and drop metrics
   webhook            Connect a third-party webhook source (e.g. webhook add revenuecat)
   teardown           Permanently remove all Cloudflare resources for an instance
-  import             Import historical events (e.g. from PostHog) into an existing Hapsu instance
+  import             Import stored history from PostHog or Mixpanel into an existing Hapsu instance
   queue-delete-user  Queue, list or cancel a GDPR user deletion for the weekly cleanup
   tool               List or call the MCP tools against your data (same registry as hapsu-mcp)
 
@@ -150,8 +150,10 @@ Instance names:
   init --disposable [--label <tag>] creates a disposable instance with a random label and
   writes "disposable": true into its _hapsu/instance.json bucket marker.
   Every Worker also carries HAPSU_INSTANCE=<instance>. Commands refuse to modify or delete
-  any resource whose ownership marker is missing or belongs to another instance, and refuse
-  protected account resources names before any account call.
+  any resource whose ownership marker is missing or belongs to another instance.
+  init, upgrade and teardown also refuse an instance you protect: list full names in
+  HAPSU_PROTECTED_INSTANCES (comma-separated) or in protected-instances.json in the Hapsu
+  config directory, as {"protectedInstances": ["hapsu-prod"]}.
 
 Tokens (environment variables, OS keychain via `hapsu auth login`, or guided paste; never flags):
   CLOUDFLARE_API_TOKEN / CF_API_TOKEN
@@ -307,11 +309,12 @@ the bucket, and lists the account again to show nothing is left. (Cloudflare doe
 auto-delete Advanced Certificates on your zone.) This deletes all collected events and
 cannot be undone.
 
-Safety: names outside hapsu-<label>, protected account resources, and resources without valid
-Hapsu ownership markers are always refused. Non-interactive teardown (--yes / non-TTY, without
+Safety: names outside hapsu-<label>, protected instances (HAPSU_PROTECTED_INSTANCES or
+protected-instances.json in the Hapsu config directory), and resources without valid Hapsu
+ownership markers are always refused. Non-interactive teardown (--yes / non-TTY, without
 --dry-run) requires an explicit --name <instance>, CLOUDFLARE_API_TOKEN in the environment
-(stored credentials cannot be used), and --allow-non-disposable when the instance is not marked
-disposable.
+(stored credentials cannot be used), and --allow-non-disposable when the instance is not
+marked disposable.
 
 Options:
   --name <instance>        Instance to remove (hapsu-<label>; required with --yes).
@@ -331,8 +334,10 @@ Instance names:
   init --disposable [--label <tag>] creates a disposable instance with a random label and
   writes "disposable": true into its _hapsu/instance.json bucket marker.
   Every Worker also carries HAPSU_INSTANCE=<instance>. Commands refuse to modify or delete
-  any resource whose ownership marker is missing or belongs to another instance, and refuse
-  protected account resources names before any account call.
+  any resource whose ownership marker is missing or belongs to another instance.
+  init, upgrade and teardown also refuse an instance you protect: list full names in
+  HAPSU_PROTECTED_INSTANCES (comma-separated) or in protected-instances.json in the Hapsu
+  config directory, as {"protectedInstances": ["hapsu-prod"]}.
 
 Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 ```
@@ -346,10 +351,12 @@ Usage:
   hapsu import posthog --name <instance> --verify [options]
   hapsu import posthog --name <instance> --cancel [instance-id]
   hapsu import posthog --name <instance> --cleanup-secret
+  hapsu import mixpanel [options]   (same modes as posthog)
 
-Copies stored PostHog events into an existing Hapsu instance remotely on Cloudflare
-(hapsu-jobs ImportWorkflow + ImportContainer, brief 6.9). Safe to detach or close your
-terminal after starting — Cloudflare continues running and advancing the watermark per batch.
+Copies stored PostHog events, or Mixpanel events and user profiles, into an existing Hapsu
+instance remotely on Cloudflare (hapsu-jobs ImportWorkflow + ImportContainer, brief 6.9). Safe to
+detach or close your terminal after starting — Cloudflare continues running and advancing the
+watermark per batch.
 
 Only closed UTC day partitions within [today(UTC) - retention, eligible_through(now)]
 (UTC days that ended at least 48 hours ago) are imported; newer days wait for the next run.
@@ -367,25 +374,41 @@ PostHog Source:
       --posthog-host <url>     Public HTTPS PostHog host (or POSTHOG_HOST; default
                                https://us.posthog.com).
       --update-posthog-key     Prompt/read a new POSTHOG_API_KEY and update it on <instance>-jobs.
+      --export-lookback-days <n>
+                               Extra days before each batch included in PostHog exports for
+                               late-delivered events, 0-30 (default 1).
+
+Mixpanel Source:
+      --mixpanel-project <id>  Mixpanel project ID (Project Settings; optional on repeat runs).
+      --mixpanel-region <us|eu|in>
+                               Where Mixpanel stores the project's data (default us).
+      --mixpanel-timezone <name>
+                               Project timezone as an IANA name such as Asia/Seoul (default UTC).
+                               Needed for projects created before 2023, which store event times in
+                               local time. The import refuses to start when recent events do not
+                               match it.
+      --no-profiles            Import events only. By default user profiles are imported too; they
+                               usually contain names and email addresses.
+      --update-mixpanel-credentials
+                               Prompt/read a new service account and update it on <instance>-jobs.
 
 Modes:
       --attach [id]            Watch an active or latest ImportWorkflow (ID optional).
-      --verify                 Run remote count verification (PostHog HogQL vs Basin SQL) inside
-                               hapsu-jobs using stored credentials.
+      --verify                 Run remote count verification inside hapsu-jobs. PostHog: HogQL vs
+                               Basin SQL with the stored key. Mixpanel: counts recorded while
+                               importing vs Basin SQL, without contacting Mixpanel.
       --cancel [id]            Terminate an active ImportWorkflow with rollback (releases locks
                                and cleans up staging).
       --dry-run                Validate settings & display the import plan without writing
                                secrets or triggering a Workflow.
-      --cleanup-secret         Delete temporary POSTHOG_API_KEY from <instance>-jobs after cutover.
+      --cleanup-secret         Delete the temporary POSTHOG_API_KEY or MIXPANEL_SERVICE_ACCOUNT from
+                               <instance>-jobs after cutover.
 
 Window, Batching & Execution:
       --from <YYYY-MM-DD>      Inclusive UTC start day (default: day after watermark, else
                                retention cutoff — resolved on Cloudflare).
       --to <YYYY-MM-DD>        Inclusive UTC end day (default: latest closed UTC day).
       --batch-days <n>         Target UTC days per remote batch, 1-30 (default 5).
-      --export-lookback-days <n>
-                               Extra days before each batch included in PostHog exports for
-                               late-delivered events, 0-30 (default 1).
       --retention-days <n>     Retention window in days (default 365; forwarded
                                to ImportWorkflow only when explicitly passed).
       --no-watermark           Ignore and do not advance the R2 import watermark.
@@ -412,6 +435,12 @@ Credentials (environment or guided TTY prompt — never pass tokens as flags):
                                Cloudflare token with Account > Workers Scripts > Edit.
   POSTHOG_API_KEY              PostHog Personal API Key (scopes: batch_export:read, batch_export:write, query:read;
                                only needed once — stored as a Worker secret on <instance>-jobs).
+  MIXPANEL_SERVICE_ACCOUNT_USERNAME / MIXPANEL_SERVICE_ACCOUNT_SECRET
+                               Mixpanel service account with the Consumer role in the project
+                               (stored together once as MIXPANEL_SERVICE_ACCOUNT).
+  HAPSU_SQL_TOKEN / BASIN_SQL_TOKEN
+                               Optional. Lets the Mixpanel import warn about live rows that are
+                               older than the profiles can be ordered against.
 
 Exit status: 0 done or detached, 1 failed or verification mismatch, 2 usage error.
 ```

@@ -1,6 +1,7 @@
 /**
  * Container-side Node stager CLI (`stage.mjs`) executed inside `ImportContainer` by
- * `ImportWorkflow` (brief 6.9, docs/designs/remote-posthog-import.md).
+ * `ImportWorkflow` (brief 6.9, docs/designs/remote-posthog-import.md and
+ * docs/designs/remote-mixpanel-import.md).
  *
  * Contract (identical to Python `hapsu-jobs` in `apps/jobs/src/jobs.ts`):
  * - Prints exactly ONE single-line JSON report on stdout (`{ ok: boolean, ... }`).
@@ -8,14 +9,16 @@
  *   2 on configuration / usage errors.
  * - Keeps stdout/stderr compact (no per-part or per-chunk progress spam) because
  *   `container.exec().output()` buffers both streams in Durable Object memory.
- * - Scrubs all secrets (`POSTHOG_API_KEY`, `HAPSU_CATALOG_TOKEN`, R2 keys, URIs, account ID)
- *   before writing stdout.
+ * - Scrubs all secrets (`POSTHOG_API_KEY`, every form of `MIXPANEL_SERVICE_ACCOUNT`,
+ *   `HAPSU_CATALOG_TOKEN`, R2 keys, URIs, account ID) before writing stdout.
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
+import { createGunzip, gzipSync } from "node:zlib";
 import { NORMALIZATION_VERSION } from "@hapsu/core";
 import {
   type ObjectStore,
@@ -23,6 +26,29 @@ import {
   r2CredentialsFromToken,
   StoreError,
 } from "../../../../../packages/cli/src/gdpr/store.ts";
+import {
+  MixpanelClient,
+  MixpanelExportError,
+  validateMixpanelProjectId,
+} from "../../../../../packages/cli/src/import/mixpanel-client.ts";
+import {
+  FIRST_PROFILE_PAGE,
+  fetchProfilePages,
+  mixpanelProfileStageSource,
+  PROFILE_IDLE_TIMEOUT_MS,
+  type ProfileFetchResult,
+  type ProfilePosition,
+  type ProfileRowRecord,
+} from "../../../../../packages/cli/src/import/mixpanel-profiles.ts";
+import {
+  mixpanelSecretForms,
+  parseMixpanelServiceAccount,
+} from "../../../../../packages/cli/src/import/mixpanel-secret.ts";
+import {
+  MIXPANEL_STREAM_OPTIONS,
+  mixpanelStageSource,
+  TimezoneMismatchError,
+} from "../../../../../packages/cli/src/import/mixpanel-source.ts";
 import {
   assertPublicPostHogHost,
   normalizePostHogHost,
@@ -33,23 +59,40 @@ import {
   validatePostHogProjectId,
 } from "../../../../../packages/cli/src/import/posthog-client.ts";
 import {
+  beginProfileSnapshot,
+  completeProfileSnapshot,
+  listProfileBaselineDays,
+  planProfiles,
+  readProfileBaseline,
+  readProfileMarker,
+  readProfilePending,
+  writeProfileBaseline,
+} from "../../../../../packages/cli/src/import/profile-state.ts";
+import {
   acquireRunLock,
   IMPORT_STAGING_SUBPREFIX,
   type ImportPrivacySnapshot,
   type ImportScope,
   isRevenueCatEventName,
+  MIXPANEL_REGIONS,
+  type MixpanelImportScope,
   readVerifyDayBaseline,
   refreshRunLock,
   releaseRunLock,
   scopeHash,
+  verifyDayPrefix,
   verifyReportKey,
   writeImportProfile,
+  writeMixpanelImportProfile,
   writeVerifyDayBaseline,
 } from "../../../../../packages/cli/src/import/scope.ts";
 import { ImportStager } from "../../../../../packages/cli/src/import/stage.ts";
 import {
   queryHapsuEventCountsByDay,
+  queryHapsuProfileCounts,
   reconcileCounts,
+  reconcileProfiles,
+  VerifyQueryError,
 } from "../../../../../packages/cli/src/import/verify.ts";
 import {
   advanceWatermark,
@@ -69,17 +112,32 @@ import {
   MAX_EXPORT_WINDOW_DAYS,
   MAX_FUTURE_NOW_SKEW_MS,
   MAX_POLLS_PER_BATCH,
+  MAX_RATE_LIMIT_WAITS,
+  MIXPANEL_EXPORT_LOOKAHEAD_DAYS,
+  MIXPANEL_EXPORT_LOOKBACK_DAYS,
   maxUtcDay,
   minUtcDay,
+  PROFILE_STEP_ALLOWANCE,
   parseUtcDay,
   splitIntoExportWindows,
   splitIntoTargetBatches,
+  targetBatchRunId,
   validateImportProjectId,
   validateImportRunId,
   validateRequestedRange,
 } from "../../../../../packages/cli/src/import/window.ts";
 import { UsageError } from "../../../../../packages/cli/src/io.ts";
-import { NetworkRetryError, redactSecrets } from "../../../../../packages/cli/src/net.ts";
+import {
+  describeNetworkError,
+  NetworkRetryError,
+  redactSecrets,
+} from "../../../../../packages/cli/src/net.ts";
+import {
+  INSERT_ID_MISSING_NOTE,
+  isKnownTimezone,
+  MixpanelProjectTimezone,
+} from "../../../../ingest/src/adapters/mixpanel/stored.ts";
+import { normalizeStoredMixpanelProfile } from "../../../../ingest/src/adapters/mixpanel/stored-profile.ts";
 import { BasinSqlClient } from "../../../../mcp/src/sql/basin.ts";
 import type { QueryEngine } from "../../../../mcp/src/sql/engine.ts";
 import { FileObjectStore } from "./file-store.ts";
@@ -103,9 +161,17 @@ Subcommands:
   cleanup-run        Sweep staged objects for a run and release its run lock
   export-start       Start PostHog file download batch export(s) for one target batch
   export-status      Check status of PostHog export run ID(s) (exit 0 while pending)
-  stage              Stream export parts, normalize/sort, upload staging chunks & per-day verify files
+  stage              Stream the export, normalize/sort, upload staging chunks & per-day verify files
+  fetch-profiles     Read the next pages of Mixpanel user profiles into staged row files
+  stage-profiles     Sort those rows, upload staging chunks & the profile verify file
+  advance-profile-marker  Record that a profile snapshot is loaded
   advance-watermark  Contiguously advance the R2 import watermark
-  verify             Compare PostHog HogQL counts vs Basin SQL using per-day R2 baselines
+  verify             Compare source counts vs Basin SQL using per-day R2 baselines
+
+Every subcommand that names a source project takes --source posthog (default) with
+--posthog-host and --posthog-project, or --source mixpanel with --mixpanel-region and
+--mixpanel-project. Mixpanel has no export-start or export-status: stage requests and
+streams the export itself.
 `;
 
 export interface StageStores {
@@ -173,6 +239,7 @@ export function collectEnvSecrets(env: Record<string, string | undefined>): stri
   const uri = env.HAPSU_CATALOG_URI?.trim() ?? "";
   const acctFromUri = BASIN_CATALOG_URI_RE.exec(uri)?.[1];
   if (acctFromUri) secrets.push(acctFromUri);
+  secrets.push(...mixpanelSecretForms(env.MIXPANEL_SERVICE_ACCOUNT));
   return secrets;
 }
 
@@ -265,6 +332,63 @@ function resolvePostHogHost(
   return allowLocal ? normalizePostHogHost(raw) : assertPublicPostHogHost(raw);
 }
 
+/** The flags that name the project an import reads from. */
+const SOURCE_FLAGS = {
+  source: { type: "string" },
+  "posthog-host": { type: "string" },
+  "posthog-project": { type: "string" },
+  "mixpanel-region": { type: "string" },
+  "mixpanel-project": { type: "string" },
+} as const;
+
+/** The import scope of one command. A flag of the other source is an error, never ignored. */
+function parseScope(
+  flags: { readonly [K in keyof typeof SOURCE_FLAGS]?: string | undefined },
+  hapsuProjectId: string,
+  env: Record<string, string | undefined>,
+): ImportScope {
+  const source = flags.source ?? "posthog";
+  if (source !== "posthog" && source !== "mixpanel") {
+    throw new UsageError(`invalid --source "${source}": expected "posthog" or "mixpanel"`);
+  }
+  const foreign = Object.keys(flags).find((name) =>
+    name.startsWith(source === "mixpanel" ? "posthog-" : "mixpanel-"),
+  );
+  if (foreign) throw new UsageError(`--${foreign} does not apply to --source ${source}`);
+  if (source === "mixpanel") {
+    const region = MIXPANEL_REGIONS.find((r) => r === flags["mixpanel-region"]);
+    if (!region) {
+      throw new UsageError(
+        `invalid --mixpanel-region "${flags["mixpanel-region"] ?? ""}": expected ${MIXPANEL_REGIONS.join(", ")}`,
+      );
+    }
+    return {
+      source,
+      mixpanelRegion: region,
+      mixpanelProjectId: validateMixpanelProjectId(
+        requireStringFlag(flags["mixpanel-project"], "--mixpanel-project"),
+      ),
+      hapsuProjectId,
+    };
+  }
+  return {
+    posthogHost: resolvePostHogHost(flags["posthog-host"], env),
+    posthogProjectId: validatePostHogProjectId(
+      requireStringFlag(flags["posthog-project"], "--posthog-project"),
+    ),
+    hapsuProjectId,
+  };
+}
+
+/** `--mixpanel-timezone`, checked against the zones this Node build knows. */
+function parseMixpanelTimezone(raw: string | undefined): string {
+  const zone = raw?.trim() || "UTC";
+  if (!isKnownTimezone(zone)) {
+    throw new UsageError(`invalid --mixpanel-timezone "${zone}": expected an IANA timezone name`);
+  }
+  return zone;
+}
+
 async function assertRunLockHeld(root: ObjectStore, owner: string, nowFn: () => Date) {
   const res = await refreshRunLock(root, { owner, now: nowFn() });
   if (!res.refreshed) {
@@ -295,6 +419,22 @@ function requirePostHogApiKey(env: Record<string, string | undefined>): string {
     );
   }
   return key;
+}
+
+function requireMixpanelServiceAccount(env: Record<string, string | undefined>): string {
+  const raw = env.MIXPANEL_SERVICE_ACCOUNT?.trim();
+  if (!raw) {
+    throw new StageJobError(
+      "MIXPANEL_SERVICE_ACCOUNT secret is not configured on hapsu-jobs",
+      "config_error",
+      { exitCode: EXIT_CONFIG },
+    );
+  }
+  try {
+    return parseMixpanelServiceAccount(raw);
+  } catch (err) {
+    throw new StageJobError((err as Error).message, "config_error", { exitCode: EXIT_CONFIG });
+  }
 }
 
 function parseReferenceNow(raw: string | undefined, nowFn: () => Date): Date {
@@ -404,7 +544,35 @@ function enumerateDays(fromDay: string, toDay: string): string[] {
   return days;
 }
 
-function classifyThrownError(err: unknown): {
+/** No connection was made. In `prepare-run` the host is most likely wrong. */
+const CONNECT_FAILURE = /ENOTFOUND|ECONNREFUSED|EHOSTUNREACH/i;
+const TLS_FAILURE = /ERR_TLS|certificate/i;
+const NETWORK_FAILURE =
+  /network|timeout|timed out|fetch failed|terminated|socket hang up|ECONNRESET|ETIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_/i;
+
+/**
+ * REL-5: a connection failure is final only in `prepare-run`, where it points at a wrong host.
+ * Every later step runs after the hosts have answered once, so there it is an outage.
+ */
+function isTransientNetworkText(message: string, sub: string | undefined): boolean {
+  if (TLS_FAILURE.test(message)) return false;
+  if (CONNECT_FAILURE.test(message)) return sub !== "prepare-run";
+  return NETWORK_FAILURE.test(message);
+}
+
+const MIXPANEL_ERROR_CODES = {
+  transient: "transient",
+  rate_limited: "rate_limited",
+  auth: "mixpanel_auth",
+  unreachable: "mixpanel_host_unreachable",
+  session_lost: "profiles_restart",
+  failed: "export_failed",
+} as const;
+
+function classifyThrownError(
+  err: unknown,
+  sub: string | undefined,
+): {
   readonly exitCode: number;
   readonly errorCode: string;
   readonly message: string;
@@ -436,6 +604,27 @@ function classifyThrownError(err: unknown): {
   }
   if (err instanceof UsageError) {
     return { exitCode: EXIT_CONFIG, errorCode: "config_error", message: err.message, extra: {} };
+  }
+  if (err instanceof MixpanelExportError) {
+    return {
+      exitCode: EXIT_FAILED,
+      errorCode: MIXPANEL_ERROR_CODES[err.kind],
+      message: err.message,
+      extra: {
+        ...(err.status !== undefined ? { http_status: err.status } : {}),
+        ...(err.retryAfterMs !== undefined
+          ? { retry_after_seconds: Math.ceil(err.retryAfterMs / 1_000) }
+          : {}),
+      },
+    };
+  }
+  if (err instanceof TimezoneMismatchError) {
+    return {
+      exitCode: EXIT_FAILED,
+      errorCode: "timezone_mismatch",
+      message: err.message,
+      extra: { rows_ahead: err.rowsAhead, rows_checked: err.rowsWithBothStamps },
+    };
   }
   if (err instanceof PostHogExportError) {
     if (err.status !== undefined && AUTH_HTTP_STATUSES.has(err.status)) {
@@ -472,9 +661,9 @@ function classifyThrownError(err: unknown): {
       (err.status !== undefined && TRANSIENT_HTTP_STATUSES.has(err.status)) ||
       err.status === undefined
     ) {
-      const unreachable = /ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|ERR_TLS|certificate/i.test(
-        err.message,
-      );
+      const unreachable =
+        TLS_FAILURE.test(err.message) ||
+        (sub === "prepare-run" && CONNECT_FAILURE.test(err.message));
       return {
         exitCode: EXIT_FAILED,
         errorCode: unreachable ? "posthog_host_unreachable" : "transient",
@@ -495,13 +684,30 @@ function classifyThrownError(err: unknown): {
     return { exitCode: EXIT_FAILED, errorCode: "transient", message: err.message, extra: {} };
   }
   if (err instanceof StoreError) {
-    const transient = /HTTP (408|429|5\d\d)|network|timeout|ECONNRESET|ETIMEDOUT/i.test(
-      err.message,
-    );
+    const transient =
+      /HTTP (408|429|5\d\d)/i.test(err.message) || isTransientNetworkText(err.message, sub);
     return {
       exitCode: EXIT_FAILED,
       errorCode: transient ? "transient" : "store_error",
       message: err.message,
+      extra: {},
+    };
+  }
+  if (err instanceof VerifyQueryError) {
+    return {
+      exitCode: EXIT_FAILED,
+      errorCode: err.retryable ? "transient" : "error",
+      message: err.message,
+      extra: {},
+    };
+  }
+  // `fetch` reports every network failure, including a connection lost mid-body, as a TypeError.
+  if (err instanceof TypeError && /^(fetch failed|terminated)$/.test(err.message)) {
+    const detail = describeNetworkError(err);
+    return {
+      exitCode: EXIT_FAILED,
+      errorCode: isTransientNetworkText(detail, sub) ? "transient" : "error",
+      message: detail,
       extra: {},
     };
   }
@@ -518,6 +724,50 @@ function classifyThrownError(err: unknown): {
     return { exitCode: EXIT_FAILED, errorCode: "transient", message, extra: {} };
   }
   return { exitCode: EXIT_FAILED, errorCode: "error", message, extra: {} };
+}
+
+/** Staged files of finished profile rows. They never hold a profile as Mixpanel sent it. */
+function profileRowsPrefix(batchRunId: string): string {
+  return `${batchRunId}/profiles/`;
+}
+
+/** `scope`, for a command that only a Mixpanel import has. */
+function requireMixpanelScope(scope: ImportScope, sub: string): MixpanelImportScope {
+  if (scope.source !== "mixpanel") throw new UsageError(`${sub} needs --source mixpanel`);
+  return scope;
+}
+
+/** The position flags of `fetch-profiles`, as the previous `fetch-profiles` reported it. */
+const PROFILE_POSITION_FLAGS = {
+  page: { type: "string" },
+  "session-id": { type: "string" },
+  "page-size": { type: "string" },
+  total: { type: "string" },
+  fetched: { type: "string" },
+} as const;
+
+function parseProfilePosition(
+  flags: {
+    readonly [K in keyof typeof PROFILE_POSITION_FLAGS]?: string | undefined;
+  },
+): ProfilePosition {
+  const page = parseNonNegativeIntFlag(flags.page, 0, "--page");
+  if (page === 0) return FIRST_PROFILE_PAGE;
+  return {
+    page,
+    sessionId: requireStringFlag(flags["session-id"], "--session-id"),
+    pageSize: parsePositiveIntFlag(
+      requireStringFlag(flags["page-size"], "--page-size"),
+      1,
+      "--page-size",
+    ),
+    total: parsePositiveIntFlag(requireStringFlag(flags.total, "--total"), 1, "--total"),
+    fetched: parsePositiveIntFlag(requireStringFlag(flags.fetched, "--fetched"), 1, "--fetched"),
+  };
+}
+
+function sumCounts(counts: Readonly<Record<string, number>>): number {
+  return Object.values(counts).reduce((a, b) => a + b, 0);
 }
 
 async function sweepStagingPrefix(
@@ -572,6 +822,19 @@ export async function runStageCli(
       : new PostHogClient({ host, projectId, apiKey, fetch: fetchImpl, sleep: sleepFn });
   };
 
+  const makeMixpanelClient = (
+    scope: MixpanelImportScope,
+    options: { readonly idleTimeoutMs?: number } = {},
+  ): MixpanelClient =>
+    new MixpanelClient({
+      ...options,
+      region: scope.mixpanelRegion,
+      projectId: scope.mixpanelProjectId,
+      serviceAccount: requireMixpanelServiceAccount(env),
+      // Not `fetchImpl`: the global `fetch` hides a truncated gzip body (raw-http.ts).
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    });
+
   try {
     switch (sub) {
       case "prepare-run": {
@@ -582,8 +845,8 @@ export async function runStageCli(
             mode: { type: "string" },
             "run-id": { type: "string" },
             owner: { type: "string" },
-            "posthog-host": { type: "string" },
-            "posthog-project": { type: "string" },
+            ...SOURCE_FLAGS,
+            "mixpanel-timezone": { type: "string" },
             project: { type: "string" },
             from: { type: "string" },
             to: { type: "string" },
@@ -591,6 +854,7 @@ export async function runStageCli(
             "batch-days": { type: "string" },
             "export-lookback-days": { type: "string" },
             "no-watermark": { type: "boolean" },
+            "no-profiles": { type: "boolean" },
             now: { type: "string" },
             "collect-ip": { type: "boolean" },
             "no-user-agent": { type: "boolean" },
@@ -606,11 +870,9 @@ export async function runStageCli(
           "--run-id",
         );
         const owner = requireStringFlag(flags.owner, "--owner");
-        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
-        const posthogProjectId = validatePostHogProjectId(
-          requireStringFlag(flags["posthog-project"], "--posthog-project"),
-        );
         const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = parseScope(flags, projectId, env);
+        const timezone = parseMixpanelTimezone(flags["mixpanel-timezone"]);
         const retentionDays = parsePositiveIntFlag(
           flags["retention-days"],
           DEFAULT_RETENTION_DAYS,
@@ -623,6 +885,12 @@ export async function runStageCli(
         );
         if (mode === "import" && batchDays > 30) {
           throw new UsageError("--batch-days must be an integer between 1 and 30");
+        }
+        if (scope.source === "mixpanel" && flags["export-lookback-days"] !== undefined) {
+          throw new UsageError("--export-lookback-days does not apply to --source mixpanel");
+        }
+        if (scope.source !== "mixpanel" && flags["no-profiles"]) {
+          throw new UsageError("--no-profiles does not apply to --source posthog");
         }
         const exportLookbackDays = parseNonNegativeIntFlag(
           flags["export-lookback-days"],
@@ -638,11 +906,6 @@ export async function runStageCli(
         const privacy = parsePrivacyFlags(flags);
         const explicitFrom = flags.from ? parseUtcDay(flags.from, "--from") : undefined;
         const explicitTo = flags.to ? parseUtcDay(flags.to, "--to") : undefined;
-        const scope: ImportScope = {
-          posthogHost,
-          posthogProjectId,
-          hapsuProjectId: projectId,
-        };
 
         const stores = await openStores();
         const useWatermark = flags["no-watermark"] !== true;
@@ -694,7 +957,18 @@ export async function runStageCli(
         }
         if (!toDay) toDay = window.latestClosedDay;
 
-        if (!explicitFrom && existingWatermark && fromDay > toDay) {
+        const hasEventDays = Boolean(explicitFrom) || !existingWatermark || fromDay <= toDay;
+        const profilePlan =
+          scope.source === "mixpanel" && !flags["no-profiles"]
+            ? planProfiles({
+                marker: await readProfileMarker(stores.root, scope),
+                pending: await readProfilePending(stores.root, scope),
+                hasEventDays,
+                everything: Boolean(explicitFrom) || !useWatermark,
+              })
+            : null;
+
+        if (!hasEventDays && !profilePlan) {
           emitJson({
             ok: true,
             job: "prepare-run",
@@ -710,9 +984,22 @@ export async function runStageCli(
           return EXIT_OK;
         }
 
-        validateRequestedRange(fromDay, toDay, window);
-        const batches = splitIntoTargetBatches(runId, fromDay, toDay, batchDays);
-        const estimatedSteps = estimateWorstCaseImportSteps(batches, MAX_POLLS_PER_BATCH);
+        // Without event days only the snapshot day has to be a closed one.
+        validateRequestedRange(hasEventDays ? fromDay : toDay, toDay, window);
+        const batches = hasEventDays
+          ? splitIntoTargetBatches(runId, fromDay, toDay, batchDays)
+          : [];
+        const profiles = profilePlan && {
+          index: batches.length + 1,
+          batchRunId: targetBatchRunId(runId, batches.length + 1),
+          ...profilePlan,
+        };
+        const estimatedSteps =
+          estimateWorstCaseImportSteps(
+            batches,
+            // Each Mixpanel rate-limit wait adds a lock refresh and another `stage`.
+            scope.source === "mixpanel" ? 2 * MAX_RATE_LIMIT_WAITS : MAX_POLLS_PER_BATCH,
+          ) + (profiles ? PROFILE_STEP_ALLOWANCE : 0);
         if (estimatedSteps > MAX_ESTIMATED_IMPORT_STEPS) {
           throw new StageJobError(
             `estimated worst-case step count (${estimatedSteps}) exceeds ${MAX_ESTIMATED_IMPORT_STEPS} for ${batches.length} batches (${fromDay}..${toDay} at --batch-days ${batchDays}); increase --batch-days or split the range with --from/--to`,
@@ -743,13 +1030,33 @@ export async function runStageCli(
             (key) => !isStagingKeyForRun(key, runId),
           );
 
-          await writeImportProfile(stores.root, scope, {
-            privacy,
-            batch_days: batchDays,
-            export_lookback_days: exportLookbackDays,
-            last_run_id: runId,
-            updated_at: wallNow.toISOString(),
-          });
+          if (scope.source === "mixpanel") {
+            await writeMixpanelImportProfile(stores.root, scope, {
+              privacy,
+              batch_days: batchDays,
+              mixpanel_timezone: timezone,
+              last_run_id: runId,
+              updated_at: wallNow.toISOString(),
+            });
+            // From here on the watermark can pass this run's days, so the snapshot has to be
+            // marked as owed before the first batch and not only when its own requests start.
+            if (profiles) {
+              await beginProfileSnapshot(stores.root, scope, {
+                run_id: profiles.batchRunId,
+                snapshot_day: toDay,
+                full: profiles.sinceDay === null,
+                started_at: wallNow.toISOString(),
+              });
+            }
+          } else {
+            await writeImportProfile(stores.root, scope, {
+              privacy,
+              batch_days: batchDays,
+              export_lookback_days: exportLookbackDays,
+              last_run_id: runId,
+              updated_at: wallNow.toISOString(),
+            });
+          }
         } catch (err) {
           await releaseRunLock(stores.root, owner).catch(() => {});
           throw err;
@@ -762,8 +1069,8 @@ export async function runStageCli(
           status: "ready",
           run_id: runId,
           batch_count: batches.length,
-          from_day: fromDay,
-          to_day: toDay,
+          from_day: hasEventDays ? fromDay : null,
+          to_day: hasEventDays ? toDay : null,
           scope_hash: scopeHash(scope),
           swept_orphans: sweptOrphans,
           estimated_worst_case_steps: estimatedSteps,
@@ -776,6 +1083,16 @@ export async function runStageCli(
             to_day: b.toDay,
             day_count: b.dayCount,
           })),
+          ...(profiles
+            ? {
+                profiles: {
+                  index: profiles.index,
+                  batch_run_id: profiles.batchRunId,
+                  snapshot_day: toDay,
+                  since_day: profiles.sinceDay,
+                },
+              }
+            : {}),
         });
         return EXIT_OK;
       }
@@ -967,8 +1284,8 @@ export async function runStageCli(
           options: {
             "run-id": { type: "string" },
             owner: { type: "string" },
-            "posthog-host": { type: "string" },
-            "posthog-project": { type: "string" },
+            ...SOURCE_FLAGS,
+            "mixpanel-timezone": { type: "string" },
             project: { type: "string" },
             from: { type: "string" },
             to: { type: "string" },
@@ -985,14 +1302,15 @@ export async function runStageCli(
           "--run-id",
         );
         const owner = requireStringFlag(flags.owner, "--owner");
-        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
-        const posthogProjectId = validatePostHogProjectId(
-          requireStringFlag(flags["posthog-project"], "--posthog-project"),
-        );
         const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = parseScope(flags, projectId, env);
+        const timezone = parseMixpanelTimezone(flags["mixpanel-timezone"]);
         const fromDay = parseUtcDay(requireStringFlag(flags.from, "--from"), "--from");
         const toDay = parseUtcDay(requireStringFlag(flags.to, "--to"), "--to");
-        const exportIds = parseExportIds(flags["export-ids"]);
+        if (scope.source === "mixpanel" && flags["export-ids"] !== undefined) {
+          throw new UsageError("--export-ids does not apply to --source mixpanel");
+        }
+        const exportIds = scope.source === "mixpanel" ? [] : parseExportIds(flags["export-ids"]);
         const retentionDays = parsePositiveIntFlag(
           flags["retention-days"],
           DEFAULT_RETENTION_DAYS,
@@ -1002,15 +1320,17 @@ export async function runStageCli(
         const window = allowedDayWindow(now, retentionDays);
         validateRequestedRange(fromDay, toDay, window);
         const privacy = parsePrivacyFlags(flags);
-        const scope: ImportScope = {
-          posthogHost,
-          posthogProjectId,
-          hapsuProjectId: projectId,
-        };
 
         const stores = await openStores();
         await assertRunLockHeld(stores.root, owner, nowFn);
-        const client = makePostHogClient(posthogHost, posthogProjectId);
+        // Built before any work, so a missing credential fails at once.
+        const exporter =
+          scope.source === "mixpanel"
+            ? { source: scope.source, client: makeMixpanelClient(scope) }
+            : {
+                source: "posthog" as const,
+                client: makePostHogClient(scope.posthogHost, scope.posthogProjectId),
+              };
         const workDir = await mkdtemp(join(tmpdir(), "hapsu-stage-"));
 
         const stager = new ImportStager({
@@ -1023,24 +1343,41 @@ export async function runStageCli(
           store: stores.staging,
           dryRun: false,
           trackVerifyCounts: true,
+          ...(exporter.source === "mixpanel"
+            ? { source: mixpanelStageSource(timezone, new MixpanelProjectTimezone(timezone)) }
+            : {}),
         });
 
         let totalParts = 0;
         let totalStreamedRows = 0;
         let stagingResult: Awaited<ReturnType<ImportStager["finalize"]>>;
         try {
-          for (const exportId of exportIds) {
-            const streamed = await client.streamExportParts(
-              exportId,
-              join(workDir, "parts"),
-              async (localPath) => {
-                const rows = await stager.addFile(localPath);
-                await stager.flushSpoolBuffers();
-                return rows;
-              },
+          if (exporter.source === "mixpanel") {
+            const range = exportSupersetRange(
+              fromDay,
+              toDay,
+              MIXPANEL_EXPORT_LOOKBACK_DAYS,
+              MIXPANEL_EXPORT_LOOKAHEAD_DAYS,
             );
-            totalParts += streamed.partsProcessed;
-            totalStreamedRows += streamed.rowsRead;
+            totalStreamedRows = await stager.addStream(
+              exporter.client.exportEvents(range.exportFromDay, range.exportToDay),
+              MIXPANEL_STREAM_OPTIONS,
+            );
+            totalParts = 1;
+          } else {
+            for (const exportId of exportIds) {
+              const streamed = await exporter.client.streamExportParts(
+                exportId,
+                join(workDir, "parts"),
+                async (localPath) => {
+                  const rows = await stager.addFile(localPath);
+                  await stager.flushSpoolBuffers();
+                  return rows;
+                },
+              );
+              totalParts += streamed.partsProcessed;
+              totalStreamedRows += streamed.rowsRead;
+            }
           }
           // Re-verify and extend lock right before finalizing manifest & verify baselines.
           await assertRunLockHeld(stores.root, owner, nowFn);
@@ -1080,14 +1417,8 @@ export async function runStageCli(
           });
         }
 
-        const discardedTotal = Object.values(stagingResult.counts.discarded).reduce(
-          (a, b) => a + b,
-          0,
-        );
-        const rejectedTotal = Object.values(stagingResult.counts.rejected).reduce(
-          (a, b) => a + b,
-          0,
-        );
+        const discardedTotal = sumCounts(stagingResult.counts.discarded);
+        const rejectedTotal = sumCounts(stagingResult.counts.rejected);
 
         emitJson({
           ok: true,
@@ -1109,7 +1440,262 @@ export async function runStageCli(
           verify_days_written: targetDays.length,
           has_revenuecat_events: hasRevenueCatEvents,
           normalizer_version: NORMALIZATION_VERSION,
+          ...(exporter.source === "mixpanel"
+            ? {
+                discarded: stagingResult.counts.discarded,
+                rejected: stagingResult.counts.rejected,
+                out_of_window: stagingResult.counts.outOfWindow,
+                dropped_edges: stagingResult.counts.droppedEdges,
+                deduplicated_edges: stagingResult.counts.deduplicatedEdges,
+                insert_id_missing: stagingResult.counts.notes[INSERT_ID_MISSING_NOTE] ?? 0,
+              }
+            : {}),
         });
+        return EXIT_OK;
+      }
+
+      case "fetch-profiles": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            ...SOURCE_FLAGS,
+            ...PROFILE_POSITION_FLAGS,
+            "mixpanel-timezone": { type: "string" },
+            project: { type: "string" },
+            "snapshot-day": { type: "string" },
+            since: { type: "string" },
+            "collect-ip": { type: "boolean" },
+            "no-user-agent": { type: "boolean" },
+            "strip-query-string": { type: "boolean" },
+          },
+        });
+        const batchRunId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = requireMixpanelScope(parseScope(flags, projectId, env), sub);
+        const snapshotDay = parseUtcDay(
+          requireStringFlag(flags["snapshot-day"], "--snapshot-day"),
+          "--snapshot-day",
+        );
+        const from = parseProfilePosition(flags);
+        const options = {
+          projectId,
+          snapshotDay,
+          timezone: new MixpanelProjectTimezone(parseMixpanelTimezone(flags["mixpanel-timezone"])),
+          privacy: parsePrivacyFlags(flags),
+        };
+
+        const client = makeMixpanelClient(scope, { idleTimeoutMs: PROFILE_IDLE_TIMEOUT_MS });
+        const stores = await openStores();
+        await assertRunLockHeld(stores.root, owner, nowFn);
+        const prefix = profileRowsPrefix(batchRunId);
+        if (from.page === 0) {
+          // A new result never mixes with rows of an abandoned one, so this must not fail quietly.
+          for (const key of (await stores.staging.list?.(prefix)) ?? []) {
+            await stores.staging.delete?.(key);
+          }
+        }
+
+        // One gzip member per page: only compressed, finished rows stay in memory.
+        const pages: Buffer[] = [];
+        const result: ProfileFetchResult = await fetchProfilePages({
+          client,
+          from,
+          sinceDay: flags.since ? parseUtcDay(flags.since, "--since") : null,
+          sleep: sleepFn,
+          now: () => nowFn().getTime(),
+          async onPage(profiles) {
+            let lines = "";
+            for (const profile of profiles) {
+              const outcome = await normalizeStoredMixpanelProfile(profile, options);
+              const record: ProfileRowRecord =
+                outcome.kind === "row"
+                  ? { row: outcome.row }
+                  : outcome.kind === "rejected"
+                    ? { rejected: outcome.reason }
+                    : { discarded: outcome.reason };
+              lines += `${JSON.stringify(record)}\n`;
+            }
+            if (lines) pages.push(gzipSync(lines));
+          },
+        });
+        if (pages.length > 0) {
+          await stores.staging.put(
+            `${prefix}p${String(from.page).padStart(6, "0")}.jsonl.gz`,
+            Buffer.concat(pages),
+            { contentType: "application/gzip" },
+          );
+        }
+
+        const { position, rateLimited } = result;
+        const progress = {
+          run_id: batchRunId,
+          next_page: position.page,
+          session_id: position.sessionId,
+          page_size: position.pageSize,
+          total: position.total,
+          fetched: position.fetched,
+        };
+        if (rateLimited) {
+          const { errorCode, extra } = classifyThrownError(rateLimited, sub);
+          throw new StageJobError(rateLimited.message, errorCode, {
+            extra: { ...extra, ...progress },
+          });
+        }
+        emitJson({
+          ok: true,
+          job: sub,
+          status: result.done ? "complete" : "partial",
+          ...progress,
+        });
+        return EXIT_OK;
+      }
+
+      case "stage-profiles": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            ...SOURCE_FLAGS,
+            project: { type: "string" },
+            "snapshot-day": { type: "string" },
+            fetched: { type: "string" },
+            now: { type: "string" },
+            "retention-days": { type: "string" },
+            "collect-ip": { type: "boolean" },
+            "no-user-agent": { type: "boolean" },
+            "strip-query-string": { type: "boolean" },
+          },
+        });
+        const batchRunId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = requireMixpanelScope(parseScope(flags, projectId, env), sub);
+        const snapshotDay = parseUtcDay(
+          requireStringFlag(flags["snapshot-day"], "--snapshot-day"),
+          "--snapshot-day",
+        );
+        const fetched = parseNonNegativeIntFlag(
+          requireStringFlag(flags.fetched, "--fetched"),
+          0,
+          "--fetched",
+        );
+        const window = allowedDayWindow(
+          parseReferenceNow(flags.now, nowFn),
+          parsePositiveIntFlag(flags["retention-days"], DEFAULT_RETENTION_DAYS, "--retention-days"),
+        );
+        validateRequestedRange(snapshotDay, snapshotDay, window);
+
+        const stores = await openStores();
+        await assertRunLockHeld(stores.root, owner, nowFn);
+        const workDir = await mkdtemp(join(tmpdir(), "hapsu-stage-"));
+        const stager = new ImportStager({
+          runId: batchRunId,
+          projectId,
+          allowedWindow: window,
+          filterRange: { fromDay: snapshotDay, toDay: snapshotDay },
+          spoolParentDir: workDir,
+          store: stores.staging,
+          trackVerifyCounts: true,
+          source: mixpanelProfileStageSource(snapshotDay),
+        });
+        let staged: Awaited<ReturnType<ImportStager["finalize"]>>;
+        try {
+          for (const key of (await stores.staging.list?.(profileRowsPrefix(batchRunId))) ?? []) {
+            const file = await stores.staging.get(key);
+            if (!file) continue;
+            await stager.addStream(Readable.from([Buffer.from(file.data)]).pipe(createGunzip()), {
+              invalidLine: (lineNo) => new Error(`${key}:${lineNo}: not a profile row`),
+            });
+          }
+          if (stager.counts.totalInputRows !== fetched) {
+            throw new StageJobError(
+              `found ${stager.counts.totalInputRows} staged profiles, expected ${fetched}`,
+              "profiles_incomplete",
+            );
+          }
+          await assertRunLockHeld(stores.root, owner, nowFn);
+          staged = await stager.finalize();
+        } catch (err) {
+          await stager.disposeSpool();
+          await stager.cleanupUploaded().catch(() => {});
+          throw err;
+        } finally {
+          await rm(workDir, { recursive: true, force: true }).catch(() => {});
+        }
+
+        await writeProfileBaseline(stores.root, scope, {
+          day: snapshotDay,
+          run_id: batchRunId,
+          staged_at: nowFn().toISOString(),
+          normalizer_version: NORMALIZATION_VERSION,
+          privacy: parsePrivacyFlags(flags),
+          source_counts: extractDayCounts(staged.sourceCountsByDayEvent, snapshotDay),
+          explained_loss: extractDayCounts(staged.explainedLossByDayEvent, snapshotDay),
+          expected_distinct: extractDayCounts(staged.expectedDistinctByDayEvent, snapshotDay),
+        });
+        emitJson({
+          ok: true,
+          job: sub,
+          status: staged.totalChunks > 0 ? "staged" : "empty",
+          run_id: batchRunId,
+          snapshot_day: snapshotDay,
+          chunks: staged.totalChunks,
+          uploaded_bytes: staged.uploadedBytes,
+          total_input_rows: staged.counts.totalInputRows,
+          accepted_events: staged.counts.acceptedEvents,
+          rejected: staged.counts.rejected,
+          discarded: staged.counts.discarded,
+          duplicate_profiles: staged.counts.collapsedRows,
+          normalizer_version: NORMALIZATION_VERSION,
+        });
+        return EXIT_OK;
+      }
+
+      case "advance-profile-marker": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            ...SOURCE_FLAGS,
+            project: { type: "string" },
+            "snapshot-day": { type: "string" },
+            now: { type: "string" },
+          },
+        });
+        const runId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = requireMixpanelScope(parseScope(flags, projectId, env), sub);
+        const snapshotDay = parseUtcDay(
+          requireStringFlag(flags["snapshot-day"], "--snapshot-day"),
+          "--snapshot-day",
+        );
+        const now = parseReferenceNow(flags.now, nowFn);
+        const stores = await openStores();
+        await assertRunLockHeld(stores.root, owner, nowFn);
+        const marker = await completeProfileSnapshot(stores.root, scope, {
+          snapshotDay,
+          runId,
+          now,
+        });
+        emitJson({ ok: true, job: sub, status: "advanced", marker });
         return EXIT_OK;
       }
 
@@ -1120,8 +1706,7 @@ export async function runStageCli(
           options: {
             "run-id": { type: "string" },
             owner: { type: "string" },
-            "posthog-host": { type: "string" },
-            "posthog-project": { type: "string" },
+            ...SOURCE_FLAGS,
             project: { type: "string" },
             "covered-from": { type: "string" },
             "completed-through": { type: "string" },
@@ -1133,11 +1718,8 @@ export async function runStageCli(
           "--run-id",
         );
         const owner = requireStringFlag(flags.owner, "--owner");
-        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
-        const posthogProjectId = validatePostHogProjectId(
-          requireStringFlag(flags["posthog-project"], "--posthog-project"),
-        );
         const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = parseScope(flags, projectId, env);
         const coveredFromDay = parseUtcDay(
           requireStringFlag(flags["covered-from"], "--covered-from"),
           "--covered-from",
@@ -1150,9 +1732,7 @@ export async function runStageCli(
         const stores = await openStores();
         await assertRunLockHeld(stores.root, owner, nowFn);
         const adv = await advanceWatermark(stores.root, {
-          posthogHost,
-          posthogProjectId,
-          hapsuProjectId: projectId,
+          ...scope,
           coveredFromDay,
           completedThroughDay,
           runId,
@@ -1176,8 +1756,7 @@ export async function runStageCli(
           options: {
             "run-id": { type: "string" },
             owner: { type: "string" },
-            "posthog-host": { type: "string" },
-            "posthog-project": { type: "string" },
+            ...SOURCE_FLAGS,
             project: { type: "string" },
             from: { type: "string" },
             to: { type: "string" },
@@ -1191,11 +1770,8 @@ export async function runStageCli(
           "--run-id",
         );
         const owner = flags.owner?.trim();
-        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
-        const posthogProjectId = validatePostHogProjectId(
-          requireStringFlag(flags["posthog-project"], "--posthog-project"),
-        );
         const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const scope = parseScope(flags, projectId, env);
         const retentionDays = parsePositiveIntFlag(
           flags["retention-days"],
           DEFAULT_RETENTION_DAYS,
@@ -1204,11 +1780,6 @@ export async function runStageCli(
         const namespace = flags.namespace?.trim() || env.HAPSU_NAMESPACE?.trim() || "hapsu";
         const now = parseReferenceNow(flags.now, nowFn);
         const window = allowedDayWindow(now, retentionDays);
-        const scope: ImportScope = {
-          posthogHost,
-          posthogProjectId,
-          hapsuProjectId: projectId,
-        };
 
         const stores = await openStores();
         if (owner) {
@@ -1223,7 +1794,7 @@ export async function runStageCli(
         const existingKeys =
           !fromDay || !toDay
             ? stores.root.list
-              ? await stores.root.list(`verify/${hash}/`)
+              ? await stores.root.list(verifyDayPrefix(scope))
               : []
             : [];
         const existingDays = existingKeys
@@ -1270,12 +1841,17 @@ export async function runStageCli(
         const missingDays: string[] = [];
         const explainedLoss = new Map<string, number>();
         const expectedDistinct = new Map<string, number>();
+        const stagedCounts = new Map<string, number>();
 
         for (const day of targetDays) {
           const baseline = await readVerifyDayBaseline(stores.root, scope, day);
           if (!baseline) {
             missingDays.push(day);
             continue;
+          }
+          for (const [ev, cnt] of Object.entries(baseline.source_counts)) {
+            const k = `${day}\0${ev}`;
+            stagedCounts.set(k, (stagedCounts.get(k) ?? 0) + cnt);
           }
           for (const [ev, cnt] of Object.entries(baseline.explained_loss)) {
             const k = `${day}\0${ev}`;
@@ -1302,7 +1878,12 @@ export async function runStageCli(
           );
         }
 
-        const client = makePostHogClient(posthogHost, posthogProjectId);
+        // Mixpanel has no second API to count with, so its check needs no Mixpanel credential and
+        // also works after the stored one was deleted.
+        const client =
+          scope.source === "mixpanel"
+            ? null
+            : makePostHogClient(scope.posthogHost, scope.posthogProjectId);
         const sqlToken = (env.HAPSU_CATALOG_TOKEN ?? "").trim();
         if (!deps.createQueryEngine && !sqlToken) {
           throw new StageJobError("HAPSU_CATALOG_TOKEN is not set", "config_error", {
@@ -1323,7 +1904,9 @@ export async function runStageCli(
               fetch: fetchImpl,
             });
 
-        const ph = await client.queryEventCountsByDay(fromDay, toDay);
+        const origin = client
+          ? await client.queryEventCountsByDay(fromDay, toDay)
+          : { counts: stagedCounts, truncatedSlices: [] };
         const basin = await queryHapsuEventCountsByDay({
           engine,
           namespace,
@@ -1331,16 +1914,49 @@ export async function runStageCli(
           fromDay,
           toDay,
         });
-        const report = reconcileCounts({
-          sourceKind: "posthog-hogql",
+        // Imported profiles have their own baselines. Their rows, and live `$identify` rows of the
+        // same day, stay out of the event comparison. Without `--to`, snapshots newer than the event
+        // watermark count too: it stands still once Mixpanel receives no more events. `toDay` itself
+        // must not move, because the days in between need not have event baselines.
+        const profileDays =
+          scope.source === "mixpanel"
+            ? await listProfileBaselineDays(
+                stores.root,
+                scope,
+                fromDay,
+                flags.to ? toDay : window.latestClosedDay,
+              )
+            : [];
+        const expectedProfiles = new Map<string, number>();
+        for (const day of profileDays) {
+          const baseline =
+            scope.source === "mixpanel" ? await readProfileBaseline(stores.root, scope, day) : null;
+          expectedProfiles.set(day, baseline?.expected_distinct.$identify ?? 0);
+          const key = `${day}\0$identify`;
+          for (const counts of [origin.counts, explainedLoss, expectedDistinct, basin.counts]) {
+            counts.delete(key);
+          }
+        }
+        const profiles =
+          profileDays.length > 0
+            ? reconcileProfiles(
+                expectedProfiles,
+                await queryHapsuProfileCounts({ engine, namespace, projectId, days: profileDays }),
+              )
+            : null;
+        const events = reconcileCounts({
+          sourceKind: client ? "posthog-hogql" : "staged-export",
           fromDay,
           toDay,
-          sourceCounts: ph.counts,
+          sourceCounts: origin.counts,
           explainedLoss,
           expectedDistinct,
           hapsuCounts: basin.counts,
-          truncatedSlices: [...ph.truncatedSlices, ...basin.truncatedSlices],
+          truncatedSlices: [...origin.truncatedSlices, ...basin.truncatedSlices],
         });
+
+        const report = profiles ? { ...events, ok: events.ok && profiles.ok, profiles } : events;
+        const mismatchCount = events.mismatches.length + (profiles?.missing.length ?? 0);
 
         const reportKey = verifyReportKey(runId);
         await stores.root.put(reportKey, `${JSON.stringify(report, null, 2)}\n`, {
@@ -1355,7 +1971,7 @@ export async function runStageCli(
             ? {}
             : {
                 error_code: "verify_failed",
-                error: `${report.mismatches.length} mismatch(es) found`,
+                error: `${mismatchCount} mismatch(es) found`,
               }),
           run_id: runId,
           report_key: reportKey,
@@ -1368,10 +1984,24 @@ export async function runStageCli(
           total_hapsu_events: report.totalHapsuEvents,
           total_export_omissions: report.totalExportOmissions,
           export_omission_ratio: report.exportOmissionRatio,
-          mismatch_count: report.mismatches.length,
+          mismatch_count: mismatchCount,
           mismatches_sample: report.mismatches.slice(0, 20),
           surplus_count: report.surpluses.length,
           truncated_slices: report.truncatedSlices,
+          ...(profiles
+            ? {
+                profiles: {
+                  ok: profiles.ok,
+                  days_checked: profiles.days.length,
+                  latest_day: profileDays.at(-1) ?? null,
+                  total_expected: profiles.totalExpected,
+                  total_hapsu: profiles.totalHapsu,
+                  missing_sample: profiles.missing.slice(0, 20),
+                  surplus_count: profiles.surpluses.length,
+                  note: profiles.note,
+                },
+              }
+            : {}),
         };
         emitJson(summary);
         return report.ok ? EXIT_OK : EXIT_FAILED;
@@ -1383,7 +2013,7 @@ export async function runStageCli(
         });
     }
   } catch (err) {
-    const classified = classifyThrownError(err);
+    const classified = classifyThrownError(err, sub);
     emitJson({
       ok: false,
       job: sub,

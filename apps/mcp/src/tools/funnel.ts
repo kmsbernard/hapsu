@@ -1,5 +1,5 @@
 /**
- * funnel: ordered 2- or 3-step conversion funnel using PoC 1's verified 2-scan template
+ * funnel: ordered 2- or 3-step conversion funnel using the verified 2-scan template
  * (brief 6.3, 6.5; get_schema topic `funnels`).
  *
  * - Scan 1 finds each person's earliest step-1 timestamp `t1`.
@@ -51,7 +51,7 @@ export const funnelInput = z.strictObject({
   steps: z
     .array(funnelStepSchema)
     .min(2, "funnel needs at least 2 steps")
-    .max(3, "PoC 1 verified 2-scan funnel supports 2 or 3 steps")
+    .max(3, "The 2-scan funnel supports 2 or 3 steps")
     .describe("Ordered list of 2 or 3 distinct funnel steps."),
   days: z
     .number()
@@ -88,7 +88,7 @@ function stepPredicate(
 }
 
 /**
- * Generates PoC 1's verified 2-scan ordered funnel SQL for 2 or 3 steps.
+ * Generates the verified 2-scan ordered funnel SQL for 2 or 3 steps (docs/evidence/poc-1.json).
  * No window functions over `events` and no `COUNT(DISTINCT)` on the identity join.
  */
 export function funnelSql(ctx: ToolContext, input: FunnelInput): string {
@@ -169,7 +169,7 @@ LIMIT 1`;
 export const funnelTool = defineTool({
   name: "funnel",
   description:
-    "Computes an ordered 2- or 3-step conversion funnel using PoC 1's verified 2-scan Basin SQL template " +
+    "Computes an ordered 2- or 3-step conversion funnel using a verified 2-scan Basin SQL template " +
     "with optional identity_edges merging (default true), excluding synthetic group actors (distinct_id_kind <> 'group'). " +
     "Exact without conversion_window_hours; when " +
     "conversion_window_hours is set, the window is anchored to each person's first step-1 event in the range. " +
