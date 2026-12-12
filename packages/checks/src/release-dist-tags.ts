@@ -9,7 +9,7 @@
  * Registry data that cannot be read or does not make sense fails closed: no move.
  *
  * `node --experimental-strip-types release-dist-tags.ts decide --version <v> [--registry-json <f>]`
- * prints the decision and writes `move_latest` and `reason` to GITHUB_OUTPUT. `--registry-json`
+ * prints the decision and writes `reason` to GITHUB_OUTPUT. `--registry-json`
  * replaces the registry read with fixture data for local rehearsal; the workflow never passes it.
  */
 
@@ -60,16 +60,6 @@ export function compareSemver(a: string, b: string): number {
     if (cmp !== 0) return cmp;
   }
   return Math.sign(pa.pre.length - pb.pre.length);
-}
-
-/** Whether an npm CLI can use trusted publishing (OIDC) for `npm dist-tag`. */
-export function npmSupportsOidcDistTag(npmVersion: string): boolean {
-  const p = parts(npmVersion);
-  if (!p || p.pre.length > 0) return false;
-  const major = Number(p.core[0]);
-  if (major === 11) return compareSemver(npmVersion, "11.21.0") >= 0;
-  if (major === 12) return compareSemver(npmVersion, "12.2.0") >= 0;
-  return major > 12;
 }
 
 export interface Registry {
@@ -124,7 +114,7 @@ export function decide(version: string, registry: Registry): Decision {
       reason: "stable release: `npm publish --tag latest` moves `latest`",
     };
   }
-  const stable = registry.versions.filter(isStable).sort(compareSemver).at(-1);
+  const stable = registry.versions.find(isStable);
   if (stable) {
     return {
       moveLatest: false,
@@ -171,10 +161,7 @@ export async function main(args: readonly string[]): Promise<void> {
   const decision = decide(version, registry);
   process.stdout.write(`${JSON.stringify({ version, latest: registry.latest, ...decision })}\n`);
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `move_latest=${decision.moveLatest}\nreason=${decision.reason}\n`,
-    );
+    appendFileSync(process.env.GITHUB_OUTPUT, `reason=${decision.reason}\n`);
   }
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(
