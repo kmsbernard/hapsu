@@ -740,6 +740,22 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     }
   }
 
+  it("6.3.revenuecat#distinct-id-kind 6.3.revenuecat#user-id-anonymous-id a shared app_user_id with a real $posthogUserId: PostHog ID wins, kind unknown, no person column", async () => {
+    for (const sharedId of SHARED_DISTINCT_IDS) {
+      const { event } = sampleInitialPurchase({
+        app_user_id: sharedId,
+        subscriber_attributes: {
+          $posthogUserId: { value: "real-ph", updated_at_ms: EVENT_TS_MS },
+        },
+      });
+      const res = await normalizeRevenueCat({ apiVersion: "1.0", event }, baseCtx());
+      expect(res.identityEdges).toEqual([]);
+      expect(res.events[0]).toMatchObject({ distinct_id: "real-ph", distinct_id_kind: "unknown" });
+      expect(res.events[0]?.user_id).toBeUndefined();
+      expect(res.events[0]?.anonymous_id).toBeUndefined();
+    }
+  });
+
   it("6.3.revenuecat#distinct-id-kind a shared ID in transferred_to[0] is stored as shared", async () => {
     for (const sharedId of SHARED_DISTINCT_IDS) {
       const res = await normalizeRevenueCat(
