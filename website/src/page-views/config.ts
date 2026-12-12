@@ -68,5 +68,5 @@ export const PAGE_VIEW_NOTE_HREF =
 
 /** The one visible line, shown on every page while counting is on. */
 export const PAGE_VIEW_NOTE =
-  "Page views are counted with Hapsu: no cookies, no browser storage, no stored IP address, " +
-  "no click or form tracking. Do Not Track and Global Privacy Control are honoured.";
+  "Page views are counted with Hapsu: an anonymous random ID kept in the local storage of your browser counts returning visitors. " +
+  "No cookie, no stored IP address, no click or form tracking. Do Not Track and Global Privacy Control are honoured.";

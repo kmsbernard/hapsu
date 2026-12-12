@@ -44,6 +44,13 @@ describe("page view build switch", () => {
     expect(() => pageViewConfig(env)).toThrow(message);
   });
 
+  it("keeps the visible note free of characters HTML escapes, so the build check finds it", () => {
+    expect(PAGE_VIEW_NOTE).not.toMatch(/[&<>"']/);
+    expect(PAGE_VIEW_NOTE).toMatch(/local storage/);
+    expect(PAGE_VIEW_NOTE).toMatch(/No cookie/);
+    expect(PAGE_VIEW_NOTE).toMatch(/no stored IP address/);
+  });
+
   it("overrides Starlight's footer only while counting is on", () => {
     expect(starlightComponents(null)).toEqual({ Hero: "./src/components/Hero.astro" });
     expect(starlightComponents(CONFIG)).toEqual({

@@ -32,24 +32,31 @@ The build also writes `/hapsu/llms.txt`, `/hapsu/llms-full.txt` and `/hapsu/llms
 The published site counts its own page views with Hapsu: each page load sends one `$pageview` through the unmodified PostHog web SDK ([`posthog-js`](https://www.npmjs.com/package/posthog-js)) to `hapsu-docs`, a standing Hapsu instance kept for this site (label `docs`, project `docs`; see [Standing Instances](../docs/guides/operations.md#standing-instances), [#250](https://github.com/kmsbernard/hapsu/issues/250)). There is no dashboard. The numbers are read by asking an agent connected to that instance's Remote MCP.
 
 - **Only the Pages deploy counts.** Counting is on only when the build sets both `HAPSU_DOCS_INGEST_URL` (the instance's `hapsu-ingest` origin) and `HAPSU_DOCS_WRITE_KEY` (its ingest-only write key, public by design). Local `dev`, `preview` and the pull request build in CI set neither, so they keep Starlight's own footer and ship no analytics code. `scripts/check-page-views.ts` checks the built site for exactly that after every build.
-- **What is sent:** the page URL and title, the referrer, the browser's user agent, language, time zone and screen size, and a random ID made for that page load only. Hapsu adds the country from the request and stores no IP address (its default).
-- **What is not:** no cookies and nothing in localStorage or sessionStorage (`persistence: 'memory'`; posthog-js only probes that localStorage works and removes the probe at once), no clicks, form input, scrolling or page-leave events, no session recording, no feature-flag or remote-config request, and no script loaded from anywhere else. With Do Not Track or Global Privacy Control on, the SDK is never even downloaded. The setup is in [`src/page-views/client.ts`](./src/page-views/client.ts); the footer note in [`src/components/PageViewFooter.astro`](./src/components/PageViewFooter.astro).
+- **What is sent:** the page URL and title, the referrer, the browser's user agent, language, time zone and screen size, and an anonymous random ID. Hapsu adds the country from the request. It stores no IP address: `PRIVACY_COLLECT_IP` is `"false"` in the ingest Worker's deployed configuration (`apps/ingest/wrangler.jsonc`; see [Privacy, Security & GDPR](../docs/guides/privacy-security-gdpr.md)) and is not turned on for `hapsu-docs`.
+- **What is kept in the browser:** `persistence: 'localStorage'`, so no cookie is set. The SDK's default cookie would be scoped to `.kmsbernard.github.io` with path `/` and sent to every GitHub Pages site of the account. The SDK keeps, for this site's write key:
+  - localStorage `ph_<key>_posthog`, kept until the visitor clears site data: the anonymous `distinct_id` (also `$device_id`), `$user_state: "anonymous"`, the session ID and its timestamps, the SDK's rate-limit and start-up state, and `$initial_person_info` / `$client_session_props`, which hold the first landing URL and the first referrer URL.
+  - sessionStorage, gone when the tab closes: `ph_<key>_posthog` (this session's referrer and campaign parameters), `ph_<key>_window_id` and `ph_<key>_primary_window_exists`.
+  - Support probes it removes at once: `__mplssupport__` and `test` in localStorage, `__support__` in sessionStorage.
 
-Because nothing links one page load to the next, Hapsu can count page views and visits that arrive from outside the site, but not unique visitors: every page load has its own `distinct_id`, so `active_users` from `metric_timeseries` equals page views here. A question that works:
+  localStorage belongs to the origin `https://kmsbernard.github.io`, so other GitHub Pages sites of the same account can read these entries.
+- **What is not collected:** no clicks, form input, scrolling or page-leave events, no session recording, no feature-flag or remote-config request, no `identify` call, and no script loaded from anywhere else.
+- **Do Not Track and Global Privacy Control:** with either on, the visitor is not counted. The site removes the SDK's `ph_<key>_` entries left by an earlier visit and never downloads the SDK. The setup is in [`src/page-views/client.ts`](./src/page-views/client.ts), and the footer note is in [`src/components/PageViewFooter.astro`](./src/components/PageViewFooter.astro).
 
-> How many page views did the docs site get per day over the last 30 days, how many of them arrived from outside the site, and which pages and referrers were the most common?
+A visitor is a browser: the same person in two browsers, or after clearing site data, counts again, and visitors with Do Not Track or Global Privacy Control on are not counted at all. A question to ask an agent connected to the instance:
+
+> How many unique visitors and page views did the docs site get per day over the last 30 days?
 
 An agent answers it with `run_sql` along these lines:
 
 ```sql
 SELECT DATE_TRUNC('day', occurred_at) AS utc_day,
-       COUNT(DISTINCT event_id) AS page_views,
-       COUNT(DISTINCT CASE WHEN referrer_host IS NULL OR referrer_host <> page_host
-                           THEN event_id END) AS entrances
+       COUNT(DISTINCT distinct_id) AS unique_visitors,
+       COUNT(DISTINCT event_id) AS page_views
 FROM hapsu.events
 WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
   AND occurred_at >= now() - INTERVAL '30 days'
   AND event_kind = 'page'
+  AND event_name = '$pageview'
   AND page_host = 'kmsbernard.github.io'
 GROUP BY 1
 ORDER BY 1

@@ -14,8 +14,8 @@ const CONFIG: PageViewConfig = { ingestUrl: "https://ingest.example.com", writeK
 const CHROME_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
-/** Keys posthog-js writes only to test that localStorage works, and removes immediately. */
-const STORAGE_PROBES = ["__mplssupport__", "test"];
+/** Keys posthog-js writes only to test that local or session storage works, and removes at once. */
+const STORAGE_PROBES = ["__mplssupport__", "__support__", "test"];
 
 interface Sent {
   readonly url: string;
@@ -59,17 +59,16 @@ function watchBrowser() {
     if (node instanceof HTMLScriptElement) scripts.push(node.src);
     return append.call(this, node) as T;
   });
-  for (const storage of [localStorage, sessionStorage]) {
-    const setItem = Object.getPrototypeOf(storage).setItem as Storage["setItem"];
-    vi.spyOn(Object.getPrototypeOf(storage), "setItem").mockImplementation(function (
-      this: Storage,
-      key: unknown,
-      value: unknown,
-    ) {
-      storageWrites.push(String(key));
-      setItem.call(this, String(key), String(value));
-    });
-  }
+  // localStorage and sessionStorage share Storage.prototype: spy on it once.
+  const setItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    storageWrites.push(String(key));
+    setItem.call(this, String(key), String(value));
+  });
   const cookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
   Object.defineProperty(document, "cookie", {
     configurable: true,
@@ -155,8 +154,14 @@ describe("Do Not Track and Global Privacy Control", () => {
   });
 
   it.each([{ doNotTrack: "1" }, { globalPrivacyControl: true }])(
-    "loads no SDK and sends nothing with %j",
+    "loads no SDK, sends nothing, writes nothing and forgets an earlier visit with %j",
     async (signals) => {
+      // What an earlier visit, before the signal was turned on, left behind.
+      localStorage.setItem(`ph_${CONFIG.writeKey}_posthog`, '{"distinct_id":"earlier"}');
+      sessionStorage.setItem(`ph_${CONFIG.writeKey}_window_id`, '"w"');
+      sessionStorage.setItem(`ph_${CONFIG.writeKey}_posthog`, "{}");
+      localStorage.setItem("starlight-theme", "dark");
+      localStorage.setItem("ph_other_key_posthog", "{}");
       const browser = watchBrowser();
       const load = vi.fn(freshPosthog);
       const counted = await countPageView(CONFIG, { navigator: signals, window, load });
@@ -164,6 +169,12 @@ describe("Do Not Track and Global Privacy Control", () => {
       expect(counted).toBe(false);
       expect(load).not.toHaveBeenCalled();
       expect(browser.sent).toEqual([]);
+      expect(browser.scripts).toEqual([]);
+      expect(browser.cookieWrites).toEqual([]);
+      expect(browser.storageWrites).toEqual([]);
+      // Only this site's SDK entries go; the theme and another key's entries stay.
+      expect(Object.keys(localStorage).sort()).toEqual(["ph_other_key_posthog", "starlight-theme"]);
+      expect(sessionStorage.length).toBe(0);
     },
   );
 
@@ -177,11 +188,17 @@ describe("Do Not Track and Global Privacy Control", () => {
   });
 });
 
+/** A page load in the same browser: fresh SDK module, same storage and cookie jar. */
+async function pageLoad() {
+  const browser = watchBrowser();
+  const counted = await countPageView(CONFIG, { navigator, window, load: freshPosthog });
+  await settle();
+  return { browser, counted };
+}
+
 describe("one page view per page load", () => {
-  it("sends exactly one $pageview, to the ingest host only, and writes no cookie or storage", async () => {
-    const browser = watchBrowser();
-    const counted = await countPageView(CONFIG, { navigator, window, load: freshPosthog });
-    await settle();
+  it("sends exactly one $pageview, to the ingest host only, sets no cookie, and keeps its state under ph_<key>_ only", async () => {
+    const { browser, counted } = await pageLoad();
     // A visitor who stays a while, scrolls, clicks, types and leaves causes nothing more.
     document.body.innerHTML = '<a href="#x" id="link">link</a><input id="field">';
     document.getElementById("link")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -206,33 +223,52 @@ describe("one page view per page load", () => {
       "https://kmsbernard.github.io/hapsu/start/quick-start/?utm_source=test#install",
     );
     expect(event.properties.$referrer).toBe("https://news.example.org/some/post");
-    // What makes the event carry no persistent identifier: nothing is identified, no person
-    // profile is processed, and the ID is a fresh UUID (see the next test).
+    // Anonymous: nothing is identified and no person profile is processed.
     expect(event.properties.$is_identified).toBe(false);
     expect(event.properties.$process_person_profile).toBe(false);
     expect(event.properties.$ip).toBeUndefined();
+    // No cookie at all, not even the SDK's short-lived domain probe.
     expect(browser.cookieWrites).toEqual([]);
     expect(document.cookie).toBe("");
-    // posthog-js probes whether localStorage works (consent check, toolbar) by writing a
-    // constant key and removing it at once. Nothing else is written and nothing stays.
-    expect(new Set(browser.storageWrites)).toEqual(new Set(STORAGE_PROBES));
-    expect(localStorage.length + sessionStorage.length).toBe(0);
+    // Besides support probes it removes at once, the SDK writes only its own ph_<key>_ keys.
+    const prefix = `ph_${CONFIG.writeKey}_`;
+    expect(new Set(browser.storageWrites.filter((key) => !key.startsWith(prefix)))).toEqual(
+      new Set(STORAGE_PROBES),
+    );
+    expect(Object.keys(localStorage)).toEqual([`${prefix}posthog`]);
+    expect(Object.keys(sessionStorage).every((key) => key.startsWith(prefix))).toBe(true);
+    const stored = JSON.parse(localStorage.getItem(`${prefix}posthog`) ?? "{}");
+    expect(stored.distinct_id).toBe(event.properties.distinct_id);
+    expect(stored.$user_state).toBe("anonymous");
   });
 
-  it("gives every page load a new random distinct_id", async () => {
+  it("keeps one distinct_id across page loads in the same browser, one $pageview each", async () => {
     const ids: unknown[] = [];
     for (let load = 0; load < 2; load += 1) {
-      const browser = watchBrowser();
-      await countPageView(CONFIG, { navigator, window, load: freshPosthog });
-      await settle();
-      const [event] = await eventsOf(browser.sent[0]?.body);
-      ids.push((event as { properties: Record<string, unknown> }).properties.distinct_id);
+      const { browser } = await pageLoad();
+      const events = await eventsOf(browser.sent[0]?.body);
+      expect(browser.sent).toHaveLength(1);
+      expect(events.map((e) => e.event)).toEqual(["$pageview"]);
+      ids.push((events[0] as { properties: Record<string, unknown> }).properties.distinct_id);
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
     expect(ids[0]).toEqual(expect.any(String));
-    expect(ids[1]).toEqual(expect.any(String));
-    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it("gives a browser without the stored ID (cleared storage, another browser) a new one", async () => {
+    const first = await pageLoad();
+    const [a] = await eventsOf(first.browser.sent[0]?.body);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+    const second = await pageLoad();
+    const [b] = await eventsOf(second.browser.sent[0]?.body);
+    const id = (e: unknown) =>
+      (e as { properties: Record<string, unknown> }).properties.distinct_id;
+    expect(id(b)).not.toBe(id(a));
   });
 });
 
@@ -246,10 +282,10 @@ describe("configuration in the page", () => {
     expect(configFromElement(document.createElement("p"))).toBeNull();
   });
 
-  it("points the SDK at the ingest host and keeps everything in memory", () => {
+  it("points the SDK at the ingest host and keeps its state in localStorage only", () => {
     expect(posthogOptions(CONFIG)).toMatchObject({
       api_host: CONFIG.ingestUrl,
-      persistence: "memory",
+      persistence: "localStorage",
       autocapture: false,
       capture_pageview: true,
       capture_pageleave: false,

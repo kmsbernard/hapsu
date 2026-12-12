@@ -8,12 +8,15 @@
  * The options below switch every capture feature off as well. (The smaller slim bundle is
  * marked experimental by PostHog, so it is not used.)
  *
- * `persistence: 'memory'` keeps the distinct ID and the session in page memory: no cookie,
- * no localStorage, no sessionStorage. Every page load therefore gets a fresh random ID that
- * no later page load can be linked to.
+ * `persistence: 'localStorage'` keeps one anonymous random distinct ID per browser in
+ * localStorage, so a returning browser counts as the same visitor, and sets no cookie. The
+ * SDK's default cookie would be scoped to `.kmsbernard.github.io` with path `/`, and so be sent
+ * to every GitHub Pages site of the account (issue #250). There is no `identify` call: the ID
+ * is never tied to a person.
  *
- * Do Not Track and Global Privacy Control are honoured twice: here, before the SDK is loaded
- * (with either signal on, its code is never downloaded), and by the SDK's own `respect_dnt`.
+ * Do Not Track and Global Privacy Control are honoured before the SDK is loaded: with either
+ * signal on, the SDK's entries from an earlier visit are removed from localStorage and
+ * sessionStorage and its code is never downloaded. The SDK's own `respect_dnt` is on as well.
  */
 import type { PostHogConfig } from "posthog-js/dist/module.no-external";
 import type { PageViewConfig } from "./config.ts";
@@ -44,8 +47,8 @@ export function trackingRefused({ navigator, window }: PrivacySignals): boolean 
 export function posthogOptions(config: PageViewConfig): Partial<PostHogConfig> {
   return {
     api_host: config.ingestUrl,
-    // Identity and session live in page memory only.
-    persistence: "memory",
+    // One anonymous ID per browser, in localStorage only: no cookie.
+    persistence: "localStorage",
     // Exactly one page view, when the page loads; no page leave events.
     capture_pageview: true,
     capture_pageleave: false,
@@ -73,19 +76,42 @@ export function posthogOptions(config: PageViewConfig): Partial<PostHogConfig> {
 type PostHogModule = typeof import("posthog-js/dist/module.no-external");
 
 export interface CountOptions extends PrivacySignals {
+  /** Where the SDK keeps its state; cleared under Do Not Track or Global Privacy Control. */
+  readonly storages?: readonly Storage[];
   /** Loads the SDK; the default downloads its chunk only when it is needed. */
   readonly load?: () => Promise<PostHogModule>;
 }
 
+/** Prefix of every localStorage and sessionStorage key posthog-js keeps for this write key. */
+export function storagePrefix(writeKey: string): string {
+  return `ph_${writeKey}_`;
+}
+
+/** Removes the SDK's entries for this write key, as left by an earlier visit. */
+export function forgetVisitor(writeKey: string, storages: readonly Storage[]): void {
+  const prefix = storagePrefix(writeKey);
+  for (const storage of storages) {
+    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i));
+    for (const key of keys) if (key?.startsWith(prefix)) storage.removeItem(key);
+  }
+}
+
 /**
- * Starts the SDK, which sends this page load's page view. Resolves to false, without loading
- * the SDK, when the browser refuses tracking.
+ * Starts the SDK, which sends this page load's page view. When the browser refuses tracking it
+ * removes what an earlier visit stored, does not load the SDK, and resolves to false.
  */
 export async function countPageView(
   config: PageViewConfig,
   options: CountOptions,
 ): Promise<boolean> {
-  if (trackingRefused(options)) return false;
+  if (trackingRefused(options)) {
+    try {
+      forgetVisitor(config.writeKey, options.storages ?? [localStorage, sessionStorage]);
+    } catch {
+      // Storage the page cannot reach holds nothing of ours either.
+    }
+    return false;
+  }
   const load = options.load ?? (() => import("posthog-js/dist/module.no-external"));
   const { default: posthog } = await load();
   posthog.init(config.writeKey, posthogOptions(config));
