@@ -10,6 +10,10 @@ import {
   SITE_TITLE,
   SITE_URL,
 } from "./scripts/pages.ts";
+import { pageViewConfig, starlightComponents } from "./src/page-views/config.ts";
+
+// Page views are counted only when the Pages deploy build sets both variables (issue #250).
+const pageViews = pageViewConfig(process.env);
 
 // GitHub Pages project site: https://kmsbernard.github.io/hapsu/ (deployed by .github/workflows/docs.yml).
 export default defineConfig({
@@ -31,7 +35,7 @@ export default defineConfig({
         "@fontsource-variable/jetbrains-mono",
         "./src/styles/theme.css",
       ],
-      components: { Hero: "./src/components/Hero.astro" },
+      components: starlightComponents(pageViews),
       expressiveCode: {
         themes: ["vitesse-dark", "vitesse-light"],
         styleOverrides: {
