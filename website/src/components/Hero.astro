@@ -5,7 +5,7 @@
  * Home page hero (overrides Starlight's Hero, which only the splash page renders).
  *
  * Title, tagline and buttons come from the hero frontmatter of src/content/docs/index.mdx. The
- * install command, the example agent session and the data-flow strip are written here: they are
+ * install command and the example agent session are written here: they are
  * part of the picture, not documentation, so the Markdown copy of the page leaves them out.
  */
 import { Icon } from "@astrojs/starlight/components";
@@ -29,15 +29,6 @@ const titleParts =
 
 // Keep hyphenated words such as "self-hosted" on one line instead of breaking at the hyphen.
 const unbroken = (text: string) => text.split(/(\S+-\S+)/);
-
-const FLOW = [
-  { label: "SDKs & webhooks", note: "Segment, PostHog, Mixpanel, RevenueCat" },
-  { label: "Ingest Worker", note: "validates every event" },
-  { label: "Pipelines", note: "batches to Iceberg" },
-  { label: "R2", note: "Iceberg tables you own" },
-  { label: "Remote MCP", note: "SQL, charts, timelines" },
-  { label: "Your agent", note: "Claude Code, Cursor, any client" },
-];
 
 // Daily users who reached onboarding_completed, the last onboarding step, as metric_timeseries
 // returns them for metric: "active_users", event_name: "onboarding_completed", days: 14,
@@ -230,18 +221,6 @@ const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
       </div>
     </figure>
   </div>
-
-  <ol class="hp-flow" aria-label="How an event travels through Hapsu">
-    {
-      FLOW.map((step, index) => (
-        <li>
-          <span class="hp-flow-index">{String(index + 1).padStart(2, "0")}</span>
-          <span class="hp-flow-label">{step.label}</span>
-          <span class="hp-flow-note">{step.note}</span>
-        </li>
-      ))
-    }
-  </ol>
 </section>
 
 <script>
@@ -783,61 +762,4 @@ const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
     white-space: nowrap;
     color: var(--sl-color-gray-2);
   }
-
-
-  /* Data flow */
-  .hp-flow {
-    display: grid;
-    /* 2, 3 or 6 columns, so the six steps never leave an empty cell. */
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1px;
-    margin: clamp(3rem, 2rem + 3vw, 4.5rem) 0 0;
-    padding: 0;
-    list-style: none;
-    border: 1px solid var(--hp-border);
-    border-radius: var(--hp-radius-lg);
-    background-color: var(--hp-border);
-    overflow: hidden;
-  }
-
-  @media (min-width: 36rem) {
-    .hp-flow {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
-
-  @media (min-width: 64rem) {
-    .hp-flow {
-      grid-template-columns: repeat(6, minmax(0, 1fr));
-    }
-  }
-
-  .hp-flow li {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    margin: 0;
-    padding: 1rem 1.1rem 1.1rem;
-    background-color: var(--hp-surface);
-  }
-
-  .hp-flow-index {
-    font-family: var(--__sl-font-mono);
-    font-size: 0.6875rem;
-    color: var(--hp-brand);
-    font-weight: 600;
-  }
-
-  .hp-flow-label {
-    font-size: var(--sl-text-sm);
-    font-weight: 650;
-    color: var(--sl-color-white);
-  }
-
-  .hp-flow-note {
-    font-size: var(--sl-text-xs);
-    line-height: 1.45;
-    color: var(--sl-color-gray-3);
-  }
-
 </style>

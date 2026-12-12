@@ -24,22 +24,24 @@ import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
 ## Why Hapsu
 
 <CardGrid>
-  <Card title="Built for agents, no dashboard to host" icon="comment">
-    Ask questions from your AI agent over Remote MCP instead of maintaining a BI frontend. In
-    clients that support MCP Apps, Hapsu [draws charts, funnels and user timelines in the
-    chat](/hapsu/analyze/visualizations/).
+  <Card title="Ask a question, get the answer" icon="comment">
+    Ask your agent how many people signed up this week and get the number back. In Claude Desktop
+    and claude.ai, Hapsu [draws the chart right in the chat](/hapsu/analyze/visualizations/), so
+    there are no dashboards to build first.
   </Card>
-  <Card title="No stateful infrastructure" icon="rocket">
-    No Kafka, ClickHouse, Postgres or backups to run. One command deploys Workers, R2, Basin
-    Pipelines and the Iceberg catalog into your own Cloudflare account.
+  <Card title="Keep your tracking code" icon="puzzle">
+    The Segment, PostHog and Mixpanel SDK calls and RevenueCat webhooks you already have keep
+    sending events once you [point them at Hapsu](/hapsu/send/sdks/), with no tracking calls to
+    rewrite. Coming from PostHog? [Bring your history too](/hapsu/operate/migrating-from-posthog/).
   </Card>
-  <Card title="Keep the SDKs you have" icon="puzzle">
-    Point existing Segment, PostHog or Mixpanel SDKs (React Native, Web, Python, Node) and
-    RevenueCat webhooks at your ingest URL. [See the supported sources](/hapsu/send/sdks/).
+  <Card title="Your data stays in your account" icon="open-book">
+    Your events live in your own Cloudflare account as open Apache Iceberg tables, with no egress
+    fees. Read them with DuckDB or Spark, or take them with you, at any time.
   </Card>
-  <Card title="No data lock-in" icon="open-book">
-    Events are standard Apache Iceberg v2 tables on R2 with no egress fees, ready for DuckDB,
-    Trino or Spark whenever you need them.
+  <Card title="Nothing to run, low monthly cost" icon="rocket">
+    No servers or databases to keep alive. At 10 million events a month the modeled cost is about
+    $5.50, not counting storage compaction, and most of that is Cloudflare's $5 Workers Paid plan.
+    [See how costs add up](/hapsu/operate/costs-and-quotas/).
   </Card>
 </CardGrid>
 
