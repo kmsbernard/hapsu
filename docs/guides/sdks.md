@@ -88,6 +88,8 @@ analytics.page();
 analytics.track("Order Completed", { revenue: 49.99, currency: "USD" });
 ```
 
+- **`disableClientPersistence: true`:** a new random `anonymousId` on every page load, stored as an ordinary `anonymous` ID, so unique-visitor counts come close to page loads. Segment has no mode that sends one fixed ID or no ID. See [modes that keep no visitor ID](#posthog--web-posthog-js).
+
 ### Segment — Python (`segment-analytics-python` 2.4.x)
 
 ```python
@@ -133,7 +135,7 @@ The ingest host may be on a different origin from your site: every route answers
 
 - **A new random ID on every page load.** posthog-js `persistence: 'memory'`, Segment `disableClientPersistence: true` and Mixpanel `disable_persistence: true` keep a random ID in memory only. Hapsu stores these as ordinary `anonymous` IDs, because nothing in the payload says that persistence is off. Each page load counts as a new visitor: unique-visitor counts come close to the number of page loads, and a visit that spans pages cannot be followed. The Segment point rests on the SDK source, because Segment's documentation page could not be read when this was checked (2026-12-12).
 - **One ID shared by every visitor.** Hapsu stores these rows with `distinct_id_kind = 'shared'`, so they never count as a person:
-  - posthog-js `cookieless_mode: "always"`, or `"on_reject"` after `opt_out_capturing()`, sends `$posthog_cookieless` for every visitor. PostHog's servers count visitors with a daily visitor hash; Hapsu does not compute that hash ([#253](https://github.com/kmsbernard/hapsu/issues/253)).
+  - posthog-js `cookieless_mode: "always"`, or `"on_reject"` after `opt_out_capturing()`, sends `$posthog_cookieless` for every visitor. PostHog's servers count visitors with a daily visitor hash; Hapsu does not compute that hash ([#253](https://github.com/kmsbernard/hapsu/issues/253)). Hapsu accepts these events but cannot count visitors for them. To count visitors, use the default persistence or `persistence: 'localStorage'` (after consent where your consent rules require it).
   - `mixpanel-browser` `consent_mode: 'exempt'` sends events with no ID at all before consent. Hapsu stores them under `$mp_exempt`; see [Mixpanel — Web](#mixpanel--web-mixpanel-browser-2870).
 
 What `shared` rows mean for queries:
@@ -232,6 +234,7 @@ mixpanel.get_group("company", "acme").set({ tier: "enterprise" });
 - Only `api_host` is required (uses credentialed XHR and `sendBeacon` on `pagehide`; Hapsu answers CORS preflights echoing `Origin` with credentials allowed).
 - **Session replay:** Keep replay disabled (`record_sessions_percent` unset). Hapsu accepts replay batches on `POST /record` and discards them unread (`200 {}`), but an enabled recorder still fetches its replay bundle from Mixpanel's CDN.
 - **Expected duplicates & `r1:` IDs:** `mixpanel-browser` resends events flushed with `sendBeacon` on the next page load. `/track` records include `$insert_id` and deduplicate cleanly by `(project_id, event_id)`. Web `/engage` (`people.*`) and `/groups` (`get_group(...).set(...)`) omit both `$insert_id` and `$time`, so Hapsu assigns `time_basis = 'received'` (`occurred_at = received_at`) and a fresh random `r1:` `event_id` on every delivery — select attributes with `QUALIFY ROW_NUMBER()` rather than counting profile/group rows, and note that delayed retries of untimed web updates receive a newer `received_at` and can reorder apparent latest values.
+- **`disable_persistence: true`:** a new random `$device:` ID on every page load, stored as an ordinary `anonymous` ID, so unique-visitor counts come close to page loads. See [modes that keep no visitor ID](#posthog--web-posthog-js).
 - **`consent_mode: 'exempt'`.** This was observed in the `mixpanel-browser` 2.87.0 source and recorded locally, not tested against Mixpanel's servers. Mixpanel's documentation did not describe it when checked (2026-12-12).
   - The source describes `'exempt'` as CNIL's audience-measurement exemption.
   - Before consent, it sends only `$mp_web_page_view`, `$mp_click`, `$mp_scroll` and `$mp_page_leave`.
