@@ -240,7 +240,8 @@ ${groupBy}`;
 
 /**
  * How many events `active_users` left out because their `distinct_id` is shared by many visitors
- * (#252): the same range and event filters, over the shared rows only.
+ * (#252): the same range and event filters, over the shared rows only. Delivery is at-least-once,
+ * so events are counted once per (project_id, event_id), never per row.
  */
 export function sharedEventsSql(
   ctx: ToolContext,
@@ -261,8 +262,11 @@ export function sharedEventsSql(
       : "event_kind IN ('track', 'screen', 'page')",
   );
   return `SELECT COUNT(*) AS shared_events
-FROM ${ev}
-WHERE ${filters.join("\n  AND ")}${projectFilter(effectiveProject(input, ctx))}`;
+FROM (
+  SELECT DISTINCT project_id, event_id
+  FROM ${ev}
+  WHERE ${filters.join("\n    AND ")}${projectFilter(effectiveProject(input, ctx))}
+) AS shared_deliveries`;
 }
 
 export function metricTimeseriesSql(

@@ -102,7 +102,10 @@ describe("executable SQL uses the person-row rule (#252)", () => {
       { ...base, metric: "active_users", merge_identity: true, event_name: "Signed Up" },
       start,
     );
-    expect(sql).toContain("SELECT COUNT(*) AS shared_events");
+    // At-least-once delivery: one count per (project_id, event_id), not per row (review N8).
+    expect(sql).toMatch(
+      /SELECT COUNT\(\*\) AS shared_events\nFROM \(\n  SELECT DISTINCT project_id, event_id\n/,
+    );
     expect(sql).toContain(sharedRowsSql());
     expect(sql).toContain("event_name = 'Signed Up'");
     expect(sql).toContain("event_kind IN ('track', 'screen', 'page')");
@@ -123,6 +126,9 @@ describe("executable SQL uses the person-row rule (#252)", () => {
       sql.match(/AND e\.distinct_id NOT IN \('\$posthog_cookieless', '\$mp_exempt'\)/g),
     ).toHaveLength(2);
     const shared = funnelSharedSql(ctx, input);
+    expect(shared).toMatch(
+      /SELECT COUNT\(\*\) AS shared_events\nFROM \(\n  SELECT DISTINCT e\.project_id, e\.event_id\n/,
+    );
     expect(shared).toContain(sharedRowsSql("e."));
     expect(shared).toContain("e.event_name = 'A'");
     expect(guardSql(shared).ok).toBe(true);

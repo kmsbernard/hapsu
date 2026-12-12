@@ -171,7 +171,8 @@ LIMIT 1`;
 
 /**
  * How many step-1 events the funnel left out because their `distinct_id` is shared by many
- * visitors (#252): same range, over the shared rows only.
+ * visitors (#252): same range, over the shared rows only, once per (project_id, event_id) since
+ * delivery is at-least-once.
  */
 export function funnelSharedSql(ctx: ToolContext, input: FunnelInput): string {
   const ev = qualifiedTable(ctx.namespace, EVENTS_TABLE);
@@ -180,11 +181,14 @@ export function funnelSharedSql(ctx: ToolContext, input: FunnelInput): string {
   const ingestFrom = new Date(fromDate.getTime() - INGEST_LOOKBACK_MS);
   const step1 = input.steps[0] as FunnelInput["steps"][number];
   return `SELECT COUNT(*) AS shared_events
-FROM ${ev} e
-WHERE e.${INGEST_TS} >= ${sqlTimestamp(ingestFrom)}
-  AND e.occurred_at >= ${sqlTimestamp(fromDate)}${projectFilter(project, "e.")}
-  AND ${sharedRowsSql("e.")}
-  AND ${stepPredicate(step1, "e.")}`;
+FROM (
+  SELECT DISTINCT e.project_id, e.event_id
+  FROM ${ev} e
+  WHERE e.${INGEST_TS} >= ${sqlTimestamp(ingestFrom)}
+    AND e.occurred_at >= ${sqlTimestamp(fromDate)}${projectFilter(project, "e.")}
+    AND ${sharedRowsSql("e.")}
+    AND ${stepPredicate(step1, "e.")}
+) AS shared_deliveries`;
 }
 
 export const funnelTool = defineTool({
