@@ -1,0 +1,110 @@
+{
+  "description": "#252 person-row rule, evaluated by both implementations over the same rows. 'erase': the GDPR erase predicate (apps/jobs gdpr_predicate.events_match) deletes the row when the request names its distinct_id. 'count': the counting and timeline rule (apps/mcp personRowsSql) keeps the row. The two differ on NULL and unexpected kinds by design (PM decision on review F5, spec 6.4).",
+  "rows": [
+    {
+      "distinct_id": "person-1",
+      "distinct_id_kind": "user",
+      "erase": true,
+      "count": true,
+      "note": "a person kind"
+    },
+    {
+      "distinct_id": "person-1",
+      "distinct_id_kind": "anonymous",
+      "erase": true,
+      "count": true,
+      "note": "a person kind"
+    },
+    {
+      "distinct_id": "person-1",
+      "distinct_id_kind": "unknown",
+      "erase": true,
+      "count": true,
+      "note": "a person kind"
+    },
+    {
+      "distinct_id": "person-1",
+      "distinct_id_kind": "group",
+      "erase": false,
+      "count": false,
+      "note": "synthetic group actor"
+    },
+    {
+      "distinct_id": "person-1",
+      "distinct_id_kind": "shared",
+      "erase": false,
+      "count": false,
+      "note": "shared kind (a client-sent value of an ordinary-looking ID would never get this, but the kind alone excludes it)"
+    },
+    {
+      "distinct_id": "person-1",
+      "distinct_id_kind": null,
+      "erase": true,
+      "count": false,
+      "note": "BY DESIGN: erasure erases a NULL kind (under-deletion is the worse error); counting keeps person kinds only"
+    },
+    {
+      "distinct_id": "person-1",
+      "distinct_id_kind": "unexpected",
+      "erase": true,
+      "count": false,
+      "note": "BY DESIGN: erasure erases an unexpected kind; counting keeps person kinds only"
+    },
+    {
+      "distinct_id": "$posthog_cookieless",
+      "distinct_id_kind": "shared",
+      "erase": false,
+      "count": false,
+      "note": "a shared ID stored as shared"
+    },
+    {
+      "distinct_id": "$posthog_cookieless",
+      "distinct_id_kind": "anonymous",
+      "erase": false,
+      "count": false,
+      "note": "older rows: a shared ID stored under 'anonymous' (rc.2 or earlier)"
+    },
+    {
+      "distinct_id": "$posthog_cookieless",
+      "distinct_id_kind": "user",
+      "erase": false,
+      "count": false,
+      "note": "a shared ID under a person kind is still excluded"
+    },
+    {
+      "distinct_id": "$posthog_cookieless",
+      "distinct_id_kind": null,
+      "erase": false,
+      "count": false,
+      "note": "a shared ID is excluded whatever the kind"
+    },
+    {
+      "distinct_id": "$mp_exempt",
+      "distinct_id_kind": "shared",
+      "erase": false,
+      "count": false,
+      "note": "a shared ID stored as shared"
+    },
+    {
+      "distinct_id": "$mp_exempt",
+      "distinct_id_kind": "anonymous",
+      "erase": false,
+      "count": false,
+      "note": "older rows: a shared ID stored under 'anonymous' (rc.2 or earlier)"
+    },
+    {
+      "distinct_id": "$mp_exempt",
+      "distinct_id_kind": "user",
+      "erase": false,
+      "count": false,
+      "note": "a shared ID under a person kind is still excluded"
+    },
+    {
+      "distinct_id": "$mp_exempt",
+      "distinct_id_kind": null,
+      "erase": false,
+      "count": false,
+      "note": "a shared ID is excluded whatever the kind"
+    }
+  ]
+}

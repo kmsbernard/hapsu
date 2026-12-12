@@ -1,7 +1,9 @@
 """distinct_id values many visitors share (#252), and the person kinds of distinct_id_kind.
 
 Same values as SHARED_DISTINCT_IDS in packages/core/src/ids.ts and PERSON_KINDS in
-apps/mcp/src/tools/common.ts (checked by packages/checks/test/shared-ids-parity.test.ts).
+apps/mcp/src/tools/common.ts. Both implementations are evaluated over the same rows by
+tests/test_person_rule_matrix.py (here) and apps/mcp/test/tools/person-rule-matrix.test.ts,
+against tests/person_rule_matrix.json.
 Compared exactly, as IDs are stored exactly.
 """
 

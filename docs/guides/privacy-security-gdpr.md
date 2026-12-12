@@ -166,7 +166,8 @@ For each queued `(project_id = P, user_id = U)`:
 - **`events`:** Deletes rows where:
   ```sql
   project_id = P
-  AND distinct_id_kind IN ('user', 'anonymous', 'unknown')
+  AND distinct_id_kind IS DISTINCT FROM 'group'
+  AND distinct_id_kind IS DISTINCT FROM 'shared'
   AND distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')
   AND (
     distinct_id = U
@@ -174,6 +175,7 @@ For each queued `(project_id = P, user_id = U)`:
     OR (distinct_id IN sole(P, U) AND user_id IS NULL)
   )
   ```
+  For validated rows the kind lines keep the person kinds (`user`, `anonymous`, `unknown`). They are written as an exclusion on purpose: a matching row with a NULL or unexpected kind is erased, because for erasure under-deletion is the worse error. (Counting tools keep the person kinds only.)
   Including `user_id IS NULL` for solely owned anonymous IDs ensures PostHog events captured after identification (which frequently omit `user_id`) are completely removed.
 - **IDs shared by many visitors (`distinct_id_kind = 'shared'`):** PostHog `cookieless_mode` sends every visitor as `$posthog_cookieless`, and Hapsu stores Mixpanel exempt events that arrive without an ID as `$mp_exempt`. These rows belong to no one, so a user's erasure never deletes them, also when they were stored before the `shared` kind existed (0.1.0-rc.2 and earlier kept `$posthog_cookieless` under `anonymous`).
   - A shared ID links no one: `identity_edges` rows with a shared ID on either side are never used to find a user's sole anonymous IDs or conflicts. An erased user's own such edge (for example `$posthog_cookieless → U` from an identify in cookieless mode) is deleted with the user's other edges, not tombstoned.

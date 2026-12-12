@@ -3,7 +3,9 @@
 Brief 6.4 ("Deletion predicate & shared-device protection"), per request (project P, user U):
 
     events:  project_id = P
-             AND distinct_id_kind IN ('user', 'anonymous', 'unknown')
+             AND distinct_id_kind IS DISTINCT FROM 'group'
+             AND distinct_id_kind IS DISTINCT FROM 'shared'
+                 (NULL and unknown kinds are erased; for validated rows this is the person kinds)
              AND distinct_id NOT IN SHARED_DISTINCT_IDS
              AND (
                  distinct_id = U
@@ -319,9 +321,13 @@ def _false(n: int) -> pa.ChunkedArray:
 def events_match(table: pa.Table, sets: dict[str, ProjectSets]) -> pa.ChunkedArray:
     """Boolean mask of the `events` rows to delete. Never null."""
     mask = _false(table.num_rows)
-    # Person kinds only, and never a shared ID (also when stored under 'anonymous' before #252).
-    # Written as "not a non-person kind" so a NULL or unexpected kind is still erased, as before:
-    # the stream schema allows only the enum, where this equals IN PERSON_KINDS.
+    # Never a group actor or a shared ID (also when stored under 'anonymous' before #252).
+    # Erasure deliberately uses the exclusion form (spec 6.4, PM decision on #252 review F5): a
+    # matching row whose distinct_id_kind is NULL or a value outside the schema's list is erased,
+    # because under-deletion is the worse error. Counting and timeline tools keep the strict
+    # person-kind allowlist instead. The stream column is a plain string; the row validators allow
+    # only the schema's listed values before send(), so for validated rows both forms agree.
+    # Pinned by tests/test_person_rule_matrix.py against tests/person_rule_matrix.json.
     person = pc.and_(
         pc.invert(_is_in(table["distinct_id_kind"], NON_PERSON_KINDS)),
         pc.invert(_is_in(table["distinct_id"], SHARED_DISTINCT_IDS)),
