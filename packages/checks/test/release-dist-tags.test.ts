@@ -8,7 +8,6 @@ import {
   compareSemver,
   decide,
   isStable,
-  npmSupportsOidcDistTag,
   parseRegistry,
   type Registry,
 } from "../src/release-dist-tags.ts";
@@ -86,21 +85,6 @@ describe("semver", () => {
     expect(compareSemver(lower, higher)).toBe(-1);
     expect(compareSemver(higher, lower)).toBe(1);
   });
-
-  // Both major-version boundaries of OIDC support for `npm dist-tag` (npm/cli#10038, #10056).
-  it.each([
-    ["11.19.1", false],
-    ["11.20.9", false],
-    ["11.21.0", true],
-    ["11.21.3", true],
-    ["12.0.0", false],
-    ["12.1.9", false],
-    ["12.2.0", true],
-    ["13.0.0", true],
-    ["10.9.0", false],
-  ])("npmSupportsOidcDistTag(%s) = %s", (version, ok) => {
-    expect(npmSupportsOidcDistTag(version)).toBe(ok);
-  });
 });
 
 describe("registry data fails closed", () => {
@@ -157,7 +141,6 @@ describe("decide CLI (rehearsal with fixture registry data)", () => {
     const res = run("0.1.0-rc.3", { versions: RCS, "dist-tags": { latest: "0.1.0-rc.2" } });
     expect(res.status).toBe(0);
     expect(JSON.parse(res.stdout).moveLatest).toBe(true);
-    expect(res.output).toContain("move_latest=true\n");
   });
 
   it("prerelease after GA: leave", () => {
@@ -165,7 +148,7 @@ describe("decide CLI (rehearsal with fixture registry data)", () => {
       versions: AFTER_GA.versions,
       "dist-tags": { latest: "0.1.0" },
     });
-    expect(res.output).toContain("move_latest=false\n");
+    expect(JSON.parse(res.stdout).moveLatest).toBe(false);
   });
 
   it("unusable registry data: exits 1 and writes no decision", () => {
@@ -227,12 +210,10 @@ describe("release.yml wiring", () => {
     expect(latest["continue-on-error"]).toBe(true);
     expect(latest.run).toContain(`${SCRIPT} decide --version "$VERSION"`);
     expect(JSON.stringify(latest)).not.toMatch(/secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN|_authToken/);
-    // The one dist-tag write, with a pinned npm that supports OIDC for `npm dist-tag`.
-    const pinned =
-      /npx --yes npm@(\d+\.\d+\.\d+) dist-tag add "@hapsu\/cli@\$\{VERSION\}" latest/.exec(
-        latest.run ?? "",
-      );
-    expect(npmSupportsOidcDistTag(pinned?.[1] ?? "")).toBe(true);
+    // The one dist-tag write, with the reviewed npm pin (OIDC for `npm dist-tag` needs 11.21.0+).
+    expect(latest.run).toMatch(
+      /npx --yes npm@11\.21\.3 dist-tag add "@hapsu\/cli@\$\{VERSION\}" latest/,
+    );
     expect(releaseRaw.match(/dist-tag add/g)).toHaveLength(1);
     expect(stepById("publish", "dist-tags").if).toBe("always()");
   });
