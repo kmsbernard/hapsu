@@ -35,14 +35,14 @@ The published site counts its own page views with Hapsu: each page load sends on
 - **What is sent:** the page URL and title, the referrer, the browser's user agent, language, time zone and screen size, and an anonymous random ID. Hapsu adds the country from the request. It stores no IP address: `PRIVACY_COLLECT_IP` is `"false"` in the ingest Worker's deployed configuration (`apps/ingest/wrangler.jsonc`; see [Privacy, Security & GDPR](../docs/guides/privacy-security-gdpr.md)) and is not turned on for `hapsu-docs`.
 - **What is kept in the browser:** `persistence: 'localStorage'`, so no cookie is set. The SDK's default cookie would be scoped to `.kmsbernard.github.io` with path `/` and sent to every GitHub Pages site of the account. The SDK keeps, for this site's write key:
   - localStorage `ph_<key>_posthog`, kept until the visitor clears site data: the anonymous `distinct_id` (also `$device_id`), `$user_state: "anonymous"`, the session ID and its timestamps, the SDK's rate-limit and start-up state, and `$initial_person_info` / `$client_session_props`, which hold the first landing URL and the first referrer URL.
-  - sessionStorage, gone when the tab closes: `ph_<key>_posthog` (this session's referrer and campaign parameters), `ph_<key>_window_id` and `ph_<key>_primary_window_exists`.
+  - sessionStorage, gone when the tab closes: `ph_<key>_posthog` (this session's referrer and campaign parameters), `ph_<key>_window_id`, `ph_<key>_primary_window_exists` and `ph_<key>_session_registered_properties` (seen in Chromium, not in jsdom).
   - Support probes it removes at once: `__mplssupport__` and `test` in localStorage, `__support__` in sessionStorage.
 
   localStorage belongs to the origin `https://kmsbernard.github.io`, so other GitHub Pages sites of the same account can read these entries.
 - **What is not collected:** no clicks, form input, scrolling or page-leave events, no session recording, no feature-flag or remote-config request, no `identify` call, and no script loaded from anywhere else.
 - **Do Not Track and Global Privacy Control:** with either on, the visitor is not counted. The site removes the SDK's `ph_<key>_` entries left by an earlier visit and never downloads the SDK. The setup is in [`src/page-views/client.ts`](./src/page-views/client.ts), and the footer note is in [`src/components/PageViewFooter.astro`](./src/components/PageViewFooter.astro).
 
-A visitor is a browser: the same person in two browsers, or after clearing site data, counts again, and visitors with Do Not Track or Global Privacy Control on are not counted at all. A question to ask an agent connected to the instance:
+A visitor is a browser: the same person in two browsers, or after clearing site data, counts again, and visitors with Do Not Track or Global Privacy Control on are not counted at all. posthog-js also drops events from browsers that look automated (`navigator.webdriver`, a bot user agent, or a `HeadlessChrome` brand in `navigator.userAgentData`), so crawlers and headless test runs are not counted either. A question to ask an agent connected to the instance:
 
 > How many unique visitors and page views did the docs site get per day over the last 30 days?
 
