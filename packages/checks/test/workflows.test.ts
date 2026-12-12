@@ -96,8 +96,6 @@ describe("workflow fail-closed secrets and drift issues", () => {
     );
     expect(releaseRun("github-release")).toContain("npx @hapsu/cli@${VERSION} init");
 
-    // npm dist-tag wiring (#256) is governed by test/release-workflow.test.ts.
-
     // `pnpm --filter <name>` exits 0 when no package matches, so a stale name skips the build.
     for (const file of ["nightly-e2e.yml", "import-verify.yml"]) {
       expect(workflow(file).raw, file).toContain("pnpm --filter @hapsu/cli build");

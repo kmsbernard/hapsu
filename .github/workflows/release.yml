@@ -23,13 +23,6 @@ on:
 
 permissions: {}
 
-env:
-  # Node pinned where `npm dist-tag` runs through OIDC: its bundled npm 11.21.3 supports it
-  # (needs 11.21.0+ on 11, 12.2.0+ on 12). `.nvmrc` alone resolved to a cached Node 24.22.3
-  # with npm 11.19.1 on Dec 12, 2026. Must equal PROMOTION_NODE_VERSION in
-  # packages/checks/src/release-dist-tags.ts (packages/checks/test/workflows.test.ts).
-  PROMOTION_NODE_VERSION: "24.23.0"
-
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -45,9 +38,7 @@ jobs:
       publish: ${{ steps.meta.outputs.publish }}
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
-      npm_dist_tag: ${{ steps.tags.outputs.npm_dist_tag }}
-      move_latest: ${{ steps.tags.outputs.move_latest }}
-      dist_tags_reason: ${{ steps.tags.outputs.dist_tags_reason }}
+      npm_dist_tag: ${{ steps.meta.outputs.npm_dist_tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -79,6 +70,7 @@ jobs:
             process.exit(1);
           }
           const prerelease = Boolean(match[2]);
+          const npmDistTag = prerelease ? "next" : "latest";
           const repoUrl =
             typeof cliPkg.repository === "string"
               ? cliPkg.repository
@@ -111,7 +103,7 @@ jobs:
             "## Hapsu Release Prepare",
             "",
             `- **Mode:** \`${publish ? "publish" : "dry-run"}\``,
-            `- **Version:** \`${version}\``,
+            `- **Version:** \`${version}\` (npm dist-tag: \`${npmDistTag}\`)`,
             "",
             ...(blockers.length
               ? ["### Publish preconditions not yet met", "", ...blockers.map((b) => `- [ ] ${b}`), ""]
@@ -126,30 +118,16 @@ jobs:
 
           appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `publish=${publish}\nversion=${version}\nprerelease=${prerelease}\n`,
+            `publish=${publish}\nversion=${version}\nprerelease=${prerelease}\nnpm_dist_tag=${npmDistTag}\n`,
           );
           EOF
 
-      # Decided from the version and the registry, never from a switch (runbook §2.4, #256):
-      # a prerelease also moves `latest` while no stable version is on the registry. A stable
-      # version is decided without reading the registry. Incomplete registry data fails closed.
-      # Runs in dry-run too, so the rehearsal shows the decision.
-      - name: Decide npm dist-tags
-        id: tags
+      # Rehearsal of the `latest` decision the publish job makes after `npm publish` (#256).
+      - name: Show whether a publish would also move npm latest
+        if: steps.meta.outputs.prerelease == 'true'
         env:
           VERSION: ${{ steps.meta.outputs.version }}
-        run: node --experimental-strip-types packages/checks/src/release-dist-tags.ts plan --version "$VERSION"
-
-      # The rehearsal checks the same pinned npm the `latest` step will use.
-      - name: Set up the Node pinned for the latest step
-        if: steps.tags.outputs.move_latest == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: ${{ env.PROMOTION_NODE_VERSION }}
-
-      - name: Check npm supports OIDC for npm dist-tag
-        if: steps.tags.outputs.move_latest == 'true'
-        run: node --experimental-strip-types packages/checks/src/release-dist-tags.ts check-npm
+        run: node --experimental-strip-types packages/checks/src/release-dist-tags.ts decide --version "$VERSION"
 
   ci:
     name: CI checks
@@ -288,13 +266,7 @@ jobs:
     needs: [prepare, image, package]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    # 25, not 15: the `latest` step is bounded at 12 minutes and leaves time to report.
-    timeout-minutes: 25
-    # Every registry write for the package runs one at a time, across tags (#256): a
-    # prerelease can never promote while a stable or another prerelease publish runs.
-    concurrency:
-      group: release-npm-hapsu-cli
-      cancel-in-progress: false
+    timeout-minutes: 15
     environment:
       name: release
     permissions:
@@ -304,24 +276,9 @@ jobs:
     outputs:
       # Output digest only (never interpolate registry username) to avoid secret redaction.
       digest: ${{ steps.push.outputs.digest }}
-      dist_tags_moved: ${{ steps.dist-tags.outputs.moved }}
-      latest_status: ${{ steps.dist-tags.outputs.latest_status }}
-      latest_failed: ${{ steps.dist-tags.outputs.latest_failed }}
-      dist_tags_note: ${{ steps.dist-tags.outputs.note }}
+      dist_tags: ${{ steps.dist-tags.outputs.text }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      # Before anything is pushed: the `latest` step must have an npm that can use OIDC.
-      - name: Set up the Node pinned for the latest step
-        if: needs.prepare.outputs.move_latest == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: ${{ env.PROMOTION_NODE_VERSION }}
-
-      - name: Check npm supports OIDC for npm dist-tag (before any push)
-        if: needs.prepare.outputs.move_latest == 'true'
-        run: node --experimental-strip-types packages/checks/src/release-dist-tags.ts check-npm
-
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: hapsu-jobs-stage-bundle
@@ -377,6 +334,7 @@ jobs:
           path: ${{ runner.temp }}/hapsu-pack
 
       - name: Publish verified tarball to npm (OIDC Trusted Publishing)
+        id: npm-publish
         env:
           TARBALL: ${{ runner.temp }}/hapsu-pack/${{ needs.package.outputs.tarball_name }}
           DIST_TAG: ${{ needs.prepare.outputs.npm_dist_tag }}
@@ -385,69 +343,53 @@ jobs:
           test -f "$TARBALL"
           npm publish "$TARBALL" --access public --provenance --tag "$DIST_TAG"
 
-      # Until GA, a prerelease also points `latest` at the version just published (#256).
-      # Same OIDC credential and `release` approval as the publish above; needs "Allow npm
-      # dist-tag" on the package's trusted publisher (runbook §2.4). Before every attempt the
-      # script re-reads the registry and stops on a stable version, a higher `latest`, or
-      # incomplete data; it then reconciles the final registry state. A failure here does not
-      # undo the publish: the GitHub release states what happened, then fails the run.
-      - name: Set up the Node pinned for the latest step (again, after .nvmrc)
-        if: needs.prepare.outputs.move_latest == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: ${{ env.PROMOTION_NODE_VERSION }}
-
+      # Until GA, a prerelease also points `latest` at the version just published (#256,
+      # runbook §2.4): only if npm has no stable version and `latest` is not higher. Same OIDC
+      # credential and `release` approval as the publish; needs "Allow npm dist-tag" on the
+      # trusted publisher. OIDC for `npm dist-tag` needs npm 11.21.0+, so this one command
+      # runs a pinned npm; the publish above keeps the job's npm. A failure here never fails
+      # or redoes the publish: the summary and the release text say `latest` did not move.
       - name: Point npm latest at this prerelease (until GA)
         id: latest
-        if: needs.prepare.outputs.move_latest == 'true'
+        if: needs.prepare.outputs.prerelease == 'true'
         continue-on-error: true
-        timeout-minutes: 12
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: node --experimental-strip-types packages/checks/src/release-dist-tags.ts promote --version "$VERSION" --deadline-seconds 480
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types packages/checks/src/release-dist-tags.ts decide --version "$VERSION" > "$RUNNER_TEMP/latest.json"
+          if [ "$(node -p 'require(process.argv[1]).moveLatest' "$RUNNER_TEMP/latest.json")" = "true" ]; then
+            npx --yes npm@11.21.3 dist-tag add "@hapsu/cli@${VERSION}" latest
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "moved=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Record which npm dist-tags moved
         id: dist-tags
         if: always()
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          DIST_TAG: ${{ needs.prepare.outputs.npm_dist_tag }}
-          MOVE_LATEST: ${{ needs.prepare.outputs.move_latest }}
-          REASON: ${{ needs.prepare.outputs.dist_tags_reason }}
-          LATEST_STATUS: ${{ steps.latest.outputs.latest_status }}
-          LATEST_PHASE: ${{ steps.latest.outputs.latest_phase }}
-          LATEST_NOTE: ${{ steps.latest.outputs.latest_note }}
-          LATEST_FAILED: ${{ steps.latest.outputs.latest_failed }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          PUBLISH_OUTCOME: ${{ steps.npm-publish.outcome }}
+          LATEST_OUTCOME: ${{ steps.latest.outcome }}
+          LATEST_MOVED: ${{ steps.latest.outputs.moved }}
+          LATEST_REASON: ${{ steps.latest.outputs.reason }}
         run: |
           set -euo pipefail
-          MOVED="$DIST_TAG"
-          FAILED="false"
-          if [ "$MOVE_LATEST" != "true" ]; then
-            STATUS="not-planned"
-            NOTE="$REASON"
-          elif [ -z "$LATEST_STATUS" ]; then
-            # The step crashed or hit its timeout before reporting: nobody knows.
-            STATUS="unknown"
-            NOTE="the latest step ended without a result; check npm dist-tag ls @hapsu/cli (runbook section 2.4)"
-            FAILED="true"
+          if [ "$PUBLISH_OUTCOME" != "success" ]; then
+            TEXT="none (npm publish ${PUBLISH_OUTCOME:-did not run})"
+          elif [ "$PRERELEASE" != "true" ]; then
+            TEXT="\`latest\`"
+          elif [ "$LATEST_OUTCOME" = "success" ] && [ "$LATEST_MOVED" = "true" ]; then
+            TEXT="\`next\`, \`latest\`"
+          elif [ "$LATEST_OUTCOME" = "success" ]; then
+            TEXT="\`next\` (\`latest\` left as it is: ${LATEST_REASON})"
           else
-            STATUS="$LATEST_STATUS"
-            NOTE="${LATEST_PHASE}: ${LATEST_NOTE}"
-            FAILED="$LATEST_FAILED"
-            if [ "$STATUS" = "moved" ]; then MOVED="$DIST_TAG latest"; fi
+            TEXT="\`next\` (moving \`latest\` failed, so it is not claimed; see runbook section 2.4)"
+            echo "::warning::npm latest was not confirmed moved; see the publish job's 'Point npm latest' step"
           fi
-          {
-            echo "## npm dist-tags"
-            echo ""
-            echo "- **Moved to \`${VERSION}\` by this run:** $(printf '`%s` ' $MOVED)"
-            echo "- **\`latest\` step:** ${STATUS} (${NOTE})"
-          } >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "moved=$MOVED"
-            echo "latest_status=$STATUS"
-            echo "latest_failed=$FAILED"
-            echo "note=$NOTE"
-          } >> "$GITHUB_OUTPUT"
+          echo "- **npm dist-tags moved:** ${TEXT}" >> "$GITHUB_STEP_SUMMARY"
+          echo "text=${TEXT}" >> "$GITHUB_OUTPUT"
 
   github-release:
     name: Create GitHub Release
@@ -466,18 +408,12 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.prepare.outputs.version }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
-          NPM_DIST_TAGS: ${{ needs.publish.outputs.dist_tags_moved }}
-          LATEST_STATUS: ${{ needs.publish.outputs.latest_status }}
-          LATEST_FAILED: ${{ needs.publish.outputs.latest_failed }}
-          DIST_TAGS_NOTE: ${{ needs.publish.outputs.dist_tags_note }}
+          NPM_DIST_TAGS: ${{ needs.publish.outputs.dist_tags }}
           JOBS_IMAGE: ${{ needs.package.outputs.jobs_image }}
           DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           set -euo pipefail
           IMAGE_REPO="${JOBS_IMAGE%:*}"
-          test -n "$NPM_DIST_TAGS"
-          DIST_TAGS_MD="$(printf '`%s`, ' $NPM_DIST_TAGS)"
-          DIST_TAGS_MD="${DIST_TAGS_MD%, }"
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           cat > "$NOTES_FILE" <<EOF
           ## Install / Upgrade
@@ -492,8 +428,7 @@ jobs:
 
           ## Artifacts
 
-          - **npm package:** [\`@hapsu/cli@${VERSION}\`](https://www.npmjs.com/package/@hapsu/cli/v/${VERSION})
-          - **npm dist-tags moved to \`${VERSION}\` by this release:** ${DIST_TAGS_MD} (\`latest\` step: ${LATEST_STATUS}; ${DIST_TAGS_NOTE})
+          - **npm package:** [\`@hapsu/cli@${VERSION}\`](https://www.npmjs.com/package/@hapsu/cli/v/${VERSION}) (dist-tags moved: ${NPM_DIST_TAGS})
           - **Jobs container image (\`linux/amd64\`):** \`${JOBS_IMAGE}\`
           - **Image digest:** \`${IMAGE_REPO}@${DIGEST}\`
           EOF
@@ -502,15 +437,4 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             ARGS+=(--prerelease)
           fi
-          # Idempotent on "Re-run failed jobs": an existing release (and any notes a human
-          # edited) is left as it is.
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::notice::GitHub release $TAG already exists; its notes were left unchanged"
-          else
-            gh release create "${ARGS[@]}"
-          fi
-
-          if [ "$LATEST_FAILED" != "false" ]; then
-            echo "::error::npm latest for @hapsu/cli@${VERSION}: ${LATEST_STATUS} (${DIST_TAGS_NOTE}); recover with the guarded promote command (runbook section 2.4)"
-            exit 1
-          fi
+          gh release create "${ARGS[@]}"
