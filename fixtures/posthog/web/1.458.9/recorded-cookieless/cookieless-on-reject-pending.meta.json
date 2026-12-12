@@ -1,0 +1,45 @@
+{
+  "sdk": "posthog-js",
+  "version": "1.458.9",
+  "cookieless_mode": "on_reject",
+  "device": "Desktop Chrome",
+  "steps": {
+    "01": "init"
+  },
+  "states": {
+    "init": {
+      "sdk": {
+        "distinct_id": "01a26a46-ff0f-77ea-936e-3ea5bcf4593c",
+        "device_id": "01a26a46-ff0f-77ea-936e-3ea5bcf4593c",
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "pageview": {
+      "sdk": {
+        "distinct_id": "01a26a46-ff0f-77ea-936e-3ea5bcf4593c",
+        "device_id": "01a26a46-ff0f-77ea-936e-3ea5bcf4593c",
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    },
+    "track": {
+      "sdk": {
+        "distinct_id": "01a26a46-ff0f-77ea-936e-3ea5bcf4593c",
+        "device_id": "01a26a46-ff0f-77ea-936e-3ea5bcf4593c",
+        "opted_in": false,
+        "opted_out": true
+      },
+      "local_storage_keys": [],
+      "session_storage_keys": [],
+      "cookie_names": []
+    }
+  },
+  "console": []
+}

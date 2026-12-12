@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "cookieless-always",
+  "seq": 3,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.458.9",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-12T12:42:38.982Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:59212",
+      "referer": "http://127.0.0.1:59212/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE51UTW/bOBD9K8KsDy1gyaIiWRJ7KrJfQLa9JEWALgqCokbWwBIpkFQcJ+h/X9B2GidIgWIPOmjecPj45s08gpxIbHEPHKZeiT8/Xv3xK1+awhIa6VUP/N9HmGdqgUPKZLaW+TpuVdfGZdnUcaPyIsaKlVIVKsM2hyXgHWoPHK732vfoSUWXxmwJB3QOljBZM6H1hA74IyyMAw63pFuzC+jCOHGH1pHRwIEFHovGmp1DCxwue2tGDLEW70ih8PsJgcPv6LbeTAHwNOKD0SH65ebyPCJM1zn0wNMlLNRsLWovZjsAh977ia9WLCuTNEkTxos6Y9lKnfNe9MaFZ71KCsgkfa/lGO58dcbKnZgdWiE3R1E+mQcaBrkqkjR6d3p29PkmYmmSfohuSa/zD9H9On8ffZymAW+xuSK/Ki7K5GIdvbv6++bTP8tooC1Gf6HamvfRUZIVK+okTSpW5Mk6upadtHQ6dabgs7KsqM/Cg9SbWW4Cf9Txl2t4AxOTxY7uDykBd8oiatEjbXoPnKVV+hzdUet74KzOQvCOcDcZ638kly/DT9nZocRADXDYYQPHn3M7JHlRJXUASDu0Xhx8md01JOsmpZq1zrvyqenAWVmXaVlfFFVSsjLwa7eiJeeF6qXWGHqvp/FYkDzJgR6kJ6PF8TxkabaOWRaz7IZlPM/4RZFUVfoVlhDKkFYnDovJON+bjXjZ/5NNQ4qeh+GJATbzRuC9Rx1e5kS4XIzoexNqub1WvTXazIcaPz8RSIrRAWfBatihtYcxWbRkUXn4ESW9Ea0ZJekXaC8nNwvncQIOctjJvfstGNqbLer/szIWyuiONqLFTs6DD6M96zBzB+hJGDGaFoF7O+OpxWp23owiLKvTlL05kew4bBsM1hGvdtK6K+IyxyyusGrjuszbKkuxyRp1bufTwmjMgRM5QS1qTx1hC7yTgwuUJmtU4DmhdUaLyZqOBnzGA2UrPYqBRvLCYlA2aHwQzgGv6+9LCN1xXo7Tmz46OPIrfP+2BBcWkfQ/SavLkPYfeUVHPcoFAAA=",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a26a46-dcfd-77b9-bc45-e817ac5c2ed4\",\"event\":\"Synthetic Cookieless\",\"properties\":{\"$os\":\"Windows\",\"$os_version\":\"10\",\"$browser\":\"Chrome\",\"$device_type\":\"Desktop\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:59212/cookieless\",\"$host\":\"127.0.0.1:59212\",\"$pathname\":\"/cookieless\",\"$raw_user_agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":1080,\"$screen_width\":1920,\"$viewport_height\":720,\"$viewport_width\":1280,\"$lib\":\"web\",\"$lib_version\":\"1.458.9\",\"$insert_id\":\"2vbia9b0i91dsts7\",\"$time\":1797079358.717,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-12T12:42:35.880Z\",\"distinct_id\":\"$posthog_cookieless\",\"$device_id\":null,\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"$direct\",\"$referring_domain\":\"$direct\",\"hapsu_step\":\"always#2\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$cookieless_mode\":true,\"$lib_custom_api_host\":\"http://127.0.0.1:59211\",\"$pageview_id\":\"01a26a46-d6f5-74e2-8e8d-974d820eb2bc\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-12T12:42:38.717Z\"}],\"sent_at\":\"2026-12-12T12:42:38.977Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:59212",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

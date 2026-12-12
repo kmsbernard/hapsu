@@ -1,0 +1,47 @@
+{
+  "format": 2,
+  "scenario": "cookieless-on-reject-opt-out",
+  "seq": 2,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.458.9",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-12T12:43:01.227Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/flags/",
+    "query": "v=4",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:59212",
+      "referer": "http://127.0.0.1:59212/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE42OsQ6CMBgG3+ULYyG0otFuxujiiotLI/AHG7B/01ZNJLy7wSdwuOFuugmJB3LQ8PfWnPbn4z+UJQQ6G5N1bTK2g0bmOaY796ZlHiyNFCME+sBPH6GnWcBTiOyMD+wpJEtLRjbaBhpvaiB+Yl4UouXlSBbVelvsMAsk+6APO4LGpT5AIJJL5pagoUq1yaXKpaql0tVKl7JQqrpi/gKA8sNU3AAAAA==",
+    "body_text": "{\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"distinct_id\":\"$posthog_cookieless\",\"groups\":{},\"person_properties\":{\"$lib\":\"web\",\"$lib_version\":\"1.458.9\"},\"timezone\":\"UTC\",\"sent_at\":\"2026-12-12T12:43:01.224Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:59212",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "flags": {},
+      "errorsWhileComputingFlags": false,
+      "quotaLimited": [],
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "sessionRecording": false,
+      "surveys": false
+    }
+  }
+}

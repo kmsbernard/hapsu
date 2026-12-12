@@ -1,0 +1,92 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a26a47-6c86-7f22-8a16-d20bb1316754",
+      "received_at": "2026-12-12T12:43:15.465000Z",
+      "sent_at": "2026-12-12T12:43:15.464000Z",
+      "occurred_at": "2026-12-12T12:43:15.463000Z",
+      "original_at": "2026-12-12T12:43:15.462000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "$opt_in",
+      "page_host": "127.0.0.1",
+      "page_path": "/cookieless",
+      "distinct_id": "01a26a47-6c85-79fe-9d60-23c791a76828",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a26a47-6c85-79fe-9d60-23c791a76828",
+      "session_id": "01a26a47-6c87-776f-a959-889c27cad758",
+      "platform": "web",
+      "os_name": "windows",
+      "os_version": "10",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:59212",
+        "$browser_version": 159,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 720,
+        "$viewport_width": 1280,
+        "$insert_id": "xvhyd9992bnxb5gg",
+        "$time": 1797079395.463,
+        "$sdk_dist_channel": "npm",
+        "distinct_id": "01a26a47-6c85-79fe-9d60-23c791a76828",
+        "$last_posthog_reset": "2026-12-12T12:43:15.461Z",
+        "$configured_session_timeout_ms": 1800000,
+        "$referrer": "$direct",
+        "$referring_domain": "$direct",
+        "$config_defaults": "unset",
+        "$session_id": "01a26a47-6c87-776f-a959-889c27cad758",
+        "$window_id": "01a26a47-6c87-776f-a959-889d4e56ff73",
+        "$session_entry_referrer": "$direct",
+        "$session_entry_referring_domain": "$direct",
+        "$session_entry_url": "http://127.0.0.1:59212/cookieless",
+        "$session_entry_host": "127.0.0.1:59212",
+        "$session_entry_pathname": "/cookieless",
+        "$recording_status": "disabled",
+        "$lib_custom_api_host": "http://127.0.0.1:59211",
+        "$browser_type": "bot",
+        "$is_identified": false,
+        "$process_person_profile": false,
+        "$lib_rate_limit_remaining_tokens": 99
+      },
+      "context": {
+        "os": {
+          "name": "Windows",
+          "version": "10"
+        },
+        "device": {
+          "id": "01a26a47-6c85-79fe-9d60-23c791a76828"
+        },
+        "hapsu": {
+          "device_class": "Desktop",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+        "library": {
+          "name": "web",
+          "version": "1.458.9"
+        },
+        "page": {
+          "url": "http://127.0.0.1:59212/cookieless",
+          "path": "/cookieless"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.458.9",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

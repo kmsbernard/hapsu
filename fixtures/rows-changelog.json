@@ -149,5 +149,15 @@
     "files_written": 2,
     "new_fixtures": 2,
     "summary": "First generation: 2 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-12T12:43:51.303Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "#252: characterise today's storage of posthog-js 1.458.9 cookieless_mode traffic (sentinel $posthog_cookieless); pins current behaviour before a handling is chosen",
+    "protocol": "posthog",
+    "files_written": 20,
+    "new_fixtures": 20,
+    "summary": "First generation: 20 new fixture(s)"
   }
 ]

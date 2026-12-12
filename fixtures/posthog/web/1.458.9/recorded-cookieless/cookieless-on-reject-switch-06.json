@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "cookieless-on-reject-switch",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.458.9",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-12T12:43:15.465Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:59212",
+      "referer": "http://127.0.0.1:59212/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAA51Ub2/TPhD+KlG0FyAtbewmcVxeIX4/QBrwhiEkELIc59JYTe3IcdqNie/OObSQjY1/W6vKz935njs/dzex7LXYwnW8jvtWiedPL/7/k2+axudxJb1q4/XHm3gcdY03pETSQmYsKVRZJKyhNCklKZKaplVFVqRgeYZxsAfj0f3M9l5og0jvbA/Oaxji9Q3i+BO/16a2hwGteBZ7cIO2BnESUp9VDm3g8PysdXYHAathrxUIf90D4v/BsPW2Dwavd/DZmoC+u3w2R4RtmgGQTIqgGp1DZmJ0HXq23vfr5ZJQtkjxn6xzTgldKmu3GjoYJmatHUIld5yCpZe+NRKJreM7MU4exIjchdx868Nr+1l3nVzmizR6dCw7enMZEbzySYRAkT2JrorscfS07zt4D9WF9st8xRarInp08fLy9avzqNNbiF6A2trH0beWLEnOkVNJ8mxRRG9lI50+Rs06+KOz6D6DO2k2IzJEfmCSd2/nISeb6B00+mpyCfZBOQAjWtCbFgsjaRnaekQPuvaoFsJpAPcaDr11/rszuw2fvOl0RacrTHKAKmTBw1wOiywvFzwYtEFyqKggxat9e11zzmllrqp8szk9Ol7JOEsZX/F8kRWrwK/eiloPXqhWGgPh7U2/w4AAaqOON87FnSeMN5DwukgTulKME8mKkpYzFf5VTCcxfY9aau1GOJgUGdOUFgmh+LkkdJ2t8IGQMfkQApQ1jd6MDmoxoKywFSJUZ0cvdjg8pEzDXxAbNICqDoNyVmsHyk8SnFBtNqK2O4kjOLd6u8Xn/Id9cGQlamjk2PkwxCM+yZTxxPKntrCEsaJJJM95UpZcUaZkzfKpLYdpFn4bU2eQF03DVvNEOFruGnt5X/n3+TzQjDu+f7Eabgc+vChu+/1ibYCyrg40By/9GLqLApVVB/VpKtQ4eLsTYaUf893LlMxn+bgtKztVqwfsNjLRjcZr143sBgjLzFmFNAQu6QGp4rHRHYad7CG5kx5Ep3faY0dDHwPVSUtIlfMvKCxUKHLf9Q+Km36Iv3w6j4ewheXDM5Ch21dH0TBKugYAAA==",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a26a47-6c86-7f22-8a16-d20bb1316754\",\"event\":\"$opt_in\",\"properties\":{\"$os\":\"Windows\",\"$os_version\":\"10\",\"$browser\":\"Chrome\",\"$device_type\":\"Desktop\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:59212/cookieless\",\"$host\":\"127.0.0.1:59212\",\"$pathname\":\"/cookieless\",\"$raw_user_agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":1080,\"$screen_width\":1920,\"$viewport_height\":720,\"$viewport_width\":1280,\"$lib\":\"web\",\"$lib_version\":\"1.458.9\",\"$insert_id\":\"xvhyd9992bnxb5gg\",\"$time\":1797079395.463,\"$sdk_dist_channel\":\"npm\",\"distinct_id\":\"01a26a47-6c85-79fe-9d60-23c791a76828\",\"$device_id\":\"01a26a47-6c85-79fe-9d60-23c791a76828\",\"$last_posthog_reset\":\"2026-12-12T12:43:15.461Z\",\"$configured_session_timeout_ms\":1800000,\"$referrer\":\"$direct\",\"$referring_domain\":\"$direct\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a26a47-6c87-776f-a959-889c27cad758\",\"$window_id\":\"01a26a47-6c87-776f-a959-889d4e56ff73\",\"$session_entry_referrer\":\"$direct\",\"$session_entry_referring_domain\":\"$direct\",\"$session_entry_url\":\"http://127.0.0.1:59212/cookieless\",\"$session_entry_host\":\"127.0.0.1:59212\",\"$session_entry_pathname\":\"/cookieless\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:59211\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-12T12:43:15.462Z\"}],\"sent_at\":\"2026-12-12T12:43:15.464Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:59212",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

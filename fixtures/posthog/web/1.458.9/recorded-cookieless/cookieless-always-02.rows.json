@@ -1,0 +1,88 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a26a46-d6f5-74e2-8e8d-974d820eb2bc",
+      "received_at": "2026-12-12T12:42:37.461000Z",
+      "sent_at": "2026-12-12T12:42:37.454000Z",
+      "occurred_at": "2026-12-12T12:42:37.180000Z",
+      "original_at": "2026-12-12T12:42:37.173000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/cookieless",
+      "distinct_id": "$posthog_cookieless",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$posthog_cookieless",
+      "platform": "web",
+      "os_name": "windows",
+      "os_version": "10",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:59212",
+        "$browser_version": 159,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 720,
+        "$viewport_width": 1280,
+        "$insert_id": "184jdevygyj8fi6b",
+        "$time": 1797079357.189,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-12-12T12:42:35.880Z",
+        "distinct_id": "$posthog_cookieless",
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 1,
+        "$referrer": "$direct",
+        "$referring_domain": "$direct",
+        "hapsu_step": "always#1",
+        "$config_defaults": "unset",
+        "$cookieless_mode": true,
+        "$lib_custom_api_host": "http://127.0.0.1:59211",
+        "$pageview_id": "01a26a46-d6f5-74e2-8e8d-974d820eb2bc",
+        "$browser_type": "bot",
+        "$is_identified": false,
+        "$process_person_profile": false,
+        "$lib_rate_limit_remaining_tokens": 99
+      },
+      "context": {
+        "os": {
+          "name": "Windows",
+          "version": "10"
+        },
+        "device": {
+          "id": null
+        },
+        "hapsu": {
+          "device_class": "Desktop",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+        "library": {
+          "name": "web",
+          "version": "1.458.9"
+        },
+        "page": {
+          "url": "http://127.0.0.1:59212/cookieless",
+          "path": "/cookieless",
+          "title": "Fixture /cookieless"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.458.9",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "cookieless-always",
+  "seq": 8,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.458.9",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-12T12:42:46.068Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:59212",
+      "referer": "http://127.0.0.1:59212/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE51U227bOBD9FWHWDy0gyZIs68I+Bd0rst19SIoAKQqCIkcS1xIpkJQdJ8i/L2g7iVOkxWIf9KAzF56ZOTMPwCZJN7gHAlPP6a8Xl7/8ly9JIISGOd4D+fIA8ywFEEhSlhUsL6K2YhiVDedRU1RllLFcFHy1QoEthIBbVA4IXO2V69FJHly0Dk3w9+SCPxSEMBk9oXESLZAHWGgLBG6kEnpnIfT/dIvGSq2AQOqZLBqjdxYNEPjYGz2ixwRuJUfq9hMCgZ/RbpyevMHJEe+18ujn64/nCNVta9EBSUJY8NkYVI7OZgACvXMTWS7TrIyTOIlTsq6zNFtyrTcSB7QHZr22vrBvnLxlYq5XbPRvfhNj2I7OFg1l3bEtn/S9HAa2XMdJ8O5UdvDXdZAmcfIhuJGqyD8Ed0X+PriYpgFvsLmUbrlelfGqCN5d/n796c8wGOQGg9+Qb/T74NiSZbqu4ySu0nUeF8EVa5mRp6izDr50Nl3XZ/DAVDezzvNHFX2+gjdsdDLYyruDi7dbbhAV7VF2vQOSJlXygu6kcD2QtM48uJW4m7Rxz87la/jJOzukGGQDBHbYwPHnXA5xvq7i2huksmgcPSiz7fabf0R9v++4wDvNnoYOJC3rMinrVbGOq6T0/MSGCmkd5T1TCv3s1TQeE0on2SDvmZNa0WM8ZElWRGkWpdl1mpE8I6t1XFXJLYTg00jFTxzsk9yjHTaRH/mZSr2HmochhMVBDD+I6Jmgky/YOhT01RvOzPhUAjZzR/HOofKtsdSzpyO6Xp9S895opeeDCL8f4aukowWSeq1ii8Yc9mwhpEHu4BmVqqNCj0yq11bGndwibZG52SBtB9ZZIF++hrA4x+jE9oNmwq/8Ywg9m+xMrcMJCLBhx/b2pxxCcHqD6v8cqwXXqpUdFdiyeXD+pMzK7/rB9LSQdNQCn/vopcVn6/RI/Zk8bfeblyA9LnmHXrL09TUURbuOyhyzqMJKRHWZiypLsMkafr5Gp0PV6AMnaakUqJxsJb5MdjKae5p+/lrRyehWDq8JG+aQDnKUjhr04/CDObTNAqnrxxD8SK1j4/SWenO/B8UtPH4Nwfrzx9ybbkWcFPktPP4L2akWrEIGAAA=",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a26a46-f8ae-7bcc-b687-2a4d6c33edef\",\"event\":\"Synthetic After Opt In\",\"properties\":{\"$os\":\"Windows\",\"$os_version\":\"10\",\"$browser\":\"Chrome\",\"$device_type\":\"Desktop\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:59212/cookieless\",\"$host\":\"127.0.0.1:59212\",\"$pathname\":\"/cookieless\",\"$raw_user_agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":1080,\"$screen_width\":1920,\"$viewport_height\":720,\"$viewport_width\":1280,\"$lib\":\"web\",\"$lib_version\":\"1.458.9\",\"$insert_id\":\"fgykjd9zygcdexoa\",\"$time\":1797079365.807,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-12T12:42:35.880Z\",\"distinct_id\":\"synthetic-web-user\",\"$device_id\":null,\"$user_id\":\"synthetic-web-user\",\"$had_persisted_distinct_id\":true,\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"$direct\",\"$referring_domain\":\"$direct\",\"$active_feature_flags\":[],\"$feature_flag_payloads\":{},\"hapsu_step\":\"always#4\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$cookieless_mode\":true,\"$lib_custom_api_host\":\"http://127.0.0.1:59211\",\"$pageview_id\":\"01a26a46-d6f5-74e2-8e8d-974d820eb2bc\",\"$browser_type\":\"bot\",\"$is_identified\":true,\"$process_person_profile\":true,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-12T12:42:45.806Z\"}],\"sent_at\":\"2026-12-12T12:42:46.064Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:59212",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}
