@@ -2,7 +2,7 @@
 
 **Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · **5. Costs & Spend Bounds** · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
-Hapsu costs about **$5 a month** to run (the Cloudflare Workers Paid plan), plus a few dollars more as your event volume grows. There is no server to keep running.
+Hapsu costs about **$5 to $35 a month** to run, depending on how many events you send. The $5 is the Cloudflare Workers Paid plan. There is no server to keep running.
 
 ---
 
@@ -28,7 +28,8 @@ Hapsu costs about **$5 a month** to run (the Cloudflare Workers Paid plan), plus
 | Data Catalog operations | `$9 / 1M` operations | 1M operations |
 | Data Catalog compaction | `$0.005 / GB` + `$2 / 1M` objects processed | 10 GB, 1M objects |
 | Basin SQL queries | `$0.0025 / GB` scanned | 10 GB |
-| Weekly TTL and GDPR jobs | about `$0` | Containers free allowance |
+| Weekly TTL job | about `$0` | Containers free allowance |
+| GDPR deletes | varies (a big user at 100M/mo rewrites ~190 GB) | Containers free allowance |
 
 ---
 
@@ -43,6 +44,7 @@ Cloudflare has **no account-wide spending cap**, so Hapsu caps spend itself.
 | Data scanned by one query | `200 GB` | **`$0.50`** per query |
 
 - A key over its budget gets HTTP `429` (`quota_exceeded`) until the hour or day resets. How each SDK retries is in [Connecting SDKs & Webhooks](./sdks.md).
+- If the quota store is briefly unreachable, each Worker isolate lets at most one reservation (8 MB with the default budgets) per hour through for a key, then returns `503`.
 - The query cap applies to one query at a time. There is no daily total per agent.
 - Also turn on usage alerts in **Cloudflare Dashboard > Notifications**.
 
@@ -71,6 +73,9 @@ INSERT OR REPLACE INTO budget VALUES ('day', 0);
 
 -- Go back to the deployment defaults
 DELETE FROM budget;
+
+-- Reset one period after a spike
+UPDATE usage SET bytes = 0 WHERE period = 'day:2026-11-29';
 ```
 
 Changes take effect within 10 seconds. If you set one key far below the deployment budget, also lower `QUOTA_CHUNK_BYTES`.
