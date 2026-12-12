@@ -609,12 +609,29 @@ Web events populate three promoted columns on **every** event carrying a page (n
 - **Segment vs PostHog `referrer_host` difference:** Segment reports the **previous document** the browser navigated from (so internal navigations carry your own site's host); PostHog reports the **referrer the visit arrived with** and repeats it on every event of the visit. Because `posthog-js` repeats that arrival referrer after a visitor signs up during the same visit, counting raw `distinct_id` double-counts every signed-up visitor (once under their anonymous ID and again under their account ID). For external traffic sources, filter `e.referrer_host IS NOT NULL AND e.referrer_host <> e.page_host` and count **merged persons** (`approx_distinct(COALESCE(fe.to_id, e.distinct_id))` via `first_edge`, person kinds only), not raw events or raw `distinct_id`. `NULL` means direct traffic or a browser that omitted the referrer.
 - Full URLs, titles, and UTM parameters live in `context` (`page.url`, `page.referrer`, `page.title`, `campaign.source`, `campaign.medium`, `campaign.name`).
 
+Count page views and visitors in separate queries. Views count every page view, also those whose `distinct_id` is shared by many visitors (`distinct_id_kind = 'shared'`); visitors count person rows only. One query with the person filter in `WHERE` would drop those views.
+
 ```sql
--- Top web pages (last 7 days)
+-- Top web pages by views (last 7 days, every page view)
 SELECT project_id,
        page_host,
        page_path,
-       approx_distinct(event_id) AS views,
+       approx_distinct(event_id) AS views
+FROM hapsu.events
+WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
+  AND occurred_at >= now() - INTERVAL '7 days'
+  AND event_kind = 'page'
+  AND platform = 'web'
+GROUP BY 1, 2, 3
+ORDER BY views DESC
+LIMIT 50
+```
+
+```sql
+-- Visitors per web page (last 7 days, person rows only)
+SELECT project_id,
+       page_host,
+       page_path,
        approx_distinct(distinct_id) AS visitors
 FROM hapsu.events
 WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
@@ -624,7 +641,7 @@ WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND event_kind = 'page'
   AND platform = 'web'
 GROUP BY 1, 2, 3
-ORDER BY views DESC
+ORDER BY visitors DESC
 LIMIT 50
 ```
 
@@ -794,7 +811,7 @@ WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
 GROUP BY 1, 2, 3
 ```
 
-For client events **without** a stated `session_id`, infer 30-minute inactivity sessions as a fallback (and label the output as inferred). Reduce duplicates per `(project_id, event_id)` **first**, exclude `platform = 'server'`, and partition by `COALESCE(anonymous_id, distinct_id)` so two devices of one account stay separated when `anonymous_id` is present. Keep the window to days, not months (window functions over long ranges can hit Basin SQL's scan budget):
+For client events **without** a stated `session_id`, infer 30-minute inactivity sessions as a fallback (and label the output as inferred). Reduce duplicates per `(project_id, event_id)` **first**, exclude `platform = 'server'` and rows that are not a person's (a shared `distinct_id` has no device), and partition by `COALESCE(anonymous_id, distinct_id)` so two devices of one account stay separated when `anonymous_id` is present. Keep the window to days, not months (window functions over long ranges can hit Basin SQL's scan budget):
 
 ```sql
 WITH marked AS (
@@ -815,6 +832,8 @@ WITH marked AS (
     FROM hapsu.events
     WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
       AND occurred_at >= now() - INTERVAL '7 days'
+      AND distinct_id_kind IN ('user', 'anonymous', 'unknown')
+      AND distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY project_id, event_id
       ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END,

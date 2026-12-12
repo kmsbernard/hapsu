@@ -462,17 +462,26 @@ ORDER BY users DESC`,
         "pages by the columns, never by context.page.path. The full URL, referrer, title and UTM values are in " +
         "context (page.url, page.referrer, page.title, campaign.source, campaign.medium, campaign.name). " +
         "platform = 'web' means a browser SDK on any device. PostHog's web SDK reports the device OS in os_name; " +
-        "Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os.",
+        "Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os. " +
+        "Count page views and visitors in separate queries, as the first two examples do: views count every " +
+        "page view, also those whose distinct_id is shared by many visitors (topic distinct_id), while " +
+        "visitors count person rows only. One query with the person filter in WHERE would drop those views.",
       sql: [
-        `SELECT project_id, page_host, page_path,
-       approx_distinct(event_id) AS views, approx_distinct(distinct_id) AS visitors
+        `SELECT project_id, page_host, page_path, approx_distinct(event_id) AS views
+FROM ${ev}
+WHERE ${last7}
+  AND event_kind = 'page'
+  AND platform = 'web'
+GROUP BY 1, 2, 3
+ORDER BY views DESC`,
+        `SELECT project_id, page_host, page_path, approx_distinct(distinct_id) AS visitors
 FROM ${ev}
 WHERE ${last7}
   AND ${personRowsSql("", "  ")}
   AND event_kind = 'page'
   AND platform = 'web'
 GROUP BY 1, 2, 3
-ORDER BY views DESC`,
+ORDER BY visitors DESC`,
         `WITH ${firstEdge}
 SELECT e.project_id, e.referrer_host, json_get_str(e.context, 'campaign', 'source') AS utm_source,
        approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS visitors
@@ -500,7 +509,9 @@ ORDER BY visitors DESC`,
         "the copies disagree, otherwise a copy that is not from a server. Only then leave out the events that " +
         "have a session_id and the ones that came from a server. Within one device order by " +
         "occurred_at then event_id and start a new session when the gap to the previous event exceeds 30 " +
-        "minutes (a gap of exactly 30 minutes continues the session). The device is COALESCE(anonymous_id, " +
+        "minutes (a gap of exactly 30 minutes continues the session). Rows whose distinct_id is shared by " +
+        "many visitors (distinct_id_kind 'shared', topic distinct_id) have no device and are left out, like every non-person row. " +
+        "The device is COALESCE(anonymous_id, " +
         "distinct_id): Segment keeps sending the device's anonymous_id after login, so two devices of one " +
         "account stay apart; where a row has no anonymous_id the account ID is all there is, and two devices " +
         "of one account active in the same half hour merge into one inferred session. Server events are " +
@@ -526,6 +537,7 @@ GROUP BY 1, 2, 3`,
     SELECT project_id, COALESCE(anonymous_id, distinct_id) AS device_id, event_id, occurred_at, session_id, platform
     FROM ${ev}
     WHERE ${last7.replaceAll("\n", "\n    ")}
+      AND ${personRowsSql("", "      ")}
     QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1
   ) deduped
   WHERE session_id IS NULL
@@ -544,6 +556,7 @@ ORDER BY inferred_sessions DESC`,
     SELECT project_id, COALESCE(anonymous_id, distinct_id) AS device_id, event_id, occurred_at, session_id, platform
     FROM ${ev}
     WHERE ${last7.replaceAll("\n", "\n    ")}
+      AND ${personRowsSql("", "      ")}
     QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1
   ) deduped
   WHERE session_id IS NULL

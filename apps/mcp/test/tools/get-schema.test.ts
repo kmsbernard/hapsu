@@ -226,7 +226,7 @@ describe("get_schema", () => {
   });
 
   it("the D14 fixed and added recipes exclude synthetic group actors and merge persons", () => {
-    const webTraffic = guide.find((g) => g.topic === "web")?.sql?.[1] ?? "";
+    const webTraffic = guide.find((g) => g.topic === "web")?.sql?.[2] ?? "";
     expect(webTraffic).toContain("LEFT JOIN first_edge");
     expect(webTraffic).toContain("approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS visitors");
     expect(webTraffic).toContain("e.distinct_id_kind IN ('user', 'anonymous', 'unknown')");
@@ -321,6 +321,17 @@ describe("get_schema", () => {
     expect(funnel).not.toMatch(/COUNT\(DISTINCT/);
   });
 
+  it("top pages count every view, shared rows included, and visitors over person rows only", () => {
+    // #252 review N7: a person filter in WHERE would drop every page view of a shared ID.
+    const [views, visitors] = guide.find((g) => g.topic === "web")?.sql ?? [];
+    expect(views).toContain("approx_distinct(event_id) AS views");
+    expect(views).not.toContain("distinct_id");
+    expect(visitors).toContain("approx_distinct(distinct_id) AS visitors");
+    expect(visitors).toContain("distinct_id_kind IN ('user', 'anonymous', 'unknown')");
+    expect(visitors).toContain("distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')");
+    expect(visitors).not.toContain("AS views");
+  });
+
   it("the session examples follow the inference rule that ran on Basin SQL", () => {
     const [fill, counts, ids] = guide.find((g) => g.topic === "sessions")?.sql ?? [];
     // Per event, not per stored row: retries must not skew the rate.
@@ -335,9 +346,14 @@ describe("get_schema", () => {
       expect(sql).toContain(
         "ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1\n  ) deduped\n  WHERE session_id IS NULL\n    AND platform <> 'server'",
       );
-      // No filter on the copies before they are ranked, other than the time range.
+      // No filter on the copies before they are ranked, other than the time range and person
+      // rows (every copy of an event has the same distinct_id).
       const inner = (sql as string).slice(0, (sql as string).indexOf("QUALIFY"));
       expect(inner).not.toMatch(/AND (session_id IS NULL|platform <> 'server')/);
+      // A shared distinct_id has no device: never inferred as a session (#252 review N7).
+      expect(inner).toContain(
+        "AND distinct_id_kind IN ('user', 'anonymous', 'unknown')\n      AND distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')",
+      );
       // Per device, so one account on two devices stays two streams where the SDK allows.
       expect(sql).toContain("COALESCE(anonymous_id, distinct_id) AS device_id");
       expect(sql).toContain(
