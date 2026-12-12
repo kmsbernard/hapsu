@@ -26,22 +26,22 @@ import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
 <CardGrid>
   <Card title="Ask a question, get the answer" icon="comment">
     Ask your agent how many people signed up this week and get the number back. In Claude Desktop
-    and claude.ai it [draws the chart right in the chat](/hapsu/analyze/visualizations/), so there
-    are no dashboards to build first.
+    and claude.ai, Hapsu [draws the chart right in the chat](/hapsu/analyze/visualizations/), so
+    there are no dashboards to build first.
   </Card>
   <Card title="Keep your tracking code" icon="puzzle">
     The Segment, PostHog and Mixpanel SDK calls and RevenueCat webhooks you already have keep
-    working once you [point them at Hapsu](/hapsu/send/sdks/). Coming from PostHog? [Bring your history
-    too](/hapsu/operate/migrating-from-posthog/).
+    sending events once you [point them at Hapsu](/hapsu/send/sdks/), with no tracking calls to
+    rewrite. Coming from PostHog? [Bring your history too](/hapsu/operate/migrating-from-posthog/).
   </Card>
   <Card title="Your data stays in your account" icon="open-book">
-    Every event lives in your own Cloudflare account as open Apache Iceberg tables. You can read
-    them with DuckDB or Spark, or take them with you, at any time.
+    Your events live in your own Cloudflare account as open Apache Iceberg tables, with no egress
+    fees. Read them with DuckDB or Spark, or take them with you, at any time.
   </Card>
-  <Card title="Nothing to run, small bills" icon="rocket">
-    No servers or databases to keep alive. At 10 million events a month the estimated bill is
-    about $5.50, and most of that is Cloudflare's $5 Workers plan. [See how costs add
-    up](/hapsu/operate/costs-and-quotas/).
+  <Card title="Nothing to run, low monthly cost" icon="rocket">
+    No servers or databases to keep alive. At 10 million events a month the modeled cost is about
+    $5.50, not counting storage compaction, and most of that is Cloudflare's $5 Workers Paid plan.
+    [See how costs add up](/hapsu/operate/costs-and-quotas/).
   </Card>
 </CardGrid>
 
