@@ -25,8 +25,12 @@ const FORMAT = /[\p{Cf}]/u;
 // Python str.strip() whitespace, shared with the queue reader (the job refuses it at the edges).
 const PY_WS_EDGE = new RegExp(`^[${PY_WHITESPACE_CLASS}]|[${PY_WHITESPACE_CLASS}]$`, "u");
 
-/** Checks one ID (`what` names it in messages: "user ID", "project ID"). */
-export function checkId(raw: string, what: string): IdCheck {
+/**
+ * Checks one ID (`what` names it in messages: "user ID", "project ID"). `person` (user IDs
+ * only) also refuses an ID shared by many visitors: it names no one person (#252). A project
+ * may be named anything, including a shared ID.
+ */
+export function checkId(raw: string, what: string, options: { person?: boolean } = {}): IdCheck {
   const normalized = normalizeId(raw);
   if (normalized.status === "absent") return { ok: false, reason: `${what} is empty` };
   if (normalized.status === "quarantine") {
@@ -60,7 +64,7 @@ export function checkId(raw: string, what: string): IdCheck {
       reason: `${what} ${JSON.stringify(value)} is a placeholder the collector treats as no ID; it does not name one person`,
     };
   }
-  if (isSharedDistinctId(value)) {
+  if (options.person && isSharedDistinctId(value)) {
     return {
       ok: false,
       reason: `${what} ${JSON.stringify(value)} is an ID shared by many visitors (distinct_id_kind 'shared'); it does not name one person, and erasing a user never deletes these rows`,

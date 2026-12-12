@@ -251,6 +251,19 @@ describe("queue-delete-user: user ID validation", () => {
     expect(JSON.parse(res.stdout).request.user_id).toBe(id);
   });
 
+  it.each([["$posthog_cookieless"], ["$mp_exempt"]])(
+    "accepts a project named %s (only a user ID must name one person)",
+    async (project) => {
+      const r2 = new FakeR2();
+      const res = await runQueue(r2, ["--project", project, "--yes", "--json", "--", "alice"]);
+      expect(res.code, res.stderr).toBe(0);
+      expect(parseQueue(r2.text(QUEUE) as string)[0]).toMatchObject({
+        project_id: project,
+        user_id: "alice",
+      });
+    },
+  );
+
   it("validates the project ID with the same rules", async () => {
     const res = await runQueue(new FakeR2(), ["u-1", "--project", "app ", "--yes"]);
     expect(res.code).toBe(2);
