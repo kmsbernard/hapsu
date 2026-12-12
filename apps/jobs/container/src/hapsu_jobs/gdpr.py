@@ -106,6 +106,7 @@ from hapsu_jobs.gdpr_reports import (
     preview,
     status,
 )
+from hapsu_jobs.shared_ids import is_shared_id
 from hapsu_jobs.gdpr_state import (
     CLOSED_AFTER,
     EDGES,
@@ -117,6 +118,7 @@ from hapsu_jobs.gdpr_state import (
     QUEUE_CAS_ATTEMPTS,
     SNAPSHOT_BATCH,
     SNAPSHOT_JOB,
+    ERASE_RULES,
     STATE_FORMAT,
     STATE_VERSION,
     TABLE_ORDER,
@@ -238,6 +240,7 @@ def _plan_leased(ctx: GdprContext, lease: Lease, *, queue_file: bytes | None, no
     state: dict[str, Any] = {
         "format": STATE_FORMAT,
         "version": STATE_VERSION,
+        "erase_rules": ERASE_RULES,
         "batch_id": batch_id,
         "created_at": now.isoformat(timespec="seconds"),
         "eligible_through_day": inputs.through.isoformat(),
@@ -300,10 +303,20 @@ def _refresh_resumed_plan(ctx: GdprContext, batch: Batch) -> dict[str, Any]:
     any_committed = any(_table_committed(batch, t) for t in batch.tables)
     targets_changed = False
     units_invalidated = 0
+    shared_targets_dropped = 0
+    rules_upgraded = False
     if not any_committed:
         refreshed_targets = _resolve_resumed_targets(ctx, batch)
+        # A shared ID (#252) names many visitors, never one person. A batch claimed before the
+        # queue refused such a request still carries it as a target: drop it here, before any
+        # commit, so it deletes nothing. Its request has already left the queue.
+        shared_targets_dropped = sum(1 for t in refreshed_targets if is_shared_id(t.user_id))
+        refreshed_targets = [t for t in refreshed_targets if not is_shared_id(t.user_id)]
         refreshed_dicts = [t.as_dict() for t in refreshed_targets]
-        if refreshed_dicts != batch.state["targets"]:
+        # Prepared work made under older erase rules (a batch planned by 0.1.0-rc.2 or earlier)
+        # may already omit rows the current rules keep, such as shared events: redo all of it.
+        rules_upgraded = batch.state.get("erase_rules") != ERASE_RULES
+        if refreshed_dicts != batch.state["targets"] or rules_upgraded:
             targets_changed = True
             for table_name in list(batch.tables):
                 if _table_committed(batch, table_name):
@@ -314,6 +327,7 @@ def _refresh_resumed_plan(ctx: GdprContext, batch: Batch) -> dict[str, Any]:
                     _discard_uncommitted(ctx, batch, table_name)
                     units_invalidated += had_work
             batch.state["targets"] = refreshed_dicts
+            batch.state["erase_rules"] = ERASE_RULES
             ctx.remember_targets(batch.batch_id, refreshed_targets)
 
     tables_changed = False
@@ -358,6 +372,11 @@ def _refresh_resumed_plan(ctx: GdprContext, batch: Batch) -> dict[str, Any]:
                 unit.update(status="pending", sources=[], replacements=[], partition_files=None)
             units_invalidated += len(stale_units)
 
+    # Only present when they apply, so ordinary resumes report what they always did.
+    upgrade_notes: dict[str, Any] = {
+        **({"rules_upgraded": True} if rules_upgraded else {}),
+        **({"shared_targets_dropped": shared_targets_dropped} if shared_targets_dropped else {}),
+    }
     if targets_changed or tables_changed or units_added or units_invalidated:
         order = {name: i for i, name in enumerate(TABLE_ORDER)}
         batch.state["units"] = dict(
@@ -372,6 +391,7 @@ def _refresh_resumed_plan(ctx: GdprContext, batch: Batch) -> dict[str, Any]:
                 "targets_changed": targets_changed,
                 "units_added": len(units_added),
                 "units_invalidated": units_invalidated,
+                **upgrade_notes,
             }
         )
         _fence(ctx)
@@ -380,6 +400,7 @@ def _refresh_resumed_plan(ctx: GdprContext, batch: Batch) -> dict[str, Any]:
         "targets_changed": targets_changed,
         "units_added": len(units_added),
         "units_invalidated": units_invalidated,
+        **upgrade_notes,
     }
 
 
