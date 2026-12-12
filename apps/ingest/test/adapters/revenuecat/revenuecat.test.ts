@@ -1,7 +1,7 @@
 // spec: 6.2.webhooks
 // spec: 6.7.requirements
 import { env } from "cloudflare:workers";
-import { NORMALIZATION_VERSION } from "@hapsu/core";
+import { NORMALIZATION_VERSION, SHARED_DISTINCT_IDS } from "@hapsu/core";
 import { eventsRowSchema } from "@hapsu/schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import recordedPurchase from "../../../../../fixtures/revenuecat/webhook/1.0/recorded/initial-purchase-01.json";
@@ -652,6 +652,129 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
       anonymous_id: anonRc,
     });
     expect(r3.events[0]?.user_id).toBeUndefined();
+  });
+
+  // #258: a shared ID (#252) is many visitors, never one person. Row by row: where the shared ID
+  // is sent → what is stored. A shared $posthogUserId is ignored as if absent.
+  const SHARED_ID_ROWS: ReadonlyArray<{
+    readonly name: string;
+    readonly appUserId: string | undefined;
+    readonly phId: "shared" | undefined;
+    readonly expected:
+      | { distinct_id: string; distinct_id_kind: string; user_id?: string; anonymous_id?: string }
+      | "missing";
+  }> = [
+    {
+      name: "app_user_id is shared",
+      appUserId: "shared",
+      phId: undefined,
+      expected: { distinct_id: "shared", distinct_id_kind: "shared" },
+    },
+    {
+      name: "shared $posthogUserId, named app_user_id",
+      appUserId: "rc-account-42",
+      phId: "shared",
+      expected: {
+        distinct_id: "rc-account-42",
+        distinct_id_kind: "user",
+        user_id: "rc-account-42",
+      },
+    },
+    {
+      name: "shared $posthogUserId, $RCAnonymousID: app_user_id",
+      appUserId: "$RCAnonymousID:87c6049c58069238dce29853916d624c",
+      phId: "shared",
+      expected: {
+        distinct_id: "$RCAnonymousID:87c6049c58069238dce29853916d624c",
+        distinct_id_kind: "anonymous",
+        anonymous_id: "$RCAnonymousID:87c6049c58069238dce29853916d624c",
+      },
+    },
+    {
+      name: "shared $posthogUserId and shared app_user_id",
+      appUserId: "shared",
+      phId: "shared",
+      expected: { distinct_id: "shared", distinct_id_kind: "shared" },
+    },
+    {
+      name: "shared $posthogUserId, no app_user_id",
+      appUserId: undefined,
+      phId: "shared",
+      expected: "missing",
+    },
+  ];
+
+  for (const sharedId of SHARED_DISTINCT_IDS) {
+    for (const row of SHARED_ID_ROWS) {
+      it(`6.3.revenuecat#distinct-id 6.3.revenuecat#distinct-id-kind 6.3.revenuecat#user-id-anonymous-id shared ID ${sharedId}: ${row.name}`, async () => {
+        const sub = (v: string | undefined) => (v === "shared" ? sharedId : v);
+        const { event } = sampleInitialPurchase({
+          app_user_id: sub(row.appUserId),
+          subscriber_attributes:
+            row.phId === undefined
+              ? { plan_tier: { value: "pro", updated_at_ms: EVENT_TS_MS } }
+              : { $posthogUserId: { value: sharedId, updated_at_ms: EVENT_TS_MS } },
+        });
+        const res = await normalizeRevenueCat({ apiVersion: "1.0", event }, baseCtx());
+        expect(res.identityEdges).toEqual([]);
+        if (row.expected === "missing") {
+          expect(res.events).toEqual([]);
+          expect(res.rejected).toEqual([
+            { index: 0, reason: REVENUECAT_REJECT_REASONS.missingDistinctId },
+          ]);
+          return;
+        }
+        const expected = row.expected;
+        const stored = res.events[0];
+        expect(eventsRowSchema.safeParse(stored).success).toBe(true);
+        expect(stored).toMatchObject({
+          distinct_id: sub(expected.distinct_id),
+          distinct_id_kind: expected.distinct_id_kind,
+          event_id: event.id,
+          event_name: "rc_initial_purchase_event",
+        });
+        expect(stored?.user_id).toBe(expected.user_id);
+        expect(stored?.anonymous_id).toBe(expected.anonymous_id);
+        expect(stored?.properties).toMatchObject({ price: 4.99, currency: "USD" });
+      });
+    }
+  }
+
+  it("6.3.revenuecat#distinct-id-kind 6.3.revenuecat#user-id-anonymous-id a shared app_user_id with a real $posthogUserId: PostHog ID wins, kind unknown, no person column", async () => {
+    for (const sharedId of SHARED_DISTINCT_IDS) {
+      const { event } = sampleInitialPurchase({
+        app_user_id: sharedId,
+        subscriber_attributes: {
+          $posthogUserId: { value: "real-ph", updated_at_ms: EVENT_TS_MS },
+        },
+      });
+      const res = await normalizeRevenueCat({ apiVersion: "1.0", event }, baseCtx());
+      expect(res.identityEdges).toEqual([]);
+      expect(res.events[0]).toMatchObject({ distinct_id: "real-ph", distinct_id_kind: "unknown" });
+      expect(res.events[0]?.user_id).toBeUndefined();
+      expect(res.events[0]?.anonymous_id).toBeUndefined();
+    }
+  });
+
+  it("6.3.revenuecat#distinct-id-kind a shared ID in transferred_to[0] is stored as shared", async () => {
+    for (const sharedId of SHARED_DISTINCT_IDS) {
+      const res = await normalizeRevenueCat(
+        {
+          apiVersion: "1.0",
+          event: {
+            id: "transfer-shared-1",
+            type: "TRANSFER",
+            event_timestamp_ms: EVENT_TS_MS,
+            transferred_from: ["old-user"],
+            transferred_to: [sharedId],
+          },
+        },
+        baseCtx(),
+      );
+      expect(res.events[0]).toMatchObject({ distinct_id: sharedId, distinct_id_kind: "shared" });
+      expect(res.events[0]?.user_id).toBeUndefined();
+      expect(res.events[0]?.anonymous_id).toBeUndefined();
+    }
   });
 
   it("6.3.revenuecat#distinct-id 6.3.revenuecat#user-id-anonymous-id uses transferred_to[0] for TRANSFER and redeemed_by[0] for PURCHASE_REDEEMED when app_user_id is absent", async () => {

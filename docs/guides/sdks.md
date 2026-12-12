@@ -549,7 +549,7 @@ npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest
 
 - **Retry window:** RevenueCat treats only HTTP `200` as delivered and retries failed deliveries up to 5 times over ~80 minutes. A quota refusal (`429`) or outage longer than that loses events unless you resend them manually from the RevenueCat dashboard (safe: RevenueCat preserves `event.id`, so standard `(project_id, event_id)` deduplication collapses resends).
 - **Analytics only:** Hapsu stores webhook deliveries as analytics events; it never calls RevenueCat's API back and must not be used as the system of record to grant or revoke entitlements.
-- **Actor matching:** Set RevenueCat's `$posthogUserId` subscriber attribute if your app uses PostHog IDs — Hapsu uses `$posthogUserId` as `distinct_id` when set and usable (else `app_user_id`), while still recording the RevenueCat ID in `user_id` or `anonymous_id`. See [Agent & Analyst SQL Guide](./sql-guide.md) for trusted revenue query patterns.
+- **Actor matching:** Set RevenueCat's `$posthogUserId` subscriber attribute if your app uses PostHog IDs — Hapsu uses `$posthogUserId` as `distinct_id` when set and usable (else `app_user_id`), while still recording the RevenueCat ID in `user_id` or `anonymous_id`. If the app copies `posthog.get_distinct_id()` while posthog-js runs in `cookieless_mode`, the attribute is `$posthog_cookieless`, a shared ID: Hapsu ignores it and uses `app_user_id`. A shared RevenueCat ID never fills `user_id` or `anonymous_id`: with a shared `app_user_id` and a real `$posthogUserId`, the row has the PostHog ID as `distinct_id` (kind `unknown`), neither person column, and no identity edge. See [Agent & Analyst SQL Guide](./sql-guide.md) for trusted revenue query patterns.
 
 ---
 
