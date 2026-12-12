@@ -145,6 +145,56 @@ describe("mixpanel-browser 2.87.0 consent_mode 'exempt' records (observed in SDK
     );
   });
 
+  it.each([
+    ["$device_id placeholder", { $device_id: "guest" }],
+    ["$device_id placeholder (case)", { $device_id: "NULL" }],
+    ["$identified_id on a page view", { $identified_id: "synthetic-user" }],
+  ])(
+    "$mp_exempt: true with an ID present (%s) follows the normal rules: rejected as before",
+    async (_name, ids) => {
+      const res = await run("track", [
+        { event: "$mp_web_page_view", properties: { ...exemptProps, ...ids } },
+      ]);
+      expect(res.events).toEqual([]);
+      expect(res.rejected).toEqual([
+        { index: 0, reason: MIXPANEL_REJECT_REASONS.missingDistinctId },
+      ]);
+    },
+  );
+
+  it.each([
+    ["distinct_id", "anonymous"],
+    ["$user_id", "undefined"],
+  ])(
+    "$mp_exempt: true with a placeholder %s follows the normal rules: stored under that ID, not shared",
+    async (key, id) => {
+      const res = await run("track", [
+        { event: "$mp_web_page_view", properties: { ...exemptProps, [key]: id } },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.events[0]?.distinct_id).toBe(id);
+      expect(res.events[0]?.distinct_id_kind).not.toBe("shared");
+    },
+  );
+
+  it.each([
+    ["missing keys", {}],
+    ["null IDs", { distinct_id: null, $user_id: null, $device_id: null, $identified_id: null }],
+    ["empty-string IDs", { distinct_id: "", $user_id: "", $device_id: "", $identified_id: "" }],
+  ])(
+    "null and empty-string ID fields count as absent (%s): stored as $mp_exempt",
+    async (_name, ids) => {
+      const res = await run("track", [
+        { event: "$mp_web_page_view", properties: { ...exemptProps, ...ids } },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.events[0]).toMatchObject({
+        distinct_id: MIXPANEL_EXEMPT_ID,
+        distinct_id_kind: "shared",
+      });
+    },
+  );
+
   it("an exempt event that carries an ID keeps it", async () => {
     const res = await run("track", [
       { event: "Clicked", properties: { ...exemptProps, $device_id: "dev-1" } },

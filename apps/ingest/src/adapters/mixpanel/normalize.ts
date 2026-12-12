@@ -308,14 +308,21 @@ export async function normalizeMixpanelTrackRecord(
         : eventKind === "identify" && rawIdentifiedId.status === "ok"
           ? rawIdentifiedId.value
           : devicePrefixed.value;
-  // Exempt events (#252): mixpanel-js sends `$mp_exempt: true` events with no ID at all when
-  // persistence is off. They are stored under the shared constant `$mp_exempt` instead of being
-  // rejected. An identify or alias always names an ID, so those stay rejected.
+  // Exempt events (#252): mixpanel-browser `consent_mode: 'exempt'` sends `$mp_exempt: true`
+  // events with no ID field at all. Only that shape is stored under the shared constant
+  // `$mp_exempt`. Each raw ID field is checked on its own, before any fallback or placeholder
+  // rule: a field is absent when the key is missing, null or "" (`normalizeId` "absent"). An event
+  // with `$mp_exempt: true` and any ID present (even a placeholder such as `$device_id: "guest"`,
+  // or `$identified_id` on a non-identify event) follows the normal rules for that ID. An identify
+  // or alias always names an ID, so those stay rejected.
   const exemptFill =
     sentDistinctId === null &&
     rawProps.$mp_exempt === true &&
     eventKind !== "identify" &&
-    eventKind !== "alias";
+    eventKind !== "alias" &&
+    [rawProps.distinct_id, rawProps.$user_id, rawProps.$device_id, rawProps.$identified_id].every(
+      (v) => normalizeId(v).status === "absent",
+    );
   if (sentDistinctId === null && !exemptFill) {
     return reject(MIXPANEL_REJECT_REASONS.missingDistinctId);
   }
