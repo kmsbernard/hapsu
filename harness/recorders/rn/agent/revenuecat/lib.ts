@@ -428,11 +428,12 @@ export function evaluateApproval(raw: unknown, action: string): ApprovalOk | App
   if (by.length === 0 || PLACEHOLDER_RE.test(by) || DENY_APPROVER.test(by)) {
     return { ok: false, detail: "revenuecat_l2.approved_by is missing or a placeholder" };
   }
+  // Keep accepting legacy "PM" records alongside "maintainer" for backwards compatibility.
   const canonical = by.toLowerCase();
   if (canonical !== "pm" && canonical !== "maintainer") {
     return {
       ok: false,
-      detail: "revenuecat_l2.approved_by must be PM or maintainer",
+      detail: "revenuecat_l2.approved_by must be maintainer",
     };
   }
   const at = typeof row.approved_at === "string" ? row.approved_at.trim() : "";
@@ -453,7 +454,7 @@ export function evaluateApproval(raw: unknown, action: string): ApprovalOk | App
   if (running > 100 && canonical !== "maintainer") {
     return {
       ok: false,
-      detail: "running total above 100 USD/month requires approved_by maintainer",
+      detail: "running total above the project's cost ceiling requires approved_by maintainer",
     };
   }
   if (!Array.isArray(row.actions) || !row.actions.every((item) => typeof item === "string")) {

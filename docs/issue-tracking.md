@@ -37,19 +37,19 @@ Work issues use three orthogonal label axes (automated `ci-failure` and `sdk-dri
    - `state:ready` — All blockers and decisions are resolved; ready for immediate pickup.
    - `state:in-progress` — Actively worked on in a branch or PR.
    - `state:blocked` — Blocked by one or more open native `Blocked by` issues.
-   - `state:needs-human` — Waiting on maintainer/PM decision, cost approval, secrets, or gate sign-off.
+   - `state:needs-human` — Waiting on maintainer decision, cost approval, secrets, or gate sign-off.
    - `state:deferred` — Intentionally deferred beyond v0 or gated on a future date.
 2. **Execution actor (`actor:*`)**:
    - `actor:implementer` — Coding/testing PR agent.
    - `actor:mac` — Mac simulator/emulator recording agent.
-   - `actor:pm` — PM / triage / spec-sync agent.
+   - `actor:pm` — Triage / spec-sync agent.
    - `actor:human` — Human maintainer action (decision, approval, external credentials).
 3. **Kind (`kind:*`)**:
    - `kind:epic` · `kind:task` · `kind:decision` · `kind:defect`
    - `kind:bug-report` — External report from the **Bug report** template (`.github/ISSUE_TEMPLATE/bug-report.yml`). It carries no `state:*` or `actor:*` label, and `issue-unblock` never changes its state. A maintainer triages it and replaces `kind:bug-report` with `kind:defect` or `kind:task` plus state and actor labels before it enters any queue.
 
 Optional operational constraint flags:
-- `touches-contract` — Touches `packages/schema/`, `packages/core` public API, or `harness/core/` (PM reviews and merges).
+- `touches-contract` — Touches `packages/schema/`, `packages/core` public API, or `harness/core/` (maintainer reviews and merges).
 - `needs-live-cf` — Requires a temporary Cloudflare instance or cost-bearing run (single deployment at a time; check approval).
 - `gate` — Schema-freeze or release gate mirror.
 
