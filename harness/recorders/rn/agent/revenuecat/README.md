@@ -36,7 +36,7 @@ Live commands refuse when `approvals.json` has no usable `revenuecat_l2` record.
 {
   "version": 1,
   "revenuecat_l2": {
-    "approved_by": "PM",
+    "approved_by": "maintainer",
     "approved_at": "2026-12-09T00:00:00Z",
     "max_cost_usd_per_month": 0,
     "running_total_usd_per_month": 0,
@@ -45,7 +45,7 @@ Live commands refuse when `approvals.json` has no usable `revenuecat_l2` record.
 }
 ```
 
-`approved_by` is `PM` or `maintainer`. A running total above 100 requires `maintainer`. Each command checks its own action: `store` checks `keys`, the webhook commands check `webhook`, the purchase script checks `test_store_purchase`, and `check-approval --action tunnel` checks `tunnel`. An `import_level_3` block is not required and is not validated here.
+`approved_by` should be `maintainer` (legacy `PM` records are also accepted while the running total stays within the project's cost ceiling; above that ceiling, `maintainer` is required). Each command checks its own action: `store` checks `keys`, the webhook commands check `webhook`, the purchase script checks `test_store_purchase`, and `check-approval --action tunnel` checks `tunnel`. An `import_level_3` block is not required and is not validated here.
 
 ## Commands
 
