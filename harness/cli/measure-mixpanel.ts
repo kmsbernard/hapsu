@@ -203,7 +203,7 @@ export function distribution(values: readonly number[]): Distribution {
  * IPv6 in full (8 groups) or compressed (`::`) form, not inside a longer word: `12:00:00` and
  * `std::string` are not addresses, `2001:db8::1`, `fe80::1` and `::ffff:192.0.2.1` are.
  */
-const IPV6 =
+export const IPV6 =
   /(?<![\w:.])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?::\d{1,3}(?:\.\d{1,3}){3})?(?![\w:])/gi;
 
 /** Longest first, so `user:secret` and its Base64 form go before `user` alone. */

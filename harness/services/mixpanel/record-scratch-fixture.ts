@@ -4,7 +4,8 @@
  *   node --experimental-strip-types harness/services/mixpanel/record-scratch-fixture.ts \
  *     --confirm-live --out-dir <stateDir>/fixture-capture
  *
- * Sends today's (UTC) v1 seed slice (5 `/track` events with `ip=0`, 1 `/engage` profile with
+ * Sends today's (UTC) seed slice of the current generator (`MIXPANEL_IMPORT_GENERATOR_CURRENT`,
+ * v2 since 2026-12-12: 5 `/track` events with `ip=0`, 1 `/engage` profile with
  * `$ip: "0"`) to the scratch project with the scratch token, reads the day back through Raw
  * Data Export and the profile through `/api/query/engage` (at most 6 quota requests), and writes
  * the sanitized `<day>.jsonl`, `<day>.engage.json` and `<day>.seed.json` into `--out-dir`, which
@@ -16,6 +17,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { consumeProjectBudget } from "../../cli/ledger.ts";
+import { IPV6 as MEASURE_IPV6 } from "../../cli/measure-mixpanel.ts";
 import { inspectStateDir } from "../../cli/state-dir.ts";
 import { bytesToUtf8, type RawRequest } from "../../core/index.ts";
 import { mixpanelManifest } from "../../protocols/index.ts";
@@ -42,7 +44,8 @@ export const LOCATION_KEYS = [
 ];
 
 const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
-const IPV6 = /(?<![\w:.])(?:[0-9a-f]{1,4}:){1,7}:?[0-9a-f]{0,4}(?![\w:])/i;
+/** The measure scrubber's IPv6 pattern, without its global flag so `test` keeps no state. */
+const IPV6 = new RegExp(MEASURE_IPV6.source, "i");
 
 export class CaptureRefused extends Error {}
 
@@ -84,7 +87,8 @@ function basic(user: string, secret: string): string {
   return `Basic ${Buffer.from(`${user}:${secret}`).toString("base64")}`;
 }
 
-async function main(argv: readonly string[]): Promise<number> {
+/** The command. Exported for tests; refuses before any request when the state is unsafe. */
+export async function runRecorder(argv: readonly string[]): Promise<number> {
   if (!argv.includes("--confirm-live")) {
     console.error("plan only: pass --confirm-live --out-dir <dir inside the state directory>");
     return 2;
@@ -94,6 +98,10 @@ async function main(argv: readonly string[]): Promise<number> {
   const { state, credentials } = inspectStateDir();
   if (!state.exists || !state.projects) {
     console.error("BLOCKED_ENV: harness state directory or projects.json missing");
+    return 2;
+  }
+  if (state.credentialsModeError) {
+    console.error("BLOCKED_CREDENTIALS: credentials.env mode wider than 0600");
     return 2;
   }
   if (!outDir || !path.resolve(outDir).startsWith(path.resolve(state.stateDir) + path.sep)) {
@@ -305,7 +313,7 @@ async function main(argv: readonly string[]): Promise<number> {
 }
 
 if (import.meta.main) {
-  main(process.argv.slice(2)).then(
+  runRecorder(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (err) => {
       console.error(
