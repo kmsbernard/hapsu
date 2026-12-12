@@ -12,12 +12,12 @@ on:
   workflow_run:
     workflows:
       - "Nightly Staging E2E"
-      - "Nightly Import Verification (Check D)"
+      - "Nightly Import Verification"
       - "Weekly SDK Drift Check"
       - "CI"
       - "Main Health"
       - "Issue Auto-Unblock"
-      - "Release (M3 Draft)"
+      - "Release"
     types:
       - completed
     # `v*.*.*` matches a tag-triggered Release run: workflow_run has no tags
