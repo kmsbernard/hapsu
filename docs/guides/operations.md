@@ -425,6 +425,10 @@ chmod 600 ~/.config/hapsu/protected-instances.json
 
 `hapsu teardown`, `hapsu init`, and `hapsu upgrade` refuse a protected instance, including with `--dry-run`, and say which source lists it. Take the name off the list while you upgrade or reconfigure that instance, then put it back. If the list is malformed, a symbolic link, or readable by other users, these commands refuse every instance until you fix it. A missing file protects nothing. Protection is local to the computer or CI job that has the setting.
 
+### Standing Instances
+
+The project keeps one standing instance of its own: `hapsu-docs` (label `docs`, project `docs`), which counts page views of the docs site ([Visitor counts](https://github.com/kmsbernard/hapsu/blob/main/website/README.md#visitor-counts), [#250](https://github.com/kmsbernard/hapsu/issues/250)). It is on the maintainer's protected list, so no harness or cleanup job can tear it down. To upgrade it, take `hapsu-docs` off the protected list, run `hapsu upgrade --name hapsu-docs`, and put it back on the list straight afterwards.
+
 ---
 
 **Next:** Review [Costs, Spend Bounds & Scaling](./costs-and-quotas.md) and [Privacy, Security, TTL & GDPR](./privacy-security-gdpr.md) before launching to production.
