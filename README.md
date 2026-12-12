@@ -1,4 +1,4 @@
-# Hapsu (합수)
+# Hapsu
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/brand/hapsu-logo-dark.svg">
@@ -11,7 +11,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 
 **There is no web dashboard to host or maintain.** In clients that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), Hapsu draws [interactive charts, funnels, and user timelines](#visualizations-without-a-dashboard) directly in the chat.
 
-*Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
+*Hapsu (合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
 **[Documentation](https://kmsbernard.github.io/hapsu/)** ([`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt)) · [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md) · [Migrating from Mixpanel](./docs/guides/migrating-from-mixpanel.md)
 
@@ -229,7 +229,7 @@ Browse the live documentation site at **[kmsbernard.github.io/hapsu](https://kms
 | **2** | [Connecting SDKs & Webhooks](./docs/guides/sdks.md) | Pinned setup for Segment, PostHog (legacy & Capture v1), Mixpanel (RN, Web, Python, Node), and RevenueCat webhooks, plus instrumentation best practices, normalization, limits, and retry behavior. |
 | **3** | [Agent & Analyst SQL Guide](./docs/guides/sql-guide.md) | AI agent workflow & `CLAUDE.md` template, MCP tool reference, canonical schema, production SQL recipes (DAU/MAU, funnels, retention, web traffic, attribution, sessions, revenue), Basin SQL cost optimization, and DuckDB queries. |
 | **4** | [Production Operations](./docs/guides/operations.md) | Custom Domains, Cloudflare Access + Service Tokens / MCP Portal, disabling `workers.dev`, `hapsu upgrade` & CI/CD, zero-downtime credential rotation, `hapsu status`, troubleshooting, and `hapsu teardown`. |
-| **5** | [Costs, Spend Bounds & Scaling](./docs/guides/costs-and-quotas.md) | Monthly cost model, `WriteKeyQuota` DO formulas & Data Studio SQL, `EXPLAIN` scan ceiling, and scaling beyond v0. |
+| **5** | [Costs, Spend Bounds & Scaling](./docs/guides/costs-and-quotas.md) | Rough monthly cost, unit prices, per-key and per-query spend caps, Data Studio SQL, and scaling beyond v0. |
 | **6** | [Privacy, Security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md) | Privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR runbook. |
 | **7** | [Migrating from PostHog](./docs/guides/migrating-from-posthog.md) | Remote historical backfill (`hapsu import posthog`), zero-loss SDK cutover, incremental imports, remote `--verify`, and credential cleanup. |
 | **8** | [Migrating from Mixpanel](./docs/guides/migrating-from-mixpanel.md) | `hapsu import mixpanel`: Service Account setup, EU/IN residency, pre-2023 project timezones, user profiles (`--no-profiles`), cutover with `--to`, and GDPR ordering. Live verification pending. |

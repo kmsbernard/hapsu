@@ -1,0 +1,765 @@
+---
+// biome-ignore-all lint/correctness/noUnusedImports: Biome does not see the template below the frontmatter.
+// biome-ignore-all lint/correctness/noUnusedVariables: Biome does not see the template below the frontmatter.
+/**
+ * Home page hero (overrides Starlight's Hero, which only the splash page renders).
+ *
+ * Title, tagline and buttons come from the hero frontmatter of src/content/docs/index.mdx. The
+ * install command and the example agent session are written here: they are
+ * part of the picture, not documentation, so the Markdown copy of the page leaves them out.
+ */
+import { Icon } from "@astrojs/starlight/components";
+import { INSTALL_COMMAND } from "../../scripts/pages.ts";
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+
+// The frontmatter title stays plain text, because llms.txt and the Markdown copies read it.
+// The accent on the phrase below is added here.
+const ACCENT = "AI agents";
+const accentAt = title.indexOf(ACCENT);
+const titleParts =
+  accentAt < 0
+    ? { before: title, accent: "", after: "" }
+    : {
+        before: title.slice(0, accentAt),
+        accent: ACCENT,
+        after: title.slice(accentAt + ACCENT.length),
+      };
+
+// Keep hyphenated words such as "self-hosted" on one line instead of breaking at the hyphen.
+const unbroken = (text: string) => text.split(/(\S+-\S+)/);
+
+// Daily users who reached onboarding_completed, the last onboarding step, as metric_timeseries
+// returns them for metric: "active_users", event_name: "onboarding_completed", days: 14,
+// interval: "day". The numbers are made up. The last UTC day is still in progress, so the viewer
+// draws it dashed with a hollow point.
+const ONBOARDED = [
+  { day: "Nov 28", value: 432 },
+  { day: "Nov 29", value: 398 },
+  { day: "Nov 30", value: 641 },
+  { day: "Dec 1", value: 712 },
+  { day: "Dec 2", value: 689 },
+  { day: "Dec 3", value: 724 },
+  { day: "Dec 4", value: 663 },
+  { day: "Dec 5", value: 476 },
+  { day: "Dec 6", value: 451 },
+  { day: "Dec 7", value: 708 },
+  { day: "Dec 8", value: 739 },
+  { day: "Dec 9", value: 702 },
+  { day: "Dec 10", value: 781 },
+  { day: "Dec 11", value: 293 },
+];
+// Chart.js picks these ticks for a 0 to 781 range with beginAtZero and maxTicksLimit 5.
+const AXIS = [0, 200, 400, 600, 800];
+const AXIS_MAX = AXIS[AXIS.length - 1] ?? 1;
+
+// The viewer's number format for these values: plain integers with thousands separators.
+const count = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+// The stat strip as the viewer computes it for active_users, which it never sums across days:
+// the average of the completed days, the last completed day against the one before it, and the
+// peak over every bucket.
+const completed = ONBOARDED.slice(0, -1);
+const lastDay = completed[completed.length - 1] ?? ONBOARDED[0];
+const dayBefore = completed[completed.length - 2] ?? lastDay;
+const deltaPct = Number(
+  (((lastDay.value - dayBefore.value) / Math.abs(dayBefore.value)) * 100).toFixed(1),
+);
+const deltaText = `${deltaPct > 0 ? "▲" : deltaPct < 0 ? "▼" : ""}${Math.abs(deltaPct)}%`;
+const deltaClass =
+  deltaPct > 0
+    ? "hp-stat-delta hp-stat-up"
+    : deltaPct < 0
+      ? "hp-stat-delta hp-stat-down"
+      : "hp-stat-delta";
+const average = Number(
+  (completed.reduce((sum, point) => sum + point.value, 0) / completed.length).toFixed(1),
+);
+const peak = Math.max(...ONBOARDED.map((point) => point.value));
+const best = completed.reduce((top, point) => (point.value > top.value ? point : top));
+const lowest = Math.min(...completed.map((point) => point.value));
+const today = ONBOARDED[ONBOARDED.length - 1] ?? lastDay;
+
+// Plot coordinates in a 100 by 100 box. Every other day carries an axis label, as Chart.js
+// skips labels with its 7-tick limit.
+const points = ONBOARDED.map((point, index) => ({
+  ...point,
+  x: (index / (ONBOARDED.length - 1)) * 100,
+  y: 100 - (point.value / AXIS_MAX) * 100,
+}));
+const solid = points.slice(0, -1);
+const lastSolid = solid[solid.length - 1] ?? points[0];
+const partial = points[points.length - 1] ?? lastSolid;
+const linePath = solid
+  .map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`)
+  .join(" ");
+const areaPath = `${linePath} L${lastSolid.x},100 L0,100 Z`;
+---
+
+<section class="hp-hero not-content" aria-labelledby="_top">
+  <div class="hp-glow" aria-hidden="true"></div>
+  <div class="hp-hero-grid">
+    <div class="hp-copy">
+      <p class="hp-eyebrow">
+        <span class="hp-dot" aria-hidden="true"></span>
+        Open source · MIT · Runs in your Cloudflare account
+      </p>
+      <h1 id="_top" data-page-title data-hp-hero>
+        {unbroken(titleParts.before).map((part, i) => (i % 2 ? <span class="hp-nowrap">{part}</span> : part))}
+        {titleParts.accent && <span class="hp-accent">{titleParts.accent}</span>}
+        {unbroken(titleParts.after).map((part, i) => (i % 2 ? <span class="hp-nowrap">{part}</span> : part))}
+      </h1>
+      {tagline && <p class="hp-tagline" set:html={tagline} />}
+      {
+        actions.length > 0 && (
+          <div class="hp-actions">
+            {actions.map(({ link, text, variant, icon, attrs }) => (
+              <a
+                class:list={["hp-btn", variant === "minimal" ? "hp-btn-ghost" : variant === "secondary" ? "hp-btn-soft" : "hp-btn-primary"]}
+                href={link}
+                {...attrs}
+              >
+                {text}
+                {icon?.type === "icon" && <Icon name={icon.name} size="1.1em" class="hp-btn-icon" />}
+                {icon?.type === "raw" && <span class="hp-btn-icon" set:html={icon.html} />}
+              </a>
+            ))}
+          </div>
+        )
+      }
+      <div class="hp-install">
+        <span class="hp-prompt" aria-hidden="true">$</span>
+        <code>{INSTALL_COMMAND}</code>
+        <button type="button" class="hp-copy-btn" data-copy={INSTALL_COMMAND} aria-label="Copy the install command">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
+        </button>
+        <span class="hp-copied" role="status" aria-live="polite"></span>
+      </div>
+    </div>
+
+    <figure class="hp-session" aria-label="Example: Hapsu's metric_timeseries view inline in an MCP Apps client">
+      <div class="hp-session-bar">
+        <span class="hp-session-title">In an MCP Apps client</span>
+        <span class="hp-badge">example</span>
+      </div>
+      <div class="hp-session-body">
+        <p class="hp-ask">How many people finished onboarding each day over the last 2 weeks?</p>
+        <p class="hp-say">I'll count the users who sent <code>onboarding_completed</code> each day.</p>
+        <div class="hp-toolcall">
+          <svg class="hp-chev" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
+          <span class="hp-toolname">metric_timeseries</span>
+          <span class="hp-toolserver">hapsu</span>
+        </div>
+        <div
+          class="hp-app"
+          role="img"
+          aria-label={`Area chart of users who completed onboarding each day over the last 14 days, between ${lowest} and ${best.value} a day, ${average} on average. Today so far: ${today.value}.`}
+        >
+          <div class="hp-app-header">
+            <div>
+              <div class="hp-app-title">Active users · onboarding_completed</div>
+              <div class="hp-app-subtitle">daily (UTC)</div>
+            </div>
+            <div class="hp-app-toolbar">
+              <span class="hp-seg">{["7d", "14d", "30d", "90d"].map((range) => <span class:list={[{ "hp-seg-on": range === "14d" }]}>{range}</span>)}</span>
+              <span class="hp-seg"><span class="hp-seg-on">Day</span><span>Week</span></span>
+            </div>
+          </div>
+          <div class="hp-stats">
+            <div>
+              <div class="hp-stat">{count(average)}</div>
+              <div class="hp-stat-label">avg / day</div>
+            </div>
+            <div>
+              <div class="hp-stat">{count(lastDay.value)} <span class={deltaClass}>{deltaText}</span></div>
+              <div class="hp-stat-label">last day</div>
+            </div>
+            <div>
+              <div class="hp-stat">{count(peak)}</div>
+              <div class="hp-stat-label">peak (day)</div>
+            </div>
+          </div>
+          <div class="hp-chart" aria-hidden="true">
+            <div class="hp-axis">
+              {AXIS.slice().reverse().map((tick) => <span>{count(tick)}</span>)}
+            </div>
+            <div class="hp-plot">
+              {AXIS.map((tick) => <span class="hp-grid" style={`bottom: ${(tick / AXIS_MAX) * 100}%`} />)}
+              <div class="hp-series">
+                <svg class="hp-lines" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <path class="hp-area" d={areaPath} />
+                  <path class="hp-line" d={linePath} vector-effect="non-scaling-stroke" />
+                  <path class="hp-line hp-line-partial" d={`M${lastSolid.x},${lastSolid.y} L${partial.x},${partial.y}`} vector-effect="non-scaling-stroke" />
+                </svg>
+                {points.map((point, index) => (
+                  <span
+                    class:list={["hp-point", { "hp-point-partial": index === points.length - 1 }]}
+                    style={`left: ${point.x}%; top: ${point.y}%`}
+                  />
+                ))}
+                {points.map((point, index) =>
+                  index % 2 === 0 ? (
+                    <span class:list={["hp-tick", { "hp-tick-wide": index % 4 !== 0 }]} style={`left: ${point.x}%`}>
+                      {point.day}
+                    </span>
+                  ) : null,
+                )}
+              </div>
+            </div>
+          </div>
+          <div class="hp-app-footer">
+            <span>Basin SQL · 25.8&nbsp;MB · &lt;$0.0001 · 1.3&nbsp;s</span>
+            <span class="hp-app-links"><span>Data</span><span>SQL</span></span>
+          </div>
+        </div>
+        <p class="hp-say">
+          About <b>{Math.round(average)} users</b> finished onboarding on a typical day. Weekdays run from
+          about 640 to 780, weekends drop to 400 to 480, and {best.day} was the best day with {best.value}.
+          Today is still filling in.
+        </p>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".hp-copy-btn")) {
+    button.addEventListener("click", async () => {
+      const status = button.nextElementSibling;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? "");
+        if (status) status.textContent = "Copied";
+      } catch {
+        if (status) status.textContent = "Copy failed";
+      }
+      setTimeout(() => {
+        if (status) status.textContent = "";
+      }, 1600);
+    });
+  }
+</script>
+
+<style>
+  .hp-hero {
+    position: relative;
+    padding-block: clamp(2.5rem, 2rem + 4vw, 5.5rem) 1rem;
+  }
+
+  .hp-glow {
+    position: absolute;
+    inset: -6rem -20vw auto;
+    height: 32rem;
+    background:
+      radial-gradient(40rem 18rem at 78% 30%, var(--hp-glow), transparent 70%),
+      radial-gradient(28rem 14rem at 12% 10%, var(--hp-glow), transparent 70%);
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  .hp-hero-grid {
+    display: grid;
+    gap: 3rem;
+    align-items: center;
+  }
+
+  @media (min-width: 60rem) {
+    .hp-hero-grid {
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+      gap: 3.5rem;
+    }
+  }
+
+  .hp-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1.5rem;
+  }
+
+  .hp-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.3rem 0.8rem 0.3rem 0.65rem;
+    border: 1px solid var(--hp-border);
+    border-radius: 999px;
+    background-color: var(--hp-surface);
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-xs);
+    font-weight: 500;
+  }
+
+  .hp-nowrap {
+    white-space: nowrap;
+  }
+
+  .hp-dot {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background-color: var(--hp-brand);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--hp-brand) 25%, transparent);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(2.25rem, 1.5rem + 2.4vw, 3.5rem);
+    line-height: 1.06;
+    font-weight: 750;
+    letter-spacing: -0.04em;
+    color: var(--sl-color-white);
+    text-wrap: balance;
+  }
+
+  h1 :global(.hp-accent) {
+    background: linear-gradient(100deg, var(--hp-brand) 10%, var(--hp-brand-strong) 90%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .hp-tagline {
+    margin: 0;
+    max-width: 34rem;
+    font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem);
+    line-height: 1.6;
+    color: var(--sl-color-gray-2);
+    text-wrap: pretty;
+  }
+
+  .hp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .hp-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.7rem 1.35rem;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .hp-btn-primary {
+    background-color: var(--hp-brand);
+    color: var(--hp-on-brand);
+  }
+
+  .hp-btn-primary:hover {
+    background-color: var(--hp-brand-strong);
+  }
+
+  :root:not([data-theme="light"]) .hp-btn-primary:hover {
+    background-color: color-mix(in srgb, var(--hp-brand) 85%, white);
+  }
+
+  .hp-btn-soft,
+  .hp-btn-ghost {
+    background-color: var(--hp-surface-2);
+    color: var(--sl-color-white);
+    border-color: var(--hp-border);
+  }
+
+  .hp-btn-soft:hover,
+  .hp-btn-ghost:hover {
+    border-color: color-mix(in srgb, var(--hp-brand) 45%, var(--hp-border));
+  }
+
+  .hp-btn-icon {
+    display: inline-flex;
+  }
+
+  .hp-btn-icon :global(svg) {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .hp-install {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.4rem 0.4rem 0.4rem 1rem;
+    border: 1px solid var(--hp-border);
+    border-radius: 0.75rem;
+    background-color: var(--sl-color-black);
+    font-family: var(--__sl-font-mono);
+    font-size: var(--sl-text-sm);
+    max-width: 100%;
+  }
+
+  .hp-prompt {
+    color: var(--hp-brand);
+    user-select: none;
+  }
+
+  .hp-install code {
+    min-width: 0;
+    color: var(--sl-color-white);
+    background: none;
+    padding: 0;
+    white-space: nowrap;
+    overflow-x: auto;
+  }
+
+  .hp-copy-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: transparent;
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+  }
+
+  .hp-copy-btn:hover {
+    background-color: var(--hp-surface-2);
+    color: var(--sl-color-white);
+  }
+
+  .hp-copied {
+    position: absolute;
+    left: calc(100% + 0.4rem);
+    font-family: var(--__sl-font);
+    font-size: var(--sl-text-xs);
+    color: var(--hp-brand);
+    white-space: nowrap;
+  }
+
+  /* Example: a chat in an MCP Apps client, with Hapsu's render_chart view inline */
+  .hp-session {
+    margin: 0;
+    border: 1px solid var(--hp-border);
+    border-radius: var(--hp-radius-lg);
+    background-color: var(--sl-color-black);
+    box-shadow: var(--hp-shadow);
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  .hp-session-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.7rem 1.1rem;
+    border-bottom: 1px solid var(--hp-border);
+    background-color: var(--hp-surface);
+  }
+
+  .hp-session-title {
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    color: var(--sl-color-gray-2);
+  }
+
+  .hp-badge {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-session-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    padding: 1.25rem 1.25rem 1rem;
+    font-size: var(--sl-text-sm);
+    line-height: 1.55;
+  }
+
+  .hp-ask {
+    align-self: flex-end;
+    max-width: 85%;
+    margin: 0;
+    padding: 0.6rem 0.95rem;
+    border-radius: 1rem;
+    background-color: var(--hp-surface-2);
+    color: var(--sl-color-white);
+  }
+
+  .hp-say {
+    margin: 0;
+    color: var(--sl-color-gray-2);
+  }
+
+  .hp-say b {
+    color: var(--sl-color-white);
+  }
+
+  .hp-say code {
+    font-family: var(--__sl-font-mono);
+    font-size: 0.85em;
+    padding: 0.05rem 0.3rem;
+    border-radius: 0.3rem;
+    background-color: var(--hp-surface-2);
+    color: var(--sl-color-gray-1);
+    overflow-wrap: anywhere;
+  }
+
+  /* A finished tool call is a single collapsed row; its arguments (the SQL) open only on click. */
+  .hp-toolcall {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.3rem 0.7rem 0.3rem 0.5rem;
+    border: 1px solid var(--hp-border);
+    border-radius: 0.5rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-chev {
+    flex: none;
+  }
+
+  .hp-toolname {
+    font-family: var(--__sl-font-mono);
+    color: var(--sl-color-gray-2);
+  }
+
+  .hp-toolserver::before {
+    content: "· ";
+  }
+
+  /* Hapsu's viewer renders in a sandboxed frame. It takes the client's colors and fonts, and the
+     first chart series uses the viewer's blue, not this site's teal. */
+  .hp-app {
+    --hp-app-series: #2563eb;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 0.85rem 1rem 0.7rem;
+    border: 1px solid var(--hp-border);
+    border-radius: var(--hp-radius);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+
+  :global([data-theme="dark"]) .hp-app {
+    --hp-app-series: #60a5fa;
+  }
+
+  .hp-app-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--sl-color-white);
+    overflow-wrap: anywhere;
+  }
+
+  .hp-app-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.6rem;
+  }
+
+  .hp-app-subtitle {
+    margin-top: 0.1rem;
+    font-size: 0.75rem;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-app-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .hp-seg {
+    display: inline-flex;
+    gap: 1px;
+    padding: 2px;
+    border: 1px solid var(--hp-border);
+    border-radius: 7px;
+    background-color: var(--hp-surface);
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-seg > span {
+    padding: 0.15rem 0.45rem;
+    border-radius: 5px;
+  }
+
+  .hp-seg > .hp-seg-on {
+    background-color: var(--hp-border);
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+
+  .hp-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1.5rem;
+    margin-bottom: 0.4rem;
+  }
+
+  .hp-stat {
+    font-size: 1.15rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: var(--sl-color-white);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hp-stat-delta {
+    font-size: 0.7rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-stat-up {
+    color: #16a34a;
+  }
+
+  .hp-stat-down {
+    color: #dc2626;
+  }
+
+  :global([data-theme="dark"]) .hp-stat-up {
+    color: #4ade80;
+  }
+
+  :global([data-theme="dark"]) .hp-stat-down {
+    color: #f87171;
+  }
+
+  .hp-stat-label {
+    font-size: 0.6875rem;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-chart {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.5rem;
+    height: 9rem;
+    padding-bottom: 1.3rem;
+  }
+
+  .hp-axis {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin: -0.45rem 0;
+    font-size: 0.6875rem;
+    text-align: end;
+    color: var(--sl-color-gray-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hp-plot {
+    position: relative;
+  }
+
+  .hp-grid {
+    position: absolute;
+    inset-inline: 0;
+    height: 1px;
+    background-color: var(--hp-border);
+  }
+
+  /* Chart.js keeps the first and last points a few pixels inside the plot. */
+  .hp-series {
+    position: absolute;
+    inset: 0 0.4rem;
+  }
+
+  .hp-lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  /* The viewer fills a single series at 16% opacity under a 2px line. */
+  .hp-area {
+    fill: color-mix(in srgb, var(--hp-app-series) 16%, transparent);
+  }
+
+  .hp-line {
+    fill: none;
+    stroke: var(--hp-app-series);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .hp-line-partial {
+    stroke-dasharray: 4 4;
+    stroke-linecap: butt;
+  }
+
+  .hp-point {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    margin: -2.5px 0 0 -2.5px;
+    border-radius: 50%;
+    background-color: var(--hp-app-series);
+  }
+
+  .hp-point-partial {
+    width: 7px;
+    height: 7px;
+    margin: -3.5px 0 0 -3.5px;
+    border: 2px solid var(--hp-app-series);
+    background-color: var(--sl-color-black);
+  }
+
+  .hp-tick {
+    position: absolute;
+    bottom: -1.3rem;
+    transform: translateX(-50%);
+    font-size: 0.6875rem;
+    white-space: nowrap;
+    color: var(--sl-color-gray-3);
+  }
+
+  /* On a narrow plot Chart.js skips more labels; keep every fourth day. */
+  @media (max-width: 30rem) {
+    .hp-tick-wide {
+      display: none;
+    }
+  }
+
+  .hp-app-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--hp-border);
+    font-size: 0.6875rem;
+    color: var(--sl-color-gray-3);
+  }
+
+  .hp-app-links {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 0.75rem;
+    white-space: nowrap;
+    color: var(--sl-color-gray-2);
+  }
+</style>
