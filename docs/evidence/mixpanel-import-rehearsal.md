@@ -1,0 +1,184 @@
+# Mixpanel 365-day import rehearsal
+
+The Mixpanel counterpart of the PostHog rehearsal (#73), tracked in [#244](https://github.com/kmsbernard/hapsu/issues/244). `hapsu import mixpanel` imported the last 365 closed days of the harness `mixpanel/sample` project (a read-only project with real app history) into one disposable Cloudflare instance. Synthetic live traffic reached the same instance during the import. Run on 2026-12-13 and 2026-12-14. The rehearsal took 20 h 8 min, from instance creation to teardown. The instance was torn down afterwards, and nothing it created is left.
+
+This report holds counts and shapes only: no credentials, project IDs, user identifiers, property keys or property values.
+
+## Setup
+
+| Item | Value |
+|---|---|
+| CLI | published `@hapsu/cli@0.1.0-rc.4` (`npx`, run from an empty folder, `--source package`) |
+| Instance | `hapsu-mx244koczis`, created with `hapsu init --disposable --teardown-on-failure` |
+| Source | `mixpanel/sample`, US region, service account loaded from the harness state directory. Read only: no request wrote to it |
+| Window | `--from 2025-12-13 --to 2026-12-10` (363 closed days), 5-day batches (73), profiles on |
+| Timezone | `UTC`; the probe matched 1,000 recent events (median receive lag 35 s) |
+| Live traffic | one synthetic `/track` event every 15 s to the instance's ingest Worker for the whole rehearsal |
+| Cost ceiling | 1 USD approved on 2026-12-13, raised by the owner to 2 USD on 2026-12-13 for the second run |
+
+Run 1 imported events and profiles. Run 2 imported the same window again with `--no-profiles`, as the maintainer decided to keep within the ceiling. Run 2 needed `--now 2026-12-13T15:07:12Z`: by the time it started the UTC date had moved on, and without a fixed clock the CLI refused `--from 2025-12-13` as older than the retention cutoff.
+
+## Phase 1 estimate (before deploying)
+
+Read-only probes of `mixpanel/sample` on 2026-12-13, 3 requests:
+
+| Probe | Result |
+|---|---|
+| Profiles (`/engage` page 0) | 185,279, page size 1,000: 186 pages, paced at 61 s, about 3 h 10 min |
+| Export, 2025-12-07..2026-12-11 in one request | 22,674,318 lines, 26.8 GB decompressed, 249 event names, every line with `$insert_id`, 0 unparsable, downloaded in 251 s |
+| Receive lag `s - t` | p50 35 s, p95 2.0 h, p99 33.9 h, max 5.0 days; 0 rows with event time more than 5 minutes ahead of the receive stamp |
+| Timezone probe | `UTC` ok; `Asia/Seoul` and `America/Los_Angeles` refused |
+
+From these numbers, run 1 plus the second run were estimated at 12 to 16 h and 0.70 to 1.25 USD. Measured: 20 h 8 min including teardown, and about 1.60 USD. Both came out higher because the import container stayed allocated for the whole run, and because the export repeats made staging and loading slower.
+
+The export line count turned out to include repeated copies of each event (see the export repeats section below), so the estimate overstated the number of distinct events by about 1.6x.
+
+## Run 1: events and profiles
+
+`2026-12-13T15:07:25Z` to `2026-12-14T03:49:19Z`: **12 h 42 min**. Workflow status `complete`, 73/73 batches, 363 days loaded, watermark `2026-12-10`.
+
+| Phase | Time |
+|---|---|
+| Stage steps (73) | 5 h 15 min in total; shortest 106 s, longest 1,292 s (72% of the 30-minute step limit, 8.0M rows streamed) |
+| Load steps (363 event days + 1 profile day) | 3 h 40 min in total; mean 36 s, longest 92 s, largest day 853,346 rows |
+| Profile fetch (8 steps of up to 25 pages) | 3 h 12 min, 0 restarts |
+| 429 waits | **0** (no `rate_limited` result; about 262 Mixpanel requests over 12.7 h) |
+| Step retries | 1: batch 32 stage, `no data for 300s` (export idle timeout), succeeded on attempt 2 |
+
+### Row counts
+
+| Table | Exported / staged | Loaded (physical) | Distinct in Hapsu | `--verify` |
+|---|---|---|---|---|
+| `events` (imported events) | 165,431,880 lines streamed; 70,202,745 accepted inside the window | 70,202,745 | 14,197,792 `event_id`s | **pass**: 14,197,792 exported distinct = 14,197,792 in Hapsu, 34,809 day × event pairs, 0 mismatches, 0 surplus, 0 truncated slices |
+| `identity_edges` (import-only `observed`) | 382,917 after 56,450,560 repeats were deduplicated in the stager | 382,917 | 382,917 per (from, to, day) | not covered by `--verify` |
+| `events` profile snapshot rows (`$identify` on day `S` = 2026-12-10) | 185,373 fetched (page-0 `total` was 185,280 when the dry run ran) | 185,373 | 185,373 | **pass**: 185,373 expected = 185,373 in Hapsu |
+
+Lines streamed but not accepted were outside the batch: 94,221,987 `outside_range` (the 6 + 1 extra request days of each batch), 764,956 `too_old` (before the retention cutoff) and 242,192 `open_partition`.
+
+### Discards and quarantine
+
+| Reason | Events | Profiles |
+|---|---|---|
+| discarded (any reason) | 0 | 0 |
+| rejected (any reason) | 0 | 0 |
+| `insert_id_missing` | 0 | n/a |
+| dropped edges | 0 | n/a |
+| duplicate profiles across pages | n/a | 0 |
+
+### Memory and the 100,000-profile warning
+
+- The 100,000-profile warning **fired** in both the dry run and the real run: "This project has 185,280 profiles. Imports of more than 100,000 have not been measured yet and may run out of memory."
+- The import container (`standard-2`, 6 GiB) peaked at **2,328 MiB**, in the 22:00 UTC hour of 2026-12-13, while the densest November batches were staged. During the profile fetch it stayed at about 366 MiB. The profile stage and load hour (03:00 UTC) peaked at 1,040 MiB. Peak disk use was 1.69 GB of 12 GB.
+- No step failed for memory.
+
+## Run 2: same window again, events only
+
+`2026-12-14T04:05:03Z` to `2026-12-14T10:49:54Z`: **6 h 45 min**, ending `errored`. Command: the run 1 command plus `--no-profiles --now 2026-12-13T15:07:12Z`.
+
+Run 2 completed batches 1 to 65 (2025-12-13..2026-11-02, 325 of 363 days). The stage step of batch 66 (2026-11-03..07; 8,008,402 lines streamed in run 1) timed out at the 30-minute limit on all 3 attempts. In run 1 the same step had taken 1,292 s. The Workflow rolled back and stopped, and batches 66 to 73 were not run again. I did not retry: each attempt costs 30 minutes of container time, and the cause is filed as [#268](https://github.com/kmsbernard/hapsu/issues/268).
+
+| Check, over batches 1 to 65 | Result |
+|---|---|
+| Batches whose stage output matched run 1 exactly (same rows, same chunks, all skipped by the ledger) | 60 of 65 |
+| Batches whose export returned a different number of lines (for example 1,975,974 instead of 1,979,300) | 5 (batches 12, 38, 42, 59, 65); almost every event chunk hashed differently and was loaded again |
+| `events` physical rows | 70,388,118 before, 75,970,996 after: **+5,582,878** |
+| `events` distinct `event_id`s | 14,383,099 before and after: **+0** |
+| `identity_edges` rows | 382,918 before and after: **+0** (every edge chunk was skipped) |
+| Profile snapshot rows | not run (`--no-profiles`) |
+| 429 waits | 0 |
+
+**The "second run adds no rows" check fails for `events`:** the second run added 5.6M physical rows but no distinct event. The cause is the export repeat described below. The number of copies Mixpanel returns changes between requests, and a chunk's hash covers every copy. Filed as [#267](https://github.com/kmsbernard/hapsu/issues/267). The `identity_edges` part of the check passes. The profile part was not run, so **profile rerun idempotency at this size is unverified**.
+
+## Spec checks on real data (`6.9.mixpanel`, `6.9.mixpanel-profiles`)
+
+| Rule | Measured | Matches spec |
+|---|---|---|
+| `__ingest_ts = received_at` | 0 rows differ (events and profiles) | yes |
+| `received_at - 30 days <= occurred_at <= received_at + 5 minutes` | 0 rows outside | yes |
+| `time_basis`, `original_at`, `sent_at` | every imported row `client`, `original_at` set; `sent_at` NULL on all | yes |
+| `traits` on event rows | NULL on all imported event rows | yes |
+| Server-added `$user_id` | 99.5% of export lines carry `$user_id`. Imported events: 11,489,792 distinct `user` with `anonymous_id`, 2,638,605 `user` without, 69,329 `anonymous` (no `$user_id`, `$device:` ID), 0 `unknown` | yes: rows with the filled `$user_id` are `user`, as spec decision B says |
+| Import-only `observed` edges | 382,917, all from `$device:` IDs, one per (from, to, UTC day), `__ingest_ts = received_at` on all | yes |
+| Date-string coercion, events | Export of 2026-03-01 (36,137 lines): 0 bare `YYYY-MM-DD` values, 0 `YYYY-MM-DDT00:00:00` values; 89 other datetime strings under 3 top-level keys. Hapsu holds them unchanged (391 physical rows = 89 × the export repeat factor) | yes, but this project sends no date-only strings, so the rewrite itself was not observable |
+| Date-string coercion, profiles | 185,373 of 185,373 `$last_seen` values are offset-free `YYYY-MM-DDTHH:MM:SS`; no `$created` trait; stored as returned | yes |
+| `$last_seen` in project time | The latest `$last_seen` was `2026-12-14T09:30:05` while the fetch ended at 03:48Z; 175 profiles are later than the fetch end in UTC. The project's profile clock is about UTC+9, while its event times are UTC | yes: spec says `/engage` returns project time and, under the default `UTC`, `L` can be off by the project offset |
+| Profile `occurred_at` clamp to `[S - 30 days, S]` | 171,502 at the floor (2026-11-10), 2,246 at `S`, 11,625 between | yes. The 2,246 at `S` include profiles whose project-time `$last_seen` lies after `S` |
+| Profile removed keys | 0 profiles with `$user_id`, `$device_id`, `$ip`, `$ios_devices` or `$android_devices` in `traits` | yes |
+| Profile identity | 184,897 `unknown`, 476 `anonymous`; 0 with `user_id` or `anonymous_id` | yes |
+| Live rows during the import | 4,439 synthetic `/track` events sent from 15:06Z on 12-13 to 11:00Z on 12-14. 4,438 were answered 200 and all 4,438 are in Hapsu (4,438 distinct). One send failed on the client with a network error and is absent | yes |
+
+## Mixpanel export repeats events (#265)
+
+The rehearsal stored about 5x more physical rows than distinct events. The repeats come from Mixpanel's raw export, not from the importer: an N-day request returns most events of this project about N times, as byte-identical lines.
+
+| Project | Request range | Lines | Distinct `$insert_id` | Most common copies | Ids with non-identical copies |
+|---|---|---|---|---|---|
+| `mixpanel/sample` | 2026-03-01 only | 35,859 | 35,682 | 1 | not measured |
+| `mixpanel/sample` | 2026-03-01..05 | 703,825 | 161,907 | 5 | 0 |
+| `mixpanel/sample` | 2026-03-01..12 (as one import batch) | 1,608,098 | 369,711 | not measured (4.3 lines per event on average) | 0 differing full keys |
+| `mixpanel/seeded` (#246 project) | 2026-12-12 only | 5 | 5 | 1 | 0 |
+| `mixpanel/seeded` (#246 project) | 2026-12-10..14 | 5 | 5 | 1 | 0 |
+
+- A plain `curl` download of the 12-day range gave the same counts as the importer's client, so the client does not cause the repeats.
+- The seeded project does not repeat. What separates the two projects (age, plan, `/track` versus `/import`, volume) was not measured, and the seeded day holds only 5 events.
+- Effect here: 70,202,745 physical rows for 14,197,792 distinct events (4.9x). Counts stay correct because queries deduplicate by `event_id`, and `--verify` passes. Storage, load time and stage time grow, and the stage step of the densest batch used 72% of its 30-minute limit in run 1 and timed out on its first attempt in run 2.
+- The fix (the stage step drops identical repeated rows inside a batch) is tracked in [#265](https://github.com/kmsbernard/hapsu/issues/265) and merged on `main` in #266, after rc.4. To prove it on real data, I upgraded only the jobs Worker of the same instance to `main` at `399fe2c` and imported 2026-03-01..05 once (`--no-profiles --no-watermark`):
+
+| Measure | Result |
+|---|---|
+| Lines streamed (12-day request window) | 1,528,915 |
+| Outside the 5 target days | 859,157 |
+| `repeated_rows` (identical repeats dropped in the stager) | 507,924 |
+| Stored rows | **161,834** = 35,657 + 32,461 + 32,402 + 29,690 + 31,624 per day |
+| Distinct `event_id`s | 161,834. Each day's count equals the distinct count run 1 loaded for that day |
+| Edge chunks | 5, all skipped (same as run 1) |
+| Stage time | 168 s (attempt 2: attempt 1 ended with exit 143 seconds after the upgrade, likely the old container being replaced) |
+| Wall clock | 6 min 18 s |
+
+San's expected 161,907 is the number of distinct `$insert_id`s in an export requested for 2026-03-01..05. The import keeps the events whose receive day falls in those 5 days, out of a 12-day request. That leaves out events that happened in the window but were received later, and adds events received in the window that happened earlier. The difference is 73 rows (0.05%).
+
+Starting this import, the timezone probe once refused `UTC` with a median offset of 52 minutes. An identical probe seconds later passed. Filed as [#269](https://github.com/kmsbernard/hapsu/issues/269).
+
+## Cost
+
+Measured from Cloudflare's container metrics and R2 analytics for this instance's resources only. Prices: container memory USD 0.0000025 per GiB-s, CPU USD 0.000020 per vCPU-s, disk USD 0.00000007 per GB-s. The account's December container memory allowance was already used up before the run; the remaining CPU allowance was about 4.8 vCPU-h and the remaining disk allowance about 142 GB-h.
+
+| Item | Usage | Cost |
+|---|---|---|
+| Import container memory | 117.1 GiB-h | 1.054 USD |
+| Import container CPU | 11.95 vCPU-h (about 7.2 after the free allowance) | 0.52 USD (0.86 USD with no allowance) |
+| Import container disk | 234 GB-h | 0.02 USD (0.06 USD with no allowance) |
+| GDPR and jobs containers | 0.14 GiB-h | 0.001 USD |
+| **Containers, billable** | | **1.594 USD** (1.974 USD with no free allowance) |
+| R2 storage | 3.3 GB for about 1 day | 0.002 USD |
+| R2 operations | 30,505 Class A, 383,666 Class B | 0 USD inside the monthly free tier; 0.27 USD at list price |
+| Basin SQL, Data Catalog, Workers, Pipelines (live traffic) | under 10 GB scanned by about 20 queries, a few thousand Worker requests, 4,439 live events | about 0 USD (inside free allowances) |
+| **Total** | | **about 1.60 USD**; at most 2.25 USD if no free allowance applied |
+
+The approved ceiling was 2 USD measured. The watchdog would have stopped the run at 1.90 USD billable.
+
+## Teardown
+
+`hapsu teardown --name hapsu-mx244koczis --yes` (rc.4) at 2026-12-14T11:11Z finished in 78 s. It deleted 3 Workers, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams, the bucket with its catalog and both tables, and 3 registry images, and reported `leftovers: []`.
+
+An independent check through the Cloudflare API afterwards found no Worker, bucket, container application, Workflow, pipeline, stream or sink of the instance. The account held only the resources it had before the run (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu), and no D1 databases or queues. The deploy token cannot list KV, and the instance creates no KV namespace.
+
+## Mismatches and issues filed
+
+| Issue | Kind | What differs from spec 6.9 or the design |
+|---|---|---|
+| [#265](https://github.com/kmsbernard/hapsu/issues/265) | defect, fixed on `main` (#266) | Mixpanel's export repeats events about once per day of the request range on this project, so the import stored 4.9x physical rows. Proved fixed above |
+| [#267](https://github.com/kmsbernard/hapsu/issues/267) | defect, decision needed | A second run of the same window added 5,582,878 physical `events` rows (0 distinct). The repeatability check expects 0 |
+| [#268](https://github.com/kmsbernard/hapsu/issues/268) | defect, decision needed | A dense 5-day batch does not reliably fit the 30-minute stage step (design §3.8 item 5); run 2 failed on it |
+| [#269](https://github.com/kmsbernard/hapsu/issues/269) | defect, decision needed | The timezone probe guard refused a UTC project once, from a non-representative first 1,000 events |
+
+Everything else measured matches the `6.9.mixpanel` and `6.9.mixpanel-profiles` rows (table above). No fix was made in this rehearsal.
+
+## Not covered
+
+- Profile rerun idempotency at this size is **unverified**: run 2 used `--no-profiles` to stay within the ceiling, so the "second run adds no rows" check covers `events` and `identity_edges` only.
+- The rerun check covers batches 1 to 65; batches 66 to 73 (2026-11-03..2026-12-10) failed to stage in run 2 (#268).
+- A rerun with the #265 fix was not run, so whether the fix also closes #267 is not verified.
+- Pre-2023 project timezones: the sample project's events are UTC.
+- `$merge` and `$create_alias` export, Original ID Merge, and the `Consumer` role on `/engage` (design §3.8.2 open items) were not measured here.
+- TTL, GDPR and compaction on the imported rows were not run.
