@@ -1,7 +1,8 @@
 /**
  * Read-only checks of a Mixpanel service account before `hapsu import mixpanel` stores it
- * (spec `6.9.mixpanel`, design §3.3): one small `/export` request for the credential and the
- * project timezone, and one `/engage` request for the profile count.
+ * (spec `6.9.mixpanel`, design §3.3): one or two `/export` requests (before retries) for the
+ * credential and the project timezone, each read in full, and one `/engage` request for the
+ * profile count.
  */
 
 import {
@@ -19,7 +20,9 @@ export type ProfileTotals = Awaited<ReturnType<MixpanelClient["countProfiles"]>>
 
 /** Events the timezone check reads. */
 export const TIMEZONE_PROBE_EVENTS = 1_000;
-/** How far back "recent events" goes. */
+/** Dates the timezone check requests first. */
+export const TIMEZONE_PROBE_RECENT_DAYS = 2;
+/** Dates it requests once more when those hold fewer than `TIMEZONE_PROBE_EVENTS` events. */
 export const TIMEZONE_PROBE_DAYS = 7;
 /** Largest median distance between event time and receive time of a correct timezone. */
 export const TIMEZONE_PROBE_MAX_OFFSET_MINUTES = 30;
@@ -56,14 +59,36 @@ export interface EventClocks {
   readonly properties: Readonly<Record<string, unknown>>;
 }
 
-/** Reads the clocks of up to `TIMEZONE_PROBE_EVENTS` events of the last full days. */
-export async function sampleEventClocks(client: MixpanelClient, now: Date): Promise<EventClocks[]> {
+/** What one sampled export request returned. */
+export interface EventSample {
+  readonly clocks: EventClocks[];
+  /** Events in the whole download, sampled or not. */
+  readonly events: number;
+}
+
+/**
+ * Reads the clocks of up to `TIMEZONE_PROBE_EVENTS` events at evenly spaced positions in the
+ * export of the `days` dates ending yesterday by the UTC calendar. The export is not in random
+ * order: its first lines can all be late arrivals (#269), so the sample keeps every `stride`-th
+ * line of the whole download and doubles the stride each time it fills up, which leaves between
+ * half and all of `TIMEZONE_PROBE_EVENTS`. Positions are in export order, so a busy date weighs
+ * more than a quiet one.
+ */
+export async function sampleEventClocks(
+  client: MixpanelClient,
+  now: Date,
+  days: number,
+): Promise<EventSample> {
   // Ends yesterday: in a project timezone behind UTC, the current UTC day may not have begun.
   const toDay = addUtcDays(formatUtcDay(now), -1);
-  const fromDay = addUtcDays(toDay, 1 - TIMEZONE_PROBE_DAYS);
-  const clocks: EventClocks[] = [];
+  const fromDay = addUtcDays(toDay, 1 - days);
+  let clocks: EventClocks[] = [];
+  let seen = 0;
+  let stride = 1;
   const read = (line: string) => {
     if (line.trim() === "") return;
+    // Only a sampled line is parsed.
+    if (seen++ % stride !== 0) return;
     let event: { properties?: Record<string, unknown> } | null = null;
     try {
       event = JSON.parse(line);
@@ -76,21 +101,22 @@ export async function sampleEventClocks(client: MixpanelClient, now: Date): Prom
     }
     const { time, $mp_api_timestamp_ms, mp_processing_time_ms } = properties;
     clocks.push({ properties: { time, $mp_api_timestamp_ms, mp_processing_time_ms } });
+    if (clocks.length >= TIMEZONE_PROBE_EVENTS) {
+      clocks = clocks.filter((_, i) => i % 2 === 0);
+      stride *= 2;
+    }
   };
 
   const decoder = new TextDecoder();
   let rest = "";
-  // Leaving the loop early closes the download. `limit` is never sent (spec 6.9).
+  // `limit` is never sent (spec 6.9).
   for await (const chunk of client.exportEvents(fromDay, toDay)) {
     const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
     rest = lines.pop() ?? "";
-    for (const line of lines) {
-      read(line);
-      if (clocks.length >= TIMEZONE_PROBE_EVENTS) return clocks;
-    }
+    for (const line of lines) read(line);
   }
   read(rest + decoder.decode());
-  return clocks;
+  return { clocks, events: seen };
 }
 
 export type TimezoneCheck =
@@ -182,7 +208,15 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
     }
   };
 
-  const clocks = await ask(() => sampleEventClocks(client, options.now));
+  // Two dates are enough on a busy project. Fewer than `TIMEZONE_PROBE_EVENTS` rows there also
+  // reads seven, which can be large when earlier dates were busy (a weekday-only project on a
+  // Monday). At most two export requests before retries; each may retry once, all count toward
+  // the export quota.
+  let sample = await ask(() => sampleEventClocks(client, options.now, TIMEZONE_PROBE_RECENT_DAYS));
+  if (!(sample instanceof MixpanelExportError) && sample.events < TIMEZONE_PROBE_EVENTS) {
+    sample = await ask(() => sampleEventClocks(client, options.now, TIMEZONE_PROBE_DAYS));
+  }
+  const clocks = sample instanceof MixpanelExportError ? sample : sample.clocks;
   if (clocks instanceof MixpanelExportError) {
     return {
       ok: false,

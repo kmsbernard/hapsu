@@ -177,6 +177,10 @@ async function guardTimezone(
   }
 }
 
+/** Shown while the probe downloads the recent export, which takes a while on a busy project. */
+export const MIXPANEL_PROBE_PROGRESS =
+  "Checking the service account against Mixpanel and reading recent events for the timezone check (can take a minute on a busy project)...";
+
 async function checkCredential(
   ctx: CredentialContext,
   origin: MixpanelOrigin,
@@ -210,11 +214,13 @@ async function checkCredential(
         sleep: io.sleep,
         now: io.now(),
       });
-    return ui
-      ? withSpinner(ui, "Checking the service account against Mixpanel...", run, {
-          onSuccess: (r) => (r.ok ? "Mixpanel service account verified" : "Mixpanel check failed"),
-        })
-      : run();
+    if (ui) {
+      return withSpinner(ui, MIXPANEL_PROBE_PROGRESS, run, {
+        onSuccess: (r) => (r.ok ? "Mixpanel service account verified" : "Mixpanel check failed"),
+      });
+    }
+    io.stderr(`${MIXPANEL_PROBE_PROGRESS}\n`);
+    return run();
   };
   const accept = async (
     result: Extract<MixpanelProbeResult, { ok: true }>,

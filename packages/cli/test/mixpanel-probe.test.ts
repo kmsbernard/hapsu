@@ -161,42 +161,128 @@ describe("mixpanel probe", () => {
       expect(result).toEqual({ ok: true, clocks: [], profiles: null });
     });
 
-    it("reads at most 1,000 events of the last seven full UTC days and never sends limit", async () => {
+    const dates = (request: { url: URL } | undefined) => [
+      request?.url.searchParams.get("from_date"),
+      request?.url.searchParams.get("to_date"),
+    ];
+
+    it("reads the two latest begun dates in one request and never sends limit", async () => {
       const body = Array.from({ length: TIMEZONE_PROBE_EVENTS + 500 }, () => line(0)).join("\n");
       const { result, requests } = await probe(() => new Response(body));
-      expect(result.ok && result.clocks).toHaveLength(TIMEZONE_PROBE_EVENTS);
+      expect(result.ok && result.clocks.length).toBeLessThanOrEqual(TIMEZONE_PROBE_EVENTS);
       expect(requests).toHaveLength(1);
+      // NOW is 2026-06-15: yesterday by the UTC calendar has begun in every timezone, today has not.
       expect(Object.fromEntries(requests[0]?.url.searchParams ?? [])).toEqual({
         project_id: "123",
-        from_date: "2026-06-08",
+        from_date: "2026-06-13",
         to_date: "2026-06-14",
         time_in_ms: "true",
       });
     });
+
+    it("falls back once to seven dates when the two latest hold too few events", async () => {
+      const { result, requests } = await probe((url) => {
+        const days = url.searchParams.get("from_date") === "2026-06-13" ? 2 : 7;
+        const count = days === 2 ? TIMEZONE_PROBE_EVENTS - 1 : TIMEZONE_PROBE_EVENTS + 500;
+        return new Response(Array.from({ length: count }, () => line(days)).join("\n"));
+      });
+      expect(requests.map(dates)).toEqual([
+        ["2026-06-13", "2026-06-14"],
+        ["2026-06-08", "2026-06-14"],
+      ]);
+      if (!result.ok) throw new Error("probe failed");
+      // Only the seven-date sample is kept.
+      expect(new Set(result.clocks.map((c) => c.properties.time))).toEqual(
+        new Set([RECEIVED - 7 * MINUTE]),
+      );
+    });
+
+    it("does not fall back when the two latest dates hold enough events", async () => {
+      const body = Array.from({ length: TIMEZONE_PROBE_EVENTS }, () => line(0)).join("\n");
+      const { requests } = await probe(() => new Response(body));
+      expect(requests.map(dates)).toEqual([["2026-06-13", "2026-06-14"]]);
+    });
+
+    it("reports unchecked after the fallback finds no events either", async () => {
+      const { result, requests } = await probe(() => new Response(""));
+      expect(result).toEqual({ ok: true, clocks: [], profiles: null });
+      expect(requests).toHaveLength(2);
+    });
+
+    it("does not fall back after a failed request", async () => {
+      const { result, requests } = await probe(() => new Response("no", { status: 401 }));
+      expect(result).toMatchObject({ ok: false, reason: "auth" });
+      expect(requests).toHaveLength(1);
+    });
+
+    // #269: the export is not in random order, and its first 1,000 lines can all be late arrivals.
+    const clusteredExport = (promptLagMinutes: number) =>
+      [
+        ...Array.from({ length: 1_200 }, () => line(52)),
+        ...Array.from({ length: 6_000 }, () => line(promptLagMinutes)),
+      ].join("\n");
+
+    it("does not refuse UTC when the export starts with a cluster of late events", async () => {
+      const { result } = await probe(() => new Response(clusteredExport(0)));
+      if (!result.ok) throw new Error("probe failed");
+      expect(checkTimezone(result.clocks, "UTC")).toMatchObject({ status: "ok" });
+    });
+
+    it("still refuses a timezone that is not the project's after a cluster of late events", async () => {
+      // A Seoul project read as UTC: the prompt events look nine hours in the future.
+      const { result } = await probe(() => new Response(clusteredExport(-540)));
+      if (!result.ok) throw new Error("probe failed");
+      expect(checkTimezone(result.clocks, "UTC")).toMatchObject({
+        status: "mismatch",
+        message: expect.stringContaining("9h 00m after"),
+      });
+      expect(checkTimezone(result.clocks, "Asia/Seoul")).toMatchObject({ status: "ok" });
+    });
+
+    it("still refuses New York read as UTC after a cluster of late events", async () => {
+      // A New York project in June (UTC-4) read as UTC: the prompt events look four hours late.
+      const { result } = await probe(() => new Response(clusteredExport(240)));
+      if (!result.ok) throw new Error("probe failed");
+      expect(checkTimezone(result.clocks, "UTC")).toMatchObject({
+        status: "mismatch",
+        message: expect.stringContaining("4h 00m before"),
+      });
+      expect(checkTimezone(result.clocks, "America/New_York")).toMatchObject({ status: "ok" });
+    });
   });
 
-  it("stops a gzipped download after 1,000 events", async () => {
-    const rows = Array.from({ length: 200_000 }, (_, i) => `${line(0).slice(0, -1)},"n":${i}}`);
+  it("samples a gzipped download evenly from start to end, keeping at most 1,000 events", async () => {
+    // Event i is received i minutes after it happened, so each lag names its position.
+    const total = 200_000;
+    const rows = Array.from({ length: total }, (_, i) => line(i));
     const gzipped = gzipSync(rows.join("\n"));
     const chunkBytes = 16_384;
     let sent = 0;
-    let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
         if (sent >= gzipped.length) return controller.close();
         controller.enqueue(gzipped.subarray(sent, sent + chunkBytes));
         sent += chunkBytes;
       },
-      cancel() {
-        cancelled = true;
-      },
     });
     const { result } = await probe(
       () => new Response(body, { headers: { "content-encoding": "gzip" } }),
     );
-    expect(result.ok && result.clocks).toHaveLength(TIMEZONE_PROBE_EVENTS);
-    expect(cancelled).toBe(true);
-    expect(sent).toBeLessThan(gzipped.length);
+    if (!result.ok) throw new Error("probe failed");
+    const positions = result.clocks.map((c) => (RECEIVED - (c.properties.time as number)) / MINUTE);
+    expect(positions.length).toBeGreaterThanOrEqual(TIMEZONE_PROBE_EVENTS / 2);
+    expect(positions.length).toBeLessThanOrEqual(TIMEZONE_PROBE_EVENTS);
+    expect(positions[0]).toBe(0);
+    const gaps = new Set(positions.slice(1).map((p, i) => p - (positions[i] as number)));
+    expect(gaps.size).toBe(1);
+    expect(positions.at(-1)).toBeGreaterThan(total - (total / TIMEZONE_PROBE_EVENTS) * 2 - 1);
+  });
+
+  it("reads a line only once it is sampled, but every sampled line must be readable", async () => {
+    const bad = '{"event":"x","properties":[]}';
+    const body = [line(0), line(0), bad].join("\n");
+    const { result } = await probe(() => new Response(body));
+    expect(result).toMatchObject({ ok: false, reason: "unavailable" });
   });
 
   it("refuses properties that are not an object", async () => {

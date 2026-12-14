@@ -72,7 +72,8 @@ npx @hapsu/cli@next import mixpanel --name <instance> --project <hapsu-project> 
 
 The default is `UTC`. Two guards catch a wrong timezone before any rows are written:
 
-- The credential check reads up to 1,000 recent events and compares event time with Mixpanel's receive time. If the median gap is more than 30 minutes, it refuses and prints the offset it saw.
+- The credential check requests the two dates ending yesterday by the UTC calendar. It reads the entire export and samples up to 1,000 events at evenly spaced positions in the returned stream, so coverage is not even across dates: a busy date weighs more and a quiet one can be skipped. If the first export returns fewer than 1,000 event rows, the probe also reads the seven-date export and uses its sample. Each export may retry once after a transient failure, so the probe makes at most two export requests before retries and at most four HTTP requests, all counting toward the export quota. The second download can be large if earlier dates were busy. It compares event time with Mixpanel's receive time. If the median gap is more than 30 minutes, it refuses and prints the offset it saw.
+  The CLI prints a progress line while it reads. Estimated (not measured): at about 1.6 million events a day the two-date request reads about 4 GB and takes about 35 seconds, up to about twice that when Mixpanel's export repeats rows ([#265](https://github.com/kmsbernard/hapsu/issues/265)). A project with fewer than 1,000 events on those dates also gets the seven-date request. That download is not always small: a weekday-only project checked on a Monday can have an empty weekend and five busy weekdays, about 8 million rows, 9.5 GB and 90 seconds before repeats, on top of the first download.
 - During the run, a batch fails with `timezone_mismatch` if more than 1% of its events appear to occur more than 5 minutes after Mixpanel received them.
 
 ---
