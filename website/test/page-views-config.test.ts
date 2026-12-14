@@ -56,7 +56,9 @@ describe("page view build switch", () => {
     ["no cookie", /No cookie/],
     ["no stored IP address", /no stored IP address/],
     ["no session recording", /no session recording/],
-    ["no click or form tracking", /no click or form tracking/],
+    ["the named clicks", /outbound links, copy buttons and home page buttons/],
+    ["search queries", /search queries with their result counts/],
+    ["no other form input", /nothing read from forms other than the search box/],
     [
       "Do Not Track and GPC: nothing sent",
       /Do Not Track or Global Privacy Control on, nothing is sent/,

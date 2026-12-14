@@ -11,6 +11,7 @@ import {
   trackingRefused,
 } from "../src/page-views/client.ts";
 import type { PageViewConfig } from "../src/page-views/config.ts";
+import { trackEvents } from "../src/page-views/events.ts";
 
 const CONFIG: PageViewConfig = { ingestUrl: "https://ingest.example.com", writeKey: "hk_example" };
 const CHROME_UA =
@@ -477,6 +478,48 @@ describe("Do Not Track and Global Privacy Control remove what an earlier visit l
     const { counted } = await pageLoad({ doNotTrack: "1" });
     expect(counted).toBe(false);
     expect(localStorage.getItem(TOOLBAR_PARAMS_KEY)).toBe(other);
+    leavePage();
+  });
+});
+
+// Last in the file: the listeners trackEvents adds stay on the document.
+describe("named events (issue #273)", () => {
+  it("are sent through the started SDK, to the ingest host only, after the one $pageview", async () => {
+    const browser = watchBrowser();
+    const counted = await countPageView(CONFIG, {
+      navigator: pick(navigator),
+      window,
+      load: freshPosthog,
+      onStart: (posthog) => trackEvents(posthog, document, "/hapsu/"),
+    });
+    await settle();
+    document.body.innerHTML = '<a href="https://github.com/kmsbernard/hapsu" id="out">GitHub</a>';
+    const out = document.getElementById("out");
+    out?.addEventListener("click", (event) => event.preventDefault());
+    out?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    // The SDK compresses the body before it sends, which takes real time, not timer time.
+    await vi.waitFor(() => expect(browser.sent).toHaveLength(2));
+    await settle();
+
+    expect(counted).toBe(true);
+    expect(browser.sent.map((s) => new URL(s.url).origin)).toEqual([
+      CONFIG.ingestUrl,
+      CONFIG.ingestUrl,
+    ]);
+    const events = [
+      ...(await eventsOf(browser.sent[0]?.body)),
+      ...(await eventsOf(browser.sent[1]?.body)),
+    ] as { event: string; properties: Record<string, unknown> }[];
+    expect(events.map((e) => e.event)).toEqual(["$pageview", "outbound_link_click"]);
+    const [pageview, click] = events;
+    expect(click?.properties).toMatchObject({
+      page_path: "/hapsu/start/quick-start/",
+      link_host: "github.com",
+      link_path: "/kmsbernard/hapsu",
+      link_text: "GitHub",
+    });
+    expect(click?.properties.distinct_id).toBe(pageview?.properties.distinct_id);
+    expect(browser.cookieWrites).toEqual([]);
     leavePage();
   });
 });

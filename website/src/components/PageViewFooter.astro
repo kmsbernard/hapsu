@@ -29,10 +29,13 @@ const config = pageViewConfig(process.env);
 
 <script>
   import { configFromElement, countPageView } from "../page-views/client.ts";
+  import { trackEvents } from "../page-views/events.ts";
 
   const config = configFromElement(document.querySelector("[data-hapsu-page-views]"));
   if (config) {
-    countPageView(config, { navigator, window }).catch(() => {
+    const onStart = (posthog: Parameters<typeof trackEvents>[0]) =>
+      trackEvents(posthog, document, import.meta.env.BASE_URL);
+    countPageView(config, { navigator, window, onStart }).catch(() => {
       // A page view that cannot be sent is not worth an error in the visitor's console.
     });
   }
