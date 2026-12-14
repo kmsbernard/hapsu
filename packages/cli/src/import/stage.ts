@@ -110,14 +110,22 @@ export interface StagingCounts {
   rejected: Record<string, number>;
   outOfWindow: Record<string, number>;
   droppedEdges: Record<string, number>;
-  /** Accepted rows per `StageOutcome` note. */
+  /** Accepted rows per `StageOutcome` note, counted before identical repeats are removed. */
   notes: Record<string, number>;
-  /** Repeats of an import-only `observed` edge for the same (from, to) and UTC day. */
+  /**
+   * Repeats of an import-only `observed` edge for the same (from, to) and UTC day, plus any edge
+   * row identical to one already staged in this batch.
+   */
   deduplicatedEdges: number;
   /** Rows replaced by a higher-ranked one of the same `StageSource.collapse` key. */
   collapsedRows: number;
   /** Number of duplicate `chunk_id`s skipped during staging (identical chunk content). */
   deduplicatedChunks: number;
+  /**
+   * `events` rows dropped because an identical row (same `event_id`, same stored row) was already
+   * staged in this batch (#265). Identical `identity_edges` repeats count in `deduplicatedEdges`.
+   */
+  repeatedRows: number;
 }
 
 export interface StagingResult {
@@ -130,7 +138,10 @@ export interface StagingResult {
   readonly uploadedBytes: number;
   /** Per `(day + "\0" + eventName)` count of raw input rows whose day fell inside the active range. */
   readonly sourceCountsByDayEvent: Map<string, number>;
-  /** Per `(day + "\0" + eventName)` count of accepted `events` rows (may include duplicate event_ids). */
+  /**
+   * Per `(day + "\0" + eventName)` count of accepted `events` rows, counted before identical repeats
+   * are removed (may include duplicate event_ids). Only its keys are read, for RevenueCat detection.
+   */
   readonly acceptedCountsByDayEvent: Map<string, number>;
   /** Per `(day + "\0" + eventName)` count of distinct discarded/rejected rows (for `--verify`). */
   readonly explainedLossByDayEvent: Map<string, number>;
@@ -242,6 +253,7 @@ export class ImportStager {
     deduplicatedEdges: 0,
     collapsedRows: 0,
     deduplicatedChunks: 0,
+    repeatedRows: 0,
   };
   uploadedBytes = 0;
   readonly sourceCountsByDayEvent = new Map<string, number>();
@@ -573,8 +585,12 @@ export class ImportStager {
     let lastEventId: string | null = null;
     const seenNamesForLastId = new Set<string>();
     // Edges are sorted by (from, to, received_at), so the first `observed` edge of a pair is the
-    // earliest one and its repeats follow. Live edge types are never dropped.
+    // earliest one and its repeats follow. Other edge types are dropped only as identical repeats.
     let lastObservedPair: string | null = null;
+    // Entries are sorted by (sortKey, json), so a row identical to one already emitted is the one
+    // right before it (#265: some Mixpanel exports send each event once per day of the range).
+    // Rows that share an `event_id` but differ in content are all kept (spec 6.3).
+    let previous: SortEntry | null = null;
 
     const flushChunk = async () => {
       if (chunkLines.length === 0) return;
@@ -586,6 +602,23 @@ export class ImportStager {
     };
 
     for await (const entry of stream) {
+      if (
+        previous !== null &&
+        previous.sortKey === entry.sortKey &&
+        previous.eventName === entry.eventName &&
+        previous.json === entry.json
+      ) {
+        if (table === "events") {
+          this.counts.acceptedEvents--;
+          this.counts.repeatedRows++;
+        } else {
+          this.counts.acceptedEdges--;
+          this.counts.deduplicatedEdges++;
+        }
+        continue;
+      }
+      previous = entry;
+
       if (table === "events" && this.options.trackVerifyCounts) {
         if (entry.sortKey !== lastEventId) {
           lastEventId = entry.sortKey;

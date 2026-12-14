@@ -165,6 +165,8 @@ describe("a Mixpanel import through the Workflow's own commands", () => {
 
     const { fetch, urls } = exporting([
       event("a"),
+      // An identical repeat, as some projects export each event once per requested day (#265).
+      event("a"),
       event("b", { time: T + 60_000, $mp_api_timestamp_ms: T + 61_000 }),
       event("", { $insert_id: undefined }),
       event("bad", { distinct_id: undefined, $user_id: undefined, $device_id: undefined }),
@@ -174,10 +176,11 @@ describe("a Mixpanel import through the Workflow's own commands", () => {
     expect(staged.json).toMatchObject({
       ok: true,
       status: "staged",
-      rows_streamed: 5,
+      rows_streamed: 6,
       accepted_events: 3,
+      repeated_rows: 1,
       rejected: { "mixpanel.missing_distinct_id": 1 },
-      deduplicated_edges: 2,
+      deduplicated_edges: 3,
       insert_id_missing: 1,
       verify_days_written: 2,
     });
