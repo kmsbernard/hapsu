@@ -77,7 +77,9 @@ export function commandGroup(code: string, language: string | null): string | nu
 /** True for an http(s) link that leaves the site: another origin, or outside the base path. */
 export function isOutbound(url: URL, site: { origin: string; base: string }): boolean {
   if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-  return url.origin !== site.origin || !url.pathname.startsWith(site.base);
+  if (url.origin !== site.origin) return true;
+  // The base without its trailing slash (`/hapsu`) is the site too.
+  return !url.pathname.startsWith(site.base) && `${url.pathname}/` !== site.base;
 }
 
 /** Visible text of a link, whitespace collapsed and cut to a short label. */
@@ -91,54 +93,81 @@ export interface SearchTrackerOptions {
   /** The number of results Pagefind finds for a query; null when it cannot tell. */
   readonly count: (query: string) => Promise<number | null>;
   readonly pagePath: () => string;
+  /** The search box's text as it is now (Pagefind's Clear and Escape reset it without an event). */
+  readonly readQuery: () => string;
   readonly idleMs?: number;
 }
 
+/** The search box text as sent: trimmed and cut to a short length. */
+function normalize(value: string): string {
+  return value.trim().slice(0, MAX_QUERY);
+}
+
 /**
- * Debounced search events: `search_run` once typing has stopped for `idleMs`, or at once when a
- * result is clicked before that, and never twice in a row for the same query.
+ * Debounced search events, never twice in a row for the same query:
+ * - `search_run` once typing has stopped for `idleMs`, if the box still holds that text then
+ *   (a cleared or changed box drops it);
+ * - when a result is clicked, `search_result_click` and, if not yet sent, the `search_run` of
+ *   the query whose results are shown, both captured at once so a navigation cannot lose them.
+ *   The click is attributed to the shown query, not to text typed since.
  */
 export function searchTracker(options: SearchTrackerOptions) {
   const idleMs = options.idleMs ?? SEARCH_IDLE_MS;
-  let query = "";
+  const read = () => normalize(options.readQuery());
+  let pending = "";
   let lastSent = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The query of the result list on screen, and its count once Pagefind has given it. */
+  let shown: { query: string; count: number | null } | null = null;
 
-  const run = async () => {
-    clearTimeout(timer);
-    timer = undefined;
-    const current = query;
-    if (current === "" || current === lastSent) return;
-    lastSent = current;
-    let resultCount: number | null = null;
+  const sendRun = (query: string, count: number | null) => {
+    if (query === "" || query === lastSent) return;
+    lastSent = query;
+    options.send("search_run", { page_path: options.pagePath(), query, result_count: count });
+  };
+  const countOf = async (query: string) => {
     try {
-      resultCount = await options.count(current);
+      return await options.count(query);
     } catch {
       // The count is a nicety; the query is still worth recording.
+      return null;
     }
-    options.send("search_run", {
-      page_path: options.pagePath(),
-      query: current,
-      result_count: resultCount,
-    });
+  };
+
+  const idle = async () => {
+    const query = read();
+    if (query === "" || query !== pending || query === lastSent) return;
+    const count =
+      shown?.query === query && shown.count !== null ? shown.count : await countOf(query);
+    // A result click may have sent this query while the count was on its way.
+    sendRun(query, count);
   };
 
   return {
     /** The search box changed. */
-    input(value: string) {
-      query = value.trim().slice(0, MAX_QUERY);
+    input() {
+      pending = read();
       clearTimeout(timer);
-      timer = setTimeout(run, idleMs);
+      timer = setTimeout(idle, idleMs);
     },
-    /** A result was clicked: record it, and the search behind it if that is still pending. */
+    /** Pagefind put a new result list on screen, for the query in the box. */
+    resultsShown() {
+      const entry = { query: read(), count: null as number | null };
+      shown = entry;
+      countOf(entry.query).then((count) => {
+        entry.count = count;
+      });
+    },
+    /** A result was clicked: captures synchronously, before the page can unload. */
     resultClick(targetPath: string, position: number | null) {
+      const query = shown?.query ?? read();
+      sendRun(query, shown?.query === query ? shown.count : null);
       options.send("search_result_click", {
         page_path: options.pagePath(),
         query,
         target_path: targetPath,
         position,
       });
-      return run();
     },
   };
 }
@@ -166,14 +195,32 @@ export function trackEvents(posthog: Capture, doc: Document, base: string): void
   const site = { origin: location.origin, base };
   const pagePath = () => location.pathname;
   const send: Capture["capture"] = (event, properties) => posthog.capture(event, properties);
-  const search = searchTracker({ send, pagePath, count: (query) => pagefindCount(base, query) });
+  const readQuery = () => doc.querySelector<HTMLInputElement>(SEARCH_INPUT)?.value ?? "";
+  const search = searchTracker({
+    send,
+    pagePath,
+    readQuery,
+    count: (query) => pagefindCount(base, query),
+  });
 
   doc.addEventListener("input", (event) => {
-    const target = event.target;
-    if (target instanceof Element && target.matches(SEARCH_INPUT)) {
-      search.input((target as HTMLInputElement).value);
-    }
+    if (event.target instanceof Element && event.target.matches(SEARCH_INPUT)) search.input();
   });
+
+  // Pagefind replaces its result list after each search and keeps it while "Load more" adds
+  // to it; its message line ("9 results for import") changes exactly when a new list is shown.
+  const searchRoot = doc.getElementById("starlight__search");
+  let shownMessage: string | null = null;
+  if (searchRoot && doc.defaultView?.MutationObserver) {
+    new doc.defaultView.MutationObserver(() => {
+      const list = searchRoot.querySelector(".pagefind-ui__results");
+      const message = list
+        ? (searchRoot.querySelector(".pagefind-ui__message")?.textContent ?? "")
+        : null;
+      if (message !== null && message !== shownMessage) search.resultsShown();
+      shownMessage = message;
+    }).observe(searchRoot, { childList: true, subtree: true, characterData: true });
+  }
 
   const onClick = (event: MouseEvent) => {
     if (event.type === "auxclick" && event.button !== 1) return;
@@ -205,7 +252,7 @@ export function trackEvents(posthog: Capture, doc: Document, base: string): void
     }
 
     if (link.matches(SEARCH_RESULT_LINK)) {
-      search.resultClick(url.pathname + url.hash, resultPosition(link)).catch(() => {});
+      search.resultClick(url.pathname + url.hash, resultPosition(link));
     } else if (isOutbound(url, site)) {
       send("outbound_link_click", {
         page_path: pagePath(),
