@@ -146,7 +146,7 @@ Each batch `[F, T]` therefore requests `[F - 6, T + 1]`: 5 days of lateness, plu
 Projects created before 2023 store and export `time` in local time; newer ones use UTC [docs]. (Mixpanel's pages disagree on the cutoff, 1 or 11 January 2023.)
 
 - `--mixpanel-timezone` converts wall-clock time to UTC. In the repeated DST hour, take the earlier instant.
-- **Probe guard:** the credential probe reads up to 1,000 recent events and takes the median of `s - t`. If it is more than 30 minutes from zero, refuse and print the observed offset. With no recent events, say the timezone was not checked.
+- **Probe guard:** the credential probe reads the export of the last 7 full UTC days, keeps up to 1,000 events spread evenly over it (not its first lines, which can all be late arrivals; #269), and takes the median of `s - t`. If it is more than 30 minutes from zero, refuse and print the observed offset. With no recent events, say the timezone was not checked.
 - **Run guard:** if more than 1% of rows with both stamps have `t` over 5 minutes ahead of `s`, fail the batch with `timezone_mismatch` before upload. This catches zones east of UTC only; western zones look like late delivery, so the probe is their only guard.
 
 ### 3.4 Identity

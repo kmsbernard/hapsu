@@ -72,7 +72,7 @@ npx @hapsu/cli@next import mixpanel --name <instance> --project <hapsu-project> 
 
 The default is `UTC`. Two guards catch a wrong timezone before any rows are written:
 
-- The credential check reads up to 1,000 recent events and compares event time with Mixpanel's receive time. If the median gap is more than 30 minutes, it refuses and prints the offset it saw.
+- The credential check reads the last 7 days of events, takes up to 1,000 of them spread evenly over those days, and compares event time with Mixpanel's receive time. If the median gap is more than 30 minutes, it refuses and prints the offset it saw.
 - During the run, a batch fails with `timezone_mismatch` if more than 1% of its events appear to occur more than 5 minutes after Mixpanel received them.
 
 ---

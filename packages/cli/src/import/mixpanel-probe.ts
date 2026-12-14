@@ -56,14 +56,23 @@ export interface EventClocks {
   readonly properties: Readonly<Record<string, unknown>>;
 }
 
-/** Reads the clocks of up to `TIMEZONE_PROBE_EVENTS` events of the last full days. */
+/**
+ * Reads the clocks of up to `TIMEZONE_PROBE_EVENTS` events spread evenly over the export of the
+ * last full days. The export is not in random order: its first lines can all be late arrivals
+ * (#269), so the sample keeps every `stride`-th line of the whole download and doubles the stride
+ * each time it fills up, which leaves between half and all of `TIMEZONE_PROBE_EVENTS`.
+ */
 export async function sampleEventClocks(client: MixpanelClient, now: Date): Promise<EventClocks[]> {
   // Ends yesterday: in a project timezone behind UTC, the current UTC day may not have begun.
   const toDay = addUtcDays(formatUtcDay(now), -1);
   const fromDay = addUtcDays(toDay, 1 - TIMEZONE_PROBE_DAYS);
-  const clocks: EventClocks[] = [];
+  let clocks: EventClocks[] = [];
+  let seen = 0;
+  let stride = 1;
   const read = (line: string) => {
     if (line.trim() === "") return;
+    // Only a sampled line is parsed.
+    if (seen++ % stride !== 0) return;
     let event: { properties?: Record<string, unknown> } | null = null;
     try {
       event = JSON.parse(line);
@@ -76,18 +85,19 @@ export async function sampleEventClocks(client: MixpanelClient, now: Date): Prom
     }
     const { time, $mp_api_timestamp_ms, mp_processing_time_ms } = properties;
     clocks.push({ properties: { time, $mp_api_timestamp_ms, mp_processing_time_ms } });
+    if (clocks.length >= TIMEZONE_PROBE_EVENTS) {
+      clocks = clocks.filter((_, i) => i % 2 === 0);
+      stride *= 2;
+    }
   };
 
   const decoder = new TextDecoder();
   let rest = "";
-  // Leaving the loop early closes the download. `limit` is never sent (spec 6.9).
+  // `limit` is never sent (spec 6.9).
   for await (const chunk of client.exportEvents(fromDay, toDay)) {
     const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
     rest = lines.pop() ?? "";
-    for (const line of lines) {
-      read(line);
-      if (clocks.length >= TIMEZONE_PROBE_EVENTS) return clocks;
-    }
+    for (const line of lines) read(line);
   }
   read(rest + decoder.decode());
   return clocks;
