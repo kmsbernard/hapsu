@@ -150,6 +150,8 @@ export interface StageDetails {
   rejected: Record<string, number>;
   droppedEdges: Record<string, number>;
   deduplicatedEdges: number;
+  /** Event rows dropped as identical repeats inside a batch (#265). */
+  repeatedRows: number;
   insertIdMissing: number;
 }
 
@@ -1003,6 +1005,7 @@ function parseStageDetails(report: JobReport): StageDetails {
     rejected: counts(report.rejected),
     droppedEdges: counts(report.dropped_edges),
     deduplicatedEdges: count(report.deduplicated_edges),
+    repeatedRows: count(report.repeated_rows),
     insertIdMissing: count(report.insert_id_missing),
   };
 }
@@ -1040,6 +1043,7 @@ export function addStageDetails(a: StageDetails | undefined, b: StageDetails): S
     rejected: sum(a.rejected, b.rejected),
     droppedEdges: sum(a.droppedEdges, b.droppedEdges),
     deduplicatedEdges: a.deduplicatedEdges + b.deduplicatedEdges,
+    repeatedRows: a.repeatedRows + b.repeatedRows,
     insertIdMissing: a.insertIdMissing + b.insertIdMissing,
   };
 }

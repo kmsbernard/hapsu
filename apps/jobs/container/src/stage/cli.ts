@@ -1443,6 +1443,7 @@ export async function runStageCli(
                 out_of_window: stagingResult.counts.outOfWindow,
                 dropped_edges: stagingResult.counts.droppedEdges,
                 deduplicated_edges: stagingResult.counts.deduplicatedEdges,
+                repeated_rows: stagingResult.counts.repeatedRows,
                 insert_id_missing: stagingResult.counts.notes[INSERT_ID_MISSING_NOTE] ?? 0,
               }
             : {}),

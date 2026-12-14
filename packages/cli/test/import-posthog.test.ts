@@ -702,6 +702,31 @@ describe("ImportStager (spool-and-sort, multi-chunk order independence, cleanup)
     expect(res.counts.outOfWindow).toEqual({ open_partition: 1, too_old: 1 });
   });
 
+  it("drops fully identical repeats but keeps same-uuid rows that differ (#265)", async () => {
+    const run = async (events: Record<string, unknown>[]) => {
+      const store = new MemoryObjectStore();
+      const stager = new ImportStager({
+        runId: "run-repeat",
+        projectId: "my-app",
+        allowedWindow: allowedDayWindow(NOW, 365),
+        store,
+        trackVerifyCounts: true,
+      });
+      for (const e of events) await stager.addEvent(e);
+      return stager.finalize();
+    };
+    const a = sampleEvent("ev-a", "2026-06-10", "Click");
+    const b = sampleEvent("ev-b", "2026-06-10", "Click");
+    const bChanged = sampleEvent("ev-b", "2026-06-10", "Click", { properties: { plan: "free" } });
+    const once = await run([a, b]);
+    const repeated = await run([a, b, a, b, a]);
+    expect(repeated.manifest).toEqual(once.manifest);
+    expect(repeated.counts).toMatchObject({ acceptedEvents: 2, repeatedRows: 3 });
+    const differing = await run([a, b, bChanged]);
+    expect(differing.counts).toMatchObject({ acceptedEvents: 3, repeatedRows: 0 });
+    expect(differing.expectedDistinctByDayEvent.get("2026-06-10\0Click")).toBe(2);
+  });
+
   it("cleans up uploaded chunks if staging fails mid-upload (H5)", async () => {
     const store = new MemoryObjectStore();
     store.failOnPutCall = 2; // chunk 1 uploads, chunk 2 fails!

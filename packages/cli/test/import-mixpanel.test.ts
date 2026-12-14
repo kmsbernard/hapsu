@@ -430,6 +430,103 @@ describe("staging Mixpanel events", () => {
     expect(b.result.manifest).toEqual(a.result.manifest);
   });
 
+  describe("repeated rows inside a batch (#265)", () => {
+    const at = (ms: number) => ({ time: T + ms, $mp_api_timestamp_ms: T + ms });
+    const day10 = [event("a", at(0)), event("b", at(HOUR)), event("c", at(2 * HOUR))];
+    const day11 = [event("d", at(24 * HOUR)), event("e", at(25 * HOUR))];
+    const alias = event(
+      "alias-1",
+      { ...at(3 * HOUR), distinct_id: "user-1", alias: "nick" },
+      "$create_alias",
+    );
+    const distinct = [...day10, ...day11, alias];
+    /** Like the sample project: a 2-day export sends every event twice, byte for byte. */
+    const repeatedExport = (copies: number) =>
+      Array.from({ length: copies }, () => distinct).flat();
+
+    async function stageWith(events: readonly unknown[], maxInMemorySortBytes?: number) {
+      const store = new MemoryStore();
+      const stager = new ImportStager({
+        runId: "imp-1-b001",
+        projectId: "my-app",
+        source: mixpanelStageSource("UTC", new MixpanelProjectTimezone("UTC")),
+        allowedWindow: { earliestDay: "2025-06-21", latestClosedDay: "2026-06-17" },
+        filterRange: { fromDay: "2026-06-10", toDay: "2026-06-11" },
+        store,
+        maxChunkRows: 2,
+        ...(maxInMemorySortBytes ? { maxInMemorySortBytes } : {}),
+        trackVerifyCounts: true,
+      });
+      await stager.addStream(stream(ndjson(events)), MIXPANEL_STREAM_OPTIONS);
+      const result = await stager.finalize();
+      const rows = (table: "events" | "identity_edges") =>
+        Object.values(result.manifest.days).flatMap((day) =>
+          (day[table] ?? []).flatMap((chunk) =>
+            gunzipSync(store.objects.get(chunk.key) ?? Buffer.alloc(0))
+              .toString("utf-8")
+              .trim()
+              .split("\n")
+              .map((line) => JSON.parse(line) as Record<string, unknown>),
+          ),
+        );
+      return { result, rows };
+    }
+
+    it("stores each event once across a multi-day batch, with a residual repeat inside one day", async () => {
+      // Every event twice (one copy per day of the range), and `a` once more within its own day.
+      const input = [...repeatedExport(2), event("a", at(0))];
+      for (const budget of [undefined, 256]) {
+        const { result, rows } = await stageWith(input, budget);
+        const events = rows("events").map((r) => r.event_id);
+        expect(events.sort()).toEqual(["a", "alias-1", "b", "c", "d", "e"]);
+        expect(rows("identity_edges").map((r) => [r.event_id, r.edge_type])).toEqual(
+          expect.arrayContaining([["alias-1", "alias"]]),
+        );
+        expect(rows("identity_edges").filter((r) => r.event_id === "alias-1")).toHaveLength(1);
+        expect(result.counts).toMatchObject({
+          totalInputRows: 13,
+          acceptedEvents: 6,
+          repeatedRows: 7,
+        });
+        expect(Object.fromEntries(result.expectedDistinctByDayEvent)).toEqual({
+          "2026-06-10\0Order Completed": 3,
+          "2026-06-10\0$create_alias": 1,
+          "2026-06-11\0Order Completed": 2,
+        });
+        // Raw lines still count as source rows; `--verify` compares the distinct counts.
+        expect(Object.fromEntries(result.sourceCountsByDayEvent)).toEqual({
+          "2026-06-10\0Order Completed": 7,
+          "2026-06-10\0$create_alias": 2,
+          "2026-06-11\0Order Completed": 4,
+        });
+      }
+    });
+
+    it("stages the same chunk_ids whatever the number of repeats", async () => {
+      const once = await stageWith(distinct);
+      expect(once.result.counts.repeatedRows).toBe(0);
+      for (const input of [
+        repeatedExport(5),
+        [...repeatedExport(4), ...day10],
+        [...repeatedExport(2)].reverse(),
+      ]) {
+        const { result } = await stageWith(input, 256);
+        expect(result.manifest).toEqual(once.result.manifest);
+      }
+    });
+
+    it("keeps both rows when one $insert_id carries two different events (spec 6.3)", async () => {
+      const { result, rows } = await stageWith([
+        event("shared", at(0)),
+        event("shared", { ...at(0), amount: 2 }),
+        event("shared", at(0)),
+      ]);
+      expect(rows("events").map((r) => r.event_id)).toEqual(["shared", "shared"]);
+      expect(result.counts).toMatchObject({ acceptedEvents: 2, repeatedRows: 1 });
+      expect(result.expectedDistinctByDayEvent.get("2026-06-10\0Order Completed")).toBe(1);
+    });
+  });
+
   it("counts every loss per reason and leaves out rows of other batches", async () => {
     const noIds = { distinct_id: undefined, $user_id: undefined, $device_id: undefined };
     const { result } = await stage([

@@ -263,6 +263,7 @@ describe("ImportWorkflow with source: mixpanel", { timeout: 30_000 }, () => {
         discarded: {},
         dropped_edges: { placeholder_id: 1 },
         deduplicated_edges: 3,
+        repeated_rows: 5,
         insert_id_missing: 4,
       }),
       ok({ status: "planned", run_id: "mp-1-b001", days: ["2026-06-10"], pending_chunks: 2 }),
@@ -281,6 +282,7 @@ describe("ImportWorkflow with source: mixpanel", { timeout: 30_000 }, () => {
         rejected: { "mixpanel.missing_distinct_id": 2 },
         droppedEdges: { placeholder_id: 1 },
         deduplicatedEdges: 3,
+        repeatedRows: 5,
         insertIdMissing: 4,
       },
     });
