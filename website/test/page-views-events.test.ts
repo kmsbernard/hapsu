@@ -388,6 +388,30 @@ describe("trackEvents", () => {
     ]);
   });
 
+  it("attributes a list to the term Pagefind was searching for when the box was edited while loading", async () => {
+    const box = document.getElementById("search") as HTMLInputElement;
+    // Loading: the list is gone and the message names the term being searched.
+    searchRoot.querySelector(".pagefind-ui__results")?.remove();
+    const message = searchRoot.querySelector(".pagefind-ui__message");
+    box.value = "cold-index";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    if (message) message.textContent = "Searching for cold-index...";
+    await Promise.resolve();
+    // Edit while the cold index loads.
+    box.value = "zzzqqxx";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await Promise.resolve();
+    // The first list arrives, for "cold-index".
+    if (message) message.textContent = "2 results for cold-index";
+    searchRoot.insertAdjacentHTML("beforeend", RESULTS_HTML.replace(/<p[^>]*>.*?<\/p>/, ""));
+    await Promise.resolve();
+    click("sub");
+    expect(sent.map(([event, p]) => [event, p.query])).toEqual([
+      ["search_run", "cold-index"],
+      ["search_result_click", "cold-index"],
+    ]);
+  });
+
   it("sends nothing for text cleared before the deadline, with no input event for the reset", async () => {
     vi.useFakeTimers();
     try {

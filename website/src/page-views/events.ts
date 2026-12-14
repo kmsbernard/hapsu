@@ -150,9 +150,12 @@ export function searchTracker(options: SearchTrackerOptions) {
       clearTimeout(timer);
       timer = setTimeout(idle, idleMs);
     },
-    /** Pagefind put a new result list on screen, for the query in the box. */
-    resultsShown() {
-      const entry = { query: read(), count: null as number | null };
+    /** Pagefind put a new result list on screen, for `query` (default: the box as it is now). */
+    resultsShown(query?: string) {
+      const entry = {
+        query: query === undefined ? read() : normalize(query),
+        count: null as number | null,
+      };
       shown = entry;
       countOf(entry.query).then((count) => {
         entry.count = count;
@@ -209,16 +212,28 @@ export function trackEvents(posthog: Capture, doc: Document, base: string): void
 
   // Pagefind replaces its result list after each search and keeps it while "Load more" adds
   // to it; its message line ("9 results for import") changes exactly when a new list is shown.
+  // While it searches there is no list and the line reads "Searching for import...": the box
+  // then holds the term being searched, so that snapshot names the list that follows, even if
+  // the visitor edits the box before it arrives. Without a snapshot, the box at arrival is used.
   const searchRoot = doc.getElementById("starlight__search");
   let shownMessage: string | null = null;
+  let loadingMessage: string | null = null;
+  let searchedFor: string | undefined;
   if (searchRoot && doc.defaultView?.MutationObserver) {
     new doc.defaultView.MutationObserver(() => {
       const list = searchRoot.querySelector(".pagefind-ui__results");
-      const message = list
-        ? (searchRoot.querySelector(".pagefind-ui__message")?.textContent ?? "")
-        : null;
-      if (message !== null && message !== shownMessage) search.resultsShown();
+      const text = searchRoot.querySelector(".pagefind-ui__message")?.textContent ?? null;
+      if (!list) {
+        if (text !== null && text !== loadingMessage) searchedFor = readQuery();
+        loadingMessage = text;
+        shownMessage = null;
+        return;
+      }
+      const message = text ?? "";
+      if (message !== shownMessage) search.resultsShown(searchedFor);
       shownMessage = message;
+      loadingMessage = null;
+      searchedFor = undefined;
     }).observe(searchRoot, { childList: true, subtree: true, characterData: true });
   }
 
