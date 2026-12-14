@@ -110,7 +110,7 @@ export interface StagingCounts {
   rejected: Record<string, number>;
   outOfWindow: Record<string, number>;
   droppedEdges: Record<string, number>;
-  /** Accepted rows per `StageOutcome` note. */
+  /** Accepted rows per `StageOutcome` note, counted before identical repeats are removed. */
   notes: Record<string, number>;
   /**
    * Repeats of an import-only `observed` edge for the same (from, to) and UTC day, plus any edge
@@ -138,7 +138,10 @@ export interface StagingResult {
   readonly uploadedBytes: number;
   /** Per `(day + "\0" + eventName)` count of raw input rows whose day fell inside the active range. */
   readonly sourceCountsByDayEvent: Map<string, number>;
-  /** Per `(day + "\0" + eventName)` count of accepted `events` rows (may include duplicate event_ids). */
+  /**
+   * Per `(day + "\0" + eventName)` count of accepted `events` rows, counted before identical repeats
+   * are removed (may include duplicate event_ids). Only its keys are read, for RevenueCat detection.
+   */
   readonly acceptedCountsByDayEvent: Map<string, number>;
   /** Per `(day + "\0" + eventName)` count of distinct discarded/rejected rows (for `--verify`). */
   readonly explainedLossByDayEvent: Map<string, number>;
