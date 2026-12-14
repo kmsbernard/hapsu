@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { validateImportParams } from "../../../apps/jobs/src/import-commands.ts";
 import type { WizardUi } from "../src/cf/ui.ts";
 import { type ImportCommandDeps, importCommand } from "../src/commands/import.ts";
+import { MIXPANEL_PROBE_PROGRESS } from "../src/commands/import-mixpanel.ts";
 import { checkLiveRowsBefore } from "../src/import/live-rows.ts";
 import { mixpanelEnvironmentSecrets } from "../src/import/mixpanel-secret.ts";
 import { type EngineConfig, EXIT_FAILED, EXIT_OK, type Io } from "../src/io.ts";
@@ -182,6 +183,7 @@ function scriptedUi(answers: readonly (readonly [string, string | boolean | Erro
   const show = (text: string) => {
     shown.push(text);
   };
+  const spun: string[] = [];
   const ui: WizardUi = {
     intro: show,
     outro: show,
@@ -193,14 +195,17 @@ function scriptedUi(answers: readonly (readonly [string, string | boolean | Erro
     step: show,
     warn: show,
     error: show,
-    spinner: () => ({ stop: () => {}, error: () => {}, cancel: () => {}, message: () => {} }),
+    spinner: (label) => {
+      spun.push(label);
+      return { stop: () => {}, error: () => {}, cancel: () => {}, message: () => {} };
+    },
     select: async <T extends string>(o: { message: string }) => answer(o.message) as T,
     text: async (o) => answer(o.message) as string,
     confirm: async (o) => answer(o.message) as boolean,
     password: async (o) => answer(o.message) as string,
     waitForCondition: async () => ({ kind: "detached" }),
   };
-  return { ui, asked, left, text: () => shown.join("\n") };
+  return { ui, asked, left, spun, text: () => shown.join("\n") };
 }
 
 function expectNoSecrets(text: string): void {
@@ -214,6 +219,8 @@ describe("hapsu import mixpanel", () => {
     expect(text.code, text.stderr).toBe(EXIT_OK);
     expect(text.stdout).toContain("Source:       Mixpanel project 123 (US)");
     expect(text.stdout).toContain("Timezone:     UTC (matches 3 recent events)");
+    // One progress line while the probe downloads the recent export (#269).
+    expect(text.stderr).toContain(`${MIXPANEL_PROBE_PROGRESS}\n`);
     expect(text.stdout).toContain("they usually contain names and email addresses");
     expect(text.stdout).toContain("for all 1,200 profiles");
     expect(text.stdout).toContain("Live rows:    not checked (HAPSU_SQL_TOKEN is not set)");
@@ -779,8 +786,10 @@ describe("hapsu import mixpanel", () => {
     const { code, output } = await h.run("--detach");
     expect(code, output + s.text()).toBe(EXIT_OK);
     expect(s.left).toEqual([]);
-    // One `/export` for credential and timezone, one `/engage` for the profile count, no repeat.
+    // Two `/export` for credential and timezone (this quiet project has too few events on the two
+    // latest dates, so seven follow), one `/engage` for the profile count, no repeat.
     expect(h.mixpanelUrls.map((url) => new URL(url).pathname)).toEqual([
+      "/api/2.0/export",
       "/api/2.0/export",
       "/api/query/engage",
     ]);
@@ -802,6 +811,8 @@ describe("hapsu import mixpanel", () => {
     expect(s.left).toEqual([]);
     expect(h.storedSecret()).toBeUndefined();
     expect(h.runs()).toHaveLength(0);
+    // The guided setup shows the same progress line as a spinner while the probe downloads.
+    expect(s.spun).toContain(MIXPANEL_PROBE_PROGRESS);
   });
 
   it("--verify needs no Mixpanel credential and says what it does not prove", async () => {

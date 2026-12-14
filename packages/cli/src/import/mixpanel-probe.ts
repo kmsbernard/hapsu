@@ -19,7 +19,9 @@ export type ProfileTotals = Awaited<ReturnType<MixpanelClient["countProfiles"]>>
 
 /** Events the timezone check reads. */
 export const TIMEZONE_PROBE_EVENTS = 1_000;
-/** How far back "recent events" goes. */
+/** Dates the timezone check requests first. */
+export const TIMEZONE_PROBE_RECENT_DAYS = 2;
+/** Dates it requests once more when those hold fewer than `TIMEZONE_PROBE_EVENTS` events. */
 export const TIMEZONE_PROBE_DAYS = 7;
 /** Largest median distance between event time and receive time of a correct timezone. */
 export const TIMEZONE_PROBE_MAX_OFFSET_MINUTES = 30;
@@ -56,16 +58,29 @@ export interface EventClocks {
   readonly properties: Readonly<Record<string, unknown>>;
 }
 
+/** What one sampled export request returned. */
+export interface EventSample {
+  readonly clocks: EventClocks[];
+  /** Events in the whole download, sampled or not. */
+  readonly events: number;
+}
+
 /**
- * Reads the clocks of up to `TIMEZONE_PROBE_EVENTS` events spread evenly over the export of the
- * last full days. The export is not in random order: its first lines can all be late arrivals
- * (#269), so the sample keeps every `stride`-th line of the whole download and doubles the stride
- * each time it fills up, which leaves between half and all of `TIMEZONE_PROBE_EVENTS`.
+ * Reads the clocks of up to `TIMEZONE_PROBE_EVENTS` events at evenly spaced positions in the
+ * export of the `days` dates ending yesterday by the UTC calendar. The export is not in random
+ * order: its first lines can all be late arrivals (#269), so the sample keeps every `stride`-th
+ * line of the whole download and doubles the stride each time it fills up, which leaves between
+ * half and all of `TIMEZONE_PROBE_EVENTS`. Positions are in export order, so a busy date weighs
+ * more than a quiet one.
  */
-export async function sampleEventClocks(client: MixpanelClient, now: Date): Promise<EventClocks[]> {
+export async function sampleEventClocks(
+  client: MixpanelClient,
+  now: Date,
+  days: number,
+): Promise<EventSample> {
   // Ends yesterday: in a project timezone behind UTC, the current UTC day may not have begun.
   const toDay = addUtcDays(formatUtcDay(now), -1);
-  const fromDay = addUtcDays(toDay, 1 - TIMEZONE_PROBE_DAYS);
+  const fromDay = addUtcDays(toDay, 1 - days);
   let clocks: EventClocks[] = [];
   let seen = 0;
   let stride = 1;
@@ -100,7 +115,7 @@ export async function sampleEventClocks(client: MixpanelClient, now: Date): Prom
     for (const line of lines) read(line);
   }
   read(rest + decoder.decode());
-  return clocks;
+  return { clocks, events: seen };
 }
 
 export type TimezoneCheck =
@@ -192,7 +207,13 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
     }
   };
 
-  const clocks = await ask(() => sampleEventClocks(client, options.now));
+  // Two dates are enough on a busy project and cheap to read. A quieter one gets seven, which
+  // are small on exactly those projects: at most two export requests.
+  let sample = await ask(() => sampleEventClocks(client, options.now, TIMEZONE_PROBE_RECENT_DAYS));
+  if (!(sample instanceof MixpanelExportError) && sample.events < TIMEZONE_PROBE_EVENTS) {
+    sample = await ask(() => sampleEventClocks(client, options.now, TIMEZONE_PROBE_DAYS));
+  }
+  const clocks = sample instanceof MixpanelExportError ? sample : sample.clocks;
   if (clocks instanceof MixpanelExportError) {
     return {
       ok: false,

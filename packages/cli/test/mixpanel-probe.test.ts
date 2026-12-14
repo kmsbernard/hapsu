@@ -161,17 +161,58 @@ describe("mixpanel probe", () => {
       expect(result).toEqual({ ok: true, clocks: [], profiles: null });
     });
 
-    it("reads the last seven full UTC days in one request and never sends limit", async () => {
+    const dates = (request: { url: URL } | undefined) => [
+      request?.url.searchParams.get("from_date"),
+      request?.url.searchParams.get("to_date"),
+    ];
+
+    it("reads the two latest begun dates in one request and never sends limit", async () => {
       const body = Array.from({ length: TIMEZONE_PROBE_EVENTS + 500 }, () => line(0)).join("\n");
       const { result, requests } = await probe(() => new Response(body));
       expect(result.ok && result.clocks.length).toBeLessThanOrEqual(TIMEZONE_PROBE_EVENTS);
       expect(requests).toHaveLength(1);
+      // NOW is 2026-06-15: yesterday by the UTC calendar has begun in every timezone, today has not.
       expect(Object.fromEntries(requests[0]?.url.searchParams ?? [])).toEqual({
         project_id: "123",
-        from_date: "2026-06-08",
+        from_date: "2026-06-13",
         to_date: "2026-06-14",
         time_in_ms: "true",
       });
+    });
+
+    it("falls back once to seven dates when the two latest hold too few events", async () => {
+      const { result, requests } = await probe((url) => {
+        const days = url.searchParams.get("from_date") === "2026-06-13" ? 2 : 7;
+        const count = days === 2 ? TIMEZONE_PROBE_EVENTS - 1 : TIMEZONE_PROBE_EVENTS + 500;
+        return new Response(Array.from({ length: count }, () => line(days)).join("\n"));
+      });
+      expect(requests.map(dates)).toEqual([
+        ["2026-06-13", "2026-06-14"],
+        ["2026-06-08", "2026-06-14"],
+      ]);
+      if (!result.ok) throw new Error("probe failed");
+      // Only the seven-date sample is kept.
+      expect(new Set(result.clocks.map((c) => c.properties.time))).toEqual(
+        new Set([RECEIVED - 7 * MINUTE]),
+      );
+    });
+
+    it("does not fall back when the two latest dates hold enough events", async () => {
+      const body = Array.from({ length: TIMEZONE_PROBE_EVENTS }, () => line(0)).join("\n");
+      const { requests } = await probe(() => new Response(body));
+      expect(requests.map(dates)).toEqual([["2026-06-13", "2026-06-14"]]);
+    });
+
+    it("reports unchecked after the fallback finds no events either", async () => {
+      const { result, requests } = await probe(() => new Response(""));
+      expect(result).toEqual({ ok: true, clocks: [], profiles: null });
+      expect(requests).toHaveLength(2);
+    });
+
+    it("does not fall back after a failed request", async () => {
+      const { result, requests } = await probe(() => new Response("no", { status: 401 }));
+      expect(result).toMatchObject({ ok: false, reason: "auth" });
+      expect(requests).toHaveLength(1);
     });
 
     // #269: the export is not in random order, and its first 1,000 lines can all be late arrivals.
@@ -196,6 +237,17 @@ describe("mixpanel probe", () => {
         message: expect.stringContaining("9h 00m after"),
       });
       expect(checkTimezone(result.clocks, "Asia/Seoul")).toMatchObject({ status: "ok" });
+    });
+
+    it("still refuses New York read as UTC after a cluster of late events", async () => {
+      // A New York project in June (UTC-4) read as UTC: the prompt events look four hours late.
+      const { result } = await probe(() => new Response(clusteredExport(240)));
+      if (!result.ok) throw new Error("probe failed");
+      expect(checkTimezone(result.clocks, "UTC")).toMatchObject({
+        status: "mismatch",
+        message: expect.stringContaining("4h 00m before"),
+      });
+      expect(checkTimezone(result.clocks, "America/New_York")).toMatchObject({ status: "ok" });
     });
   });
 
