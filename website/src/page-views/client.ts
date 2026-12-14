@@ -5,7 +5,8 @@
  * The SDK is imported as its no-external build (`posthog-js/dist/module.no-external`, which
  * PostHog documents as "No external code loading possible"): the extensions it would otherwise
  * download at run time (session recording, surveys, exception capture, toolbar) cannot load.
- * The options below switch every capture feature off as well. (The smaller slim bundle is
+ * The options below switch every automatic capture feature off as well; the only other events
+ * are the named ones in `events.ts`, captured explicitly (issue #273). (The smaller slim bundle is
  * marked experimental by PostHog, so it is not used.)
  *
  * `persistence: 'localStorage'` keeps one anonymous random distinct ID per browser in
@@ -46,7 +47,10 @@ export function trackingRefused({ navigator, window }: PrivacySignals): boolean 
   return dnt.some((value) => value === "1" || value === "yes");
 }
 
-/** posthog-js options: one $pageview on load and nothing else; state in localStorage only. */
+/**
+ * posthog-js options: one $pageview on load, and otherwise only the events the site captures by
+ * name (src/page-views/events.ts); state in localStorage only.
+ */
 export function posthogOptions(config: PageViewConfig): Partial<PostHogConfig> {
   return {
     api_host: config.ingestUrl,
@@ -88,6 +92,8 @@ export interface CountOptions extends PrivacySignals {
   readonly localStorage?: () => Storage;
   /** Loads the SDK; the default downloads its chunk only when it is needed. */
   readonly load?: () => Promise<PostHogModule>;
+  /** Called with the started SDK, to add the named click and search events (issue #273). */
+  readonly onStart?: (posthog: PostHogModule["default"]) => void;
 }
 
 /** Prefix of every storage key and cookie posthog-js keeps for this write key. */
@@ -210,6 +216,7 @@ export async function countPageView(
   // Checked again with no await before init: the download may have taken a while.
   if (!localStorageUsable(options.localStorage)) return false;
   posthog.init(config.writeKey, posthogOptions(config));
+  options.onStart?.(posthog);
   return true;
 }
 

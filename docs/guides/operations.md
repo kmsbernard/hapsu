@@ -429,7 +429,7 @@ chmod 600 ~/.config/hapsu/protected-instances.json
 
 ### Standing Instances
 
-The project keeps one standing instance of its own: `hapsu-docs` (label `docs`, project `docs`), which counts page views of the docs site ([Visitor counts](https://github.com/kmsbernard/hapsu/blob/main/website/README.md#visitor-counts), [#250](https://github.com/kmsbernard/hapsu/issues/250)). It is on the maintainer's protected list, so no harness or cleanup job can tear it down. To upgrade it, take `hapsu-docs` off the protected list, run `hapsu upgrade --name hapsu-docs`, and put it back on the list straight afterwards.
+The project keeps one standing instance of its own: `hapsu-docs` (label `docs`, project `docs`), which counts page views, a few named clicks and search queries of the docs site ([Visitor counts](https://github.com/kmsbernard/hapsu/blob/main/website/README.md#visitor-counts), [#250](https://github.com/kmsbernard/hapsu/issues/250)). It is on the maintainer's protected list, so no harness or cleanup job can tear it down. To upgrade it, take `hapsu-docs` off the protected list, run `hapsu upgrade --name hapsu-docs`, and put it back on the list straight afterwards.
 
 ---
 
