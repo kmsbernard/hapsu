@@ -1,7 +1,8 @@
 /**
  * Read-only checks of a Mixpanel service account before `hapsu import mixpanel` stores it
- * (spec `6.9.mixpanel`, design §3.3): one small `/export` request for the credential and the
- * project timezone, and one `/engage` request for the profile count.
+ * (spec `6.9.mixpanel`, design §3.3): one or two `/export` requests (before retries) for the
+ * credential and the project timezone, each read in full, and one `/engage` request for the
+ * profile count.
  */
 
 import {
@@ -207,8 +208,10 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
     }
   };
 
-  // Two dates are enough on a busy project and cheap to read. A quieter one gets seven, which
-  // are small on exactly those projects: at most two export requests.
+  // Two dates are enough on a busy project. Fewer than `TIMEZONE_PROBE_EVENTS` rows there also
+  // reads seven, which can be large when earlier dates were busy (a weekday-only project on a
+  // Monday). At most two export requests before retries; each may retry once, all count toward
+  // the export quota.
   let sample = await ask(() => sampleEventClocks(client, options.now, TIMEZONE_PROBE_RECENT_DAYS));
   if (!(sample instanceof MixpanelExportError) && sample.events < TIMEZONE_PROBE_EVENTS) {
     sample = await ask(() => sampleEventClocks(client, options.now, TIMEZONE_PROBE_DAYS));
