@@ -213,9 +213,9 @@ Check:
      - PostHog, Expo Go: out of v0
      - Mixpanel, web: `mixpanel-browser` 2.87.0
      - Mixpanel, Python server: `mixpanel` 5.6.0
-     - Mixpanel, React Native, iOS native: `mixpanel-react-native` 4.1.0 (`mixpanel-swift` 7.1.0)
-     - Mixpanel, React Native, Android native: `mixpanel-react-native` 4.1.0 (`mixpanel-android` 8.12.0)
-     - Mixpanel, React Native, pure-JS mode (Expo Go): `mixpanel-react-native` 4.1.0
+     - Mixpanel, React Native, iOS native: `mixpanel-react-native` 4.1.1 (`mixpanel-swift` 7.1.0)
+     - Mixpanel, React Native, Android native: `mixpanel-react-native` 4.1.1 (`mixpanel-android` 8.12.0)
+     - Mixpanel, React Native, pure-JS mode (Expo Go): `mixpanel-react-native` 4.1.1
      - RevenueCat webhook: a signed delivery on `POST /webhooks/revenuecat` is stored
      <!-- hapsu:m3-sources:end -->
    - Query all 10 Remote MCP tools

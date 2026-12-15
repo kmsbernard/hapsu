@@ -1,0 +1,102 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a27b0d-8a44-71ae-9c73-5ff755d3366d",
+      "received_at": "2026-12-15T18:53:34.914000Z",
+      "sent_at": "2026-12-15T18:53:34.912000Z",
+      "occurred_at": "2026-12-15T18:53:34.662000Z",
+      "original_at": "2026-12-15T18:53:34.660000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Synthetic Identified",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "session_id": "01a27b0d-85c0-74ad-aab0-23b4acc5edcf",
+      "platform": "web",
+      "os_name": "android",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$device": "Android",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:62550",
+        "$browser_version": 159,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 1996,
+        "$viewport_width": 981,
+        "$insert_id": "0ajvhz2gbhq6dtmr",
+        "$time": 1797360814.66,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-12-15T18:53:33.489Z",
+        "$configured_session_timeout_ms": 1800000,
+        "distinct_id": "synthetic-web-user",
+        "$user_id": "synthetic-web-user",
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 1,
+        "$referring_domain": "localhost:62550",
+        "$active_feature_flags": [],
+        "$feature_flag_payloads": {},
+        "hapsu_step": "posthog-android#7",
+        "$config_defaults": "unset",
+        "$session_id": "01a27b0d-85c0-74ad-aab0-23b4acc5edcf",
+        "$window_id": "01a27b0d-85c0-74ad-aab0-23b5cf25c8f7",
+        "$session_entry_referrer": "http://localhost:62550/",
+        "$session_entry_referring_domain": "localhost:62550",
+        "$session_entry_url": "http://127.0.0.1:62550/landing",
+        "$session_entry_host": "127.0.0.1:62550",
+        "$session_entry_pathname": "/landing",
+        "$recording_status": "disabled",
+        "$lib_custom_api_host": "http://127.0.0.1:62552",
+        "$pageview_id": "01a27b0d-86c5-705b-b1bc-97e69ec8543f",
+        "$browser_type": "bot",
+        "$is_identified": true,
+        "$process_person_profile": true,
+        "$lib_rate_limit_remaining_tokens": 99
+      },
+      "context": {
+        "os": {
+          "name": "Android"
+        },
+        "device": {
+          "id": "01a27b0d-85b3-748a-8e32-5a11e1f4b309"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "groups": {
+            "company": "synthetic-web-group"
+          },
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 412,
+          "height": 915
+        },
+        "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+        "library": {
+          "name": "web",
+          "version": "1.462.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62550/spa?step=2#details",
+          "path": "/spa",
+          "referrer": "http://localhost:62550/"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.462.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

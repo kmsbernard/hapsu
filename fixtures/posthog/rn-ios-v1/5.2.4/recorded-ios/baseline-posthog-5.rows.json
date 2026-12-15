@@ -1,0 +1,90 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a27b01-8652-7aaf-830f-3460ac185db9",
+      "received_at": "2026-12-15T18:40:27.835000Z",
+      "sent_at": "2026-12-15T18:40:27.834000Z",
+      "occurred_at": "2026-12-15T18:40:27.219000Z",
+      "original_at": "2026-12-15T18:40:27.218000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-ph-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-ph-user-1",
+      "anonymous_id": "01a27aff-bc8c-7968-891f-664721e0fd27",
+      "session_id": "01a27b01-7c18-7b4b-abe8-f9143c9b8535",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "$anon_distinct_id": "01a27aff-bc8c-7968-891f-664721e0fd27",
+        "$set_once": {
+          "first_login": "2026-11-29"
+        },
+        "$recording_status": "disabled"
+      },
+      "traits": {
+        "email": "a@example.com",
+        "plan": "pro",
+        "hapsu_step": "baseline-posthog#3"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Home",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.2.4"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.2.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "01a27aff-bc8c-7968-891f-664721e0fd27",
+      "to_id": "rn-ph-user-1",
+      "received_at": "2026-12-15T18:40:27.835000Z",
+      "occurred_at": "2026-12-15T18:40:27.219000Z",
+      "event_id": "01a27b01-8652-7aaf-830f-3460ac185db9",
+      "edge_type": "identify",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

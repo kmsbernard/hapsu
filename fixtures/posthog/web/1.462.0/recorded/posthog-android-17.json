@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-android",
+  "seq": 17,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.462.0",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-15T18:53:34.914Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:62550",
+      "referer": "http://127.0.0.1:62550/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE51VbWvcOBD+K2a6H1qwHcuva5fjKOXeSAOFpBykFCHLY1sXW/JJ8m42If/9kHfTbNKkLbewHzzzPBrp0cyjW2CToFe4gwqmntPf353+9jP/KAIfamZ5D9XnW5hn0UAFEWFxUUdNsGZpGhSEYVDyIgmyti2yrEmSPG/AB9ygtFDB+U7aHq3g3l8NSitagS49aTWhtgINVLewUgYqeCcbrYTLrmqttgY1VPC+12pEF2twIzg+xu1j1O4mlzhTtRgWrBUj3ijpgp8u3h9HqGpbgxaqyIcVn7VGaemsB6igt3aqTk5IXIRRGIWkyuMsi07MxH41Fqdf4lcNWiYG49brlXHHewJ2mYnZXrLR1XZcF9JsS2eDmrJur8qZuhHDwE6yMPJefxByvn7rHY7lkfSt91Fc4+AVb7x30zTg31ifCnuSJUWY5N7r0z8vzj743iCu0PsD+ZV64+1VOiFZGUbhmmRpmHt7Nbxz1jItDuQjbekGtRFKQkWy8ig8MNnNrHPbRxl8OodncnTS2IrrBeLyhmtESXsUXW+hKkn2ENyKxvZQpST2YbURuJ2Utl+hpCzz4/gBXa6JD6tB1FDBFmvYfzxsGUiY5nG46C2kQW3pvjnZP5v+Ju7q/t+8saO+v3moSFEWSR6tSRrmrqJprmgjjKW8Z1Kiu385jfv1hBVsEDfMCiXpng5xFOcBiQOSXZB1lSVVkoTpurx0DK5kK7pZY0MNGnPPUrOlo4GKrCP388HVE5If9mruJyPYYh249jjq6CejltVJUKRrFqwxiYOMEYKkTeskKh1naa3vrNlpNU/LoHE1TkzuvkEuCLi71wXruaN4bVG6wxjqJKEj2l4divBeK6nmZRJeZjgR9gq4GcAWtV5m+jBog+JscHN0GDT4ihKyo40amXBX/QTmUIxbsUHaIrOzRtoOrDNQff7iw+o4Rie2GxRr3NHvfOjZZGbqRtkZoTK2V13A9lP3qgAfrLpC+X9M8tABtMGWzYN1ZjZL5zJOnkNHPL1RHgVFypqAsToK4qROGecZNrx1pK2Qjdr+kJPxNs74ui2OC6G0ekd/Tu7nOD8S/zHnu9Y5MNkI2X3Letk9H+OOvfRoMY1cafdBjWV2dno3wrB6WN6WxSr4bKwaqXv5DsWe3WO8d+wOnQM91TvnWVBEWR3UpOZBWWBeIl9nadIem+Lh8anVct3CUPHw0FVWz+gqaMXRGDqhNkrSSavWvVT3abdhzSzSQYzCUo1OfXe8pSMNVGV554MbJ2PZOD1rR87Xoku4++KDcW8asy/AShJfwt1/yLh/NhUIAAA=",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a27b0d-8a44-71ae-9c73-5ff755d3366d\",\"event\":\"Synthetic Identified\",\"properties\":{\"$os\":\"Android\",\"$browser\":\"Chrome\",\"$device\":\"Android\",\"$device_type\":\"Mobile\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:62550/spa?step=2#details\",\"$host\":\"127.0.0.1:62550\",\"$pathname\":\"/spa\",\"$raw_user_agent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":915,\"$screen_width\":412,\"$viewport_height\":1996,\"$viewport_width\":981,\"$lib\":\"web\",\"$lib_version\":\"1.462.0\",\"$insert_id\":\"0ajvhz2gbhq6dtmr\",\"$time\":1797360814.66,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-15T18:53:33.489Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"synthetic-web-user\",\"$device_id\":\"01a27b0d-85b3-748a-8e32-5a11e1f4b309\",\"$user_id\":\"synthetic-web-user\",\"$groups\":{\"company\":\"synthetic-web-group\"},\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"http://localhost:62550/\",\"$referring_domain\":\"localhost:62550\",\"$active_feature_flags\":[],\"$feature_flag_payloads\":{},\"hapsu_step\":\"posthog-android#7\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a27b0d-85c0-74ad-aab0-23b4acc5edcf\",\"$window_id\":\"01a27b0d-85c0-74ad-aab0-23b5cf25c8f7\",\"$session_entry_referrer\":\"http://localhost:62550/\",\"$session_entry_referring_domain\":\"localhost:62550\",\"$session_entry_url\":\"http://127.0.0.1:62550/landing\",\"$session_entry_host\":\"127.0.0.1:62550\",\"$session_entry_pathname\":\"/landing\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:62552\",\"$pageview_id\":\"01a27b0d-86c5-705b-b1bc-97e69ec8543f\",\"$browser_type\":\"bot\",\"$is_identified\":true,\"$process_person_profile\":true,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-15T18:53:34.660Z\"}],\"sent_at\":\"2026-12-15T18:53:34.912Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62550",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

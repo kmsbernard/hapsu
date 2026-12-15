@@ -85,9 +85,42 @@ const rawFormat2Files = import.meta.glob<Format2FixtureFile>(
   },
 );
 
+/** `<protocol>` and `<version>` directory names of a `fixtures/<protocol>/web/<version>/recorded/` path. */
+function versionDirOf(fixturePath: string): { protocol: string; version: string } {
+  const parts = fixturePath.split("/");
+  const recordedIdx = parts.lastIndexOf("recorded");
+  return { protocol: parts[recordedIdx - 3] ?? "", version: parts[recordedIdx - 1] ?? "" };
+}
+
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+// Older recordings stay committed as evidence after a pin bump; this suite replays the newest
+// recorded version per protocol (the current pin).
+const newestVersion = new Map<string, string>();
+for (const metaPath of Object.keys(rawMetaFiles)) {
+  const { protocol, version } = versionDirOf(metaPath);
+  const current = newestVersion.get(protocol);
+  if (current === undefined || compareVersions(version, current) > 0) {
+    newestVersion.set(protocol, version);
+  }
+}
+function isNewest(fixturePath: string): boolean {
+  const { protocol, version } = versionDirOf(fixturePath);
+  return newestVersion.get(protocol) === version;
+}
+
 const fixtures: Record<string, Recording> = (() => {
   const metaByScenario = new Map<string, JourneyMeta>();
   for (const [metaPath, meta] of Object.entries(rawMetaFiles)) {
+    if (!isNewest(metaPath)) continue;
     const fileName = metaPath.slice(metaPath.lastIndexOf("/") + 1);
     const slug = fileName.slice(0, -".meta.json".length);
     metaByScenario.set(slug, meta);
@@ -107,7 +140,8 @@ const fixtures: Record<string, Recording> = (() => {
     });
   }
 
-  for (const f2 of Object.values(rawFormat2Files)) {
+  for (const [f2Path, f2] of Object.entries(rawFormat2Files)) {
+    if (!isNewest(f2Path)) continue;
     const slug = f2.scenario;
     const meta = metaByScenario.get(slug);
     const rec = grouped.get(slug);

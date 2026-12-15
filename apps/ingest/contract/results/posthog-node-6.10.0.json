@@ -1,0 +1,1344 @@
+{
+  "sdk": "posthog-node",
+  "version": "6.10.0",
+  "node": "v24.23.0",
+  "mode": "faults",
+  "upstream": "stub",
+  "sender": "node-v1",
+  "ran_at": "2026-12-15T16:37:09Z",
+  "verdict": "PASS",
+  "checks_passed": 49,
+  "checks_failed": 0,
+  "happy_path": {
+    "all_call_types": {
+      "requests": ["POST /i/v1/analytics/events (5 events)"],
+      "headers": [
+        [
+          "accept",
+          "accept-encoding",
+          "accept-language",
+          "authorization",
+          "connection",
+          "content-length",
+          "content-type",
+          "host",
+          "posthog-attempt",
+          "posthog-request-id",
+          "posthog-request-timestamp",
+          "posthog-sdk-info",
+          "sec-fetch-mode",
+          "user-agent"
+        ]
+      ]
+    },
+    "rich_payloads": {
+      "rich-plain": {
+        "requests": [
+          {
+            "path": "/i/v1/analytics/events",
+            "events": 10,
+            "content_encoding": null,
+            "wire_bytes": 5757
+          },
+          {
+            "path": "/i/v1/ai/events",
+            "events": 1,
+            "content_encoding": null,
+            "wire_bytes": 379
+          }
+        ],
+        "encodings": ["none"]
+      },
+      "rich-default-gzip": {
+        "requests": [
+          {
+            "path": "/i/v1/analytics/events",
+            "events": 10,
+            "content_encoding": "gzip",
+            "wire_bytes": 1688
+          },
+          {
+            "path": "/i/v1/ai/events",
+            "events": 1,
+            "content_encoding": "gzip",
+            "wire_bytes": 272
+          }
+        ],
+        "encodings": ["gzip"]
+      }
+    }
+  },
+  "aux_calls": {
+    "remote_evaluation": {
+      "isFeatureEnabled": false,
+      "getAllFlags": {},
+      "side_calls": ["POST /flags/?v=4 -> 200", "POST /flags/?v=4 -> 200"]
+    }
+  },
+  "unknown_requests": [],
+  "retry_table": {
+    "400": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [400],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [400],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      }
+    },
+    "401": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [401],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [401],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      }
+    },
+    "403": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [403],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [403],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      }
+    },
+    "404": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [404, 404, 404, 404],
+        "delays_s": [0.12, 0.21, 0.36],
+        "total_s": 0.69,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [404, 200],
+        "delays_s": [0.09],
+        "total_s": 0.09,
+        "outcome": "delivered",
+        "same_request_id": true,
+        "on_error": 0
+      }
+    },
+    "408": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [408, 408, 408, 408],
+        "delays_s": [0.11, 0.23, 0.5],
+        "total_s": 0.84,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [408, 200],
+        "delays_s": [0.12],
+        "total_s": 0.12,
+        "outcome": "delivered",
+        "same_request_id": true,
+        "on_error": 0
+      }
+    },
+    "413": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [413],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [413],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      }
+    },
+    "415": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [415],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [415],
+        "delays_s": [],
+        "total_s": 0,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      }
+    },
+    "429": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [429, 429, 429, 429],
+        "delays_s": [0.12, 0.23, 0.37],
+        "total_s": 0.72,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [429, 200],
+        "delays_s": [0.13],
+        "total_s": 0.13,
+        "outcome": "delivered",
+        "same_request_id": true,
+        "on_error": 0
+      }
+    },
+    "500": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [500, 500, 500, 500],
+        "delays_s": [0.08, 0.23, 0.4],
+        "total_s": 0.71,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [500, 200],
+        "delays_s": [0.09],
+        "total_s": 0.09,
+        "outcome": "delivered",
+        "same_request_id": true,
+        "on_error": 0
+      }
+    },
+    "503": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [503, 503, 503, 503],
+        "delays_s": [0.1, 0.23, 0.33],
+        "total_s": 0.65,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [503, 200],
+        "delays_s": [0.08],
+        "total_s": 0.08,
+        "outcome": "delivered",
+        "same_request_id": true,
+        "on_error": 0
+      }
+    },
+    "429+Retry-After": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [429, 429, 429, 429],
+        "delays_s": [2, 2, 2],
+        "total_s": 6.01,
+        "outcome": "dropped",
+        "same_request_id": true,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [429, 200],
+        "delays_s": [2],
+        "total_s": 2,
+        "outcome": "delivered",
+        "same_request_id": true,
+        "on_error": 0
+      }
+    },
+    "drop": {
+      "persistent": {
+        "attempts": 12,
+        "statuses": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "delays_s": [0.08, 0.25, 0.42, 0, 0.08, 0.18, 0.32, 0, 0.11, 0.21, 0.49],
+        "total_s": 2.15,
+        "outcome": "dropped",
+        "same_request_id": false,
+        "on_error": 1
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [0, 200],
+        "delays_s": [0.12],
+        "total_s": 0.12,
+        "outcome": "delivered",
+        "same_request_id": true,
+        "on_error": 0
+      }
+    }
+  },
+  "fault_scenarios": [
+    {
+      "id": "node-v1-400-persistent",
+      "status": 400,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 14,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-82fdc02b5fd1 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 400: {\"error\":\"stub_fault_400\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-400-transient",
+      "status": 400,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 14,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-82fec3ffebdb to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 400: {\"error\":\"stub_fault_400\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-401-persistent",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 15,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-82ffe16c66c5 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 401: {\"error\":\"stub_fault_401\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-401-transient",
+      "status": 401,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 15,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-83007516d2e9 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 401: {\"error\":\"stub_fault_401\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-403-persistent",
+      "status": 403,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [403],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 16,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-8301bf6ddd3d to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 403: {\"error\":\"stub_fault_403\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-403-transient",
+      "status": 403,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [403],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 19,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-83020e5aef8d to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 403: {\"error\":\"stub_fault_403\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-404-persistent",
+      "status": 404,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 4,
+      "statuses": [404, 404, 404, 404],
+      "delays_s": [0.12, 0.21, 0.36],
+      "total_s": 0.69,
+      "elapsed_ms": 704,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-83039e7f6a92 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 404: {\"error\":\"stub_fault_404\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-404-transient",
+      "status": 404,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 2,
+      "statuses": [404, 200],
+      "delays_s": [0.09],
+      "total_s": 0.09,
+      "elapsed_ms": 106,
+      "outcome": "delivered",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-408-persistent",
+      "status": 408,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 4,
+      "statuses": [408, 408, 408, 408],
+      "delays_s": [0.11, 0.23, 0.5],
+      "total_s": 0.84,
+      "elapsed_ms": 856,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-8305df5f4725 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 408: {\"error\":\"stub_fault_408\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-408-transient",
+      "status": 408,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 2,
+      "statuses": [408, 200],
+      "delays_s": [0.12],
+      "total_s": 0.12,
+      "elapsed_ms": 135,
+      "outcome": "delivered",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-413-persistent",
+      "status": 413,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 18,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-83071a2d1f6e to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 413: {\"error\":\"stub_fault_413\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-413-transient",
+      "status": 413,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 19,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-8308f3166c49 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 413: {\"error\":\"stub_fault_413\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-415-persistent",
+      "status": 415,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [415],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 19,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-830925f75121 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 415: {\"error\":\"stub_fault_415\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-415-transient",
+      "status": 415,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 1,
+      "statuses": [415],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 19,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-830adf2b0b16 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 415: {\"error\":\"stub_fault_415\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-429-ra-persistent",
+      "status": 429,
+      "retry_after": "2",
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [2, 2, 2],
+      "total_s": 6.01,
+      "elapsed_ms": 6024,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-830bc696bd9c to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 429: {\"error\":\"stub_fault_429\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-429-ra-transient",
+      "status": 429,
+      "retry_after": "2",
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [2],
+      "total_s": 2,
+      "elapsed_ms": 2021,
+      "outcome": "delivered",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-429-persistent",
+      "status": 429,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [0.12, 0.23, 0.37],
+      "total_s": 0.72,
+      "elapsed_ms": 741,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-830defbd7c4c to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 429: {\"error\":\"stub_fault_429\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-429-transient",
+      "status": 429,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [0.13],
+      "total_s": 0.13,
+      "elapsed_ms": 145,
+      "outcome": "delivered",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-500-persistent",
+      "status": 500,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 4,
+      "statuses": [500, 500, 500, 500],
+      "delays_s": [0.08, 0.23, 0.4],
+      "total_s": 0.71,
+      "elapsed_ms": 724,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4f-73b7-af39-830f6e486b4a to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 500: {\"error\":\"stub_fault_500\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-500-transient",
+      "status": 500,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 2,
+      "statuses": [500, 200],
+      "delays_s": [0.09],
+      "total_s": 0.09,
+      "elapsed_ms": 108,
+      "outcome": "delivered",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-503-persistent",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 4,
+      "statuses": [503, 503, 503, 503],
+      "delays_s": [0.1, 0.23, 0.33],
+      "total_s": 0.65,
+      "elapsed_ms": 665,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c50-7440-9c44-eeccb14d10a6 to /i/v1/analytics/events did not fully deliver: 0 dropped, 3 undelivered (Capture V1 request failed with HTTP 503: {\"error\":\"stub_fault_503\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-503-transient",
+      "status": 503,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 2,
+      "statuses": [503, 200],
+      "delays_s": [0.08],
+      "total_s": 0.08,
+      "elapsed_ms": 99,
+      "outcome": "delivered",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-drop-persistent",
+      "status": 0,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": false,
+      "attempts": 12,
+      "statuses": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "delays_s": [0.08, 0.25, 0.42, 0, 0.08, 0.18, 0.32, 0, 0.11, 0.21, 0.49],
+      "total_s": 2.15,
+      "elapsed_ms": 2167,
+      "outcome": "dropped",
+      "same_request_id": false,
+      "posthog_attempt_headers": ["1", "2", "3", "4", "1", "2", "3", "4", "1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "3 event(s) for /i/v1/analytics/events were still queued when shutdown ended and were not sent"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-drop-transient",
+      "status": 0,
+      "retry_after": null,
+      "mode": "transient",
+      "immediate": false,
+      "attempts": 2,
+      "statuses": [0, 200],
+      "delays_s": [0.12],
+      "total_s": 0.12,
+      "elapsed_ms": 141,
+      "outcome": "delivered",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-400-immediate",
+      "status": 400,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": true,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 14,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4e-754f-8c9c-164fd20bda49 to /i/v1/analytics/events did not fully deliver: 0 dropped, 1 undelivered (Capture V1 request failed with HTTP 400: {\"error\":\"stub_fault_400\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-401-immediate",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": true,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0,
+      "elapsed_ms": 14,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4e-754f-8c9c-1650e7904131 to /i/v1/analytics/events did not fully deliver: 0 dropped, 1 undelivered (Capture V1 request failed with HTTP 401: {\"error\":\"stub_fault_401\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-404-immediate",
+      "status": 404,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": true,
+      "attempts": 4,
+      "statuses": [404, 404, 404, 404],
+      "delays_s": [0.11, 0.25, 0.47],
+      "total_s": 0.83,
+      "elapsed_ms": 840,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4e-754f-8c9c-1651a46d6f6c to /i/v1/analytics/events did not fully deliver: 0 dropped, 1 undelivered (Capture V1 request failed with HTTP 404: {\"error\":\"stub_fault_404\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-429-ra-immediate",
+      "status": 429,
+      "retry_after": "2",
+      "mode": "persistent",
+      "immediate": true,
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [2.01, 2, 2],
+      "total_s": 6.01,
+      "elapsed_ms": 6024,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4e-754f-8c9c-1652ed4bc9b4 to /i/v1/analytics/events did not fully deliver: 0 dropped, 1 undelivered (Capture V1 request failed with HTTP 429: {\"error\":\"stub_fault_429\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    },
+    {
+      "id": "node-v1-503-immediate",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "immediate": true,
+      "attempts": 4,
+      "statuses": [503, 503, 503, 503],
+      "delays_s": [0.09, 0.17, 0.32],
+      "total_s": 0.59,
+      "elapsed_ms": 599,
+      "outcome": "dropped",
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2", "3", "4"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-8c4e-754f-8c9c-1653d03690cc to /i/v1/analytics/events did not fully deliver: 0 dropped, 1 undelivered (Capture V1 request failed with HTTP 503: {\"error\":\"stub_fault_503\"})"
+        }
+      ],
+      "raised_to_caller": null,
+      "aux_requests": []
+    }
+  ],
+  "v1_2xx_responses": [
+    {
+      "id": "200-empty-results",
+      "description": "200 {results: {}} (absent UUIDs treated as ok)",
+      "attempts": 1,
+      "statuses": [200],
+      "event_ids_per_attempt": [
+        ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": []
+    },
+    {
+      "id": "200-explicit-ok",
+      "description": "200 {results: {u1: ok, u2: ok}}",
+      "attempts": 1,
+      "statuses": [200],
+      "event_ids_per_attempt": [
+        ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": []
+    },
+    {
+      "id": "200-partial-drop",
+      "description": "200 {results: {u1: ok, u2: drop}} (terminal per-event drop)",
+      "attempts": 1,
+      "statuses": [200],
+      "event_ids_per_attempt": [
+        ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-a3d7-720f-adbe-b6ecd4718bc7 to /i/v1/analytics/events did not fully deliver: 1 dropped, 0 undelivered"
+        }
+      ]
+    },
+    {
+      "id": "200-partial-retry-transient",
+      "description": "200 {results: {u1: ok, u2: retry}} then 200 {results: {}}",
+      "attempts": 2,
+      "statuses": [200, 200],
+      "event_ids_per_attempt": [
+        ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"],
+        ["fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": []
+    },
+    {
+      "id": "200-legacy-v0-body",
+      "description": "200 {status: 1} (missing results map -> malformed 2xx)",
+      "attempts": 1,
+      "statuses": [200],
+      "event_ids_per_attempt": [
+        ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "name": "CaptureError",
+          "message": "Capture batch 01a27a90-a441-7919-a74d-b2973c3013d0 to /i/v1/analytics/events did not fully deliver: 0 dropped, 2 undelivered (Capture V1 returned an unparseable 200 response body)"
+        }
+      ]
+    }
+  ],
+  "coverage": {
+    "mode": "faults",
+    "upstream": "stub",
+    "sender": "node-v1",
+    "format2_scenarios": [
+      "all-call-types",
+      "batch-rich-plain",
+      "ai-batch-rich-plain",
+      "batch-rich-gzip",
+      "ai-batch-rich-gzip"
+    ],
+    "fault_cases_run": 29,
+    "v1_2xx_cases_run": 5
+  },
+  "checks": [
+    {
+      "name": "journey: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "journey: every ingest request answered 200 on /i/v1/analytics/events",
+      "ok": true,
+      "detail": [["/i/v1/analytics/events", 200]]
+    },
+    {
+      "name": "journey: no unknown requests",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "journey: zero refused keys",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "rich-plain: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-plain: every request answered 200",
+      "ok": true,
+      "detail": [["/i/v1/analytics/events", 200], ["/i/v1/ai/events", 200]]
+    },
+    {
+      "name": "rich-plain: uses /i/v1/analytics/events and /i/v1/ai/events",
+      "ok": true,
+      "detail": ["/i/v1/ai/events", "/i/v1/analytics/events"]
+    },
+    {
+      "name": "rich-plain: no aux calls",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "rich-plain: no unknown requests",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "rich-default-gzip: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-default-gzip: every request answered 200",
+      "ok": true,
+      "detail": [["/i/v1/analytics/events", 200], ["/i/v1/ai/events", 200]]
+    },
+    {
+      "name": "rich-default-gzip: uses /i/v1/analytics/events and /i/v1/ai/events",
+      "ok": true,
+      "detail": ["/i/v1/ai/events", "/i/v1/analytics/events"]
+    },
+    {
+      "name": "rich-default-gzip: no aux calls",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "rich-default-gzip: no unknown requests",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "aux remote flags: every /flags call answered 200",
+      "ok": true,
+      "detail": [["/flags/", 200], ["/flags/", 200]]
+    },
+    {
+      "name": "aux remote flags: no unknown requests",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "node-v1-400-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-400-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-401-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-401-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-403-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-403-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-404-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-404-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-408-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-408-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-413-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-413-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-415-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-415-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-429-ra-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-429-ra-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-429-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-429-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-500-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-500-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-503-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-503-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-drop-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-drop-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-400-immediate: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-401-immediate: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-404-immediate: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-429-ra-immediate: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "node-v1-503-immediate: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "v1-2xx: empty results succeeds with 1 attempt and no error",
+      "ok": true,
+      "detail": {
+        "id": "200-empty-results",
+        "description": "200 {results: {}} (absent UUIDs treated as ok)",
+        "attempts": 1,
+        "statuses": [200],
+        "event_ids_per_attempt": [
+          ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+        ],
+        "same_request_id": true,
+        "posthog_attempt_headers": ["1"],
+        "on_error_calls": []
+      }
+    },
+    {
+      "name": "v1-2xx: partial retry resends only the retry UUID with same PostHog-Request-Id",
+      "ok": true,
+      "detail": {
+        "id": "200-partial-retry-transient",
+        "description": "200 {results: {u1: ok, u2: retry}} then 200 {results: {}}",
+        "attempts": 2,
+        "statuses": [200, 200],
+        "event_ids_per_attempt": [
+          ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"],
+          ["fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+        ],
+        "same_request_id": true,
+        "posthog_attempt_headers": ["1", "2"],
+        "on_error_calls": []
+      }
+    },
+    {
+      "name": "v1-2xx: partial drop is terminal (1 attempt) and invokes on_error",
+      "ok": true,
+      "detail": {
+        "id": "200-partial-drop",
+        "description": "200 {results: {u1: ok, u2: drop}} (terminal per-event drop)",
+        "attempts": 1,
+        "statuses": [200],
+        "event_ids_per_attempt": [
+          ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+        ],
+        "same_request_id": true,
+        "posthog_attempt_headers": ["1"],
+        "on_error_calls": [
+          {
+            "name": "CaptureError",
+            "message": "Capture batch 01a27a90-a3d7-720f-adbe-b6ecd4718bc7 to /i/v1/analytics/events did not fully deliver: 1 dropped, 0 undelivered"
+          }
+        ]
+      }
+    },
+    {
+      "name": "v1-2xx: legacy {status: 1} body is terminal (1 attempt) and invokes on_error",
+      "ok": true,
+      "detail": {
+        "id": "200-legacy-v0-body",
+        "description": "200 {status: 1} (missing results map -> malformed 2xx)",
+        "attempts": 1,
+        "statuses": [200],
+        "event_ids_per_attempt": [
+          ["e3c51886-77f0-5f85-96ec-1d293fa8a194", "fad4363e-1085-5599-8ed7-0fc66b4ee4c7"]
+        ],
+        "same_request_id": true,
+        "posthog_attempt_headers": ["1"],
+        "on_error_calls": [
+          {
+            "name": "CaptureError",
+            "message": "Capture batch 01a27a90-a441-7919-a74d-b2973c3013d0 to /i/v1/analytics/events did not fully deliver: 0 dropped, 2 undelivered (Capture V1 returned an unparseable 200 response body)"
+          }
+        ]
+      }
+    }
+  ]
+}

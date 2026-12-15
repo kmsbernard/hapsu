@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:47:23.444Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/groups/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3siaWQiOjEsIiRzZXQiOnsibmFtZSI6IkFjbWUifSwiJGdyb3VwX2lkIjoiYWNtZSIsIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJHRpbWUiOjE3OTczNjA0NDI4MzksIiRncm91cF9rZXkiOiJjb21wYW55IiwiJG1wX21ldGFkYXRhIjp7IiRtcF9ldmVudF9pZCI6IjkxZTJiZWM2ZDc4NjNiZjEiLCIkbXBfc2Vzc2lvbl9zdGFydF9zZWMiOjAsIiRtcF9zZXNzaW9uX2lkIjoiMDk1M2E4MGYxZTNkYTVmZSIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6M319LHsiJHRpbWUiOjE3OTczNjA0NDI4MzksIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJGdyb3VwX2lkIjoiYWNtZSIsImlkIjoyLCIkbXBfbWV0YWRhdGEiOnsiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjowLCIkbXBfc2Vzc2lvbl9zZXFfaWQiOjQsIiRtcF9zZXNzaW9uX2lkIjoiMDk1M2E4MGYxZTNkYTVmZSIsIiRtcF9ldmVudF9pZCI6ImJmYzQ0N2EwMjcxN2Q4ZTAifSwiJHNldCI6eyJoYXBzdV9zdGVwIjoibXAtcm4jNCJ9LCIkZ3JvdXBfa2V5IjoiY29tcGFueSJ9XQ==",
+    "body_text": "[{\"id\":1,\"$set\":{\"name\":\"Acme\"},\"$group_id\":\"acme\",\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$time\":1797360442839,\"$group_key\":\"company\",\"$mp_metadata\":{\"$mp_event_id\":\"91e2bec6d7863bf1\",\"$mp_session_start_sec\":0,\"$mp_session_id\":\"0953a80f1e3da5fe\",\"$mp_session_seq_id\":3}},{\"$time\":1797360442839,\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$group_id\":\"acme\",\"id\":2,\"$mp_metadata\":{\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":4,\"$mp_session_id\":\"0953a80f1e3da5fe\",\"$mp_event_id\":\"bfc447a02717d8e0\"},\"$set\":{\"hapsu_step\":\"mp-rn#4\"},\"$group_key\":\"company\"}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

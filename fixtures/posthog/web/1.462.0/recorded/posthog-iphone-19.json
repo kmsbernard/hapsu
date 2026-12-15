@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-iphone",
+  "seq": 19,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.462.0",
+    "device": "iPhone 15 (webkit 27.2)"
+  },
+  "received_at": "2026-12-15T18:53:28.925Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:62550",
+      "referer": "http://127.0.0.1:62550/",
+      "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+    },
+    "body_base64": "H4sIAAAAAAAAE51WbW/bRgz+K4KWDy1Q2ZJsvdj7VBTtBmRBCyTZhhbD4XSirJslnXo6xXGC/PeRfotkK427BHEs8iGPLw95erR5LdkS1vbcrnPBPr2//HjOn+va7+yEG5Hb82+PdtvKFD24HvejxE2dyE8TJ+IJOMmMew7nXjSNU9/NeIp2cAeVQfhFzRdwJ2GFslqrGrSR0NjzR/tC4T9bfr5GDX5nd6AbqSqUedEoGNHhF4lWqwY0yq5UIguwrnnGtSRVil4FkIcvuargWcTMuoaDBcmNLOGBMHP79uZDV8JUljWAcbooFK3WGDRrdYHI3Jh6Ph57fjRy8debh34QuOMGhKoowYtcNZTgEYA0NTd5xUs6r4PXfMVaTIZhQTaluVIPsij4GHO13myz+NX68OXW2n63Pl9bXsQCq5BLsK64IMHfb633dV3AX5BcSjMO3WDkjbzAenP5+83VH++22N9ALNVb689tQccYoG9tqzH2go/eNN6VEc2nI69T5+cekE1HXvBq0WLcGDVUzu21PaBjtYZM3m8gpG+EBqhYDnKRY7px4D8LVzI1yKrJbIIyYkettDlAvXA67cp36FlMXSpkgkesILG3D13ejKahvyWOrDA0wzaMbb8X6l/xPV2mdfKQlu2eAHhQNIsmoRu78SgMYwovXbJUNoaJnFcVEA+quuxwqz8CoUiEE4WJ78ReHDgZhAIfph6EFB05kpXYRdGsK5ODkcLB2B0iwjZOaSQv5AM3mAPbhmX7rh86nu94wY0Xz4PJ3KcAp1/JAumUyUWrIWUNNM3eSrWGlThQXuzSDwI3XPvB0Qut2noziUKVNa/WJ8gNwn4i7kIGOBz6eS4KJXhBI7CbC/uAktWCparkklpyBCMUF0beAcuAG8yCZQVfYBTf/kFVV8Zqvi4UTylCDCHnddOyxkBNWwwd5mrhyJoG5ZcY3Rq1hOr/LLhdQVkKGW8LQzuprWgnEB12BT7uuphi17nv8HAS4Ic/SYDDbDILyWglq1StXrWZZoEbR9PM7R6Ei0Gv2XnVHrJ5rfZ9mx8uOhzrFN2dWr289/q47hbsONO4EDU9YDOx21RvHBSeFJDuJ1q0jVElo1trd9hgjP52126vF/Yzl5ORpqC4Psl74pvV2dL7rba7RBK1IYJs0D+mJTOJYc6NboHO1kpgygwvtQbTxseMbpy9mlLR3AArZCkNdoj6QolvuIqJz2ZPm6oZpiq6yh4P++BMCvTRrzV/jz7rnut0bG/3cuP3iBdavle3pmSNajXlWrVFcaQqIZVtOagSHDeUXFTDSlWZzY06oDOgTz0uePpSHKVggph0bCGKYWmjxYk4HQYnmg+IV8PiLBl0UjaiWA7IzWoQXkiW8e39c6SRiyYf8mMG/ejUDJYFark8EX4fdNGIIQeqppeGE3GSDYGlHvTMlvcH2Xljc964/OyYnPc++GxwOg2nQzDE/QHKHzP9lOB9Xvfo3Gdxj7x9zvap2mfoETH7fDyhYZ99fdIdca1LsR6zeoTq86hHnz5rDmR5olugBLyDyvrFN67oq/2E7yUN0YCbF2AzL0bYf1m1OFllDQAA",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a27b0d-72db-7abe-b9a1-aa1748d20fad\",\"event\":\"$pageview\",\"properties\":{\"$os\":\"iOS\",\"$os_version\":\"17.5.0\",\"$browser\":\"Mobile Safari\",\"$device\":\"iPhone\",\"$device_type\":\"Mobile\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:62550/second\",\"$host\":\"127.0.0.1:62550\",\"$pathname\":\"/second\",\"$raw_user_agent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1\",\"$browser_version\":27.2,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":852,\"$screen_width\":393,\"$viewport_height\":1644,\"$viewport_width\":980,\"$lib\":\"web\",\"$lib_version\":\"1.462.0\",\"$insert_id\":\"uqlojcqdkdpbzdmu\",\"$time\":1797360808.668,\"$sdk_dist_channel\":\"npm\",\"$device_id\":\"01a27b0d-6cbc-76b2-8185-fe6c6b241e6b\",\"distinct_id\":\"synthetic-web-user\",\"$initialization_time\":\"2026-12-15T18:53:28.664Z\",\"$configured_session_timeout_ms\":1800000,\"$user_id\":\"synthetic-web-user\",\"$groups\":{\"company\":\"synthetic-web-group\"},\"$referrer\":\"http://localhost:62550/\",\"$referring_domain\":\"localhost:62550\",\"$active_feature_flags\":[],\"$feature_flag_payloads\":{},\"hapsu_step\":\"posthog-iphone#8\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a27b0d-6cc4-76a2-a635-a623beae9396\",\"$window_id\":\"01a27b0d-6cc4-76a2-a635-a624f50874f0\",\"$session_entry_referrer\":\"http://localhost:62550/\",\"$session_entry_referring_domain\":\"localhost:62550\",\"$session_entry_url\":\"http://127.0.0.1:62550/landing\",\"$session_entry_host\":\"127.0.0.1:62550\",\"$session_entry_pathname\":\"/landing\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:62552\",\"$pageview_id\":\"01a27b0d-72db-7abe-b9a1-aa1748d20fad\",\"title\":\"Fixture /second\",\"$browser_type\":\"bot\",\"$is_identified\":true,\"$process_person_profile\":true,\"$lib_rate_limit_remaining_tokens\":99},\"$set_once\":{\"$initial_referrer\":\"http://localhost:62550/\",\"$initial_referring_domain\":\"localhost:62550\",\"$initial_current_url\":\"http://127.0.0.1:62550/landing\",\"$initial_host\":\"127.0.0.1:62550\",\"$initial_pathname\":\"/landing\",\"$initial_utm_source\":null,\"$initial_utm_medium\":null,\"$initial_utm_campaign\":null,\"$initial_utm_content\":null,\"$initial_utm_term\":null,\"$initial_gad_source\":null,\"$initial_mc_cid\":null,\"$initial_gclid\":null,\"$initial_gclsrc\":null,\"$initial_dclid\":null,\"$initial_gbraid\":null,\"$initial_wbraid\":null,\"$initial_fbclid\":null,\"$initial_msclkid\":null,\"$initial_twclid\":null,\"$initial_li_fat_id\":null,\"$initial_igshid\":null,\"$initial_ttclid\":null,\"$initial_rdt_cid\":null,\"$initial_epik\":null,\"$initial_qclid\":null,\"$initial_sccid\":null,\"$initial_oppref\":null,\"$initial_bfcid\":null,\"$initial_irclid\":null,\"$initial__kx\":null,\"$referrer\":\"http://localhost:62550/\",\"$referring_domain\":\"localhost:62550\",\"$current_url\":\"http://127.0.0.1:62550/landing\",\"$host\":\"127.0.0.1:62550\",\"$pathname\":\"/landing\",\"utm_source\":null,\"utm_medium\":null,\"utm_campaign\":null,\"utm_content\":null,\"utm_term\":null,\"gad_source\":null,\"mc_cid\":null,\"gclid\":null,\"gclsrc\":null,\"dclid\":null,\"gbraid\":null,\"wbraid\":null,\"fbclid\":null,\"msclkid\":null,\"twclid\":null,\"li_fat_id\":null,\"igshid\":null,\"ttclid\":null,\"rdt_cid\":null,\"epik\":null,\"qclid\":null,\"sccid\":null,\"oppref\":null,\"bfcid\":null,\"irclid\":null,\"_kx\":null},\"timestamp\":\"2026-12-15T18:53:28.667Z\"}],\"sent_at\":\"2026-12-15T18:53:28.918Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62550",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

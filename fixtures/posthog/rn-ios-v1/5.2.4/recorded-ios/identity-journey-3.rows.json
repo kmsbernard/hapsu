@@ -1,0 +1,200 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a27b02-a143-7649-9451-de6ffeb81e68",
+      "received_at": "2026-12-15T18:41:42.284000Z",
+      "sent_at": "2026-12-15T18:41:42.282000Z",
+      "occurred_at": "2026-12-15T18:41:39.653000Z",
+      "original_at": "2026-12-15T18:41:39.651000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "01a27b01-a5be-748e-bf23-83537cb0ae73",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a27b01-a5be-748e-bf23-83537cb0ae73",
+      "session_id": "01a27b02-a141-7256-9b7d-cec66bd99433",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "from_background": false,
+        "url": "dev.hapsu.rnrecorder:///?__expo_url=http%3A%2F%2F127.0.0.1%3A8081&__expo_disable_fab=1&__expo_disable_auto_launch=1&__expo_disable_onboarding=1",
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.2.4"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.2.4",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a27b02-a448-71c9-8845-652e490440c6",
+      "received_at": "2026-12-15T18:41:42.284000Z",
+      "sent_at": "2026-12-15T18:41:42.282000Z",
+      "occurred_at": "2026-12-15T18:41:40.426000Z",
+      "original_at": "2026-12-15T18:41:40.424000Z",
+      "time_basis": "corrected",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Home",
+      "distinct_id": "01a27b02-a1de-7bc9-82a2-d2c092c1cc47",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a27b02-a1de-7bc9-82a2-d2c092c1cc47",
+      "session_id": "01a27b02-a448-74b2-bfaf-c187115e4b65",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "hapsu_step": "identity-journey#1",
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.2.4"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.2.4",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a27b02-a913-709f-aa85-fb05ba80e000",
+      "received_at": "2026-12-15T18:41:42.284000Z",
+      "sent_at": "2026-12-15T18:41:42.282000Z",
+      "occurred_at": "2026-12-15T18:41:41.653000Z",
+      "original_at": "2026-12-15T18:41:41.651000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "anon_event",
+      "distinct_id": "01a27b02-a1de-7bc9-82a2-d2c092c1cc47",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a27b02-a1de-7bc9-82a2-d2c092c1cc47",
+      "session_id": "01a27b02-a448-74b2-bfaf-c187115e4b65",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "hapsu_step": "identity-journey#3",
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Home",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.2.4"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.2.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

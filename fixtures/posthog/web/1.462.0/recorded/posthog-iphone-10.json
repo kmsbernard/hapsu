@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-iphone",
+  "seq": 10,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.462.0",
+    "device": "iPhone 15 (webkit 27.2)"
+  },
+  "received_at": "2026-12-15T18:53:27.360Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:62550",
+      "referer": "http://127.0.0.1:62550/",
+      "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+    },
+    "body_base64": "H4sIAAAAAAAAE51VbW/bOAz+K4avHzagTizHr7lPw7DdAb1iA9reDRsOgizTsRBbMmS56Qv230fGaet17da7BHEsko/IhyKpW1/0im/h2l/7fSP5+zcn717yC0P/2C+Fk42//nLrj6OqcIeQiSgrwypIpWRBlsQiKIpaBHUGRZFCEYaMcHAJ2qH5US82cKlgh7Lemh6sUzD461v/yOCfrz6coQbf+SXYQRmNMpYtkgVtclRasxvAouzUlKoF70zUwipSVbirBNrhY2M0PIi4u+7hHkFypzq4IZu1f3H+di7hpq4HwDhDFMrRWgyaj7ZFy8a5fr1csihbhPhl6zRKknDZCl0pvaFNGjMQw0cWpOmFa7ToyOEcYMWOj0iHY0r2yTk1N6ptxRLZeq8mHr97bz9eeNO79+HMYxlPvFZtwTsVkgSfXntv+r6Ff6A8UW6ZhsmCLVjivTr58/z0r+PJ9g+QW/Pa+3tK6RIjjLwpH0uWvGNxfkgkwuMFm2X64RQIM5Mjjc2IcWPUoIOLM/8JHe8t1Opqb0L6QVoAzRtQmwbp5kn0INypymFdrYoVyqg+emPdvSlL43guP1gXOZ1Tq0p0sYPSnxbzylnEaTSVjtIYmuP7mi1ducuzPmmS3aXMI3lXAugoK7JVGuZhtmBhTuFVW16pwXHZCK2BKkH33bShckq06kY4dMYnvB+FURqwKGDJOcvXyYryFhb5Z0JIo2u1GS1UfIBhuEOZ0fEOa5/lIX2OffKntDwEO2uwUgZZWkZBzvIkqCGVuIgZpOWs2v8TZs8OynHD4cqBppAGTsR4B64xtNVwrWVjjTbj8HMEUZl4UGlDDdg99qFxWiNFSy1yaBz/3gq7gVemE4pO7JEZWjWiH0Y+OOhpXqGmMZtA9dQQv8Wod2YL+v+MssN5IJ1ajK2j6TNq6n6ieTifH0ZcjNkUUSDSVYKPaFWCgGJVpATaKV2Z3S8xcZ2EeRbX4dwRDgB7zV+Wtqcwv0jiI8xLR9r3qOcH3Pd2z407kMbSAg9TuJHyjZUuyhaqu86V4+BMx+l+Ojh7MsZoGqrTRfJjvn9yDTnlWorrvbpy2IjePL678XW4L0qzrwSF5V0hL1UrjHNdi3YA8m6NRNIcL7ABieOyptvlXk9srHDAW9Vhc1igoyHu+3JF7kXxlcLpAJPR9c9MDhYmn/2v/x77A11Ewj1jtkpWaPYNecJULNgHAAA=",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a27b0d-6cc1-754a-99fa-f7e996e90010\",\"event\":\"$pageview\",\"properties\":{\"$os\":\"iOS\",\"$os_version\":\"17.5.0\",\"$browser\":\"Mobile Safari\",\"$device\":\"iPhone\",\"$device_type\":\"Mobile\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:62550/landing\",\"$host\":\"127.0.0.1:62550\",\"$pathname\":\"/landing\",\"$raw_user_agent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1\",\"$browser_version\":27.2,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":852,\"$screen_width\":393,\"$viewport_height\":1644,\"$viewport_width\":980,\"$lib\":\"web\",\"$lib_version\":\"1.462.0\",\"$insert_id\":\"btbw87p5h5wvc82c\",\"$time\":1797360807.108,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-15T18:53:27.098Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"01a27b0d-6cbc-76b2-8185-fe6c6b241e6b\",\"$device_id\":\"01a27b0d-6cbc-76b2-8185-fe6c6b241e6b\",\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"http://localhost:62550/\",\"$referring_domain\":\"localhost:62550\",\"hapsu_step\":\"posthog-iphone#4\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a27b0d-6cc4-76a2-a635-a623beae9396\",\"$window_id\":\"01a27b0d-6cc4-76a2-a635-a624f50874f0\",\"$session_entry_referrer\":\"http://localhost:62550/\",\"$session_entry_referring_domain\":\"localhost:62550\",\"$session_entry_url\":\"http://127.0.0.1:62550/landing\",\"$session_entry_host\":\"127.0.0.1:62550\",\"$session_entry_pathname\":\"/landing\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:62552\",\"$pageview_id\":\"01a27b0d-6cc1-754a-99fa-f7e996e90010\",\"title\":\"Fixture /landing\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-15T18:53:27.105Z\"}],\"sent_at\":\"2026-12-15T18:53:27.353Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62550",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

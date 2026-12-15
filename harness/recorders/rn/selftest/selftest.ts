@@ -312,8 +312,8 @@ function dataChecks(): void {
     );
   }
   check(
-    `mixpanel-react-native pinned to 4.1.0 in app/package.json`,
-    deps["mixpanel-react-native"] === "4.1.0",
+    `mixpanel-react-native pinned to 4.1.1 in app/package.json`,
+    deps["mixpanel-react-native"] === "4.1.1",
     deps["mixpanel-react-native"],
   );
   check(

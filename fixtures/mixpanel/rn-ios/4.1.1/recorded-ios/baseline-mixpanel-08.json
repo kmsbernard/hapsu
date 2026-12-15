@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 8,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:47:26.517Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3sicHJvcGVydGllcyI6eyIkbWFudWZhY3R1cmVyIjoiQXBwbGUiLCIkYXBwX2J1aWxkX251bWJlciI6IjEiLCIkb3MiOiJpT1MiLCIkcmFkaW8iOiJOb25lIiwiJHNjcmVlbl9oZWlnaHQiOjg3NCwiJGxpYl92ZXJzaW9uIjoiNC4xLjEiLCIkZGV2aWNlX2lkIjoiN0FBNjFCNkMtQjFEOS00REM4LTk2QjktMEEwQzQyQ0FGMEFCIiwidGltZSI6MTc5NzM2MDQ0NTkwMywiJGNhcnJpZXIiOiIiLCJtcF9saWIiOiJyZWFjdC1uYXRpdmUiLCIkbW9kZWwiOiJhcm02NCIsInRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl9ybjAwMDAwMDAwMDEiLCJkaXN0aW5jdF9pZCI6IiRkZXZpY2U6N0FBNjFCNkMtQjFEOS00REM4LTk2QjktMEEwQzQyQ0FGMEFCIiwiJHNjcmVlbl93aWR0aCI6NDAyLCIkb3NfdmVyc2lvbiI6IjI3LjIiLCIkYXBwX3ZlcnNpb25fc3RyaW5nIjoiMS4wLjAiLCIkaGFkX3BlcnNpc3RlZF9kaXN0aW5jdF9pZCI6dHJ1ZX0sImlkIjo2LCIkbXBfbWV0YWRhdGEiOnsiJG1wX2V2ZW50X2lkIjoiNzNiOTAyODc4NzFhYjU4NyIsIiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MCwiJG1wX3Nlc3Npb25fc2VxX2lkIjo1LCIkbXBfc2Vzc2lvbl9pZCI6IjA5NTNhODBmMWUzZGE1ZmUifSwiZXZlbnQiOiJhZnRlcl9yZXNldCJ9XQ==",
+    "body_text": "[{\"properties\":{\"$manufacturer\":\"Apple\",\"$app_build_number\":\"1\",\"$os\":\"iOS\",\"$radio\":\"None\",\"$screen_height\":874,\"$lib_version\":\"4.1.1\",\"$device_id\":\"7AA61B6C-B1D9-4DC8-96B9-0A0C42CAF0AB\",\"time\":1797360445903,\"$carrier\":\"\",\"mp_lib\":\"react-native\",\"$model\":\"arm64\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"distinct_id\":\"$device:7AA61B6C-B1D9-4DC8-96B9-0A0C42CAF0AB\",\"$screen_width\":402,\"$os_version\":\"27.2\",\"$app_version_string\":\"1.0.0\",\"$had_persisted_distinct_id\":true},\"id\":6,\"$mp_metadata\":{\"$mp_event_id\":\"73b90287871ab587\",\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":5,\"$mp_session_id\":\"0953a80f1e3da5fe\"},\"event\":\"after_reset\"}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

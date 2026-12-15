@@ -18,12 +18,12 @@ Pin your SDKs to the tested major/minor ranges below. Wire format, normalization
 | **Segment** | Web | `@segment/analytics-next` (MIT) | recorded with `1.84.4` | Default one-call-per-event transport and the batching strategy both work. Sends no session ID. **Verification scope:** Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed locally as exact wire requests and through a live Cloudflare stack as rewritten JSON payloads; direct browser-to-deployed-Worker E2E and physical mobile browser tests remain ahead of the v0 release. |
 | **Segment** | Python server | `segment-analytics-python` (MIT) | **`2.4.x`** (tested `2.4.0`) | Supports `gzip=True`. Numeric `user_id` values are converted to strings losslessly. |
 | **PostHog** | React Native (Legacy v0) | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Bare/dev builds on iOS and Android (`host` only; posts to `/batch/`). **Expo Go is out of scope in v0.** |
-| **PostHog** | React Native (Capture v1) | `posthog-react-native` (MIT) | **`5.x`** (tested `5.1.0`) | Bare/dev builds on iOS and Android (`host` only; posts to `/i/v1/analytics/events` with `Authorization: Bearer`). Retries `429` (honoring `Retry-After`) and `503` with exponential backoff, persists across app restarts, and halves batches on `413`. **Expo Go is out of scope in v0.** |
-| **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.455.4` | Default transport (`/e/`, headerless gzip) works as is. Feature flags, session replay, and surveys are answered as disabled. **Verification scope:** Playwright recordings across Desktop Chromium, emulated Pixel 7 Chromium, and emulated iPhone 15 WebKit replayed locally as exact wire requests and through a live Cloudflare stack as rewritten JSON payloads; direct browser-to-deployed-Worker E2E and physical mobile browser tests remain ahead of the v0 release. |
+| **PostHog** | React Native (Capture v1) | `posthog-react-native` (MIT) | **`5.x`** (tested `5.2.4`) | Bare/dev builds on iOS and Android (`host` only; posts to `/i/v1/analytics/events` with `Authorization: Bearer`). Retries `429` (honoring `Retry-After`) and `503` with exponential backoff, persists across app restarts, and halves batches on `413`. **Expo Go is out of scope in v0.** |
+| **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.462.0` | Default transport (`/e/`, headerless gzip) works as is. Feature flags, session replay, and surveys are answered as disabled. **Verification scope:** Playwright recordings across Desktop Chromium, emulated Pixel 7 Chromium, and emulated iPhone 15 WebKit replayed locally as exact wire requests and through a live Cloudflare stack as rewritten JSON payloads; direct browser-to-deployed-Worker E2E and physical mobile browser tests remain ahead of the v0 release. |
 | **PostHog** | Python server (Legacy v0) | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | Legacy `/batch/` and `/i/v0/ai/batch/` capture (`api_key` in body). |
-| **PostHog** | Python server (Capture v1) | `posthog` (MIT) | **`8.x` (Capture v1, tested `8.15.2`)** | Current Capture v1 protocol (`/i/v1/analytics/events` and `/i/v1/ai/events`, `Authorization: Bearer`). Supports uncompressed JSON (default) and `capture_compression="gzip"`. |
-| **PostHog** | Node server (Capture v1) | `posthog-node` (MIT) | **`6.x` (Capture v1, tested `6.8.3`)** | Current Capture v1 protocol (`/i/v1/analytics/events` and `/i/v1/ai/events`, `Authorization: Bearer`, `Content-Encoding: gzip` by default). |
-| **Mixpanel** | React Native (iOS native, Android native, & pure-JS / Expo Go) | `mixpanel-react-native` (Apache-2.0) | **`4.x`** (tested `4.1.0`) | Three senders: iOS native (`mixpanel-swift` 7.1.0), Android native (`mixpanel-android` 8.12.0), and pure-JS mode (`AsyncStorage`, works in Expo Go). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported by the same native-mode contract. Pass `serverURL` at `init()` with no trailing slash. |
+| **PostHog** | Python server (Capture v1) | `posthog` (MIT) | **`8.x` (Capture v1, tested `8.17.4`)** | Current Capture v1 protocol (`/i/v1/analytics/events` and `/i/v1/ai/events`, `Authorization: Bearer`). Supports uncompressed JSON (default) and `capture_compression="gzip"`. |
+| **PostHog** | Node server (Capture v1) | `posthog-node` (MIT) | **`6.x` (Capture v1, tested `6.10.0`)** | Current Capture v1 protocol (`/i/v1/analytics/events` and `/i/v1/ai/events`, `Authorization: Bearer`, `Content-Encoding: gzip` by default). |
+| **Mixpanel** | React Native (iOS native, Android native, & pure-JS / Expo Go) | `mixpanel-react-native` (Apache-2.0) | **`4.x`** (tested `4.1.1`) | Three senders: iOS native (`mixpanel-swift` 7.1.0), Android native (`mixpanel-android` 8.12.0), and pure-JS mode (`AsyncStorage`, works in Expo Go). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported by the same native-mode contract. Pass `serverURL` at `init()` with no trailing slash. |
 | **Mixpanel** | Web | `mixpanel-browser` (Apache-2.0) | recorded with `2.87.0` | Batched (default, `verbose=1`) and unbatched transports both work, including `sendBeacon` on `pagehide`. Sends no `sent_at` or `session_id`; `/engage` and `/groups` omit `$insert_id` and `$time` (receive `r1:` IDs). Verified via Playwright recordings across Desktop Chromium, emulated Pixel 7 Chromium, and emulated iPhone 15 WebKit replayed as exact wire requests in CI. |
 | **Mixpanel** | Python server | `mixpanel` (Apache-2.0) | **`5.x`** (tested `5.6.0`) | `Consumer` and `BufferedConsumer` over HTTPS (`api_host` bare hostname, no scheme). `alias()` is hardcoded to `api.mixpanel.com` in the SDK and never reaches Hapsu; `import_data()` (`/import`) is not supported; import history with `hapsu import mixpanel` instead (measured live on a Mixpanel test project and tested offline against sanitized live recordings; the seeded-day live check is tracked in [#246](https://github.com/kmsbernard/hapsu/issues/246), see [Migrating from Mixpanel](./migrating-from-mixpanel.md)). See the synchronous `429` blocking caution below. |
 
@@ -36,7 +36,7 @@ Pin your SDKs to the tested major/minor ranges below. Wire format, normalization
 **Jump to your SDK:**
 - **Segment:** [React Native](#segment--react-native-segmentanalytics-react-native-224x) · [Web](#segment--web-segmentanalytics-next) · [Python](#segment--python-segment-analytics-python-24x)
 - **PostHog:** [React Native](#posthog--react-native-posthog-react-native-4x--5x) · [Web](#posthog--web-posthog-js) · [Python](#posthog--python-posthog-8x-capture-v1--7x-v0) · [Node](#posthog--node-posthog-node-6x-capture-v1)
-- **Mixpanel:** [React Native](#mixpanel--react-native-mixpanel-react-native-410) · [Web](#mixpanel--web-mixpanel-browser-2870) · [Python](#mixpanel--python-mixpanel-560)
+- **Mixpanel:** [React Native](#mixpanel--react-native-mixpanel-react-native-411) · [Web](#mixpanel--web-mixpanel-browser-2870) · [Python](#mixpanel--python-mixpanel-560)
 - **Webhooks:** [RevenueCat](#9-webhook-sources-revenuecat)
 
 Replace `<INGEST_URL>` with your `hapsu-ingest` origin (no trailing slash, e.g. `https://events.example.com` or `https://hapsu-demo-ingest.<subdomain>.workers.dev`) and `<WRITE_KEY>` with a key configured in `INGEST_WRITE_KEYS`.
@@ -177,7 +177,7 @@ posthog.capture({ distinctId: "user-42", event: "order_completed", properties: {
 await posthog.shutdown();
 ```
 
-### Mixpanel — React Native (`mixpanel-react-native` 4.1.0)
+### Mixpanel — React Native (`mixpanel-react-native` 4.1.1)
 
 ```ts
 import { Mixpanel } from "mixpanel-react-native";
@@ -211,7 +211,7 @@ await mixpanel.init(false, {}, "<INGEST_URL>", false);
 
 - **Pass `serverURL` at `init()` with no trailing slash:** Calling `setServerURL()` after `init()` does not reach feature-flag requests on iOS or Android, and a trailing slash produces `//track/` on iOS and in JS mode.
 - **Android loopback caveat:** `mixpanel-android` treats loopback addresses (`127.0.0.1` / `localhost`) as ad-blocked and sends nothing. For local emulator testing, use `10.0.2.2` or a LAN IP instead of `adb reverse`.
-- **Group property updates:** `mixpanel.getGroup(groupKey, groupId).set(prop, value)` takes one key/value pair per call on `mixpanel-react-native` 4.1.0 (unlike `mixpanel.getPeople().set({ ... })`).
+- **Group property updates:** `mixpanel.getGroup(groupKey, groupId).set(prop, value)` takes one key/value pair per call on `mixpanel-react-native` 4.1.0 and 4.1.1 (unlike `mixpanel.getPeople().set({ ... })`).
 - **Standalone native apps:** Standalone `mixpanel-swift` and `mixpanel-android` apps point their server URL at `<INGEST_URL>` (no trailing slash) and are classified as client senders (`mp_lib` `swift`, `iphone`, `android`).
 
 ### Mixpanel — Web (`mixpanel-browser` 2.87.0)
@@ -469,7 +469,7 @@ All three SDK protocols land in the exact same `events` and `identity_edges` tab
 ### HTTP Error Responses & Measured SDK Retry Behavior
 
 > [!NOTE]
-> **Retry summary:** Revoked/unknown keys return `401`, and keys over byte quota return `429` (`quota_exceeded`, `Retry-After <= 60 s`). PostHog legacy RN (`4.87.3`), Python (`7.91.4` / `8.15.2`), and `posthog-node` (`6.8.3`) drop after 4 attempts; `posthog-react-native` `5.1.0` honors `Retry-After` and persists across restarts. Segment RN `2.24.2` retries up to its cap; Segment Python re-queues for up to 30 min. **Do not use Segment RN `<= 2.22.x`** (retries `401` indefinitely).
+> **Retry summary:** Revoked/unknown keys return `401`, and keys over byte quota return `429` (`quota_exceeded`, `Retry-After <= 60 s`). PostHog legacy RN (`4.87.3`), Python (`7.91.4` / `8.15.2` / `8.17.4`), and `posthog-node` (`6.8.3` / `6.10.0`) drop after 4 attempts; `posthog-react-native` `5.1.0` honors `Retry-After` and persists across restarts. Segment RN `2.24.2` retries up to its cap; Segment Python re-queues for up to 30 min. **Do not use Segment RN `<= 2.22.x`** (retries `401` indefinitely).
 
 <details>
 <summary>Expand Segment &amp; PostHog HTTP error &amp; retry matrix</summary>

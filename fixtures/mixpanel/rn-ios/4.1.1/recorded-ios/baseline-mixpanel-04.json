@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 4,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:47:22.209Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3siJG1wX21ldGFkYXRhIjp7IiRtcF9zZXNzaW9uX2lkIjoiMDk1M2E4MGYxZTNkYTVmZSIsIiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MCwiJG1wX3Nlc3Npb25fc2VxX2lkIjowLCIkbXBfZXZlbnRfaWQiOiJkMTY3NGQ4YjhjNmQ2NTQ1In0sIiRoYWRfcGVyc2lzdGVkX2Rpc3RpbmN0X2lkIjp0cnVlLCIkdGltZSI6MTc5NzM2MDQzODMxNywiJGRldmljZV9pZCI6IkMzMDM2MDExLUVGRTQtNEJFOC05NjA3LTEyRDQ5M0Y4REE0OCIsIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJHNldF9vbmNlIjp7IiRpb3NfZGV2aWNlX21vZGVsIjoiYXJtNjQiLCIkaW9zX2FwcF9yZWxlYXNlIjoiMS4wLjAiLCIkaW9zX2xpYl92ZXJzaW9uIjoiNy4xLjAiLCIkYWVfZmlyc3RfYXBwX29wZW5fZGF0ZSI6IjIwMjYtMTItMTVUMTg6NDc6MTguMzExWiIsIiRpb3NfdmVyc2lvbiI6IjI3LjIiLCIkaW9zX2FwcF92ZXJzaW9uIjoiMSIsIiRzd2lmdF9saWJfdmVyc2lvbiI6IjcuMS4wIn0sIiRkaXN0aW5jdF9pZCI6InJuLW1wLXVzZXItMSIsImlkIjoxfSx7IiRkZXZpY2VfaWQiOiJDMzAzNjAxMS1FRkU0LTRCRTgtOTYwNy0xMkQ0OTNGOERBNDgiLCIkc2V0Ijp7IiRsaWJfdmVyc2lvbiI6IjQuMS4xIiwicGxhbiI6InBybyIsIiRpb3NfdmVyc2lvbiI6IjI3LjIiLCIkaW9zX2RldmljZV9tb2RlbCI6ImFybTY0IiwiJHN3aWZ0X2xpYl92ZXJzaW9uIjoiNy4xLjAiLCJtcF9saWIiOiJyZWFjdC1uYXRpdmUiLCIkaW9zX2FwcF9yZWxlYXNlIjoiMS4wLjAiLCIkaW9zX2FwcF92ZXJzaW9uIjoiMSIsImhhcHN1X3N0ZXAiOiJtcC1ybiMzIiwiJGlvc19saWJfdmVyc2lvbiI6IjcuMS4wIn0sIiRoYWRfcGVyc2lzdGVkX2Rpc3RpbmN0X2lkIjp0cnVlLCIkdGltZSI6MTc5NzM2MDQ0MTU5NCwiJHRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl9ybjAwMDAwMDAwMDEiLCIkZGlzdGluY3RfaWQiOiJybi1tcC11c2VyLTEiLCJpZCI6MiwiJHVzZXJfaWQiOiJybi1tcC11c2VyLTEiLCIkbXBfbWV0YWRhdGEiOnsiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjowLCIkbXBfc2Vzc2lvbl9zZXFfaWQiOjEsIiRtcF9ldmVudF9pZCI6ImYwMGZiMjdhN2YzNDNjMDciLCIkbXBfc2Vzc2lvbl9pZCI6IjA5NTNhODBmMWUzZGE1ZmUifX1d",
+    "body_text": "[{\"$mp_metadata\":{\"$mp_session_id\":\"0953a80f1e3da5fe\",\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":0,\"$mp_event_id\":\"d1674d8b8c6d6545\"},\"$had_persisted_distinct_id\":true,\"$time\":1797360438317,\"$device_id\":\"C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$set_once\":{\"$ios_device_model\":\"arm64\",\"$ios_app_release\":\"1.0.0\",\"$ios_lib_version\":\"7.1.0\",\"$ae_first_app_open_date\":\"2026-12-15T18:47:18.311Z\",\"$ios_version\":\"27.2\",\"$ios_app_version\":\"1\",\"$swift_lib_version\":\"7.1.0\"},\"$distinct_id\":\"rn-mp-user-1\",\"id\":1},{\"$device_id\":\"C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"$set\":{\"$lib_version\":\"4.1.1\",\"plan\":\"pro\",\"$ios_version\":\"27.2\",\"$ios_device_model\":\"arm64\",\"$swift_lib_version\":\"7.1.0\",\"mp_lib\":\"react-native\",\"$ios_app_release\":\"1.0.0\",\"$ios_app_version\":\"1\",\"hapsu_step\":\"mp-rn#3\",\"$ios_lib_version\":\"7.1.0\"},\"$had_persisted_distinct_id\":true,\"$time\":1797360441594,\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$distinct_id\":\"rn-mp-user-1\",\"id\":2,\"$user_id\":\"rn-mp-user-1\",\"$mp_metadata\":{\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":1,\"$mp_event_id\":\"f00fb27a7f343c07\",\"$mp_session_id\":\"0953a80f1e3da5fe\"}}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

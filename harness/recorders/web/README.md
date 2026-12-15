@@ -12,7 +12,7 @@ Replay the saved fixtures locally without starting a browser or installing the r
 pnpm --filter @hapsu/ingest exec vitest run test/shell/recorded-web.test.ts
 ```
 
-The pins are `posthog-js@1.455.4`, `@segment/analytics-next@1.84.4` and `playwright@1.65.1`. The desktop and Pixel 7 profiles use Chromium 159.0.8154.6. The iPhone 15 profile uses WebKit 27.2. The engines execute the published npm bundles. **The mobile profiles are emulated. These recordings do not establish real Mobile Safari or Android Chrome device behavior.** Playwright supplies the user agent, screen and device parameters. The recorder sets locale to en-US and timezone to UTC.
+The pins are `posthog-js@1.462.0`, `@segment/analytics-next@1.84.4` and `playwright@1.65.1`. The desktop and Pixel 7 profiles use Chromium 159.0.8154.6. The iPhone 15 profile uses WebKit 27.2. The engines execute the published npm bundles. **The mobile profiles are emulated. These recordings do not establish real Mobile Safari or Android Chrome device behavior.** Playwright supplies the user agent, screen and device parameters. The recorder sets locale to en-US and timezone to UTC.
 
 ## Capture
 
@@ -28,7 +28,7 @@ The recording fails on attempted external traffic. The browser uses a rejecting 
 
 ## Cookieless mode recording (#252)
 
-A separate script records posthog-js `cookieless_mode` traffic with the current SDK, pinned as the `posthog-js-current` alias (`posthog-js@1.458.9`) so the journey fixtures above stay on 1.455.4.
+A separate script records posthog-js `cookieless_mode` traffic with the current SDK, pinned as the `posthog-js-current` alias (`posthog-js@1.458.9`) so the cookieless fixtures stay on 1.458.9 independently of the main `posthog-js` pin.
 
 ```sh
 (source ~/.nvm/nvm.sh && nvm use && cd harness/recorders/web && npm ci --no-audit --no-fund && npm run record:cookieless)
@@ -48,6 +48,6 @@ It uses the same Desktop Chrome setup, loopback collector, guard proxy and conte
 
 ## Output
 
-- Format 2 fixture directories under [fixtures/posthog/web/1.455.4/recorded/](../../../fixtures/posthog/web/1.455.4/recorded/) and [fixtures/segment/web/1.84.4/recorded/](../../../fixtures/segment/web/1.84.4/recorded/) hold one Format 2 JSON per request (`<scenario>-<seq>.json`), sibling `<scenario>.calls.json` (on fresh recordings), and `<scenario>.meta.json` (captured `pages` DOM locations and per-request `checkpoints`).
+- Format 2 fixture directories under [fixtures/posthog/web/1.462.0/recorded/](../../../fixtures/posthog/web/1.462.0/recorded/) (and the earlier `1.455.4/recorded/`) and [fixtures/segment/web/1.84.4/recorded/](../../../fixtures/segment/web/1.84.4/recorded/) hold one Format 2 JSON per request (`<scenario>-<seq>.json`), sibling `<scenario>.calls.json` (on fresh recordings), and `<scenario>.meta.json` (captured `pages` DOM locations and per-request `checkpoints`).
 - [Replay suite](../../../apps/ingest/test/shell/recorded-web.test.ts) submits every captured request to `SELF.fetch`, exactly as the browser sent it, and inspects rows from the fake Pipelines bindings. (When the recording was made the Worker rejected the default event routes and the suite used a rewritten probe for them; it now accepts them, so every request is replayed unchanged.)
 - [Findings and field evidence](https://github.com/kmsbernard/hapsu/blob/ebb2978a161ddcdffc8c6ef9bd03ddf075eb74d4/poc/5/web-recorder/report.md) give the compatibility and freeze decisions. [Recording inventory](https://github.com/kmsbernard/hapsu/blob/ebb2978a161ddcdffc8c6ef9bd03ddf075eb74d4/poc/5/web-recorder/report.json) lists engine versions, request totals, routes and scenario coverage per fixture.

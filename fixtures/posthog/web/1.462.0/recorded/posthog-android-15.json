@@ -1,0 +1,47 @@
+{
+  "format": 2,
+  "scenario": "posthog-android",
+  "seq": 15,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.462.0",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-15T18:53:34.406Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/flags/",
+    "query": "v=4",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:62550",
+      "referer": "http://127.0.0.1:62550/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE42US4+bMBSF/8tVl0AMgST1rqqmm26nm24sYy5gxa+xzWSmUf575cy0jYhH6oIF55z78bqHM0R7RAMU3CzYty/fH/7nIAQKGGSI0ojI5AAUwquJM0YpyhP25RLQQwGTt4sLQM8grHbcvN4Frwm4FODQB2uY89ahjxKvU5+kkVFyxTyO6D16oDDH6Ohmo6zgarYh0l3TdWQDxTotzcQGq7lMT7eK36bF4j2ayBav/uHrZl+RilT1O15xM0gz3c4lGlBYJW8TjsfZcI1AIQdYombBLl4gULMotbI0DnLRWUtw7bicTN60JqKJWS+ivydOfPjoPrRgIn3e9YRQeTV4cScP+XDveUY+5eWxz0J0EOqY0eMpG1eSjfxtX1eOnMKc48Qsxw8x+1rQyeOd+JRFBJEDWOc8jndyP+bC0mfJ7PjyR4vy2hh84dopTKunZA8UTti/n7Bn9EHa1JC6andNRVIXr6VcVfFvgc/gFDc32MslXUnjL2vSpv94/JrgAz5LgW//BlLzZt+ToTx0/bbctwdeHnDblB2va6zHtt+Sz1BASC3kqVMNaXZl3ZR191gfaLel27ZqSfcTLr8BfPrtWbAEAAA=",
+    "body_text": "{\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"distinct_id\":\"synthetic-web-user\",\"groups\":{\"company\":\"synthetic-web-group\"},\"person_properties\":{\"$initial_referrer\":\"http://localhost:62550/\",\"$initial_referring_domain\":\"localhost:62550\",\"$initial_current_url\":\"http://127.0.0.1:62550/landing\",\"$initial_host\":\"127.0.0.1:62550\",\"$initial_pathname\":\"/landing\",\"$initial_utm_source\":null,\"$initial_utm_medium\":null,\"$initial_utm_campaign\":null,\"$initial_utm_content\":null,\"$initial_utm_term\":null,\"$initial_gad_source\":null,\"$initial_mc_cid\":null,\"$initial_gclid\":null,\"$initial_gclsrc\":null,\"$initial_dclid\":null,\"$initial_gbraid\":null,\"$initial_wbraid\":null,\"$initial_fbclid\":null,\"$initial_msclkid\":null,\"$initial_twclid\":null,\"$initial_li_fat_id\":null,\"$initial_igshid\":null,\"$initial_ttclid\":null,\"$initial_rdt_cid\":null,\"$initial_epik\":null,\"$initial_qclid\":null,\"$initial_sccid\":null,\"$initial_oppref\":null,\"$initial_bfcid\":null,\"$initial_irclid\":null,\"$initial__kx\":null,\"tier\":\"example\",\"$lib\":\"web\",\"$lib_version\":\"1.462.0\"},\"group_properties\":{\"company\":{\"plan\":\"example\"}},\"timezone\":\"UTC\",\"$device_id\":\"01a27b0d-85b3-748a-8e32-5a11e1f4b309\",\"sent_at\":\"2026-12-15T18:53:34.405Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62550",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "flags": {},
+      "errorsWhileComputingFlags": false,
+      "quotaLimited": [],
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "sessionRecording": false,
+      "surveys": false
+    }
+  }
+}

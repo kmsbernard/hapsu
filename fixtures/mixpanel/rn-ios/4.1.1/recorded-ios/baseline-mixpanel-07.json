@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 7,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:47:24.060Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3siZXZlbnQiOiIkY3JlYXRlX2FsaWFzIiwiaWQiOjUsIiRtcF9tZXRhZGF0YSI6eyIkbXBfZXZlbnRfaWQiOiJjNDA2OWNmZGNiYjRhNjUyIiwiJG1wX3Nlc3Npb25faWQiOiIwOTUzYTgwZjFlM2RhNWZlIiwiJG1wX3Nlc3Npb25fc2VxX2lkIjo0LCIkbXBfc2Vzc2lvbl9zdGFydF9zZWMiOjB9LCJwcm9wZXJ0aWVzIjp7IiRjYXJyaWVyIjoiIiwiJHNjcmVlbl93aWR0aCI6NDAyLCIkbW9kZWwiOiJhcm02NCIsIiRtYW51ZmFjdHVyZXIiOiJBcHBsZSIsIiRhcHBfYnVpbGRfbnVtYmVyIjoiMSIsInRpbWUiOjE3OTczNjA0NDQwNTksIm1wX2xpYiI6InJlYWN0LW5hdGl2ZSIsIiRvcyI6ImlPUyIsIiRsaWJfdmVyc2lvbiI6IjQuMS4xIiwiJGRldmljZV9pZCI6IkMzMDM2MDExLUVGRTQtNEJFOC05NjA3LTEyRDQ5M0Y4REE0OCIsImRpc3RpbmN0X2lkIjoicm4tbXAtdXNlci0xIiwiJG9zX3ZlcnNpb24iOiIyNy4yIiwiYWxpYXMiOiJybi1tcC11c2VyLTEtYWxpYXMiLCIkdXNlcl9pZCI6InJuLW1wLXVzZXItMSIsIiRhcHBfdmVyc2lvbl9zdHJpbmciOiIxLjAuMCIsImNvbXBhbnkiOlsiYWNtZSJdLCIkc2NyZWVuX2hlaWdodCI6ODc0LCIkaGFkX3BlcnNpc3RlZF9kaXN0aW5jdF9pZCI6dHJ1ZSwiJHJhZGlvIjoiTm9uZSIsInRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl9ybjAwMDAwMDAwMDEifX1d",
+    "body_text": "[{\"event\":\"$create_alias\",\"id\":5,\"$mp_metadata\":{\"$mp_event_id\":\"c4069cfdcbb4a652\",\"$mp_session_id\":\"0953a80f1e3da5fe\",\"$mp_session_seq_id\":4,\"$mp_session_start_sec\":0},\"properties\":{\"$carrier\":\"\",\"$screen_width\":402,\"$model\":\"arm64\",\"$manufacturer\":\"Apple\",\"$app_build_number\":\"1\",\"time\":1797360444059,\"mp_lib\":\"react-native\",\"$os\":\"iOS\",\"$lib_version\":\"4.1.1\",\"$device_id\":\"C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"distinct_id\":\"rn-mp-user-1\",\"$os_version\":\"27.2\",\"alias\":\"rn-mp-user-1-alias\",\"$user_id\":\"rn-mp-user-1\",\"$app_version_string\":\"1.0.0\",\"company\":[\"acme\"],\"$screen_height\":874,\"$had_persisted_distinct_id\":true,\"$radio\":\"None\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\"}}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

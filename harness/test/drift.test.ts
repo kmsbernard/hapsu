@@ -2446,7 +2446,7 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
             sender: {
               ...(phRnSampleRaw.sender as Record<string, unknown>),
               id: "rn-ios-v1",
-              version: "5.1.0",
+              version: "5.2.4",
             },
           },
           null,
@@ -2462,7 +2462,7 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
             sender: {
               ...(phRnSampleRaw.sender as Record<string, unknown>),
               id: "rn-ios-v1",
-              version: "5.2.0",
+              version: "5.3.0",
             },
           },
           null,
@@ -2487,7 +2487,7 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
         ],
         {
           fetchImpl: async () =>
-            new Response(JSON.stringify({ version: "5.2.0" }), { status: 200 }),
+            new Response(JSON.stringify({ version: "5.3.0" }), { status: 200 }),
         },
       );
       expect(phV1Code).toBe(0);
@@ -2548,7 +2548,7 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
         ],
         {
           fetchImpl: async () =>
-            new Response(JSON.stringify({ version: "5.2.0" }), { status: 200 }),
+            new Response(JSON.stringify({ version: "5.3.0" }), { status: 200 }),
         },
       );
       expect(phV1FaultCode).toBe(0);

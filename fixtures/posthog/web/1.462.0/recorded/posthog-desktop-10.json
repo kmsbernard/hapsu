@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-desktop",
+  "seq": 10,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.462.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-15T18:53:20.436Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:62550",
+      "referer": "http://127.0.0.1:62550/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE51VWW/bOBD+K8KsH1rAkklZh8U+Fd3tLpBtX5oiQBYFQUkjiWuJFEjKjhPkvy/oo3XSpE1XgB44M9/cxx2IUfI17oDB2FX8/duLP17yEwJzKIWrOmD/3ME0yRoYECrivCR1mNIyC/MqacKCZEWYxrVYNY1YphRhDrhB5YDBbBQtbiRuYQ6j0SMaJ9ECu4OZtsDgSqpaby3M/Ztv0FipFTCg3visNHpr0QCDd53Rg1c8q3EjK+RuNyIw+B3t2unRM5wc8FYrT/18+e6cwnXTWHTAyBxm1WQMKscn0wODzrmRLRY0ziMSkYiyLE5TsuiFqqVqvZJOWx/IIwnPGYXrlBi8wXOAEVs+WTRctIccfNC3su/FIo1I8OoYcPDxMqAkIm+CK6my5E1wkyWvg7fj2OMVlhfSLdJlHi2z4NXFX5cf/p4HvVxj8CdWa/06OCRjQdMiItGKpkmUBZ9EI4w8os5y9y2nNC3OyL1Q7SRa7zyq8PMneILHR4ONvNmLeL6tDKLiHcq2c8AoWZFv1K2sXQeMFrEn+pKP2rivwvlD8kk63qvoZQkMtljC4XHeCFGSxdE+31JZNI7v25Dqpf43VThshBu39e5UbmA0L/JlRlaERNQHbOs1r6V1vOqEUuiLrsbhoE86KXp5K5zUih/gEJM4C2kc0vSSrli6ZDGJaJ5ce0SlVSPbyWDNLVp7QunJ8cECoyvivzl4e1JVR1/PR4aEOdIsXFWpCLMEc1ImjUixOevsX8Lso8NyajneOFTeJct9YHxA12mvyu5U1Rmt9GR/jPChHOLwXYwNGrOfveOM9LoSvZ+G44zAVympWl7rQUhfsEdiMIdOjHbi1uHoN5C2rtNtWB8G97cE5uD0GtX/2U7HgvAaGzH1zi+USflJ93EeC/RdOjHMk2URijrPwjIWebVMMEubwoO2++n8KWZF8qSgtGrODaFyZsdflrenMD/J4iPMS9fXQ9Tzy+yh3HOrDStt/INbJ9zk811LK8oe69PkVpN1euD+5ByNPeljfFigh9vwfb5/cFmcdL336728cZPB4Ny/0wI7HodS7ztBWi5rVE42EmtgjegteutGV2gtH9FYrfhodCO95hPfR2OEQ97LQTpu0JfGx75vVwusKO69OwNaJ4bxudWxiq/h/sscrD86wj0jliyX13D/H/DUtWGrBwAA",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a27b0d-51b6-7c4f-9069-52da8ffa351e\",\"event\":\"$pageview\",\"properties\":{\"$os\":\"Windows\",\"$os_version\":\"10\",\"$browser\":\"Chrome\",\"$device_type\":\"Desktop\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:62550/landing\",\"$host\":\"127.0.0.1:62550\",\"$pathname\":\"/landing\",\"$raw_user_agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":1080,\"$screen_width\":1920,\"$viewport_height\":720,\"$viewport_width\":1280,\"$lib\":\"web\",\"$lib_version\":\"1.462.0\",\"$insert_id\":\"1o3oj5nemvatpwdy\",\"$time\":1797360800.19,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-15T18:53:20.174Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"01a27b0d-51b0-7e16-8c5a-64e70b4fa5ef\",\"$device_id\":\"01a27b0d-51b0-7e16-8c5a-64e70b4fa5ef\",\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"http://localhost:62550/\",\"$referring_domain\":\"localhost:62550\",\"hapsu_step\":\"posthog-desktop#4\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a27b0d-51be-7439-ad76-b2a7c34e65f9\",\"$window_id\":\"01a27b0d-51be-7439-ad76-b2a8074911cf\",\"$session_entry_referrer\":\"http://localhost:62550/\",\"$session_entry_referring_domain\":\"localhost:62550\",\"$session_entry_url\":\"http://127.0.0.1:62550/landing\",\"$session_entry_host\":\"127.0.0.1:62550\",\"$session_entry_pathname\":\"/landing\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:62552\",\"$pageview_id\":\"01a27b0d-51b6-7c4f-9069-52da8ffa351e\",\"title\":\"Fixture /landing\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-15T18:53:20.182Z\"}],\"sent_at\":\"2026-12-15T18:53:20.433Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62550",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}
