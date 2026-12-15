@@ -318,7 +318,7 @@ export function importSourceOfRun(run: {
  * Strips Cloudflare Workflows REST's optional `-<count>` step-name suffix (e.g. `prepare-run-1`,
  * `export-start b001-1`) while preserving YYYY-MM-DD dates in `load b001 2026-06-10`.
  */
-function stripWorkflowStepCounter(rawName: string): string {
+export function stripWorkflowStepCounter(rawName: string): string {
   const trimmed = rawName.trim();
   const loadWithDate = /^(load b\d{3} \d{4}-\d{2}-\d{2})(?:-\d+)?$/.exec(trimmed);
   if (loadWithDate?.[1]) return loadWithDate[1];

@@ -145,13 +145,22 @@ export interface DurableObjectNamespaceInfo {
   readonly className: string | undefined;
 }
 
+export interface WorkflowStepAttemptInfo {
+  readonly success?: boolean | null;
+  readonly error?: { readonly name?: string; readonly message?: string } | null;
+  readonly start?: string;
+  readonly end?: string;
+}
+
 export interface WorkflowStepInfo {
+  /** `step`, `sleep`, `waitForEvent`, `rollback` (a step's saga rollback), `termination`. */
   readonly type?: string;
   readonly name?: string;
   readonly success?: boolean | null;
   readonly output?: unknown;
   readonly start?: string;
   readonly end?: string;
+  readonly attempts?: readonly WorkflowStepAttemptInfo[];
 }
 
 export interface WorkflowInstanceInfo {
