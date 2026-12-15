@@ -7,6 +7,7 @@ import type { ObjectStore, StoredObject } from "../src/gdpr/store.ts";
 import { MixpanelClient } from "../src/import/mixpanel-client.ts";
 import {
   estimatedMixpanelEventsPerDay,
+  MIXPANEL_STAMP_MIN_MS,
   matchesMixpanelStampFilter,
   mixpanelBatchHint,
   mixpanelStampBounds,
@@ -103,7 +104,7 @@ const filtered = (events: readonly ReturnType<typeof event>[]) =>
   events.filter((e) => matchesMixpanelStampFilter(e, BOUNDS));
 
 /** Ordinary traffic, so a few odd clocks stay under the timezone guard's 1%. */
-const ordinary = Array.from({ length: 300 }, (_, i) =>
+const ordinary = Array.from({ length: 600 }, (_, i) =>
   event(`ok-${String(i).padStart(3, "0")}`, F + i * MINUTE, F + i * MINUTE + 2_000),
 );
 
@@ -133,19 +134,47 @@ const FIXTURE = [
     exported: true,
   },
   { row: event("stamp-only", null, F + 6 * HOUR), today: true, exported: true },
+  // Stamps the stager does not read as milliseconds: it falls back, so the filter passes them.
+  ...(
+    [
+      ["stamp-string", "soon"],
+      ["stamp-zero", 0],
+      ["stamp-null", null],
+      ["stamp-bool", true],
+      ["stamp-numeric-string", String(F + HOUR)],
+      ["stamp-seconds", F / 1_000],
+      ["stamp-seconds-late", (F + 2 * HOUR) / 1_000],
+      ["stamp-just-below-ms", MIXPANEL_STAMP_MIN_MS - 1],
+    ] as const
+  ).map(([id, stamp]) => ({
+    row: event(id, F + 4 * HOUR, null, {
+      $mp_api_timestamp_ms: stamp,
+      mp_processing_time_ms: F + 4 * HOUR + 500,
+    }),
+    today: true,
+    exported: true,
+  })),
+  // A stamp in epoch seconds from the look-back: dropped by the stager, passed by the filter.
+  {
+    row: event("stamp-seconds-lookback", F - 3 * DAY, (F - 3 * DAY) / 1_000),
+    today: false,
+    exported: true,
+  },
+  // The smallest stamp read as milliseconds is a real stamp, long before the batch.
+  { row: event("stamp-min-ms", F + 4 * HOUR, MIXPANEL_STAMP_MIN_MS), today: true, exported: false },
   // Edges of the batch by stamp.
   { row: event("edge-from", F - MINUTE, F), today: true, exported: true },
   { row: event("edge-end", E - 2_000, E - 1), today: true, exported: true },
   { row: event("after-batch", E + 2 * HOUR, E + 2 * HOUR), today: false, exported: false },
   { row: event("lookback", F - 3 * DAY, F - 3 * DAY + 1_000), today: false, exported: false },
   { row: event("lookahead-day", E + HOUR, E + HOUR + 1_000), today: false, exported: false },
-] as const;
+];
 
 describe("the Mixpanel receive-stamp filter", () => {
   it("builds one where expression from the stamp alone, in UTC milliseconds", () => {
     expect(BOUNDS).toEqual({ fromMs: F - DAY, endMs: E, backfillMs: F + 5 * DAY });
     expect(mixpanelStampWhere("2026-06-10", "2026-06-11")).toBe(
-      `not defined(properties["$mp_api_timestamp_ms"]) or (properties["$mp_api_timestamp_ms"] >= ${F - DAY} and (properties["$mp_api_timestamp_ms"] < ${E} or properties["$mp_api_timestamp_ms"] >= ${F + 5 * DAY}))`,
+      `not (properties["$mp_api_timestamp_ms"] >= 946684800000) or (properties["$mp_api_timestamp_ms"] >= ${F - DAY} and (properties["$mp_api_timestamp_ms"] < ${E} or properties["$mp_api_timestamp_ms"] >= ${F + 5 * DAY}))`,
     );
   });
 
@@ -180,14 +209,17 @@ describe("the Mixpanel receive-stamp filter", () => {
     const all = [...ordinary, ...FIXTURE.map((f) => f.row)];
     const without = await storedIds(all);
     const withFilter = await storedIds(filtered(all));
-    expect(without.filter((id) => id !== "ahead-2d")).toEqual(withFilter);
-    expect(without).toContain("ahead-2d");
-    // Every row the filter keeps out was one the batch drops anyway, except `ahead-2d`.
+    // Both are event times more than a day ahead of a millisecond stamp before the batch: the
+    // approved corner. `stamp-min-ms` is that corner with an event time decades ahead.
+    const corner = ["ahead-2d", "stamp-min-ms"];
+    expect(without.filter((id) => !corner.includes(id))).toEqual(withFilter);
+    for (const id of corner) expect(without).toContain(id);
+    // Every other row the filter keeps out was one the batch drops anyway.
     const kept = new Set(without);
     const removed = all.filter((e) => !matchesMixpanelStampFilter(e, BOUNDS));
-    expect(removed.map((e) => e.properties.$insert_id).filter((id) => kept.has(id))).toEqual([
-      "ahead-2d",
-    ]);
+    expect(removed.map((e) => e.properties.$insert_id).filter((id) => kept.has(id))).toEqual(
+      corner,
+    );
   });
 
   it("keeps the ahead row up to one day, identical to today; drops it beyond a day", async () => {
@@ -215,6 +247,40 @@ describe("the Mixpanel receive-stamp filter", () => {
     expect(filtered(rows)).toHaveLength(rows.length);
     await expect(storedIds(filtered(rows))).rejects.toThrow(TimezoneMismatchError);
   });
+
+  // The guard judges only the rows a batch can keep, so its decision can change either way
+  // against the unfiltered export (PR #287 review, PM decision: the probe checks the timezone).
+  describe("the guard on fewer rows: today's filtered behaviour", () => {
+    it("now fails a batch the unfiltered export passed", async () => {
+      const rows = [
+        ...Array.from({ length: 51 }, (_, i) => event(`old-${i}`, F - 3 * DAY, F - 3 * DAY)),
+        ...Array.from({ length: 48 }, (_, i) => event(`new-${i}`, F + HOUR, F + HOUR)),
+        event("ahead", F + 20 * HOUR, F),
+      ];
+      // Unfiltered: 1 of 100 rows ahead, at the 1% limit, and the batch stores 49 events.
+      expect(await storedIds(rows)).toHaveLength(49);
+      // Filtered: the same 49 rows are exported, but 1 of 49 is ahead.
+      expect(filtered(rows)).toHaveLength(49);
+      await expect(storedIds(filtered(rows))).rejects.toThrow(TimezoneMismatchError);
+    });
+
+    it("now passes a batch the unfiltered export failed (Seoul read as UTC)", async () => {
+      const rows = [
+        ...Array.from({ length: 10 }, (_, i) =>
+          event(`lookback-${i}`, F - 3 * DAY + 9 * HOUR, F - 3 * DAY),
+        ),
+        ...Array.from({ length: 99 }, (_, i) =>
+          event(`batch-${i}`, F + HOUR + i * MINUTE, F + HOUR + i * MINUTE),
+        ),
+        event("ahead", F + 2 * HOUR, F - 7 * HOUR),
+      ];
+      // Unfiltered: 11 of 110 rows ahead, so the batch fails.
+      await expect(storedIds(rows)).rejects.toThrow(TimezoneMismatchError);
+      // Filtered: the look-back rows are not exported; 1 of 100 is ahead, and 100 events load.
+      expect(filtered(rows)).toHaveLength(100);
+      expect(await storedIds(filtered(rows))).toHaveLength(100);
+    });
+  });
 });
 
 describe("the batch size hint", () => {
@@ -224,15 +290,41 @@ describe("the batch size hint", () => {
     expect(estimatedMixpanelEventsPerDay(5)).toBe(584_225);
   });
 
-  it("names the largest smaller batch that fits, or says none does, in one line", () => {
-    expect(mixpanelBatchHint(584_000, 5)).toBeNull();
-    expect(mixpanelBatchHint(600_000, 5)).toBe(
-      "Batch size:   about 600,000 events a day recently; --batch-days 4 is more likely to fit the 30-minute stage step (an estimate)",
+  const TARGET = "the estimate for the 900-second stage target (half the 30-minute limit)";
+
+  it("names the largest smaller batch that meets the target, or says plainly none does", () => {
+    expect(mixpanelBatchHint({ rowsPerDay: 584_000, batchDays: 5 })).toBeNull();
+    expect(mixpanelBatchHint({ rowsPerDay: 600_000, batchDays: 5 })).toBe(
+      `Batch size:   about 600,000 recent export rows a day; --batch-days 4 meets ${TARGET}`,
     );
-    expect(mixpanelBatchHint(1_500_000, 5)).toContain("--batch-days 1 is more likely");
-    expect(mixpanelBatchHint(2_000_000, 5)).toBe(
-      "Batch size:   about 2,000,000 events a day recently; even --batch-days 1 may not fit the 30-minute stage step (an estimate)",
+    expect(mixpanelBatchHint({ rowsPerDay: 1_500_000, batchDays: 5 })).toBe(
+      `Batch size:   about 1,500,000 recent export rows a day; --batch-days 1 meets ${TARGET}`,
     );
-    expect(mixpanelBatchHint(2_000_000, 1)).toContain("even --batch-days 1 may not fit");
+    expect(mixpanelBatchHint({ rowsPerDay: 2_000_000, batchDays: 5 })).toBe(
+      `Batch size:   about 2,000,000 recent export rows a day; no smaller --batch-days meets ${TARGET}, not even 1`,
+    );
+    expect(mixpanelBatchHint({ rowsPerDay: 2_000_000, batchDays: 1 })).toBe(
+      `Batch size:   about 2,000,000 recent export rows a day; even a one-day batch is above ${TARGET}, and no smaller --batch-days exists`,
+    );
+  });
+
+  it("judges the longest actual batch, so it never suggests a setting that changes nothing", () => {
+    // A one-day window is one one-day batch at --batch-days 5 and at 4.
+    expect(
+      mixpanelBatchHint({ rowsPerDay: 600_000, batchDays: 5, longestBatchDays: 1 }),
+    ).toBeNull();
+    // A three-day window: the batch is 3 days, so the hint starts from 3.
+    expect(mixpanelBatchHint({ rowsPerDay: 1_000_000, batchDays: 5, longestBatchDays: 3 })).toBe(
+      `Batch size:   about 1,000,000 recent export rows a day; --batch-days 2 meets ${TARGET}`,
+    );
+  });
+
+  it("says to split the range when the smaller setting would exceed the step cap", () => {
+    const stepsAt = (b: number) => (b === 1 ? 8_399 : 2_267);
+    expect(
+      mixpanelBatchHint({ rowsPerDay: 1_500_000, batchDays: 5, stepsAt, maxSteps: 6_000 }),
+    ).toBe(
+      `Batch size:   about 1,500,000 recent export rows a day; --batch-days 1 would meet ${TARGET}, but this range then needs 8399 Workflow steps (cap: 6000); split the range with --from and --to and use --batch-days 1`,
+    );
   });
 });

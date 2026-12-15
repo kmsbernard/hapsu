@@ -3,21 +3,26 @@
  * `__ingest_ts`, #268).
  *
  * The export selects by event date, but a batch keeps rows by receive day, so most of the
- * `[F - 6, T + 1]` request is thrown away after parsing. Mixpanel's `where` parameter can read the
- * receive stamp `$mp_api_timestamp_ms` (measured on 2026-12-15, #268), but not the event time. The
- * filter is therefore a superset of what the stager keeps, built from the stamp alone; the stager's
- * own row selection after download is unchanged, so the filter only removes bytes.
+ * `[F - 6, T + 1]` request is thrown away after parsing. #268 measured that the export's `where`
+ * parameter applies a filter on `properties["$mp_api_timestamp_ms"]`; a probe of
+ * `properties["time"]` matched nothing, and `event["$time"]` was not tried live. This filter uses
+ * only the receive stamp. It is a superset of what the stager keeps, apart from the one corner
+ * below; the stager's own row selection after download is unchanged.
  *
  * With `s` the stamp, `F` the batch start and `E` the day after the batch end (UTC midnight, ms):
- * - rows without the stamp: all kept (their day comes from `mp_processing_time_ms` or event time);
+ * - a stamp that is not a number of at least the 2000-01-01 epoch in ms (missing, a string, zero,
+ *   epoch seconds): passed through, because the stager then falls back to `mp_processing_time_ms`
+ *   or the event time. Mixpanel treats a comparison of a missing or non-numeric value as false, so
+ *   `not (s >= MIN)` is true for all of them;
  * - rows whose day is `s` (`-5 min <= s - t <= 5 days`): `s` is in `[F, E)`;
- * - backfills whose day is the event time `t >= F` (`s - t > 5 days`): `s > F + 5 days`;
+ * - possible backfills, whose day is the event time `t >= F` (`s - t > 5 days`): `s >= F + 5 days`;
  * - rows whose event time runs ahead of the stamp (`t - s > 5 min`), whose day is also `t`: kept
  *   when `s >= F - 1 day`, so any row up to one day ahead is kept. A row more than a day ahead of
- *   its stamp with the stamp before the batch is not exported: the one loss of the filter, decided
- *   by the PM in #268 (a device clock that ran more than a day ahead).
+ *   its stamp can have its stamp before `F - 1 day` and is then not exported: the one loss of the
+ *   filter, decided by the PM in #268 (a device clock that ran more than a day ahead).
  */
 
+import { MIN_TIMESTAMP_US } from "@hapsu/core";
 import { addUtcDays } from "./window.ts";
 
 const DAY_MS = 86_400_000;
@@ -25,6 +30,8 @@ const DAY_MS = 86_400_000;
 export const MIXPANEL_STAMP_AHEAD_DAYS = 1;
 /** The `received_at` rule's lateness limit: a later stamp means the row is a backfill. */
 export const MIXPANEL_STAMP_LATE_DAYS = 5;
+/** Smallest stamp the stager reads as milliseconds (2000-01-01 UTC); epoch seconds are below it. */
+export const MIXPANEL_STAMP_MIN_MS = MIN_TIMESTAMP_US / 1_000;
 const STAMP = 'properties["$mp_api_timestamp_ms"]';
 
 export interface MixpanelStampBounds {
@@ -49,12 +56,25 @@ export function mixpanelStampBounds(fromDay: string, toDay: string): MixpanelSta
 /** The export's `where` expression for the batch `[fromDay, toDay]`. */
 export function mixpanelStampWhere(fromDay: string, toDay: string): string {
   const { fromMs, endMs, backfillMs } = mixpanelStampBounds(fromDay, toDay);
-  return `not defined(${STAMP}) or (${STAMP} >= ${fromMs} and (${STAMP} < ${endMs} or ${STAMP} >= ${backfillMs}))`;
+  return `not (${STAMP} >= ${MIXPANEL_STAMP_MIN_MS}) or (${STAMP} >= ${fromMs} and (${STAMP} < ${endMs} or ${STAMP} >= ${backfillMs}))`;
 }
 
 /**
- * What the `where` expression selects, for tests: the same bounds applied to one exported event.
- * A stamp that is not a number is treated as undefined here; see the PR notes of #268.
+ * Mixpanel's documented comparison of a property with a number: undefined (null here) unless the
+ * value is a number. Logical operators treat undefined as false.
+ */
+function atLeast(value: unknown, bound: number): boolean | null {
+  return typeof value === "number" && Number.isFinite(value) ? value >= bound : null;
+}
+function below(value: unknown, bound: number): boolean | null {
+  return typeof value === "number" && Number.isFinite(value) ? value < bound : null;
+}
+const truthy = (value: boolean | null): boolean => value === true;
+
+/**
+ * What the `where` expression selects, for tests: the expression evaluated on one exported event
+ * with Mixpanel's documented semantics (a comparison of a missing or non-numeric value is
+ * undefined, and `and`, `or` and `not` treat undefined as false).
  */
 export function matchesMixpanelStampFilter(event: unknown, bounds: MixpanelStampBounds): boolean {
   const properties =
@@ -62,8 +82,12 @@ export function matchesMixpanelStampFilter(event: unknown, bounds: MixpanelStamp
       ? (event as { properties?: Record<string, unknown> }).properties
       : undefined;
   const s = properties?.$mp_api_timestamp_ms;
-  if (typeof s !== "number") return true;
-  return s >= bounds.fromMs && (s < bounds.endMs || s >= bounds.backfillMs);
+  const usable = truthy(atLeast(s, MIXPANEL_STAMP_MIN_MS));
+  return (
+    !usable ||
+    (truthy(atLeast(s, bounds.fromMs)) &&
+      (truthy(below(s, bounds.endMs)) || truthy(atLeast(s, bounds.backfillMs))))
+  );
 }
 
 /**
@@ -84,17 +108,43 @@ export function estimatedMixpanelEventsPerDay(batchDays: number): number {
   return Math.floor((STAGE_TARGET_SECONDS * 1_000_000) / micros);
 }
 
+export interface MixpanelBatchHintInput {
+  /** Recent export rows per date, repeats included, from the timezone check's download. */
+  readonly rowsPerDay: number;
+  /** `--batch-days` of the run. */
+  readonly batchDays: number;
+  /** Longest batch the run actually has, when its window is known; else `batchDays`. */
+  readonly longestBatchDays?: number;
+  /** Estimated Workflow steps of the run at another `--batch-days`, when its window is known. */
+  readonly stepsAt?: (batchDays: number) => number;
+  readonly maxSteps?: number;
+}
+
 /**
- * A one-line hint when `eventsPerDay` suggests a smaller batch than `batchDays`, else null.
- * An estimate: it does not account for projects whose export repeats events (#265).
+ * A one-line hint when the recent volume is above the estimate for the run's longest batch, else
+ * null. An estimate: it does not account for projects whose export repeats rows (#265).
  */
-export function mixpanelBatchHint(eventsPerDay: number, batchDays: number): string | null {
-  if (eventsPerDay <= estimatedMixpanelEventsPerDay(batchDays)) return null;
-  const volume = `about ${Math.round(eventsPerDay).toLocaleString("en-US")} events a day recently`;
-  for (let b = batchDays - 1; b >= 1; b--) {
-    if (eventsPerDay <= estimatedMixpanelEventsPerDay(b)) {
-      return `Batch size:   ${volume}; --batch-days ${b} is more likely to fit the 30-minute stage step (an estimate)`;
+export function mixpanelBatchHint(input: MixpanelBatchHintInput): string | null {
+  const longest = Math.min(input.batchDays, input.longestBatchDays ?? input.batchDays);
+  const { rowsPerDay } = input;
+  if (rowsPerDay <= estimatedMixpanelEventsPerDay(longest)) return null;
+  const head = `Batch size:   about ${Math.round(rowsPerDay).toLocaleString("en-US")} recent export rows a day`;
+  const target = "the estimate for the 900-second stage target (half the 30-minute limit)";
+  let smaller: number | null = null;
+  for (let b = longest - 1; b >= 1; b--) {
+    if (rowsPerDay <= estimatedMixpanelEventsPerDay(b)) {
+      smaller = b;
+      break;
     }
   }
-  return `Batch size:   ${volume}; even --batch-days 1 may not fit the 30-minute stage step (an estimate)`;
+  if (smaller === null) {
+    return longest === 1
+      ? `${head}; even a one-day batch is above ${target}, and no smaller --batch-days exists`
+      : `${head}; no smaller --batch-days meets ${target}, not even 1`;
+  }
+  const steps = input.stepsAt?.(smaller);
+  if (steps !== undefined && input.maxSteps !== undefined && steps > input.maxSteps) {
+    return `${head}; --batch-days ${smaller} would meet ${target}, but this range then needs ${steps} Workflow steps (cap: ${input.maxSteps}); split the range with --from and --to and use --batch-days ${smaller}`;
+  }
+  return `${head}; --batch-days ${smaller} meets ${target}`;
 }

@@ -20,7 +20,7 @@ export class TimezoneMismatchError extends Error {
     zone: string,
   ) {
     super(
-      `${rowsAhead} of ${rowsWithBothStamps} events are more than 5 minutes ahead of the time Mixpanel received them, so ${zone} is not this project's timezone; set --mixpanel-timezone`,
+      `${rowsAhead} of ${rowsWithBothStamps} events this batch can keep are more than 5 minutes ahead of the time Mixpanel received them, so ${zone} is likely not this project's timezone; check --mixpanel-timezone against the project's timezone in Mixpanel and rerun with it`,
     );
   }
 }

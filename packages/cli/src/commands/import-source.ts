@@ -82,6 +82,10 @@ export interface CredentialContext extends SourceContext {
   readonly hapsuProjectId: string;
   /** `--batch-days` of this run. */
   readonly batchDays: number;
+  /** Longest batch of this run, when `--from` and `--to` fix its window. */
+  readonly longestBatchDays?: number;
+  /** Estimated Workflow steps of this run at another `--batch-days`, when its window is fixed. */
+  readonly stepsAt?: (batchDays: number) => number;
 }
 
 /** Settings of an earlier run, so a repeat run needs no flags. */

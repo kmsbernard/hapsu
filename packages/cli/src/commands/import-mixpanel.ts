@@ -34,7 +34,7 @@ import {
   MIXPANEL_PROFILES_CAPABILITY,
   type MixpanelRegion,
 } from "../import/scope.ts";
-import { addUtcDays } from "../import/window.ts";
+import { addUtcDays, MAX_ESTIMATED_IMPORT_STEPS } from "../import/window.ts";
 import { extractSavedMixpanelSource } from "../import/workflow.ts";
 import { UsageError } from "../io.ts";
 import {
@@ -330,7 +330,12 @@ async function resolveCredential(
   const batchHint =
     checked.eventsPerDay === undefined
       ? null
-      : mixpanelBatchHint(checked.eventsPerDay, ctx.batchDays);
+      : mixpanelBatchHint({
+          rowsPerDay: checked.eventsPerDay,
+          batchDays: ctx.batchDays,
+          ...(ctx.longestBatchDays !== undefined ? { longestBatchDays: ctx.longestBatchDays } : {}),
+          ...(ctx.stepsAt ? { stepsAt: ctx.stepsAt, maxSteps: MAX_ESTIMATED_IMPORT_STEPS } : {}),
+        });
   if (batchHint !== null) warnings.push(batchHint);
 
   if (!origin.profiles) {

@@ -500,6 +500,10 @@ describe("hapsu import mixpanel", () => {
     const { code, stderr } = await h.run("--detach");
     expect(code, stderr).toBe(EXIT_OK);
     expect(h.mixpanelUrls).toHaveLength(0);
+    // The repeat run keeps the first run's timezone, and says the probe could not check it.
+    expect(stderr).toContain(
+      "Timezone:     Asia/Seoul (not checked: set MIXPANEL_SERVICE_ACCOUNT_USERNAME and MIXPANEL_SERVICE_ACCOUNT_SECRET to check)",
+    );
     const { noProfiles: _, ...settings } = params;
     const started = h.runs().find((run) => run.id !== "mixpanel-old-w1")?.params;
     expect(started).toMatchObject(settings);
@@ -539,10 +543,18 @@ describe("hapsu import mixpanel", () => {
     expect(hinted.code, hinted.output).toBe(EXIT_OK);
     expect(h.mixpanelUrls.filter((url) => url.includes("/api/2.0/export"))).toHaveLength(1);
     expect(hinted.stderr).toContain(
-      "warning: Batch size:   about 120,000 events a day recently; --batch-days 29 is more likely to fit the 30-minute stage step (an estimate)",
+      "warning: Batch size:   about 120,000 recent export rows a day; --batch-days 29 meets the estimate for the 900-second stage target (half the 30-minute limit)",
     );
     const quiet = await h.run("--mixpanel-project", "123", "--dry-run");
     expect(quiet.stderr).not.toContain("Batch size:");
+    // A one-day window has one one-day batch whatever --batch-days says.
+    const oneDay = await h.run(
+      "--mixpanel-project",
+      "123",
+      ...["--from", "2026-06-12", "--to", "2026-06-12", "--batch-days", "30", "--dry-run"],
+    );
+    expect(oneDay.code, oneDay.output).toBe(EXIT_OK);
+    expect(oneDay.stderr).not.toContain("Batch size:");
   });
 
   it("warns above 100,000 profiles and suggests --detach", async () => {
