@@ -1,0 +1,110 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a27b0d-7b27-7e59-a436-6a8ce5901735",
+      "received_at": "2026-12-15T18:53:31.055000Z",
+      "sent_at": "2026-12-15T18:53:31.051000Z",
+      "occurred_at": "2026-12-15T18:53:30.795000Z",
+      "original_at": "2026-12-15T18:53:30.791000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "01a27b0d-7a17-7239-a33a-5671cd5bbdc5",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a27b0d-7a17-7239-a33a-5671cd5bbdc5",
+      "session_id": "01a27b0d-7a20-7bca-955e-ffdc66f005a7",
+      "platform": "web",
+      "os_name": "ios",
+      "os_version": "17.5.0",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:62550",
+        "$browser_version": 27.2,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 1644,
+        "$viewport_width": 980,
+        "$insert_id": "n1x8ai73nsnm24tc",
+        "$time": 1797360810.791,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-12-15T18:53:30.516Z",
+        "$configured_session_timeout_ms": 1800000,
+        "distinct_id": "01a27b0d-7a17-7239-a33a-5671cd5bbdc5",
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 2,
+        "$referring_domain": "localhost:62550",
+        "hapsu_step": "posthog-batching-iphone#4",
+        "$config_defaults": "unset",
+        "$session_id": "01a27b0d-7a20-7bca-955e-ffdc66f005a7",
+        "$window_id": "01a27b0d-7a20-7bca-955e-ffdd79463645",
+        "$session_entry_referrer": "http://localhost:62550/",
+        "$session_entry_referring_domain": "localhost:62550",
+        "$session_entry_url": "http://127.0.0.1:62550/landing",
+        "$session_entry_host": "127.0.0.1:62550",
+        "$session_entry_pathname": "/landing",
+        "$recording_status": "disabled",
+        "$lib_custom_api_host": "http://127.0.0.1:62552",
+        "$pageview_id": "01a27b0d-7b27-7e59-a436-6a8ce5901735",
+        "$prev_pageview_id": "01a27b0d-7a1d-7640-8bec-375691a170c3",
+        "$prev_pageview_last_scroll": 0,
+        "$prev_pageview_last_scroll_percentage": 1,
+        "$prev_pageview_max_scroll": 0,
+        "$prev_pageview_max_scroll_percentage": 1,
+        "$prev_pageview_last_content": 1643,
+        "$prev_pageview_last_content_percentage": 1,
+        "$prev_pageview_max_content": 1643,
+        "$prev_pageview_max_content_percentage": 1,
+        "$prev_pageview_pathname": "/landing",
+        "$prev_pageview_duration": 0.266,
+        "$browser_type": "bot",
+        "$is_identified": false,
+        "$process_person_profile": false,
+        "$lib_rate_limit_remaining_tokens": 99
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "17.5.0"
+        },
+        "device": {
+          "id": "01a27b0d-7a17-7239-a33a-5671cd5bbdc5"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        "library": {
+          "name": "web",
+          "version": "1.462.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62550/spa?step=2#details",
+          "path": "/spa",
+          "referrer": "http://localhost:62550/",
+          "title": "Fixture SPA"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.462.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

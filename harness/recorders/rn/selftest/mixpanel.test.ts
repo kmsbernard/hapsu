@@ -33,6 +33,7 @@ async function runCtl(
   }
 }
 
+import { mixpanelManifest } from "../../../protocols/mixpanel/index.ts";
 import { callsForScenarioRun, type TimelineLike } from "../postprocess/calls.ts";
 import { scriptedResponse } from "../recorder/lib.ts";
 import { defaultOptions, type RecordedRequest, startRecorder } from "../recorder/recorder.ts";
@@ -360,11 +361,13 @@ export async function mixpanelH19Checks(check: Check, tmp: string): Promise<void
       jsVerbose.headers,
       jsVerbose.body,
     );
+    // Format 2 output folders follow the manifest sender pin, not the synthetic payload's version.
+    const mpPin = mixpanelManifest.senders.find((s) => s.id === "rn-android")?.version ?? "?";
     const quietFixPath = join(
       f2Out,
       "mixpanel",
       "rn-android",
-      "4.1.0",
+      mpPin,
       "recorded-android",
       "mixpanel-verbose-01.json",
     );
@@ -372,7 +375,7 @@ export async function mixpanelH19Checks(check: Check, tmp: string): Promise<void
       f2Out,
       "mixpanel",
       "rn-android",
-      "4.1.0",
+      mpPin,
       "recorded-android",
       "mixpanel-verbose-02.json",
     );

@@ -1,0 +1,82 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:96b2a729859df54c96abbb8480e4a3ec19f797b3a1ff81d264ef8b9a4deeee07",
+      "received_at": "2026-12-15T18:36:34.135000Z",
+      "occurred_at": "2026-12-15T18:36:32.995000Z",
+      "original_at": "2026-12-15T18:36:32.995000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-mp-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-mp-user-1",
+      "anonymous_id": "$device:e66233ec-ec58-44c1-b68e-1798ec54c7e2",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$brand": "google",
+        "$screen_dpi": 420,
+        "$app_version": "1.0.0",
+        "$app_release": "1",
+        "$has_nfc": false,
+        "$has_telephone": true,
+        "$carrier": "T-Mobile",
+        "$wifi": false,
+        "$bluetooth_version": "ble",
+        "$had_persisted_distinct_id": false,
+        "$anon_distinct_id": "$device:e66233ec-ec58-44c1-b68e-1798ec54c7e2"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "version": "1.0.0",
+          "build": "1"
+        },
+        "device": {
+          "id": "e66233ec-ec58-44c1-b68e-1798ec54c7e2",
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400
+        },
+        "library": {
+          "name": "react-native",
+          "version": "4.1.1"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "react-native",
+      "sdk_version": "4.1.1",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "from_id": "$device:e66233ec-ec58-44c1-b68e-1798ec54c7e2",
+      "to_id": "rn-mp-user-1",
+      "received_at": "2026-12-15T18:36:34.135000Z",
+      "occurred_at": "2026-12-15T18:36:32.995000Z",
+      "event_id": "h1:96b2a729859df54c96abbb8480e4a3ec19f797b3a1ff81d264ef8b9a4deeee07",
+      "edge_type": "identify",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

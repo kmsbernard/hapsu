@@ -38,6 +38,10 @@ First and persistent columns give request counts. A check mark means the transie
 
 The JSON files include per-request timing and response bodies. [iOS native](results/rn-ios-4.1.0.json) · [Android native](results/rn-android-4.1.0.json) · [RN JS](results/rn-js-4.1.0.json)
 
+### React Native 4.1.1 re-measurement (#276)
+
+After the pin moved to `mixpanel-react-native` 4.1.1, the same 14-case fault matrix (`h3-faults.py`, 66 s window) ran on 2026-12-16 for iOS native (iOS 27.2 simulator), Android native and RN JS (Android 16 emulator), each against its 4.1.1 baseline run. Every per-case attempt count equals the 4.1.0 table above, except the persistent RN JS socket drop: 58 attempts in the window against 57. The `mixpanel-status-0` scenario also ran on all three senders: each made 1 attempt for the probe, did not resend it during the 65 s wait or after recovery, and delivered the follow-up event with `200` (`1`). The 4.1.1 JSON files come straight from `rn-results.py faults` and so have no `200-status-0` row; the 4.1.0 files keep theirs. [iOS native](results/rn-ios-4.1.1.json) · [Android native](results/rn-android-4.1.1.json) · [RN JS](results/rn-js-4.1.1.json)
+
 ## Resent-record verification (I13 / #124)
 
 Two real SDK resent-record captures were recorded against the local stub (`results/resent-verification.json`) to verify whether resent records arrive unchanged (spec §6.2 "Duplicates", brief amendment 15 §5):

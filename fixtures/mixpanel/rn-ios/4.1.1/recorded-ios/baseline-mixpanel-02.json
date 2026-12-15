@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 2,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:47:20.351Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3siJG1wX21ldGFkYXRhIjp7IiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MCwiJG1wX2V2ZW50X2lkIjoiYTdiZDBkN2M4MGMyYTNlOSIsIiRtcF9zZXNzaW9uX2lkIjoiMDk1M2E4MGYxZTNkYTVmZSIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6Mn0sInByb3BlcnRpZXMiOnsiJHNjcmVlbl93aWR0aCI6NDAyLCIkZGV2aWNlX2lkIjoiQzMwMzYwMTEtRUZFNC00QkU4LTk2MDctMTJENDkzRjhEQTQ4IiwiJG1vZGVsIjoiYXJtNjQiLCIkc2NyZWVuX2hlaWdodCI6ODc0LCIkbXBfYXV0b2NhcHR1cmUiOnRydWUsIiRyYWRpbyI6Ik5vbmUiLCIkb3NfdmVyc2lvbiI6IjI3LjIiLCJoYXBzdV9zdGVwIjoibXAtcm4jMiIsIiRoYWRfcGVyc2lzdGVkX2Rpc3RpbmN0X2lkIjp0cnVlLCIkbWFudWZhY3R1cmVyIjoiQXBwbGUiLCJ0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJGxpYl92ZXJzaW9uIjoiNC4xLjEiLCJ0aW1lIjoxNzk3MzYwNDM5NzM2LCIkYXBwX2J1aWxkX251bWJlciI6IjEiLCJjdXJyZW50X3BhZ2VfdGl0bGUiOiJIb21lIiwiJG9zIjoiaU9TIiwiJGNhcnJpZXIiOiIiLCIkYXBwX3ZlcnNpb25fc3RyaW5nIjoiMS4wLjAiLCJtcF9saWIiOiJyZWFjdC1uYXRpdmUiLCJkaXN0aW5jdF9pZCI6IiRkZXZpY2U6QzMwMzYwMTEtRUZFNC00QkU4LTk2MDctMTJENDkzRjhEQTQ4In0sImV2ZW50IjoiJG1wX3BhZ2VfdmlldyIsImlkIjozfV0=",
+    "body_text": "[{\"$mp_metadata\":{\"$mp_session_start_sec\":0,\"$mp_event_id\":\"a7bd0d7c80c2a3e9\",\"$mp_session_id\":\"0953a80f1e3da5fe\",\"$mp_session_seq_id\":2},\"properties\":{\"$screen_width\":402,\"$device_id\":\"C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"$model\":\"arm64\",\"$screen_height\":874,\"$mp_autocapture\":true,\"$radio\":\"None\",\"$os_version\":\"27.2\",\"hapsu_step\":\"mp-rn#2\",\"$had_persisted_distinct_id\":true,\"$manufacturer\":\"Apple\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$lib_version\":\"4.1.1\",\"time\":1797360439736,\"$app_build_number\":\"1\",\"current_page_title\":\"Home\",\"$os\":\"iOS\",\"$carrier\":\"\",\"$app_version_string\":\"1.0.0\",\"mp_lib\":\"react-native\",\"distinct_id\":\"$device:C3036011-EFE4-4BE8-9607-12D493F8DA48\"},\"event\":\"$mp_page_view\",\"id\":3}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

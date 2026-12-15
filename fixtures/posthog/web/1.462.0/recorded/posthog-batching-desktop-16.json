@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-batching-desktop",
+  "seq": 16,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.462.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-15T18:53:24.173Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "origin": "http://127.0.0.1:62550",
+      "referer": "http://127.0.0.1:62550/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "eyJhcGlfa2V5IjoicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCIsImJhdGNoIjpbeyJ1dWlkIjoiMDFhMjdiMGQtNjA0Yy03NTA0LWE1MjgtNTI2NGRmNTk2NjNlIiwiZXZlbnQiOiIkZ3JvdXBpZGVudGlmeSIsInByb3BlcnRpZXMiOnsiJG9zIjoiV2luZG93cyIsIiRvc192ZXJzaW9uIjoiMTAiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRkZXZpY2VfdHlwZSI6IkRlc2t0b3AiLCIkdGltZXpvbmUiOiJVVEMiLCIkdGltZXpvbmVfb2Zmc2V0IjowLCIkY3VycmVudF91cmwiOiJodHRwOi8vMTI3LjAuMC4xOjYyNTUwL3NwYT9zdGVwPTIjZGV0YWlscyIsIiRob3N0IjoiMTI3LjAuMC4xOjYyNTUwIiwiJHBhdGhuYW1lIjoiL3NwYSIsIiRyYXdfdXNlcl9hZ2VudCI6Ik1vemlsbGEvNS4wIChXaW5kb3dzIE5UIDEwLjA7IFdpbjY0OyB4NjQpIEFwcGxlV2ViS2l0LzUzNy4zNiAoS0hUTUwsIGxpa2UgR2Vja28pIENocm9tZS8xNTkuMC44MTU0LjYgU2FmYXJpLzUzNy4zNiIsIiRicm93c2VyX3ZlcnNpb24iOjE1OSwiJGJyb3dzZXJfbGFuZ3VhZ2UiOiJlbi1VUyIsIiRicm93c2VyX2xhbmd1YWdlX3ByZWZpeCI6ImVuIiwiJHNjcmVlbl9oZWlnaHQiOjEwODAsIiRzY3JlZW5fd2lkdGgiOjE5MjAsIiR2aWV3cG9ydF9oZWlnaHQiOjcyMCwiJHZpZXdwb3J0X3dpZHRoIjoxMjgwLCIkbGliIjoid2ViIiwiJGxpYl92ZXJzaW9uIjoiMS40NjIuMCIsIiRpbnNlcnRfaWQiOiJhcnJyeDIwYTdla3lwZnlwIiwiJHRpbWUiOjE3OTczNjA4MDMuOTE2LCIkc2RrX2Rpc3RfY2hhbm5lbCI6Im5wbSIsIiRpbml0aWFsaXphdGlvbl90aW1lIjoiMjAyNi0xMi0xNVQxODo1MzoyMy4wMTNaIiwiJGNvbmZpZ3VyZWRfc2Vzc2lvbl90aW1lb3V0X21zIjoxODAwMDAwLCJkaXN0aW5jdF9pZCI6InN5bnRoZXRpYy13ZWItdXNlciIsIiRkZXZpY2VfaWQiOiIwMWEyN2IwZC01Y2M3LTcwMjYtYTc2OC1lMzg2MWZiNzY1OTUiLCIkdXNlcl9pZCI6InN5bnRoZXRpYy13ZWItdXNlciIsIiRncm91cHMiOnsiY29tcGFueSI6InN5bnRoZXRpYy13ZWItZ3JvdXAifSwiJHNka19kZWJ1Z19leHRlbnNpb25zX2luaXRfbWV0aG9kIjoic3luY2hyb25vdXMiLCIkc2RrX2RlYnVnX2V4dGVuc2lvbnNfaW5pdF90aW1lX21zIjoxLCIkcmVmZXJyZXIiOiJodHRwOi8vbG9jYWxob3N0OjYyNTUwLyIsIiRyZWZlcnJpbmdfZG9tYWluIjoibG9jYWxob3N0OjYyNTUwIiwiJGdyb3VwX3R5cGUiOiJjb21wYW55IiwiJGdyb3VwX2tleSI6InN5bnRoZXRpYy13ZWItZ3JvdXAiLCIkZ3JvdXBfc2V0Ijp7InBsYW4iOiJleGFtcGxlIn0sInRva2VuIjoicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCIsIiRjb25maWdfZGVmYXVsdHMiOiJ1bnNldCIsIiRzZXNzaW9uX2lkIjoiMDFhMjdiMGQtNWNkNS03NGRmLTlhM2UtNTRiYTYxY2RmZGExIiwiJHdpbmRvd19pZCI6IjAxYTI3YjBkLTVjZDUtNzRkZi05YTNlLTU0YmI0YjA3Y2I5NiIsIiRzZXNzaW9uX2VudHJ5X3JlZmVycmVyIjoiaHR0cDovL2xvY2FsaG9zdDo2MjU1MC8iLCIkc2Vzc2lvbl9lbnRyeV9yZWZlcnJpbmdfZG9tYWluIjoibG9jYWxob3N0OjYyNTUwIiwiJHNlc3Npb25fZW50cnlfdXJsIjoiaHR0cDovLzEyNy4wLjAuMTo2MjU1MC9sYW5kaW5nIiwiJHNlc3Npb25fZW50cnlfaG9zdCI6IjEyNy4wLjAuMTo2MjU1MCIsIiRzZXNzaW9uX2VudHJ5X3BhdGhuYW1lIjoiL2xhbmRpbmciLCIkcmVjb3JkaW5nX3N0YXR1cyI6ImRpc2FibGVkIiwiJGxpYl9jdXN0b21fYXBpX2hvc3QiOiJodHRwOi8vMTI3LjAuMC4xOjYyNTUyIiwiJHBhZ2V2aWV3X2lkIjoiMDFhMjdiMGQtNWRkZC03ZTZiLWI5MzItZWZkNzMzNDM1OWQyIiwiJGJyb3dzZXJfdHlwZSI6ImJvdCIsIiRpc19pZGVudGlmaWVkIjp0cnVlLCIkcHJvY2Vzc19wZXJzb25fcHJvZmlsZSI6dHJ1ZSwiJGxpYl9yYXRlX2xpbWl0X3JlbWFpbmluZ190b2tlbnMiOjk4LjA0fSwidGltZXN0YW1wIjoiMjAyNi0xMi0xNVQxODo1MzoyMy45MTZaIn1dLCJzZW50X2F0IjoiMjAyNi0xMi0xNVQxODo1MzoyNC4xNzBaIn0=",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a27b0d-604c-7504-a528-5264df59663e\",\"event\":\"$groupidentify\",\"properties\":{\"$os\":\"Windows\",\"$os_version\":\"10\",\"$browser\":\"Chrome\",\"$device_type\":\"Desktop\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:62550/spa?step=2#details\",\"$host\":\"127.0.0.1:62550\",\"$pathname\":\"/spa\",\"$raw_user_agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":1080,\"$screen_width\":1920,\"$viewport_height\":720,\"$viewport_width\":1280,\"$lib\":\"web\",\"$lib_version\":\"1.462.0\",\"$insert_id\":\"arrrx20a7ekypfyp\",\"$time\":1797360803.916,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-15T18:53:23.013Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"synthetic-web-user\",\"$device_id\":\"01a27b0d-5cc7-7026-a768-e3861fb76595\",\"$user_id\":\"synthetic-web-user\",\"$groups\":{\"company\":\"synthetic-web-group\"},\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"http://localhost:62550/\",\"$referring_domain\":\"localhost:62550\",\"$group_type\":\"company\",\"$group_key\":\"synthetic-web-group\",\"$group_set\":{\"plan\":\"example\"},\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a27b0d-5cd5-74df-9a3e-54ba61cdfda1\",\"$window_id\":\"01a27b0d-5cd5-74df-9a3e-54bb4b07cb96\",\"$session_entry_referrer\":\"http://localhost:62550/\",\"$session_entry_referring_domain\":\"localhost:62550\",\"$session_entry_url\":\"http://127.0.0.1:62550/landing\",\"$session_entry_host\":\"127.0.0.1:62550\",\"$session_entry_pathname\":\"/landing\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:62552\",\"$pageview_id\":\"01a27b0d-5ddd-7e6b-b932-efd7334359d2\",\"$browser_type\":\"bot\",\"$is_identified\":true,\"$process_person_profile\":true,\"$lib_rate_limit_remaining_tokens\":98.04},\"timestamp\":\"2026-12-15T18:53:23.916Z\"}],\"sent_at\":\"2026-12-15T18:53:24.170Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62550",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

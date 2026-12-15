@@ -384,7 +384,7 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         expect(verboseRes.body, `${mode} verbose`).toBe(VERBOSE_BODY);
       }
 
-      const f2Dir = path.join(format2OutDir, "mixpanel", "rn-android", "4.1.0", "recorded-android");
+      const f2Dir = path.join(format2OutDir, "mixpanel", "rn-android", "4.1.1", "recorded-android");
       const firstFixture = JSON.parse(
         fs.readFileSync(path.join(f2Dir, "mixpanel-verbose-01.json"), "utf8"),
       ) as { response: { body: unknown } };

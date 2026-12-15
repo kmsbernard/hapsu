@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 5,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:47:23.440Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3siaWQiOjMsIiR0aW1lIjoxNzk3MzYwNDQyODM4LCIkbXBfbWV0YWRhdGEiOnsiJG1wX3Nlc3Npb25faWQiOiIwOTUzYTgwZjFlM2RhNWZlIiwiJG1wX2V2ZW50X2lkIjoiMjA2MjBmM2MwMGNmNjRjMCIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6MiwiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjowfSwiJHNldCI6eyIkaW9zX3ZlcnNpb24iOiIyNy4yIiwiY29tcGFueSI6WyJhY21lIl0sIiRpb3NfZGV2aWNlX21vZGVsIjoiYXJtNjQiLCIkaW9zX2FwcF92ZXJzaW9uIjoiMSIsIiRzd2lmdF9saWJfdmVyc2lvbiI6IjcuMS4wIiwiJGlvc19saWJfdmVyc2lvbiI6IjcuMS4wIiwiJGlvc19hcHBfcmVsZWFzZSI6IjEuMC4wIn0sIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJGhhZF9wZXJzaXN0ZWRfZGlzdGluY3RfaWQiOnRydWUsIiRkZXZpY2VfaWQiOiJDMzAzNjAxMS1FRkU0LTRCRTgtOTYwNy0xMkQ0OTNGOERBNDgiLCIkdXNlcl9pZCI6InJuLW1wLXVzZXItMSIsIiRkaXN0aW5jdF9pZCI6InJuLW1wLXVzZXItMSJ9XQ==",
+    "body_text": "[{\"id\":3,\"$time\":1797360442838,\"$mp_metadata\":{\"$mp_session_id\":\"0953a80f1e3da5fe\",\"$mp_event_id\":\"20620f3c00cf64c0\",\"$mp_session_seq_id\":2,\"$mp_session_start_sec\":0},\"$set\":{\"$ios_version\":\"27.2\",\"company\":[\"acme\"],\"$ios_device_model\":\"arm64\",\"$ios_app_version\":\"1\",\"$swift_lib_version\":\"7.1.0\",\"$ios_lib_version\":\"7.1.0\",\"$ios_app_release\":\"1.0.0\"},\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$had_persisted_distinct_id\":true,\"$device_id\":\"C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"$user_id\":\"rn-mp-user-1\",\"$distinct_id\":\"rn-mp-user-1\"}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

@@ -2,7 +2,7 @@
 
 This document is self-contained—you can complete the entire recording without reading the project brief.
 
-**What are we doing?** We run a small sample app embedding both real React Native SDKs (`@segment/analytics-react-native` 2.24.2 and `posthog-react-native` 4.87.3) on an emulator/simulator and tap the on-screen buttons in order. A **recorder** running on your Mac logs every request sent by the app to disk and intentionally replies with errors (400, 401, 413, 429, 503) at designated steps to capture how each SDK retries. Afterward, a single script generates repo-format fixtures and result tables.
+**What are we doing?** We run a small sample app embedding both real React Native SDKs (`@segment/analytics-react-native` 2.24.2 and `posthog-react-native` 4.90.1) on an emulator/simulator and tap the on-screen buttons in order. A **recorder** running on your Mac logs every request sent by the app to disk and intentionally replies with errors (400, 401, 413, 429, 503) at designated steps to capture how each SDK retries. Afterward, a single script generates repo-format fixtures and result tables.
 
 **No Cloudflare account or real API keys are required.** The app contains fake keys only, and the recorder replaces any other key with a fake key before writing to disk.
 

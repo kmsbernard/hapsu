@@ -25,6 +25,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { mixpanelManifest } from "../../../protocols/mixpanel/index.ts";
 import {
   isSegmentLegacyVersion,
   loadExpectedResponsesTable,
@@ -312,8 +313,8 @@ function dataChecks(): void {
     );
   }
   check(
-    `mixpanel-react-native pinned to 4.1.0 in app/package.json`,
-    deps["mixpanel-react-native"] === "4.1.0",
+    `mixpanel-react-native pinned to 4.1.1 in app/package.json`,
+    deps["mixpanel-react-native"] === "4.1.1",
     deps["mixpanel-react-native"],
   );
   check(
@@ -333,15 +334,15 @@ function dataChecks(): void {
     const v1Deps = v1Pkg.dependencies as Record<string, string>;
     const v1Exact = Object.entries(v1Deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
     check(
-      "posthog-v1 app variant pins exact dependencies with posthog-react-native 5.1.0",
-      v1Exact.length === 0 && v1Deps["posthog-react-native"] === "5.1.0",
+      "posthog-v1 app variant pins exact dependencies with posthog-react-native 5.2.4",
+      v1Exact.length === 0 && v1Deps["posthog-react-native"] === "5.2.4",
       v1Deps["posthog-react-native"],
     );
     const v1Lock = readJson(v1LockPath) as { packages?: Record<string, { version?: string }> };
     check(
-      "posthog-v1 package-lock resolves posthog-react-native 5.1.0 and @posthog/core 1.72.0",
-      v1Lock.packages?.["node_modules/posthog-react-native"]?.version === "5.1.0" &&
-        v1Lock.packages?.["node_modules/@posthog/core"]?.version === "1.72.0",
+      "posthog-v1 package-lock resolves posthog-react-native 5.2.4 and @posthog/core 1.73.3",
+      v1Lock.packages?.["node_modules/posthog-react-native"]?.version === "5.2.4" &&
+        v1Lock.packages?.["node_modules/@posthog/core"]?.version === "1.73.3",
       `${v1Lock.packages?.["node_modules/posthog-react-native"]?.version ?? "?"} / ${v1Lock.packages?.["node_modules/@posthog/core"]?.version ?? "?"}`,
     );
   }
@@ -379,10 +380,10 @@ function dataChecks(): void {
   const phSdkMeta = file.sdks.posthog;
   const segSdkMeta = file.sdks.segment;
   if (phSdkMeta && segSdkMeta) {
-    const ph510 = loadExpectedResponsesTable(responsesTs, "posthog", phSdkMeta, "5.1.0");
+    const ph524 = loadExpectedResponsesTable(responsesTs, "posthog", phSdkMeta, "5.2.4");
     check(
-      "loadExpectedResponsesTable allows empty fallback for pending posthog-react-native 5.1.0",
-      Object.keys(ph510).length === 0,
+      "loadExpectedResponsesTable allows empty fallback for pending posthog-react-native 5.2.4",
+      Object.keys(ph524).length === 0,
     );
     const throwsFor = (fn: () => unknown): boolean => {
       try {
@@ -393,13 +394,13 @@ function dataChecks(): void {
       }
     };
     check(
-      "loadExpectedResponsesTable fails closed on missing responses.ts even for PostHog 5.1.0",
+      "loadExpectedResponsesTable fails closed on missing responses.ts even for PostHog 5.2.4",
       throwsFor(() =>
         loadExpectedResponsesTable(
           join(KIT_DIR, "does-not-exist.ts"),
           "posthog",
           phSdkMeta,
-          "5.1.0",
+          "5.2.4",
         ),
       ),
     );
@@ -427,8 +428,8 @@ function dataChecks(): void {
       const badFile = join(badTmp, "responses.ts");
       writeFileSync(badFile, "/*\n * | Status | Wrong | Wrong | Wrong |\n */\n");
       check(
-        "loadExpectedResponsesTable fails closed on corrupted responses.ts header even for PostHog 5.1.0",
-        throwsFor(() => loadExpectedResponsesTable(badFile, "posthog", phSdkMeta, "5.1.0")),
+        "loadExpectedResponsesTable fails closed on corrupted responses.ts header even for PostHog 5.2.4",
+        throwsFor(() => loadExpectedResponsesTable(badFile, "posthog", phSdkMeta, "5.2.4")),
       );
     } finally {
       rmSync(badTmp, { recursive: true, force: true });
@@ -444,7 +445,7 @@ function dataChecks(): void {
   if (existsSync(lockPath)) {
     const lock = readJson(lockPath) as { packages?: Record<string, { version?: string }> };
     const core = lock.packages?.["node_modules/@posthog/core"]?.version;
-    check("package-lock pins @posthog/core 1.69.2", core === "1.69.2", core);
+    check("package-lock pins @posthog/core 1.69.9", core === "1.69.9", core);
   }
   markerChecks(check);
 }
@@ -774,7 +775,9 @@ async function liveChecks(tmp: string): Promise<void> {
     };
     const summary = runPostprocess(opts);
     const segDir = join(fixturesOut, "segment", "rn-ios", "2.24.2", "recorded-ios");
-    const phDir = join(fixturesOut, "posthog", "rn-ios", "4.87.3", "recorded-ios");
+    // Output folders and results follow the manifest sender pin, not the synthetic payload's version.
+    const phPin = loadScenarios().sdks.posthog?.version ?? "?";
+    const phDir = join(fixturesOut, "posthog", "rn-ios", phPin, "recorded-ios");
     check(
       "fixture folders recorded-ios written for both SDKs",
       existsSync(segDir) && existsSync(phDir),
@@ -826,11 +829,11 @@ async function liveChecks(tmp: string): Promise<void> {
     runPostprocess({ ...opts, force: true });
 
     const segRes = readJson(join(resultsOut, "segment-analytics-react-native-2.24.2-ios.json"));
-    const phRes = readJson(join(resultsOut, "posthog-react-native-4.87.3-ios.json"));
+    const phRes = readJson(join(resultsOut, `posthog-react-native-${phPin}-ios.json`));
     check(
       "results written per SDK and platform (json + md)",
       summary.results.length === 4 &&
-        existsSync(join(resultsOut, "posthog-react-native-4.87.3-ios.md")),
+        existsSync(join(resultsOut, `posthog-react-native-${phPin}-ios.md`)),
     );
     const seg401Row = (segRes.retry_table as Json)["401"] as Json;
     const seg401Obs = seg401Row.observed as Json;
@@ -1101,13 +1104,13 @@ async function liveChecks(tmp: string): Promise<void> {
         jsOut,
         "mixpanel",
         "rn-js",
-        "4.1.0",
+        mixpanelManifest.senders.find((s) => s.id === "rn-js")?.version ?? "?",
         "recorded-js",
         "unscoped-01.json",
       );
       const jsFixture = existsSync(jsFixturePath) ? readJson(jsFixturePath) : null;
       check(
-        "--protocol + --sender rn-js writes mixpanel/rn-js/4.1.0/recorded-js with sender.id=rn-js and skips other protocols",
+        "--protocol + --sender rn-js writes mixpanel/rn-js/<pinned>/recorded-js with sender.id=rn-js and skips other protocols",
         mpRes.status === 200 &&
           mpRes.body === "1" &&
           jsFixture?.format === 2 &&

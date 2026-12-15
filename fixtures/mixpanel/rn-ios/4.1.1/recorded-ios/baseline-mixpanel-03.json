@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 3,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:47:22.203Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3siJG1wX21ldGFkYXRhIjp7IiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MCwiJG1wX3Nlc3Npb25fc2VxX2lkIjozLCIkbXBfZXZlbnRfaWQiOiJkNGMzZTI5NWRlYzg1NGE1IiwiJG1wX3Nlc3Npb25faWQiOiIwOTUzYTgwZjFlM2RhNWZlIn0sInByb3BlcnRpZXMiOnsiJGFwcF9idWlsZF9udW1iZXIiOiIxIiwiZGlzdGluY3RfaWQiOiJybi1tcC11c2VyLTEiLCIkb3NfdmVyc2lvbiI6IjI3LjIiLCIkc2NyZWVuX2hlaWdodCI6ODc0LCIkdXNlcl9pZCI6InJuLW1wLXVzZXItMSIsIiRtb2RlbCI6ImFybTY0IiwidG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSIsIiRvcyI6ImlPUyIsInRpbWUiOjE3OTczNjA0NDA5NzgsIiRsaWJfdmVyc2lvbiI6IjQuMS4xIiwiJHJhZGlvIjoiTm9uZSIsIiRhcHBfdmVyc2lvbl9zdHJpbmciOiIxLjAuMCIsIiRjYXJyaWVyIjoiIiwibXBfbGliIjoicmVhY3QtbmF0aXZlIiwiJGhhZF9wZXJzaXN0ZWRfZGlzdGluY3RfaWQiOnRydWUsIiRtYW51ZmFjdHVyZXIiOiJBcHBsZSIsIiRzY3JlZW5fd2lkdGgiOjQwMiwiJGRldmljZV9pZCI6IkMzMDM2MDExLUVGRTQtNEJFOC05NjA3LTEyRDQ5M0Y4REE0OCIsIiRhbm9uX2Rpc3RpbmN0X2lkIjoiJGRldmljZTpDMzAzNjAxMS1FRkU0LTRCRTgtOTYwNy0xMkQ0OTNGOERBNDgifSwiZXZlbnQiOiIkaWRlbnRpZnkiLCJpZCI6NH1d",
+    "body_text": "[{\"$mp_metadata\":{\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":3,\"$mp_event_id\":\"d4c3e295dec854a5\",\"$mp_session_id\":\"0953a80f1e3da5fe\"},\"properties\":{\"$app_build_number\":\"1\",\"distinct_id\":\"rn-mp-user-1\",\"$os_version\":\"27.2\",\"$screen_height\":874,\"$user_id\":\"rn-mp-user-1\",\"$model\":\"arm64\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$os\":\"iOS\",\"time\":1797360440978,\"$lib_version\":\"4.1.1\",\"$radio\":\"None\",\"$app_version_string\":\"1.0.0\",\"$carrier\":\"\",\"mp_lib\":\"react-native\",\"$had_persisted_distinct_id\":true,\"$manufacturer\":\"Apple\",\"$screen_width\":402,\"$device_id\":\"C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"$anon_distinct_id\":\"$device:C3036011-EFE4-4BE8-9607-12D493F8DA48\"},\"event\":\"$identify\",\"id\":4}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

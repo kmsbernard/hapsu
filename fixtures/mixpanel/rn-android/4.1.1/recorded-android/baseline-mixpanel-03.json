@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 3,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-android",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:36:34.135Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+      "user-agent": "Dalvik/2.1.0 (Linux; U; Android 16; sdk_gphone64_arm64 Build/BE2A.250530.026.D1)"
+    },
+    "body_base64": "ZGF0YT1XM3NpWlhabGJuUWlPaUlrYVdSbGJuUnBabmtpTENKd2NtOXdaWEowYVdWeklqcDdJbTF3WDJ4cFlpSTZJbkpsWVdOMExXNWhkR2wyWlNJc0lpUnNhV0pmZG1WeWMybHZiaUk2SWpRdU1TNHhJaXdpSkc5eklqb2lRVzVrY205cFpDSXNJaVJ2YzE5MlpYSnphVzl1SWpvaU1UWWlMQ0lrYldGdWRXWmhZM1IxY21WeUlqb2lSMjl2WjJ4bElpd2lKR0p5WVc1a0lqb2laMjl2WjJ4bElpd2lKRzF2WkdWc0lqb2ljMlJyWDJkd2FHOXVaVFkwWDJGeWJUWTBJaXdpSkhOamNtVmxibDlrY0draU9qUXlNQ3dpSkhOamNtVmxibDlvWldsbmFIUWlPakkwTURBc0lpUnpZM0psWlc1ZmQybGtkR2dpT2pFd09EQXNJaVJoY0hCZmRtVnljMmx2YmlJNklqRXVNQzR3SWl3aUpHRndjRjkyWlhKemFXOXVYM04wY21sdVp5STZJakV1TUM0d0lpd2lKR0Z3Y0Y5eVpXeGxZWE5sSWpvaU1TSXNJaVJoY0hCZlluVnBiR1JmYm5WdFltVnlJam9pTVNJc0lpUm9ZWE5mYm1aaklqcG1ZV3h6WlN3aUpHaGhjMTkwWld4bGNHaHZibVVpT25SeWRXVXNJaVJqWVhKeWFXVnlJam9pVkMxTmIySnBiR1VpTENJa2QybG1hU0k2Wm1Gc2MyVXNJaVJpYkhWbGRHOXZkR2hmZG1WeWMybHZiaUk2SW1Kc1pTSXNJblJ2YTJWdUlqb2lSa0ZMUlY5TlNWaFFRVTVGVEY5VVQwdEZUbDl5YmpBd01EQXdNREF3TURFaUxDSjBhVzFsSWpveE56azNNelU1TnpreU9UazFMQ0prYVhOMGFXNWpkRjlwWkNJNkluSnVMVzF3TFhWelpYSXRNU0lzSWlSb1lXUmZjR1Z5YzJsemRHVmtYMlJwYzNScGJtTjBYMmxrSWpwbVlXeHpaU3dpSkdSbGRtbGpaVjlwWkNJNkltVTJOakl6TTJWakxXVmpOVGd0TkRSak1TMWlOamhsTFRFM09UaGxZelUwWXpkbE1pSXNJaVIxYzJWeVgybGtJam9pY200dGJYQXRkWE5sY2kweElpd2lKR0Z1YjI1ZlpHbHpkR2x1WTNSZmFXUWlPaUlrWkdWMmFXTmxPbVUyTmpJek0yVmpMV1ZqTlRndE5EUmpNUzFpTmpobExURTNPVGhsWXpVMFl6ZGxNaUo5TENJa2JYQmZiV1YwWVdSaGRHRWlPbnNpSkcxd1gyVjJaVzUwWDJsa0lqb2lOemN3T0dVek16UXhOalkyTkdWaVppSXNJaVJ0Y0Y5elpYTnphVzl1WDJsa0lqb2lOMkUxWkRFMk9HSmhaV1ZsTnpGaU5TSXNJaVJ0Y0Y5elpYTnphVzl1WDNObGNWOXBaQ0k2TXl3aUpHMXdYM05sYzNOcGIyNWZjM1JoY25SZmMyVmpJam94TnprM016VTVOemt3ZlgxZA==",
+    "body_text": "data=W3siZXZlbnQiOiIkaWRlbnRpZnkiLCJwcm9wZXJ0aWVzIjp7Im1wX2xpYiI6InJlYWN0LW5hdGl2ZSIsIiRsaWJfdmVyc2lvbiI6IjQuMS4xIiwiJG9zIjoiQW5kcm9pZCIsIiRvc192ZXJzaW9uIjoiMTYiLCIkbWFudWZhY3R1cmVyIjoiR29vZ2xlIiwiJGJyYW5kIjoiZ29vZ2xlIiwiJG1vZGVsIjoic2RrX2dwaG9uZTY0X2FybTY0IiwiJHNjcmVlbl9kcGkiOjQyMCwiJHNjcmVlbl9oZWlnaHQiOjI0MDAsIiRzY3JlZW5fd2lkdGgiOjEwODAsIiRhcHBfdmVyc2lvbiI6IjEuMC4wIiwiJGFwcF92ZXJzaW9uX3N0cmluZyI6IjEuMC4wIiwiJGFwcF9yZWxlYXNlIjoiMSIsIiRhcHBfYnVpbGRfbnVtYmVyIjoiMSIsIiRoYXNfbmZjIjpmYWxzZSwiJGhhc190ZWxlcGhvbmUiOnRydWUsIiRjYXJyaWVyIjoiVC1Nb2JpbGUiLCIkd2lmaSI6ZmFsc2UsIiRibHVldG9vdGhfdmVyc2lvbiI6ImJsZSIsInRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl9ybjAwMDAwMDAwMDEiLCJ0aW1lIjoxNzk3MzU5NzkyOTk1LCJkaXN0aW5jdF9pZCI6InJuLW1wLXVzZXItMSIsIiRoYWRfcGVyc2lzdGVkX2Rpc3RpbmN0X2lkIjpmYWxzZSwiJGRldmljZV9pZCI6ImU2NjIzM2VjLWVjNTgtNDRjMS1iNjhlLTE3OThlYzU0YzdlMiIsIiR1c2VyX2lkIjoicm4tbXAtdXNlci0xIiwiJGFub25fZGlzdGluY3RfaWQiOiIkZGV2aWNlOmU2NjIzM2VjLWVjNTgtNDRjMS1iNjhlLTE3OThlYzU0YzdlMiJ9LCIkbXBfbWV0YWRhdGEiOnsiJG1wX2V2ZW50X2lkIjoiNzcwOGUzMzQxNjY2NGViZiIsIiRtcF9zZXNzaW9uX2lkIjoiN2E1ZDE2OGJhZWVlNzFiNSIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6MywiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjoxNzk3MzU5NzkwfX1d"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

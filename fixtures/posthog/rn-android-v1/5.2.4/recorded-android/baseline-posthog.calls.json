@@ -1,0 +1,79 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "marker": "baseline-posthog#1",
+      "name": "order_completed"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "screen",
+      "marker": "baseline-posthog#2"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "identify",
+      "marker": "baseline-posthog#3",
+      "user": "rn-ph-user-1",
+      "edge": true
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "track",
+      "marker": "baseline-posthog#4",
+      "name": "plan_changed"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "set_person",
+      "marker": "baseline-posthog#5"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "group",
+      "marker": "baseline-posthog#6",
+      "groupType": "company",
+      "groupId": "acme"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "alias",
+      "user": "rn-ph-user-1",
+      "edge": true
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "track",
+      "marker": "baseline-posthog#7",
+      "name": "with_super_property"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "reset"
+    },
+    {
+      "kind": "track",
+      "marker": "baseline-posthog#8",
+      "name": "after_reset"
+    },
+    {
+      "kind": "flush"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.1"
+  },
+  "received_at": "2026-12-15T18:47:19.130Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3siaWQiOjEsInByb3BlcnRpZXMiOnsiJGRldmljZV9pZCI6IkMzMDM2MDExLUVGRTQtNEJFOC05NjA3LTEyRDQ5M0Y4REE0OCIsIiRzY3JlZW5fd2lkdGgiOjQwMiwiJG1vZGVsIjoiYXJtNjQiLCIkc2NyZWVuX2hlaWdodCI6ODc0LCIkcmFkaW8iOiJOb25lIiwiJG9zX3ZlcnNpb24iOiIyNy4yIiwiJGFlX2ZpcnN0X2FwcF9vcGVuX2RhdGUiOiIyMDI2LTEyLTE1VDE4OjQ3OjE4LjMxMVoiLCIkaGFkX3BlcnNpc3RlZF9kaXN0aW5jdF9pZCI6dHJ1ZSwiJG1hbnVmYWN0dXJlciI6IkFwcGxlIiwidG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSIsIiRsaWJfdmVyc2lvbiI6IjQuMS4xIiwidGltZSI6MTc5NzM2MDQzODMxMSwiJGFwcF9idWlsZF9udW1iZXIiOiIxIiwiJG9zIjoiaU9TIiwiJGFwcF92ZXJzaW9uX3N0cmluZyI6IjEuMC4wIiwiJGNhcnJpZXIiOiIiLCJtcF9saWIiOiJyZWFjdC1uYXRpdmUiLCJkaXN0aW5jdF9pZCI6IiRkZXZpY2U6QzMwMzYwMTEtRUZFNC00QkU4LTk2MDctMTJENDkzRjhEQTQ4In0sImV2ZW50IjoiJGFlX2ZpcnN0X29wZW4iLCIkbXBfbWV0YWRhdGEiOnsiJG1wX2V2ZW50X2lkIjoiYzA4Y2NjNmMwMmVkNTRkYiIsIiRtcF9zZXNzaW9uX2lkIjoiMDk1M2E4MGYxZTNkYTVmZSIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6MCwiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjowfX0seyJpZCI6MiwicHJvcGVydGllcyI6eyIkY2FycmllciI6IiIsIiRyYWRpbyI6Ik5vbmUiLCIkbGliX3ZlcnNpb24iOiI0LjEuMSIsIiRhcHBfYnVpbGRfbnVtYmVyIjoiMSIsImRpc3RpbmN0X2lkIjoiJGRldmljZTpDMzAzNjAxMS1FRkU0LTRCRTgtOTYwNy0xMkQ0OTNGOERBNDgiLCIkb3MiOiJpT1MiLCIkbWFudWZhY3R1cmVyIjoiQXBwbGUiLCIkc2NyZWVuX3dpZHRoIjo0MDIsIm1wX2xpYiI6InJlYWN0LW5hdGl2ZSIsIiRtb2RlbCI6ImFybTY0Iiwibm90ZSI6Iu2VnOq4gCDwn5iAIiwiJGRldmljZV9pZCI6IkMzMDM2MDExLUVGRTQtNEJFOC05NjA3LTEyRDQ5M0Y4REE0OCIsIiRvc192ZXJzaW9uIjoiMjcuMiIsInRpbWUiOjE3OTczNjA0Mzg0OTksInRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl9ybjAwMDAwMDAwMDEiLCJhbW91bnQiOjEyMDAwLCJoYXBzdV9zdGVwIjoibXAtcm4jMSIsImN1cnJlbmN5IjoiS1JXIiwiJGFwcF92ZXJzaW9uX3N0cmluZyI6IjEuMC4wIiwiJGhhZF9wZXJzaXN0ZWRfZGlzdGluY3RfaWQiOnRydWUsIiRzY3JlZW5faGVpZ2h0Ijo4NzQsIm9yZGVyX2lkIjoiby0xIn0sIiRtcF9tZXRhZGF0YSI6eyIkbXBfc2Vzc2lvbl9pZCI6IjA5NTNhODBmMWUzZGE1ZmUiLCIkbXBfc2Vzc2lvbl9zZXFfaWQiOjEsIiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MCwiJG1wX2V2ZW50X2lkIjoiZDMxZDZhMjdiYjBkOTlmOCJ9LCJldmVudCI6Im9yZGVyX2NvbXBsZXRlZCJ9XQ==",
+    "body_text": "[{\"id\":1,\"properties\":{\"$device_id\":\"C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"$screen_width\":402,\"$model\":\"arm64\",\"$screen_height\":874,\"$radio\":\"None\",\"$os_version\":\"27.2\",\"$ae_first_app_open_date\":\"2026-12-15T18:47:18.311Z\",\"$had_persisted_distinct_id\":true,\"$manufacturer\":\"Apple\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$lib_version\":\"4.1.1\",\"time\":1797360438311,\"$app_build_number\":\"1\",\"$os\":\"iOS\",\"$app_version_string\":\"1.0.0\",\"$carrier\":\"\",\"mp_lib\":\"react-native\",\"distinct_id\":\"$device:C3036011-EFE4-4BE8-9607-12D493F8DA48\"},\"event\":\"$ae_first_open\",\"$mp_metadata\":{\"$mp_event_id\":\"c08ccc6c02ed54db\",\"$mp_session_id\":\"0953a80f1e3da5fe\",\"$mp_session_seq_id\":0,\"$mp_session_start_sec\":0}},{\"id\":2,\"properties\":{\"$carrier\":\"\",\"$radio\":\"None\",\"$lib_version\":\"4.1.1\",\"$app_build_number\":\"1\",\"distinct_id\":\"$device:C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"$os\":\"iOS\",\"$manufacturer\":\"Apple\",\"$screen_width\":402,\"mp_lib\":\"react-native\",\"$model\":\"arm64\",\"note\":\"한글 😀\",\"$device_id\":\"C3036011-EFE4-4BE8-9607-12D493F8DA48\",\"$os_version\":\"27.2\",\"time\":1797360438499,\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"amount\":12000,\"hapsu_step\":\"mp-rn#1\",\"currency\":\"KRW\",\"$app_version_string\":\"1.0.0\",\"$had_persisted_distinct_id\":true,\"$screen_height\":874,\"order_id\":\"o-1\"},\"$mp_metadata\":{\"$mp_session_id\":\"0953a80f1e3da5fe\",\"$mp_session_seq_id\":1,\"$mp_session_start_sec\":0,\"$mp_event_id\":\"d31d6a27bb0d99f8\"},\"event\":\"order_completed\"}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

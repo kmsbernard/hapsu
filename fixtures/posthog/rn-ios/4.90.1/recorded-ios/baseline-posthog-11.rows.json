@@ -1,0 +1,71 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a27b21-253e-7281-8f22-504e0d66bced",
+      "received_at": "2026-12-15T19:15:00.126000Z",
+      "sent_at": "2026-12-15T19:15:00.125000Z",
+      "occurred_at": "2026-12-15T19:14:59.519000Z",
+      "original_at": "2026-12-15T19:14:59.518000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "after_reset",
+      "distinct_id": "01a27b21-22be-7ca3-a300-724d744b32e8",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a27b21-22be-7ca3-a300-724d744b32e8",
+      "session_id": "01a27b21-253e-7281-8f22-504d98f1d0c7",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "hapsu_step": "baseline-posthog#8",
+        "$session_id": "01a27b21-253e-7281-8f22-504d98f1d0c7",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.90.1"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.90.1",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

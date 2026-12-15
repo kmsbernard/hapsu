@@ -6,6 +6,6 @@
     "record": "node --experimental-strip-types posthog_node_v1_contract.mjs"
   },
   "dependencies": {
-    "posthog-node": "6.8.3"
+    "posthog-node": "6.10.0"
   }
 }

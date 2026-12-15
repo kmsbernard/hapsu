@@ -19,28 +19,28 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
 
     expect(byId.get("python-v1")).toMatchObject({
       package: "posthog",
-      version: "8.15.2",
+      version: "8.17.4",
       runtime: "python-uv",
       class: "server",
       automated: true,
     });
     expect(byId.get("node-v1")).toMatchObject({
       package: "posthog-node",
-      version: "6.8.3",
+      version: "6.10.0",
       runtime: "node",
       class: "server",
       automated: true,
     });
     expect(byId.get("rn-android-v1")).toMatchObject({
       package: "posthog-react-native",
-      version: "5.1.0",
+      version: "5.2.4",
       runtime: "rn-expo",
       class: "client",
       automated: false,
     });
     expect(byId.get("rn-ios-v1")).toMatchObject({
       package: "posthog-react-native",
-      version: "5.1.0",
+      version: "5.2.4",
       runtime: "rn-expo",
       class: "client",
       automated: false,
@@ -279,7 +279,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     const selectedPyV1 = selectPythonDrivers(allPyDrivers, parsedContract);
     expect(selectedPyV1).toHaveLength(1);
     expect(selectedPyV1[0]?.sender.id).toBe("python-v1");
-    expect(selectedPyV1[0]?.sender.version).toBe("8.15.2");
+    expect(selectedPyV1[0]?.sender.version).toBe("8.17.4");
     expect(selectedPyV1[0]?.scriptPath).toBe(
       path.join(REPO_ROOT, "apps/ingest/contract/sdk/posthog_v1_contract.py"),
     );
@@ -302,7 +302,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
       }
     }
 
-    // 2. `pnpm harness record posthog node-v1` dispatches to posthog_node_v1_contract.mjs (6.8.3)
+    // 2. `pnpm harness record posthog node-v1` dispatches to posthog_node_v1_contract.mjs (6.10.0)
     //    in stub mode and fails closed with BLOCKED_ENV on explicit `--upstream worker`.
     const nodeArgs = parseRecordArgs([
       "posthog",
@@ -318,7 +318,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     if (!nodeArgs.ok) return;
     const nodeSender = resolveRecordSender(posthogManifest, nodeArgs.sender);
     expect(nodeSender?.id).toBe("node-v1");
-    expect(nodeSender?.version).toBe("6.8.3");
+    expect(nodeSender?.version).toBe("6.10.0");
     if (!nodeSender) return;
     const nodePlan = buildRecordDispatchPlan(posthogManifest, nodeSender, nodeArgs, REPO_ROOT);
     expect(nodePlan.kind).toBe("spawn");
@@ -358,12 +358,12 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     }
   });
 
-  it("preserves RN 4.87.3 config, provides reproducible 5.1.0 build config, and resolves SDK versions dynamically", () => {
+  it("preserves the RN 4.90.1 base config, provides a reproducible 5.2.4 build config, and resolves SDK versions dynamically", () => {
     const appPkg = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "harness/recorders/rn/app/package.json"), "utf8"),
     ) as { dependencies: Record<string, string>; overrides: Record<string, string> };
-    expect(appPkg.dependencies["posthog-react-native"]).toBe("4.87.3");
-    expect(appPkg.overrides["@posthog/core"]).toBe("1.69.2");
+    expect(appPkg.dependencies["posthog-react-native"]).toBe("4.90.1");
+    expect(appPkg.overrides["@posthog/core"]).toBe("1.69.9");
 
     const v1Pkg = JSON.parse(
       fs.readFileSync(
@@ -371,8 +371,8 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
         "utf8",
       ),
     ) as { dependencies: Record<string, string>; overrides: Record<string, string> };
-    expect(v1Pkg.dependencies["posthog-react-native"]).toBe("5.1.0");
-    expect(v1Pkg.overrides["@posthog/core"]).toBe("1.72.0");
+    expect(v1Pkg.dependencies["posthog-react-native"]).toBe("5.2.4");
+    expect(v1Pkg.overrides["@posthog/core"]).toBe("1.73.3");
 
     const v1Lock = JSON.parse(
       fs.readFileSync(
@@ -380,8 +380,8 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
         "utf8",
       ),
     ) as { packages: Record<string, { version?: string }> };
-    expect(v1Lock.packages["node_modules/posthog-react-native"]?.version).toBe("5.1.0");
-    expect(v1Lock.packages["node_modules/@posthog/core"]?.version).toBe("1.72.0");
+    expect(v1Lock.packages["node_modules/posthog-react-native"]?.version).toBe("5.2.4");
+    expect(v1Lock.packages["node_modules/@posthog/core"]?.version).toBe("1.73.3");
 
     const configTs = fs.readFileSync(
       path.join(REPO_ROOT, "harness/recorders/rn/app/src/config.ts"),

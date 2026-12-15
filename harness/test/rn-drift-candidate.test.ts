@@ -298,20 +298,6 @@ describe("rn-drift-candidate target and version resolution", () => {
       },
       {
         protocol: "posthog",
-        sender: "rn-ios",
-        platform: "ios",
-        pkg: "posthog-react-native",
-        js: false,
-      },
-      {
-        protocol: "posthog",
-        sender: "rn-android",
-        platform: "android",
-        pkg: "posthog-react-native",
-        js: false,
-      },
-      {
-        protocol: "posthog",
         sender: "rn-ios-v1",
         platform: "ios",
         pkg: "posthog-react-native",
@@ -366,14 +352,20 @@ describe("rn-drift-candidate target and version resolution", () => {
     expect(rnJsAndroid.ok && rnJsAndroid.target.mixpanelJsMode).toBe(true);
   });
 
-  it("refuses pinned legacy sender segment/rn-legacy with BLOCKED_NEEDS_HUMAN (exit 2, Q4)", () => {
-    const res = resolveRnDriftTarget({ protocol: "segment", sender: "rn-legacy" });
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.status).toBe("BLOCKED_NEEDS_HUMAN");
-      expect(res.exitCode).toBe(2);
-      expect(res.error).toContain("BLOCKED_NEEDS_HUMAN");
-      expect(res.error).toContain("Q4");
+  it("refuses pinned legacy senders (segment/rn-legacy, posthog V0 rn-ios and rn-android) with BLOCKED_NEEDS_HUMAN (exit 2, Q4)", () => {
+    for (const [protocol, sender] of [
+      ["segment", "rn-legacy"],
+      ["posthog", "rn-ios"],
+      ["posthog", "rn-android"],
+    ] as const) {
+      const res = resolveRnDriftTarget({ protocol, sender });
+      expect(res.ok, `${protocol}/${sender}`).toBe(false);
+      if (!res.ok) {
+        expect(res.status).toBe("BLOCKED_NEEDS_HUMAN");
+        expect(res.exitCode).toBe(2);
+        expect(res.error).toContain("BLOCKED_NEEDS_HUMAN");
+        expect(res.error).toContain("Q4");
+      }
     }
   });
 
@@ -631,10 +623,10 @@ describe("scratch app copy and package.json rewrite", () => {
       overrides?: Record<string, string>;
     };
     expect(segPkg.dependencies["@segment/analytics-react-native"]).toBe("2.25.0");
-    expect(segPkg.overrides?.["@posthog/core"]).toBe("1.69.2");
+    expect(segPkg.overrides?.["@posthog/core"]).toBe("1.69.9");
 
-    // 2. PostHog bump away from 4.87.3 (e.g. 5.2.0): drops stale @posthog/core override.
-    const phTarget = resolveRnDriftTarget({ protocol: "posthog", sender: "rn-ios" });
+    // 2. PostHog bump to a version other than a pin (e.g. 5.2.0): drops stale @posthog/core override.
+    const phTarget = resolveRnDriftTarget({ protocol: "posthog", sender: "rn-ios-v1" });
     expect(phTarget.ok).toBe(true);
     if (!phTarget.ok) return;
 
@@ -653,7 +645,7 @@ describe("scratch app copy and package.json rewrite", () => {
     expect(phPkg.dependencies["posthog-react-native"]).toBe("5.2.0");
     expect(phPkg.overrides).toBeUndefined();
 
-    // 3. PostHog Capture v1 exact same-pin (rn-ios-v1 @ 5.1.0): uses variants/posthog-v1 + npm ci.
+    // 3. PostHog Capture v1 exact same-pin (rn-ios-v1 @ 5.2.4): uses variants/posthog-v1 + npm ci.
     const phV1Target = resolveRnDriftTarget({ protocol: "posthog", sender: "rn-ios-v1" });
     expect(phV1Target.ok).toBe(true);
     if (!phV1Target.ok) return;
@@ -663,7 +655,7 @@ describe("scratch app copy and package.json rewrite", () => {
       repoRoot: fakeRepo,
       scratchAppDir: scratchPhV1,
       target: phV1Target.target,
-      targetVersion: "5.1.0",
+      targetVersion: "5.2.4",
     });
     expect(prepPhV1.usedLockfile).toBe("posthog-v1");
     expect(prepPhV1.installArgs).toEqual(["ci", "--no-audit", "--no-fund"]);
@@ -672,8 +664,8 @@ describe("scratch app copy and package.json rewrite", () => {
       dependencies: Record<string, string>;
       overrides?: Record<string, string>;
     };
-    expect(phV1Pkg.dependencies["posthog-react-native"]).toBe("5.1.0");
-    expect(phV1Pkg.overrides?.["@posthog/core"]).toBe("1.72.0");
+    expect(phV1Pkg.dependencies["posthog-react-native"]).toBe("5.2.4");
+    expect(phV1Pkg.overrides?.["@posthog/core"]).toBe("1.73.3");
 
     // 4. Base same-pin (segment/rn-ios @ 2.24.2): keeps base lockfile + npm ci.
     const scratchSame = path.join(makeTempDir("hapsu-scratch-same-"), "app");
@@ -720,7 +712,7 @@ describe("scratch app copy and package.json rewrite", () => {
   });
 
   it("preserves non-posthog overrides when bumping posthog-react-native", () => {
-    const phTarget = resolveRnDriftTarget({ protocol: "posthog", sender: "rn-ios" });
+    const phTarget = resolveRnDriftTarget({ protocol: "posthog", sender: "rn-ios-v1" });
     expect(phTarget.ok).toBe(true);
     if (!phTarget.ok) return;
 

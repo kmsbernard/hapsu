@@ -154,7 +154,7 @@ See [Getting Started](./docs/guides/getting-started.md) for Cursor / `mcp-remote
 | Source | Supported SDKs / Endpoints | Notes |
 |---|---|---|
 | **Segment** | `@segment/analytics-react-native` `2.24.x` (iOS & Android), `@segment/analytics-next` (Web), `segment-analytics-python` `2.4.x` | Also accepts `POST /v1/import` (`analytics-ruby`, `analytics-java`, `Analytics.NET`, classic `analytics-android`). Expo Go not supported. |
-| **PostHog (Legacy & Capture v1)** | `posthog-react-native` `4.x` & `5.x` (iOS & Android), `posthog-js` (Web), `posthog` `7.x` & `8.x` (Python), `posthog-node` `6.x` | Supports both legacy (`/batch/`, `/capture/`, `/e/`) and Capture v1 (`/i/v1/analytics/events`, `/i/v1/ai/events`). Expo Go is out of scope in v0. |
+| **PostHog (Legacy & Capture v1)** | `posthog-react-native` `4.x` & `5.x` (iOS & Android), `posthog-js` (Web), `posthog` `7.x` & `8.x` (Python), `posthog-node` `6.x` | Supports both legacy (`/batch/`, `/capture/`, `/e/`) and Capture v1 (`/i/v1/analytics/events`, `/i/v1/ai/events`). Current server and React Native SDKs send Capture v1; the V0 `/batch/` path is kept for older SDK versions (`posthog` 7.x, `posthog-react-native` 4.x and earlier). Expo Go is out of scope in v0. |
 | **Mixpanel** | `mixpanel-react-native` `4.x` (iOS native, Android native, & pure-JS / Expo Go), `mixpanel-browser` `2.87.x` (Web), `mixpanel` `5.6.x` (Python) | Stores `/track`, `/engage`, and `/groups` as rows. Standalone `mixpanel-swift` and `mixpanel-android` apps are also supported. |
 | **RevenueCat** | Webhook (`POST /webhooks/revenuecat`) | Authenticated by a dedicated webhook secret (`INGEST_WEBHOOK_REVENUECAT`) + optional HMAC-SHA256 signature verification. |
 

@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-batching-android",
+  "seq": 16,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.462.0",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-15T18:53:37.265Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "origin": "http://127.0.0.1:62550",
+      "referer": "http://127.0.0.1:62550/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "eyJhcGlfa2V5IjoicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCIsImJhdGNoIjpbeyJ1dWlkIjoiMDFhMjdiMGQtOTM2Yy03MzE0LThiOWItM2E5MzhiMDU0OTQ3IiwiZXZlbnQiOiIkZ3JvdXBpZGVudGlmeSIsInByb3BlcnRpZXMiOnsiJG9zIjoiQW5kcm9pZCIsIiRicm93c2VyIjoiQ2hyb21lIiwiJGRldmljZSI6IkFuZHJvaWQiLCIkZGV2aWNlX3R5cGUiOiJNb2JpbGUiLCIkdGltZXpvbmUiOiJVVEMiLCIkdGltZXpvbmVfb2Zmc2V0IjowLCIkY3VycmVudF91cmwiOiJodHRwOi8vMTI3LjAuMC4xOjYyNTUwL3NwYT9zdGVwPTIjZGV0YWlscyIsIiRob3N0IjoiMTI3LjAuMC4xOjYyNTUwIiwiJHBhdGhuYW1lIjoiL3NwYSIsIiRyYXdfdXNlcl9hZ2VudCI6Ik1vemlsbGEvNS4wIChMaW51eDsgQW5kcm9pZCAxNDsgUGl4ZWwgNykgQXBwbGVXZWJLaXQvNTM3LjM2IChLSFRNTCwgbGlrZSBHZWNrbykgQ2hyb21lLzE1OS4wLjgxNTQuNiBNb2JpbGUgU2FmYXJpLzUzNy4zNiIsIiRicm93c2VyX3ZlcnNpb24iOjE1OSwiJGJyb3dzZXJfbGFuZ3VhZ2UiOiJlbi1VUyIsIiRicm93c2VyX2xhbmd1YWdlX3ByZWZpeCI6ImVuIiwiJHNjcmVlbl9oZWlnaHQiOjkxNSwiJHNjcmVlbl93aWR0aCI6NDEyLCIkdmlld3BvcnRfaGVpZ2h0IjoxOTk2LCIkdmlld3BvcnRfd2lkdGgiOjk4MSwiJGxpYiI6IndlYiIsIiRsaWJfdmVyc2lvbiI6IjEuNDYyLjAiLCIkaW5zZXJ0X2lkIjoicXg0eGI0YXlxMWxoczhpaiIsIiR0aW1lIjoxNzk3MzYwODE3LjAwNCwiJHNka19kaXN0X2NoYW5uZWwiOiJucG0iLCIkaW5pdGlhbGl6YXRpb25fdGltZSI6IjIwMjYtMTItMTVUMTg6NTM6MzYuMTk2WiIsIiRjb25maWd1cmVkX3Nlc3Npb25fdGltZW91dF9tcyI6MTgwMDAwMCwiZGlzdGluY3RfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkZGV2aWNlX2lkIjoiMDFhMjdiMGQtOTA0Ni03MjAzLTg2YjctNGZjODllNzBlNjY5IiwiJHVzZXJfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkZ3JvdXBzIjp7ImNvbXBhbnkiOiJzeW50aGV0aWMtd2ViLWdyb3VwIn0sIiRzZGtfZGVidWdfZXh0ZW5zaW9uc19pbml0X21ldGhvZCI6InN5bmNocm9ub3VzIiwiJHNka19kZWJ1Z19leHRlbnNpb25zX2luaXRfdGltZV9tcyI6MSwiJHJlZmVycmVyIjoiaHR0cDovL2xvY2FsaG9zdDo2MjU1MC8iLCIkcmVmZXJyaW5nX2RvbWFpbiI6ImxvY2FsaG9zdDo2MjU1MCIsIiRncm91cF90eXBlIjoiY29tcGFueSIsIiRncm91cF9rZXkiOiJzeW50aGV0aWMtd2ViLWdyb3VwIiwiJGdyb3VwX3NldCI6eyJwbGFuIjoiZXhhbXBsZSJ9LCJ0b2tlbiI6InBoY19GQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFMDAiLCIkY29uZmlnX2RlZmF1bHRzIjoidW5zZXQiLCIkc2Vzc2lvbl9pZCI6IjAxYTI3YjBkLTkwNTMtN2M0MS05NTY5LThhNTFiOTllOTE4OCIsIiR3aW5kb3dfaWQiOiIwMWEyN2IwZC05MDUzLTdjNDEtOTU2OS04YTUyMDJmM2E1OGUiLCIkc2Vzc2lvbl9lbnRyeV9yZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6NjI1NTAvIiwiJHNlc3Npb25fZW50cnlfcmVmZXJyaW5nX2RvbWFpbiI6ImxvY2FsaG9zdDo2MjU1MCIsIiRzZXNzaW9uX2VudHJ5X3VybCI6Imh0dHA6Ly8xMjcuMC4wLjE6NjI1NTAvbGFuZGluZyIsIiRzZXNzaW9uX2VudHJ5X2hvc3QiOiIxMjcuMC4wLjE6NjI1NTAiLCIkc2Vzc2lvbl9lbnRyeV9wYXRobmFtZSI6Ii9sYW5kaW5nIiwiJHJlY29yZGluZ19zdGF0dXMiOiJkaXNhYmxlZCIsIiRsaWJfY3VzdG9tX2FwaV9ob3N0IjoiaHR0cDovLzEyNy4wLjAuMTo2MjU1MiIsIiRwYWdldmlld19pZCI6IjAxYTI3YjBkLTkxNWItNzkzYi05NWE0LTQ0YzM5NWY4NDc1ZiIsIiRicm93c2VyX3R5cGUiOiJib3QiLCIkaXNfaWRlbnRpZmllZCI6dHJ1ZSwiJHByb2Nlc3NfcGVyc29uX3Byb2ZpbGUiOnRydWUsIiRsaWJfcmF0ZV9saW1pdF9yZW1haW5pbmdfdG9rZW5zIjo5OC4wNn0sInRpbWVzdGFtcCI6IjIwMjYtMTItMTVUMTg6NTM6MzcuMDA0WiJ9XSwic2VudF9hdCI6IjIwMjYtMTItMTVUMTg6NTM6MzcuMjYzWiJ9",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a27b0d-936c-7314-8b9b-3a938b054947\",\"event\":\"$groupidentify\",\"properties\":{\"$os\":\"Android\",\"$browser\":\"Chrome\",\"$device\":\"Android\",\"$device_type\":\"Mobile\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:62550/spa?step=2#details\",\"$host\":\"127.0.0.1:62550\",\"$pathname\":\"/spa\",\"$raw_user_agent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":915,\"$screen_width\":412,\"$viewport_height\":1996,\"$viewport_width\":981,\"$lib\":\"web\",\"$lib_version\":\"1.462.0\",\"$insert_id\":\"qx4xb4ayq1lhs8ij\",\"$time\":1797360817.004,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-15T18:53:36.196Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"synthetic-web-user\",\"$device_id\":\"01a27b0d-9046-7203-86b7-4fc89e70e669\",\"$user_id\":\"synthetic-web-user\",\"$groups\":{\"company\":\"synthetic-web-group\"},\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"http://localhost:62550/\",\"$referring_domain\":\"localhost:62550\",\"$group_type\":\"company\",\"$group_key\":\"synthetic-web-group\",\"$group_set\":{\"plan\":\"example\"},\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a27b0d-9053-7c41-9569-8a51b99e9188\",\"$window_id\":\"01a27b0d-9053-7c41-9569-8a5202f3a58e\",\"$session_entry_referrer\":\"http://localhost:62550/\",\"$session_entry_referring_domain\":\"localhost:62550\",\"$session_entry_url\":\"http://127.0.0.1:62550/landing\",\"$session_entry_host\":\"127.0.0.1:62550\",\"$session_entry_pathname\":\"/landing\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:62552\",\"$pageview_id\":\"01a27b0d-915b-793b-95a4-44c395f8475f\",\"$browser_type\":\"bot\",\"$is_identified\":true,\"$process_person_profile\":true,\"$lib_rate_limit_remaining_tokens\":98.06},\"timestamp\":\"2026-12-15T18:53:37.004Z\"}],\"sent_at\":\"2026-12-15T18:53:37.263Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62550",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

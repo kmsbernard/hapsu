@@ -1,0 +1,123 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:0e1afb6b245a796313377b2698ead4bb9c98811e023848d286d17ea34b092886",
+      "received_at": "2026-12-15T18:47:19.130000Z",
+      "occurred_at": "2026-12-15T18:47:18.311000Z",
+      "original_at": "2026-12-15T18:47:18.311000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "$ae_first_open",
+      "distinct_id": "$device:C3036011-EFE4-4BE8-9607-12D493F8DA48",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:C3036011-EFE4-4BE8-9607-12D493F8DA48",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$radio": "None",
+        "$ae_first_app_open_date": "2026-12-15T18:47:18.311Z",
+        "$had_persisted_distinct_id": true,
+        "$carrier": ""
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "version": "1.0.0",
+          "build": "1"
+        },
+        "device": {
+          "id": "C3036011-EFE4-4BE8-9607-12D493F8DA48",
+          "manufacturer": "Apple",
+          "model": "arm64"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "react-native",
+          "version": "4.1.1"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "react-native",
+      "sdk_version": "4.1.1",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:75fe51b9d9065b3e7b5a481b13459aac8fae84f448244d7809fb33953256bf90",
+      "received_at": "2026-12-15T18:47:19.130000Z",
+      "occurred_at": "2026-12-15T18:47:18.499000Z",
+      "original_at": "2026-12-15T18:47:18.499000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "order_completed",
+      "distinct_id": "$device:C3036011-EFE4-4BE8-9607-12D493F8DA48",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:C3036011-EFE4-4BE8-9607-12D493F8DA48",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$carrier": "",
+        "$radio": "None",
+        "note": "한글 😀",
+        "amount": 12000,
+        "hapsu_step": "mp-rn#1",
+        "currency": "KRW",
+        "$had_persisted_distinct_id": true,
+        "order_id": "o-1"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "version": "1.0.0",
+          "build": "1"
+        },
+        "device": {
+          "id": "C3036011-EFE4-4BE8-9607-12D493F8DA48",
+          "manufacturer": "Apple",
+          "model": "arm64"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "react-native",
+          "version": "4.1.1"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "react-native",
+      "sdk_version": "4.1.1",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -219,5 +219,55 @@
     "files_written": 9,
     "new_fixtures": 0,
     "summary": "Updated 9 file(s)"
+  },
+  {
+    "timestamp": "2026-12-15T16:42:45.038Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "First golden rows for the posthog 8.17.4 (python-v1) and posthog-node 6.10.0 (node-v1) stub recordings that back the #276 pin bumps; the drift comparison found the normalized rows identical to 8.15.2 and 6.8.3.",
+    "protocol": "posthog",
+    "files_written": 10,
+    "new_fixtures": 10,
+    "summary": "First generation: 10 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-15T18:53:46.381Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "First golden rows for the mixpanel-react-native 4.1.1 rn-ios, rn-android and rn-js stub recordings that back the #276 pin bumps; the drift comparison found the normalized recordings identical to 4.1.0.",
+    "protocol": "mixpanel",
+    "files_written": 24,
+    "new_fixtures": 24,
+    "summary": "First generation: 24 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-15T18:53:54.468Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "First golden rows for the posthog-react-native 5.2.4 rn-ios-v1 and rn-android-v1 stub recordings that back the #276 pin bumps; the drift comparison found the same events and row count as 5.1.0, with additions in an aux /flags body and, on iOS, the dev-client launch URL on the first Application Opened. Four $identify rows (baseline-posthog#3 and identity-journey#4 on both platforms) also store hapsu_step, which the 5.1.0 rows lack: the 5.1.0 fixtures predate recorder commit e44657a, which moved the hapsu_step marker inside the existing $set in the sample app, so this change is in the recorder input, not in SDK behaviour.",
+    "protocol": "posthog",
+    "files_written": 41,
+    "new_fixtures": 41,
+    "summary": "First generation: 41 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-15T18:54:52.543Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "First golden rows for the posthog-js 1.462.0 web stub recording that backs the #276 pin bump; the drift comparison reported the same event records and rows as 1.455.4 and normalized differences only in the aux /flags request body (initial UTM person properties). The raw capture has 114 requests against 116 for 1.455.4: the batching iPhone run lacks the OPTIONS and POST /flags/ pair at the campaign-identify checkpoint; the recordings do not show why.",
+    "protocol": "posthog",
+    "files_written": 63,
+    "new_fixtures": 63,
+    "summary": "First generation: 63 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-15T19:44:00.026Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "First golden rows for the posthog-react-native 4.90.1 rn-ios and rn-android (legacy V0) stub recordings that back the #276 pin bump. Against the committed 4.87.3 fixtures the drift comparison reports one row fewer (31 -> 30, one Application Opened in baseline-posthog) and, on iOS, the dev-client launch URL; a same-pin 4.87.3 control recorded the same way on both platforms shows the same differences, and 4.90.1 against that control is identical, so they come from how the recording session was run, not from the SDK.",
+    "protocol": "posthog",
+    "files_written": 41,
+    "new_fixtures": 41,
+    "summary": "First generation: 41 new fixture(s)"
   }
 ]

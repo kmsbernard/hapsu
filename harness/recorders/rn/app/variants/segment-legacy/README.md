@@ -9,7 +9,7 @@ build of the same app source. It does not change that pin.
 
 - `dependencies["@segment/analytics-react-native"]`: `"2.24.2"` -> `"2.20.5"`
 - Every other dependency pin (Expo 58.1.0, React Native 0.88.1, `@segment/sovran-react-native`
-  1.1.5, PostHog RN 4.87.3, Mixpanel RN 4.1.0, `react-native-get-random-values` 2.1.0) is unchanged.
+  1.1.5, PostHog RN 4.90.1 with `@posthog/core` 1.69.9, Mixpanel RN 4.1.1, `react-native-get-random-values` 2.1.0) is unchanged.
 
 2.20.5 declares the peer `react-native-get-random-values: 1.x`. 2.24.2 widened it to `1.x || 2.x`,
 and the app uses 2.1.0. The lockfile was resolved with `--legacy-peer-deps`, so `npm ci` needs the

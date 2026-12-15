@@ -1,7 +1,7 @@
 # React Native SDK recording kit (task I8)
 
 Everything needed to record what the real `@segment/analytics-react-native` 2.24.2 and
-`posthog-react-native` 4.87.3 send from an Android emulator, an iOS simulator or a device, and
+`posthog-react-native` 4.90.1 send from an Android emulator, an iOS simulator or a device, and
 how each one retries when the server answers 400, 401, 413, 429 (with and without
 `Retry-After`), 503 or drops the connection. Brief 6.2 common rule 6 and PoC 5 (1) to (3);
 work plan decisions 8 and 12.
@@ -12,7 +12,7 @@ is for whoever maintains the kit.
 ```
 sample app (Expo dev build) ──▶ recorder :8787 ──▶ hapsu-ingest (local, createTestHarness)
   Segment RN 2.24.2               │ records every request      │ stream bindings → capture worker
-  PostHog RN 4.87.3               │ or answers a planned status│   (rows observable)
+  PostHog RN 4.90.1               │ or answers a planned status│   (rows observable)
   scenario runner ◀── /_rec/* ────┘ sessions/<session>/NN-<scenario>/requests.jsonl
                                           │
                           postprocess.ts ─┴─▶ fixtures/<protocol>/react-native/<version>/recorded-<platform>/
@@ -85,7 +85,7 @@ pnpm typecheck                                                  # includes the r
   raises pod deployment targets to the app's 16.4 in the generated Podfile (build settings only).
 
 Every dependency is an exact version and `package-lock.json` is committed; `@posthog/core` is
-held at 1.69.2 with `overrides`.
+held at 1.69.9 with `overrides`.
 
 ## Control API
 
