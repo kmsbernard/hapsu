@@ -188,3 +188,65 @@ Everything else measured matches the `6.9.mixpanel` and `6.9.mixpanel-profiles` 
 - Pre-2023 project timezones: the sample project's events are UTC.
 - `$merge` and `$create_alias` export, Original ID Merge, and the `Consumer` role on `/engage` (design §3.8.2 open items) were not measured here.
 - TTL, GDPR and compaction on the imported rows were not run.
+
+## rc.5 follow-up (2026-12-15)
+
+One more short measurement on rc.5 for [#268](https://github.com/kmsbernard/hapsu/issues/268), [#267](https://github.com/kmsbernard/hapsu/issues/267) and the open rerun box of #244. It ran on one disposable instance, `hapsu-mx268ewg438`, which was created with rc.5 (`hapsu init --disposable --teardown-on-failure --source package`) at 08:33Z and torn down at 09:18Z. There was no live traffic. Every import used `--no-profiles --no-watermark`. The source was again the read-only `mixpanel/sample` project, US region. The owner approved 0.40 USD for this measurement, out of what was left of the 2 USD rehearsal ceiling.
+
+**CLI.** The Workers, the jobs image and teardown are published `@hapsu/cli@0.1.0-rc.5`. The import commands ran from `main` at `9299b11`, built in a worktree. Between rc.5 and `main`, only the CLI-side timezone probe differs (#272). The rc.5 probe refused `UTC` twice in a row, with medians of 0 h 59 min and 0 h 57 min, although an rc.5 dry run seconds before had matched 1,000 events. This is the [#269](https://github.com/kmsbernard/hapsu/issues/269) behavior. The `main` probe passed.
+
+**First-run secret race.** On the first real run, the CLI stored `MIXPANEL_SERVICE_ACCOUNT` on the jobs Worker and started the Workflow in the same second. The Workflow's preflight failed with `config_error` (secret not configured). An immediate rerun found the secret. Nothing was staged by the failed run. This is not filed yet.
+
+### #268: stage step of the densest batch (2026-11-03..07)
+
+| Measure | rc.4 run 1 (above) | rc.5 |
+|---|---|---|
+| Lines streamed (12-day export request) | 8,008,402 | 8,008,402 |
+| `outside_range` | not split out per batch | 4,019,077 |
+| Rows inside the batch | 3,989,325 | 3,989,325 |
+| `repeated_rows` | n/a (no stage dedup) | 3,223,315 |
+| Accepted events / stored event rows | 3,989,325 | **766,010** (= 766,010 distinct `event_id`s in Hapsu) |
+| Accepted edges | not split out per batch | 15,241 (3,810,560 repeat edges deduplicated) |
+| Chunks / uploaded bytes | not recorded | 60 (55 event, 5 edge) / 174.0 MB |
+| Stage step time | 1,292 s (72% of 30 min) | **1,594 s (89%)**, attempt 1, inside the limit |
+| Peak container memory | 2,328 MiB (hour peak, densest November batches) | 2,117 MiB (minute peak, during the sort); peak disk 1.69 GB |
+| Import wall clock (CLI start to `loaded`) | not recorded per batch | 31 min 0 s; 5 load steps of 39 to 48 s |
+
+Time breakdown of the rc.5 stage step. The stager does not log phases, so the split comes from the R2 upload time of each chunk, the step start and end, and per-minute container metrics. Sorting and chunk upload alternate day by day.
+
+| Phase | Time | Share | How it was derived |
+|---|---|---|---|
+| Download and parse (stream, normalize, spool) | about 1,240 s | 78% | Step start to the end of network receive, about 33 s before the first chunk. CPU at 99.4 to 99.6% of the one vCPU in every minute; 1,096 MB received, about 0.9 MB/s; about 6,450 lines/s |
+| Sort (5 event days) | about 167 s | 10% | Gap before each day's first event chunk: about 33, 32.5, 33.0, 33.7 and 34.7 s (the first day estimated like the others) |
+| Chunk build and upload | about 184 s | 12% | 130 s for the 55 event chunks (23 to 27 s per day), 51 s for the 5 edge days including their sort, 4 s for the manifest, verify baselines and exit |
+
+The download-and-parse phase is bound by the container's single vCPU, not by the network. The #265 fix drops repeats after parsing, so it removes 81% of the stored rows but does not shorten this phase. Why the same 8,008,402 lines took 302 s longer than in rc.4 run 1 was not measured; rc.4 has no breakdown.
+
+### #267: same window twice (2026-03-01..05)
+
+| Measure | Run A | Run B |
+|---|---|---|
+| Time | 4 min 5 s | 3 min 36 s |
+| Lines streamed | 1,528,915 | 1,528,915 |
+| `repeated_rows` | 507,924 | 507,924 |
+| Rows loaded | 165,581 (161,834 events + 3,747 edges) | **0** |
+| Chunks loaded / skipped | 15 / 0 | 0 / 15 |
+
+After both runs, `events` holds 161,834 physical rows and 161,834 distinct `event_id`s for these days (35,657, 32,461, 32,402, 29,690 and 31,624 per day, the same as rc.4 run 1 and the #266 proof above), and `identity_edges` holds 3,747 rows. **The second run added 0 physical rows.** Both exports returned the same number of lines, so this rerun did not itself exercise a changed copy count; that case is covered by the #266 fixture test "stages the same chunk_ids whatever the number of repeats".
+
+### #244: profile rerun
+
+Not run. A profile import has no date window: each run fetches every profile (about 185,000, 186 pages paced at 61 s). Two runs need about 6 h 20 min of container time, about 0.34 USD, which does not fit what was left after the two event measurements. **Profile rerun idempotency stays unverified.**
+
+### Cost and teardown
+
+| Item | Usage | Cost (no free allowance) |
+|---|---|---|
+| Import container memory | 13,499 GiB-s | 0.034 USD |
+| Import container CPU | 1,908 vCPU-s | 0.038 USD |
+| Import container disk | 27,000 GB-s | 0.002 USD |
+| R2 operations | 573 Class A, 676 Class B | 0.003 USD at list price |
+| Workers, R2 SQL, storage | a few queries, under 200 MB stored for under 1 h | about 0 USD |
+| **Total** | | **about 0.08 USD** of the 0.40 USD approved |
+
+`hapsu teardown --name hapsu-mx268ewg438 --yes` (rc.5) finished in 28 s and reported `leftovers: []`. It deleted 3 Workers, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams and the bucket with its catalog and both tables. An independent check through the Cloudflare API afterwards found no Worker, bucket, container application, Workflow, pipeline, stream, sink or Durable Object namespace of the instance, and no registry entry. The account held only what it held before (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu).
