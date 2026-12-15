@@ -105,7 +105,7 @@ By default, each run imports a snapshot of your Mixpanel user profiles, as they 
 - Each profile becomes one `$identify` row. All profile properties keep their names in `traits` (`$email`, `$name`, `$created`, `$last_seen`, custom keys).
 - `received_at` and `__ingest_ts` are the run's last closed day `S` at `00:00` UTC. `occurred_at` is `$last_seen`, clamped to `[S - 30 days, S]`.
 - **`$last_seen` is in project time.** Mixpanel's `/engage` returns `$last_seen` and date-valued traits in your project's timezone, without an offset, even on projects created after 2023 whose events are in UTC. `--mixpanel-timezone` describes event time only (pass it for pre-2023 projects, where it also converts `$last_seen`); there is no separate profile timezone option. With the default `UTC`, a profile's `occurred_at` can therefore be off from true UTC by up to your project's UTC offset (at most ±14 hours). The raw value stays unchanged in `traits.$last_seen`.
-- An unchanged profile keeps the same `event_id` across runs. A changed profile gets a new one.
+- An unchanged profile keeps the same `event_id` across runs. A changed profile gets a new one. Importing profiles twice (rerun idempotency) is not yet verified at scale: the 2026-12-15 attempt on about 185,000 profiles did not finish ([#244](https://github.com/kmsbernard/hapsu/issues/244)).
 - `$ip`, `ip`, push tokens (`$ios_devices`, `$android_devices`), and the `$user_id` and `$device_id` that Mixpanel adds to profiles on its servers are always removed.
 
 **Profiles usually contain personal data** such as names and email addresses. Pass `--no-profiles` to leave them out. If an earlier run of the project used `--no-profiles` and this one does not, the CLI asks you to confirm.
