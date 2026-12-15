@@ -463,7 +463,7 @@ describe("fetchProfilePages", () => {
     expect(requests).toHaveLength(120);
     const gaps = requests.slice(1).map((at, i) => at - (requests[i] as number));
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(PROFILE_REQUEST_INTERVAL_MS);
-    // Mixpanel allows 60 queries an hour; the paced fetch stays under it.
+    // Hapsu's pacing policy: fewer than 60 requests an hour (Mixpanel's Query API allows 200).
     const perHour = requests.filter((at) => at < 3_600_000).length;
     expect(perHour).toBeLessThan(60);
   });

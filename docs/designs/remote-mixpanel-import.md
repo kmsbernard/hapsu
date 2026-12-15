@@ -278,7 +278,7 @@ Other §3 items:
 | Endpoint | `POST https://{mixpanel\|eu.mixpanel\|in.mixpanel}.com/api/query/engage?project_id=…`, form-encoded body [docs] |
 | Auth | Same service account, same `MIXPANEL_SERVICE_ACCOUNT` secret. Nothing new to store |
 | Paging | First response gives `session_id`, `page: 0`, `page_size`, `total`. Send `session_id` and `page + 1` until a page has fewer than `page_size` results [docs] |
-| Limits | 60 queries/hour, 5 concurrent, per project [docs] |
+| Limits | Query API: 60 queries/minute, 200/hour, 5 concurrent, per project [docs, rechecked 2026-12-16]. 60/hour is the Raw Data Export limit. Hapsu paces long profile results at one request every 61 s as its own, stricter policy |
 | Plan | Available on Free, Growth and Enterprise [docs] |
 
 - **Path differs from the request.** Earlier notes named `/api/2.0/engage`. Today's docs give `/api/query/engage`. The new path answers in all three regions and the old one in the US (401 without credentials), so use the documented one.
