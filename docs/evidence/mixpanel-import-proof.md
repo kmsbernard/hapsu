@@ -32,7 +32,7 @@ One read-only export of the seeded day, normalized with the importer's row code 
 
 Both imported identity edges are `observed` from `$device:<device>` to the seed user, one from #1 and one from #2. The stager keeps the earliest per `(from_id, to_id)` per day. So the pre-login device link survives the merge, and the anonymous event stays tied to its device through `anonymous_id`.
 
-`$is_reshuffled` and `$preshuffle_distinct_id` did not appear on scratch. Spec `6.9.mixpanel` keeps them in `properties` until they are confirmed as server-added, so the import keeps them as they are. That is what it does here. Spec 6.9 now records the observation, and dropping them is [#284](https://github.com/kmsbernard/hapsu/issues/284).
+`$is_reshuffled` and `$preshuffle_distinct_id` did not appear on scratch. Spec `6.9.mixpanel` keeps them in `properties` until they are confirmed as server-added, so the import keeps them as they are. That is what it does here. Spec 6.9 now records the observation. Since [#284](https://github.com/kmsbernard/hapsu/issues/284) (2026-12-15) the import drops both, and `$distinct_id_before_identity` with them; this proof ran before that change.
 
 ## Check D (import level 3): PASS
 
