@@ -172,15 +172,17 @@ export class MixpanelClient {
   /**
    * Streams the decompressed NDJSON of `[fromDay, toDay]` (inclusive, project-timezone dates).
    * Ends normally only after the whole response arrived intact; otherwise throws
-   * `MixpanelExportError`. `limit` is never sent: it would cut the export silently.
+   * `MixpanelExportError`. `limit` is never sent: it would cut the export silently. `where`, when
+   * given, is Mixpanel's server-side row filter (`mixpanel-filter.ts`).
    */
-  async *exportEvents(fromDay: string, toDay: string): AsyncGenerator<Uint8Array> {
+  async *exportEvents(fromDay: string, toDay: string, where?: string): AsyncGenerator<Uint8Array> {
     const query = new URLSearchParams({
       project_id: this.projectId,
       from_date: fromDay,
       to_date: toDay,
       time_in_ms: "true",
     });
+    if (where !== undefined) query.set("where", where);
     const url = `https://${this.exportHost}/api/2.0/export?${query}`;
     yield* this.request(`Mixpanel export ${fromDay}..${toDay}`, url, {
       method: "GET",

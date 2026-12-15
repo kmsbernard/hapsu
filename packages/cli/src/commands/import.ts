@@ -118,6 +118,9 @@ const SOURCES: Readonly<Record<ImportSource, AnySource>> = {
   mixpanel: mixpanelImport,
 };
 
+/** How long the CLI waits after storing the Mixpanel secret before it starts the Workflow (#279). */
+export const SECRET_PROPAGATION_WAIT_MS = 30_000;
+
 export const IMPORT_HELP = `Usage:
   hapsu import posthog [options]
   hapsu import posthog --name <instance> --attach [instance-id]
@@ -1844,18 +1847,27 @@ async function runImport(
     const projectId = validateImportProjectId(hapsuProjectRaw ?? DEFAULT_HAPSU_PROJECT_ID);
 
     // Upfront step budget check when both --from and --to are explicit.
-    if (mode === "import" && explicitFrom && explicitTo) {
-      const previewBatches = splitIntoTargetBatches(
-        explicitRunId ?? "preview",
-        explicitFrom,
-        explicitTo,
-        effectiveBatchDays,
-      );
-      const estSteps = estimateImportRunSteps(
+    const knownWindow =
+      mode === "import" && explicitFrom && explicitTo
+        ? { fromDay: explicitFrom, toDay: explicitTo }
+        : null;
+    const previewBatchesAt = (batchDays: number) =>
+      knownWindow
+        ? splitIntoTargetBatches(
+            explicitRunId ?? "preview",
+            knownWindow.fromDay,
+            knownWindow.toDay,
+            batchDays,
+          )
+        : [];
+    const stepsAt = (batchDays: number) =>
+      estimateImportRunSteps(
         source.id,
-        previewBatches,
+        previewBatchesAt(batchDays),
         source.importsProfiles(requestedOrigin),
       );
+    if (knownWindow) {
+      const estSteps = stepsAt(effectiveBatchDays);
       if (estSteps > MAX_ESTIMATED_IMPORT_STEPS) {
         throw new UsageError(
           `requested range ${explicitFrom}..${explicitTo} at --batch-days ${effectiveBatchDays} estimates ${estSteps} Workflow steps (cap: ${MAX_ESTIMATED_IMPORT_STEPS}); increase --batch-days or split the range with --from/--to`,
@@ -1866,7 +1878,19 @@ async function runImport(
     const existingJobSecrets = await api.workerSecretNames(names.worker.jobs);
     const secretStored = existingJobSecrets.includes(source.secretName);
     const credential = await source.resolveCredential(
-      { ...sourceContext, hapsuProjectId: projectId },
+      {
+        ...sourceContext,
+        hapsuProjectId: projectId,
+        batchDays: effectiveBatchDays,
+        ...(knownWindow
+          ? {
+              longestBatchDays: Math.max(
+                ...previewBatchesAt(effectiveBatchDays).map((batch) => batch.dayCount),
+              ),
+              stepsAt,
+            }
+          : {}),
+      },
       requestedOrigin,
       secretStored,
     );
@@ -2090,6 +2114,22 @@ async function runImport(
             continue;
           }
           throw err;
+        }
+      }
+      if (source.id === "mixpanel") {
+        // Storing a secret creates a new hapsu-jobs version, and a Workflow instance keeps the
+        // version it was created on. Waiting once gives the new version time to propagate before
+        // the instance is created (#279). A mitigation, not a guarantee: nothing here can tell
+        // which version the instance will get.
+        const waitLine = `Waiting ${SECRET_PROPAGATION_WAIT_MS / 1000}s for ${source.secretName} to reach ${names.worker.jobs}...`;
+        const wait = () => io.sleep(SECRET_PROPAGATION_WAIT_MS);
+        if (ui) {
+          await withSpinner(ui, waitLine, wait, {
+            onSuccess: () => `${source.secretName} had time to reach ${names.worker.jobs}`,
+          });
+        } else {
+          io.stderr(`[import] ${waitLine}\n`);
+          await wait();
         }
       }
     }

@@ -7,6 +7,7 @@ import {
   estimateProfileFetchSeconds,
   validateMixpanelProjectId,
 } from "../import/mixpanel-client.ts";
+import { mixpanelBatchHint } from "../import/mixpanel-filter.ts";
 import {
   checkTimezone,
   type EventClocks,
@@ -33,7 +34,7 @@ import {
   MIXPANEL_PROFILES_CAPABILITY,
   type MixpanelRegion,
 } from "../import/scope.ts";
-import { addUtcDays } from "../import/window.ts";
+import { addUtcDays, MAX_ESTIMATED_IMPORT_STEPS } from "../import/window.ts";
 import { extractSavedMixpanelSource } from "../import/workflow.ts";
 import { UsageError } from "../io.ts";
 import {
@@ -86,8 +87,25 @@ async function askTimezone(ui: WizardUi): Promise<string> {
   );
 }
 
+/** Where a run's project timezone came from (#288). */
+export type MixpanelTimezoneSource = "flag" | "earlier_run" | "prompt" | "default";
+
+/**
+ * The line every run prints before it contacts Mixpanel. A repeat run that finds no saved
+ * settings falls back to the UTC default, and this line is how the operator notices.
+ */
+export function mixpanelTimezoneLine(timezone: string, source: MixpanelTimezoneSource): string {
+  const from: Record<MixpanelTimezoneSource, string> = {
+    flag: "from --mixpanel-timezone",
+    earlier_run: "from the earlier run of this project",
+    prompt: "as entered",
+    default: "the default; pass --mixpanel-timezone if the project uses another timezone",
+  };
+  return `Mixpanel project timezone: ${timezone} (${from[source]})`;
+}
+
 async function resolveOrigin(
-  { flags, ui, mode }: SourceContext,
+  { flags, ui, mode, io }: SourceContext,
   inherited: MixpanelOrigin | null,
 ): Promise<MixpanelOrigin> {
   let region = flags["mixpanel-region"]
@@ -119,13 +137,24 @@ async function resolveOrigin(
   let timezone = flags["mixpanel-timezone"]
     ? parseMixpanelTimezone(flags["mixpanel-timezone"])
     : inherited?.timezone;
+  let timezoneSource: MixpanelTimezoneSource = flags["mixpanel-timezone"]
+    ? "flag"
+    : timezone !== undefined
+      ? "earlier_run"
+      : "default";
   if (timezone === undefined && ui && mode === "import") {
     const old = await ui.confirm({
       message: "Was this Mixpanel project created before 2023?",
       initialValue: false,
     });
-    if (old) timezone = await askTimezone(ui);
+    if (old) {
+      timezone = await askTimezone(ui);
+      timezoneSource = "prompt";
+    }
   }
+  const timezoneLine = mixpanelTimezoneLine(timezone ?? "UTC", timezoneSource);
+  if (ui) ui.info(timezoneLine);
+  else io.stderr(`[import] ${timezoneLine}\n`);
   const profilesWereOff = inherited?.profiles === false;
   return {
     region: region ?? "us",
@@ -153,6 +182,8 @@ interface Checked {
   readonly timezoneProblem?: string;
   readonly profiles: ProfileTotals | null;
   readonly profilesProblem?: string;
+  /** From the timezone check's download; absent when it did not run. */
+  readonly eventsPerDay?: number;
 }
 
 /** Applies the timezone guard. In a terminal the operator can correct the timezone on the spot. */
@@ -228,6 +259,7 @@ async function checkCredential(
   ): Promise<Checked> => ({
     ...(await guardTimezone(ctx, origin, result.clocks)),
     ...(secret !== undefined ? { secret } : {}),
+    eventsPerDay: result.eventsPerDay,
     profiles: result.profiles,
     ...(result.profilesProblem ? { profilesProblem: result.profilesProblem } : {}),
   });
@@ -321,6 +353,18 @@ async function resolveCredential(
     notices.push(`Timezone:     ${origin.timezone} (not checked: ${why})`);
     report.timezone_check = { status: "not_checked", reason: why };
   }
+
+  // Needs no request of its own: the timezone check already read the recent export.
+  const batchHint =
+    checked.eventsPerDay === undefined
+      ? null
+      : mixpanelBatchHint({
+          rowsPerDay: checked.eventsPerDay,
+          batchDays: ctx.batchDays,
+          ...(ctx.longestBatchDays !== undefined ? { longestBatchDays: ctx.longestBatchDays } : {}),
+          ...(ctx.stepsAt ? { stepsAt: ctx.stepsAt, maxSteps: MAX_ESTIMATED_IMPORT_STEPS } : {}),
+        });
+  if (batchHint !== null) warnings.push(batchHint);
 
   if (!origin.profiles) {
     notices.push("Profiles:     skipped (--no-profiles)");

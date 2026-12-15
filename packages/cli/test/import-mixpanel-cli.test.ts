@@ -2,8 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { validateImportParams } from "../../../apps/jobs/src/import-commands.ts";
 import type { WizardUi } from "../src/cf/ui.ts";
-import { type ImportCommandDeps, importCommand } from "../src/commands/import.ts";
-import { MIXPANEL_PROBE_PROGRESS } from "../src/commands/import-mixpanel.ts";
+import {
+  type ImportCommandDeps,
+  importCommand,
+  SECRET_PROPAGATION_WAIT_MS,
+} from "../src/commands/import.ts";
+import { MIXPANEL_PROBE_PROGRESS, mixpanelTimezoneLine } from "../src/commands/import-mixpanel.ts";
 import { checkLiveRowsBefore } from "../src/import/live-rows.ts";
 import { mixpanelEnvironmentSecrets } from "../src/import/mixpanel-secret.ts";
 import { type EngineConfig, EXIT_FAILED, EXIT_OK, type Io } from "../src/io.ts";
@@ -114,6 +118,8 @@ function createHarness(setup: Setup = {}) {
   let stderr = "";
   let requests = 0;
   const mixpanelUrls: string[] = [];
+  /** Secret writes, sleeps and Workflow starts, in the order they happened. */
+  const events: string[] = [];
   const io: Io = {
     env: {
       CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
@@ -132,12 +138,20 @@ function createHarness(setup: Setup = {}) {
     readStdin: async () => "",
     prompt: async () => "",
     now: () => NOW,
-    sleep: async () => {},
+    sleep: async (ms) => {
+      events.push(`sleep ${ms}`);
+    },
     ...(setup.createEngine ? { createEngine: setup.createEngine } : {}),
     fetch: async (input, init) => {
       requests++;
       const url = String(input instanceof Request ? input.url : input);
-      if (url.startsWith("https://api.cloudflare.com/")) return cf.fetch(input, init);
+      if (url.startsWith("https://api.cloudflare.com/")) {
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        const path = new URL(url).pathname;
+        if (method === "PUT" && path.endsWith("/secrets")) events.push("put secret");
+        if (method === "POST" && path.endsWith("/instances")) events.push("create instance");
+        return cf.fetch(input, init);
+      }
       if (new URL(url).host.endsWith("mixpanel.com")) {
         mixpanelUrls.push(url);
         if (new URL(url).pathname === "/api/query/engage") return engage(init);
@@ -150,6 +164,7 @@ function createHarness(setup: Setup = {}) {
     cf,
     io,
     mixpanelUrls,
+    events,
     requestCount: () => requests,
     run: async (...args: string[]) => {
       stdout = "";
@@ -286,6 +301,48 @@ describe("hapsu import mixpanel", () => {
     // Nobody saw a plan, so the notes about user data are on stderr.
     expect(started.stderr).toContain("they usually contain names and email addresses");
     expectNoSecrets(JSON.stringify(run) + started.output);
+  });
+
+  describe("waits once after storing the secret, before the Workflow starts (#279)", () => {
+    const WAIT = `sleep ${SECRET_PROPAGATION_WAIT_MS}`;
+    const order = (events: readonly string[]) =>
+      events.filter((e) => e === "put secret" || e === WAIT || e === "create instance");
+
+    it.each([[["--detach"]], [["--detach", "--json"]]])(
+      "stores, waits 30 s, then starts a detached run, %j",
+      async (flags) => {
+        const h = createHarness({ env: CREDENTIALS });
+        const { code, stderr } = await h.run("--mixpanel-project", "123", ...flags);
+        expect(code, stderr).toBe(EXIT_OK);
+        expect(SECRET_PROPAGATION_WAIT_MS).toBe(30_000);
+        expect(order(h.events)).toEqual(["put secret", WAIT, "create instance"]);
+        expect(stderr).toContain(
+          `[import] Waiting 30s for MIXPANEL_SERVICE_ACCOUNT to reach ${JOBS}...\n`,
+        );
+      },
+    );
+
+    it("does not wait when the stored secret is reused", async () => {
+      const h = createHarness({ stored: true });
+      const { code, stderr } = await h.run("--mixpanel-project", "123", "--detach");
+      expect(code, stderr).toBe(EXIT_OK);
+      expect(order(h.events)).toEqual(["create instance"]);
+      expect(stderr).not.toContain("Waiting 30s");
+    });
+
+    it("shows the wait as a progress line in the guided flow, attached or detached", async () => {
+      for (const flags of [[], ["--detach"]]) {
+        const s = scriptedUi([["Start remote Mixpanel history import", true]]);
+        const h = createHarness({ ui: s.ui, env: CREDENTIALS });
+        const { code, output } = await h.run(
+          ...["--mixpanel-project", "123", "--mixpanel-timezone", "UTC", "--project", "app"],
+          ...flags,
+        );
+        expect(code, output + s.text()).toBe(EXIT_OK);
+        expect(order(h.events)).toEqual(["put secret", WAIT, "create instance"]);
+        expect(s.spun).toContain(`Waiting 30s for MIXPANEL_SERVICE_ACCOUNT to reach ${JOBS}...`);
+      }
+    });
   });
 
   it("refuses a wrong timezone, prints the observed offset and stores nothing", async () => {
@@ -443,6 +500,10 @@ describe("hapsu import mixpanel", () => {
     const { code, stderr } = await h.run("--detach");
     expect(code, stderr).toBe(EXIT_OK);
     expect(h.mixpanelUrls).toHaveLength(0);
+    // The repeat run keeps the first run's timezone, and says the probe could not check it.
+    expect(stderr).toContain(
+      "Timezone:     Asia/Seoul (not checked: set MIXPANEL_SERVICE_ACCOUNT_USERNAME and MIXPANEL_SERVICE_ACCOUNT_SECRET to check)",
+    );
     const { noProfiles: _, ...settings } = params;
     const started = h.runs().find((run) => run.id !== "mixpanel-old-w1")?.params;
     expect(started).toMatchObject(settings);
@@ -467,6 +528,42 @@ describe("hapsu import mixpanel", () => {
     );
     const events = await h.run("--mixpanel-project", "123", ...range, "--no-profiles", "--dry-run");
     expect(events.code, events.output).toBe(EXIT_OK);
+  });
+
+  it("hints at a smaller batch from the timezone check's download, without another request", async () => {
+    // 240,000 events over the two dates read: 120,000 a day, more than fits --batch-days 30.
+    const received = Date.parse("2026-06-14T10:00:00Z");
+    const line = JSON.stringify({
+      event: "O",
+      properties: { time: received, $mp_api_timestamp_ms: received },
+    });
+    const busy = Array.from({ length: 240_000 }, () => line).join("\n");
+    const h = createHarness({ env: CREDENTIALS, mixpanel: () => new Response(busy) });
+    const hinted = await h.run("--mixpanel-project", "123", "--batch-days", "30", "--dry-run");
+    expect(hinted.code, hinted.output).toBe(EXIT_OK);
+    expect(h.mixpanelUrls.filter((url) => url.includes("/api/2.0/export"))).toHaveLength(1);
+    expect(hinted.stderr).toContain(
+      "warning: Batch size:   about 120,000 recent export rows a day; --batch-days 29 meets the estimate for the 900-second stage target (half the 30-minute limit) for a full batch; a long range may need --from and --to to stay under the 6,000-step cap",
+    );
+    const quiet = await h.run("--mixpanel-project", "123", "--dry-run");
+    expect(quiet.stderr).not.toContain("Batch size:");
+    // A one-day window has one one-day batch whatever --batch-days says.
+    const oneDay = await h.run(
+      "--mixpanel-project",
+      "123",
+      ...["--from", "2026-06-12", "--to", "2026-06-12", "--batch-days", "30", "--dry-run"],
+    );
+    expect(oneDay.code, oneDay.output).toBe(EXIT_OK);
+    expect(oneDay.stderr).not.toContain("Batch size:");
+    // With --from alone the run's batches are not known here, so the advice is for a full batch.
+    const fromOnly = await h.run(
+      "--mixpanel-project",
+      "123",
+      ...["--from", "2026-06-12", "--batch-days", "30", "--dry-run"],
+    );
+    expect(fromOnly.code, fromOnly.output).toBe(EXIT_OK);
+    expect(fromOnly.stderr).toContain("--batch-days 29 meets");
+    expect(fromOnly.stderr).toContain("for a full batch; a long range may need --from and --to");
   });
 
   it("warns above 100,000 profiles and suggests --detach", async () => {
@@ -799,6 +896,115 @@ describe("hapsu import mixpanel", () => {
     expect(s.text()).toContain("Role: Consumer");
     expect(s.text()).toContain("they usually contain names and email addresses");
     expectNoSecrets(output + s.text());
+  });
+
+  describe("prints the timezone in use and its source before contacting Mixpanel (#288)", () => {
+    const SEOUL_RUN = {
+      id: "mixpanel-old-w1",
+      status: "complete",
+      params: {
+        source: "mixpanel",
+        mixpanelRegion: "us",
+        mixpanelProjectId: "123",
+        mixpanelTimezone: "Asia/Seoul",
+        projectId: "app",
+      },
+    };
+    const FROM_FLAG = "Mixpanel project timezone: Asia/Seoul (from --mixpanel-timezone)";
+    const FROM_EARLIER =
+      "Mixpanel project timezone: Asia/Seoul (from the earlier run of this project)";
+    const DEFAULT =
+      "Mixpanel project timezone: UTC (the default; pass --mixpanel-timezone if the project uses another timezone)";
+
+    it.each([
+      ["flag", "Asia/Seoul", FROM_FLAG],
+      ["earlier_run", "Asia/Seoul", FROM_EARLIER],
+      ["prompt", "Asia/Seoul", "Mixpanel project timezone: Asia/Seoul (as entered)"],
+      ["default", "UTC", DEFAULT],
+    ] as const)("names the source %s", (source, timezone, line) => {
+      expect(mixpanelTimezoneLine(timezone, source)).toBe(line);
+    });
+
+    it.each([
+      ["--mixpanel-timezone", [SEOUL_RUN], ["--mixpanel-timezone", "Asia/Seoul"], FROM_FLAG],
+      ["the earlier run", [SEOUL_RUN], [], FROM_EARLIER],
+      ["the UTC default", [], [], DEFAULT],
+    ])("non-interactive and --json, from %s, on stderr", async (_, runs, flags, line) => {
+      for (const mode of [[], ["--json"]]) {
+        const h = createHarness({ stored: true, runs });
+        const { code, stdout, stderr } = await h.run(
+          ...["--mixpanel-project", "123", "--project", "app", "--detach", ...flags, ...mode],
+        );
+        expect(code, stderr).toBe(EXIT_OK);
+        expect(stderr).toContain(`[import] ${line}\n`);
+        expect(stdout).not.toContain("Mixpanel project timezone");
+        if (mode.length > 0) JSON.parse(stdout);
+      }
+    });
+
+    it("--dry-run --json and --verify print it too", async () => {
+      const dry = createHarness();
+      const json = await dry.run("--mixpanel-project", "123", "--dry-run", "--json");
+      expect(json.code, json.stderr).toBe(EXIT_OK);
+      expect(json.stderr).toContain(`[import] ${DEFAULT}\n`);
+      const verify = createHarness({ runs: [SEOUL_RUN] });
+      const started = await verify.run("--mixpanel-project", "123", "--verify", "--detach");
+      expect(started.code, started.stderr).toBe(EXIT_OK);
+      expect(started.stderr).toContain(`[import] ${FROM_EARLIER}\n`);
+    });
+
+    it("in the guided flow, after declining the saved profile, says only that UTC is the default", async () => {
+      const s = scriptedUi([
+        ["Continue importing Mixpanel 123 (US)", false],
+        ["data stored", "us"],
+        ["project ID", "123"],
+        ["created before 2023", false],
+        ["Hapsu project_id", "app"],
+        ["Start remote Mixpanel history import", true],
+      ]);
+      const h = createHarness({ ui: s.ui, stored: true, runs: [SEOUL_RUN] });
+      const { code, output } = await h.run("--detach");
+      expect(code, output + s.text()).toBe(EXIT_OK);
+      expect(s.left).toEqual([]);
+      expect(s.text()).toContain(DEFAULT);
+      expect(s.text()).not.toContain("no saved settings");
+    });
+
+    it("in the guided flow, from the flag, the earlier run, the default or the prompt", async () => {
+      const cases: [
+        string,
+        readonly (readonly [string, string | boolean])[],
+        unknown[],
+        string[],
+      ][] = [
+        [FROM_FLAG, [], [SEOUL_RUN], ["--mixpanel-timezone", "Asia/Seoul"]],
+        [FROM_EARLIER, [], [SEOUL_RUN], []],
+        [DEFAULT, [["created before 2023", false]], [], []],
+        [
+          "Mixpanel project timezone: Asia/Seoul (as entered)",
+          [
+            ["created before 2023", true],
+            ["Project timezone", "Asia/Seoul"],
+          ],
+          [],
+          [],
+        ],
+      ];
+      for (const [line, prompts, runs, flags] of cases) {
+        const s = scriptedUi([...prompts, ["Start remote Mixpanel history import", true]]);
+        const h = createHarness({
+          ui: s.ui,
+          stored: true,
+          runs: runs as (typeof SEOUL_RUN)[],
+        });
+        const { code, output } = await h.run(
+          ...["--mixpanel-project", "123", "--project", "app", "--detach", ...flags],
+        );
+        expect(code, output + s.text()).toBe(EXIT_OK);
+        expect(s.left).toEqual([]);
+        expect(s.text()).toContain(line);
+      }
+    });
   });
 
   it("stores and starts nothing when the plan is declined", async () => {

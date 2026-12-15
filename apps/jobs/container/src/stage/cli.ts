@@ -31,6 +31,7 @@ import {
   MixpanelExportError,
   validateMixpanelProjectId,
 } from "../../../../../packages/cli/src/import/mixpanel-client.ts";
+import { mixpanelStampWhere } from "../../../../../packages/cli/src/import/mixpanel-filter.ts";
 import {
   FIRST_PROFILE_PAGE,
   fetchProfilePages,
@@ -1356,7 +1357,12 @@ export async function runStageCli(
               MIXPANEL_EXPORT_LOOKAHEAD_DAYS,
             );
             totalStreamedRows = await stager.addStream(
-              exporter.client.exportEvents(range.exportFromDay, range.exportToDay),
+              // Only rows the batch can keep cross the wire; the stager still picks them (#268).
+              exporter.client.exportEvents(
+                range.exportFromDay,
+                range.exportToDay,
+                mixpanelStampWhere(fromDay, toDay),
+              ),
               MIXPANEL_STREAM_OPTIONS,
             );
             totalParts = 1;

@@ -29,6 +29,7 @@ import {
 import { classify, type JobCommand } from "../../../apps/jobs/src/jobs.ts";
 import { parseJsonc } from "../src/cf/jsonc.ts";
 import { R2Store, StoreError } from "../src/gdpr/store.ts";
+import { mixpanelStampWhere } from "../src/import/mixpanel-filter.ts";
 import { PostHogClient } from "../src/import/posthog-client.ts";
 import {
   IMPORT_CAPABILITIES,
@@ -188,6 +189,8 @@ describe("a Mixpanel import through the Workflow's own commands", () => {
     const query = new URL(urls[0] as string).searchParams;
     expect(urls).toHaveLength(1);
     expect([query.get("from_date"), query.get("to_date")]).toEqual(["2026-06-04", "2026-06-12"]);
+    // Only rows the batch can keep cross the wire (#268).
+    expect(query.get("where")).toBe(mixpanelStampWhere("2026-06-10", "2026-06-11"));
 
     const advanced = await run(
       stageAdvanceWatermarkCommand(params, "2026-06-10", "2026-06-11", OWNER),

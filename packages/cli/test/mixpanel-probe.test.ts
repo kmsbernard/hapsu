@@ -158,7 +158,7 @@ describe("mixpanel probe", () => {
       expect(checkTimezone([], "UTC")).toEqual({ status: "unchecked" });
       expect(checkTimezone([clocks(0, null)], "UTC")).toEqual({ status: "unchecked" });
       const { result } = await probe(() => new Response(""));
-      expect(result).toEqual({ ok: true, clocks: [], profiles: null });
+      expect(result).toEqual({ ok: true, clocks: [], eventsPerDay: 0, profiles: null });
     });
 
     const dates = (request: { url: URL } | undefined) => [
@@ -197,6 +197,16 @@ describe("mixpanel probe", () => {
       );
     });
 
+    it("reports the events per date of the dates it read, for the batch size hint", async () => {
+      const body = Array.from({ length: TIMEZONE_PROBE_EVENTS + 500 }, () => line(0)).join("\n");
+      const { result, requests } = await probe(() => new Response(body));
+      expect(requests).toHaveLength(1);
+      expect(result).toMatchObject({ ok: true, eventsPerDay: (TIMEZONE_PROBE_EVENTS + 500) / 2 });
+      const few = await probe(() => new Response(line(0)));
+      expect(few.requests).toHaveLength(2);
+      expect(few.result).toMatchObject({ ok: true, eventsPerDay: 1 / 7 });
+    });
+
     it("does not fall back when the two latest dates hold enough events", async () => {
       const body = Array.from({ length: TIMEZONE_PROBE_EVENTS }, () => line(0)).join("\n");
       const { requests } = await probe(() => new Response(body));
@@ -205,7 +215,7 @@ describe("mixpanel probe", () => {
 
     it("reports unchecked after the fallback finds no events either", async () => {
       const { result, requests } = await probe(() => new Response(""));
-      expect(result).toEqual({ ok: true, clocks: [], profiles: null });
+      expect(result).toEqual({ ok: true, clocks: [], eventsPerDay: 0, profiles: null });
       expect(requests).toHaveLength(2);
     });
 
