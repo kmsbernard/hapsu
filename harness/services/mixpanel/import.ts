@@ -58,17 +58,17 @@ export {
  */
 export const MIXPANEL_SEED_CLOSED_WINDOW_HOURS = 72;
 
-/** Unverified: no Mixpanel seeded day has been read yet. It never arms `BLOCKED_STALE_SEED`. */
+/** Unverified: one seeded day has been read, at age 3; no expiry was measured. It never arms `BLOCKED_STALE_SEED`. */
 export const MIXPANEL_SEED_HORIZON_ASSUMPTION: SeedHorizonAssumption = {
   days: 365,
   measured: false,
   source:
-    "No Mixpanel seeded day has been imported yet (live Check B and D, issue #246). Raw Data Export reads any day inside the project's data retention, so 365 is an assumption, not a measured window.",
+    "Seeded day 2026-12-12 was read and imported at age 3 on 2026-12-15 (live Check B and D, issue #246); no expiry was measured. Raw Data Export reads any day inside the project's data retention, so 365 is an assumption, not a measured window.",
 };
 
 /**
- * Mixpanel's own seed-age inputs. No Mixpanel seeded day has been read, so there are no measured
- * reads: PostHog's age-3 read is PostHog evidence and never counts here.
+ * Mixpanel's own seed-age inputs. The one Mixpanel read so far (seeded day 2026-12-12 at age 3,
+ * #246) is not recorded as a measured read here; PostHog's age-3 read never counts here.
  */
 export const MIXPANEL_SEED_AGE_PROFILE: SeedAgeProfile = {
   horizon: MIXPANEL_SEED_HORIZON_ASSUMPTION,

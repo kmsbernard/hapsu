@@ -79,13 +79,14 @@ function rowHasMarker(row: Record<string, unknown>, marker: string): boolean {
   return false;
 }
 
-function rowMatchesUser(
-  row: Record<string, unknown>,
-  user: string,
-  users?: readonly string[],
-): boolean {
-  const allowed = users ?? [user];
-  return allowed.some((u) => row.distinct_id === u || row.user_id === u);
+function rowMatchesUser(row: Record<string, unknown>, user: string | undefined): boolean {
+  return row.distinct_id === user || row.user_id === user;
+}
+
+/** With `call.users`: at least one ID field is set, and every set one is in the list. */
+function rowMatchesUserList(row: Record<string, unknown>, users: readonly string[]): boolean {
+  const ids = [row.distinct_id, row.user_id].filter((v) => v !== null && v !== undefined);
+  return ids.length > 0 && ids.every((v) => typeof v === "string" && users.includes(v));
 }
 
 /**
@@ -205,12 +206,16 @@ export function checkLayer2CallFacts(input: Layer2Input): Layer2Result {
             );
           }
         }
-        if (call.user !== undefined && !rowMatchesUser(row, call.user, call.users)) {
+        const userOk =
+          call.users !== undefined
+            ? rowMatchesUserList(row, call.users)
+            : call.user === undefined || rowMatchesUser(row, call.user);
+        if (!userOk) {
           callOk = false;
           push(
             "call_fact",
             "call_fact:user_mismatch",
-            `Call "${label}": expected distinct_id or user_id="${call.users ? call.users.join('" or "') : call.user}", got distinct_id="${String(row.distinct_id)}", user_id="${String(row.user_id)}"`,
+            `Call "${label}": expected ${call.users ? `distinct_id and user_id each unset or one of "${call.users.join('", "')}"` : `distinct_id or user_id="${call.user}"`}, got distinct_id="${String(row.distinct_id)}", user_id="${String(row.user_id)}"`,
           );
         }
         if (callOk) matchedCalls++;

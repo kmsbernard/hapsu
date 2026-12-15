@@ -300,6 +300,20 @@ describe("Mixpanel import slice: anonymous event #1 after Mixpanel's ID merge (#
     expect(report.verdict).toBe("PASS");
   });
 
+  it("fails when either field names a third party, even beside a listed ID", async () => {
+    for (const [distinctId, userIdValue] of [
+      ["someone-else", userId],
+      [userId, "someone-else"],
+    ]) {
+      const report = await verify((p) => ({
+        ...p,
+        distinct_id: distinctId,
+        $user_id: userIdValue,
+      }));
+      expect(report.failures.map((f) => f.check)).toEqual(["call_fact"]);
+    }
+  });
+
   it("fails on any other user ID", async () => {
     const report = await verify((p) => ({
       ...p,

@@ -221,12 +221,12 @@ describe("H2a Layer 2 call facts (§7.2)", () => {
       user: "$device:d-1",
       users: ["$device:d-1", "u-1"],
     };
-    const run = (row: { distinct_id?: string; user_id?: string }) =>
+    const run = (row: { distinct_id?: string; user_id?: string }, c: Call = call) =>
       checkLayer2CallFacts({
         scenarioId: "users",
         protocol: "test",
         sender: CLIENT_SENDER,
-        calls: [call],
+        calls: [c],
         events: [
           {
             event_id: "e-users",
@@ -243,6 +243,19 @@ describe("H2a Layer 2 call facts (§7.2)", () => {
     const miss = run({ distinct_id: "u-other", user_id: "u-other" });
     expect(miss.failures.map((f) => f.groupKey)).toEqual(["call_fact:user_mismatch"]);
     expect(miss.matchedCalls).toBe(0);
+    // A listed ID in one field does not excuse an unlisted ID in the other.
+    for (const row of [
+      { distinct_id: "u-other", user_id: "u-1" },
+      { distinct_id: "u-1", user_id: "u-other" },
+    ]) {
+      expect(run(row).failures.map((f) => f.groupKey)).toEqual(["call_fact:user_mismatch"]);
+    }
+    // The list is enforced even when `user` is omitted.
+    const { user: _user, ...listOnly } = call;
+    expect(run({ distinct_id: "u-1", user_id: "u-1" }, listOnly).failures).toEqual([]);
+    expect(
+      run({ distinct_id: "u-other", user_id: "u-other" }, listOnly).failures.map((f) => f.groupKey),
+    ).toEqual(["call_fact:user_mismatch"]);
   });
 });
 

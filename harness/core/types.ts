@@ -101,8 +101,9 @@ export interface Call {
   readonly discarded?: boolean | undefined;
   readonly user?: string | undefined;
   /**
-   * Optional: on a marked call, the row's `distinct_id` or `user_id` may equal any one of these
-   * instead of `user` (for a vendor that may rewrite the ID later, e.g. an identity merge).
+   * Optional, marked calls only: replaces the `user` check. The row passes when at least one of
+   * `distinct_id` and `user_id` is set and every one that is set is in this list (for a vendor
+   * that may rewrite the ID later, e.g. an identity merge). Checked even without `user`;
    * `user` still drives rendering.
    */
   readonly users?: readonly string[] | undefined;

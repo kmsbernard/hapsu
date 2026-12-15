@@ -32,7 +32,7 @@ One read-only export of the seeded day, normalized with the importer's row code 
 
 Both imported identity edges are `observed` from `$device:<device>` to the seed user, one from #1 and one from #2. The stager keeps the earliest per `(from_id, to_id)` per day. So the pre-login device link survives the merge, and the anonymous event stays tied to its device through `anonymous_id`.
 
-`$is_reshuffled` and `$preshuffle_distinct_id` did not appear on scratch. Spec `6.9.mixpanel` keeps them in `properties` until they are confirmed as server-added, so the import keeps them as they are. That is what it does here. They are now seen on a merged row, which is evidence for that open item. The spec text is unchanged.
+`$is_reshuffled` and `$preshuffle_distinct_id` did not appear on scratch. Spec `6.9.mixpanel` keeps them in `properties` until they are confirmed as server-added, so the import keeps them as they are. That is what it does here. Spec 6.9 now records the observation, and dropping them is [#284](https://github.com/kmsbernard/hapsu/issues/284).
 
 ## Check D (import level 3): PASS
 
@@ -43,8 +43,8 @@ Both imported identity edges are `observed` from `$device:<device>` to the seed 
 | Provision disposable instance | pass, 116.5 s |
 | Wait for tables | pass, 2.7 s |
 | `hapsu import mixpanel --from 2026-12-12 --to 2026-12-12` | pass, 99.5 s |
-| Verify rows | pass: 5/5 seed events by `event_id` (0 missing, 0 extra), seed marker `v1/2026-12-12`, 0 time-column violations, 2 identity edges, call facts valid (event #1 in its merged form). Profile snapshot: 1 expected, 1 snapshot row on day `2026-12-12`, 0 other profiles |
-| `hapsu import mixpanel --verify` | pass, 17.9 s |
+| Verify rows | pass: 5/5 seed events by `event_id` (0 missing, 0 extra), seed marker `v1/2026-12-12`, 0 time-column violations, call facts valid. The report does not say which of the two permitted forms event #1 matched; the merged form is the Check B observation. Identity edges: 2 in the project, a project total with no row provenance (see below). Profile snapshot: 1 expected, 1 snapshot row on day `2026-12-12`, 0 other profiles |
+| `hapsu import mixpanel --verify` | pass, 17.9 s (exit 0 and overall success; the report does not show the profile snapshot day being compared) |
 | Rerun with `--no-watermark` | pass: events 8 → 8 and edges 2 → 2 physical rows, 0 objects left under `import/staging/` |
 | Teardown | pass, 55.3 s, `leftovers: []`; the fallback teardown step found no state file left |
 
@@ -54,21 +54,25 @@ Both imported identity edges are `observed` from `$device:<device>` to the seed 
 | Estimated cost | **0.095 USD** against the 1 USD ceiling. The runner's model: 2 `standard-2` containers for the whole runtime, plus 0.07 USD fixed for requests, R2, catalog and Basin operations, at Cloudflare list prices. This is not a billed amount |
 | Teardown | clean by the runner's own check. An independent read-only Cloudflare API listing on 2026-12-15 found nothing of the instance. Hapsu resources remaining: `hapsu-docs` (3 Workers, 1 R2 bucket, 3 container applications, 3 Workflows, 2 pipelines, 2 streams, 2 sinks) and `hapsu-seg-rx-f62435` (1 Worker). Also present: 1 Worker and 2 R2 buckets outside Hapsu. The account has no D1 databases or queues |
 
-### Open questions from Check D (not failures)
+### Project totals: init traffic, not row provenance
 
-- **Event count.** The verify query, with the window `2026-12-11..2026-12-13` and project `import`, found 6 event rows: 5 seed events plus 1 profile snapshot. The rerun's whole-project count (`__ingest_ts >= 2020-01-01`) found 8. The report does not say what the other 2 rows are, or which receive day they have. The rerun added none.
-- **Edge count.** Both edges come from the same pair, `$device:<device>` → seed user, per the Check B shape run. Spec `6.9.mixpanel` `identity_edges` says the stager keeps only the earliest `observed` edge per `(from_id, to_id)` per UTC day, which predicts 1 stored edge. Check D stored 2. Check D asserts only the edge count and schema, not edge contents, so it cannot tell whether the stager kept both or the two edges differ. The `identity_edges` row stays Proposed until this is explained.
+Check D's whole-project counts include rows from `hapsu init` as well as the import. `hapsu init` runs on the same project (`--project import`, `e2e/src/import-runner.ts`) with a new write key. It then sends one track event (`hapsu_init_check`) and one PostHog `$identify` with `$anon_distinct_id` (`packages/cli/src/cf/init.ts`), and the identify creates one identity edge, between two init IDs. The run log shows `cf_init` passing at 09:32:22Z on a freshly created instance, so both events had receive day 2026-12-15. That is outside the verify window `2026-12-11..2026-12-13`.
+
+- **Events:** 6 in the window (5 seed events and 1 profile snapshot) plus 2 init events gives 8, the project total.
+- **Edges:** 1 seed edge after the stager's earliest-per-pair deduplication plus 1 init edge gives 2. The init edge is a different pair from the seed edge (`$device:<device>` → seed user). If the stager had kept both seed candidates, the total would have been 3.
+
+This accounts for exactly the 2 extra events and the 1 extra edge. It comes from the code and the run log, not from row provenance: Check D reports project totals only and asserts no edge contents or expected edge count. The `identity_edges` rule therefore stays Proposed. Asserting imported rows only is [#282](https://github.com/kmsbernard/hapsu/issues/282).
 
 ## What was promoted in spec 6.9
 
 Promoted only what Check D checked on live rows; the table headings name it.
 
 - `6.9.mixpanel`: `project_id`; `event_id` from the exported `$insert_id`; `__ingest_ts` equal to `received_at`; `sent_at` `NULL`; time columns that pass the §6.3 invariants.
-- `6.9.mixpanel-profiles`: `event_kind` / `event_name`; `distinct_id`; `traits` keeping `$set` values; `received_at` and `__ingest_ts` at `S` midnight UTC; `occurred_at` inside `[S - 30 days, S]`; the `--verify` profile check.
+- `6.9.mixpanel-profiles`: `event_kind` / `event_name`; `distinct_id`; the seed's asserted `$set` traits (`$email`, `$name`, `plan`, `seed_name`; the date-shaped v1 `seed_day` is excluded from expectations); `received_at` and `__ingest_ts` at `S` midnight UTC; `occurred_at` inside `[S - 30 days, S]`. `--verify` passed, but its profile reconciliation stays Proposed.
 
 Everything else stays Proposed, including the following:
-- `distinct_id_kind`: the merged form was measured by the Check B shape run, but Check D does not assert it.
-- `identity_edges`: see the edge count above.
+- `distinct_id_kind`: the merged form was measured by the Check B shape run. Neither Check B nor Check D compares `distinct_id_kind` on imported rows; only Check C does, on committed fixtures ([#283](https://github.com/kmsbernard/hapsu/issues/283)).
+- `identity_edges`: see the project totals above ([#282](https://github.com/kmsbernard/hapsu/issues/282)).
 - `received_at = s`: only the invariants were checked, not the exact choice between `s` and `t`.
 - Server-key stripping, geo, the timezone guards, and discards.
 - Profile push-token removal, deduplication and the incremental marker.
