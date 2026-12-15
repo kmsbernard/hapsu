@@ -37,6 +37,7 @@ import {
   fetchProfilePages,
   mixpanelProfileStageSource,
   PROFILE_IDLE_TIMEOUT_MS,
+  PROFILE_STAGING_RESERVE_MS,
   type ProfileFetchResult,
   type ProfilePosition,
   type ProfileRowRecord,
@@ -787,6 +788,20 @@ async function sweepStagingPrefix(
   return deleted;
 }
 
+/**
+ * The container passes how much of the step attempt was left when it started this process
+ * (`HAPSU_JOB_TIME_LEFT_MS`, src/container.ts), so the profile fetch can end its last request
+ * in time to write its pages and report them (#292). Without it, only the step budget applies.
+ */
+export function profileDeadline(
+  env: Record<string, string | undefined>,
+  startedAt: number,
+): { deadline?: number } {
+  const raw = env.HAPSU_JOB_TIME_LEFT_MS;
+  if (raw === undefined || !/^\d{1,12}$/.test(raw)) return {};
+  return { deadline: startedAt + Number(raw) - PROFILE_STAGING_RESERVE_MS };
+}
+
 export async function runStageCli(
   argv: readonly string[],
   env: Record<string, string | undefined>,
@@ -796,6 +811,7 @@ export async function runStageCli(
   const sleepFn =
     deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const nowFn = deps.now ?? (() => new Date());
+  const startedAt = nowFn().getTime();
   const writeStdout = deps.stdout ?? ((text: string) => process.stdout.write(text));
   const secrets = collectEnvSecrets(env);
 
@@ -1510,6 +1526,7 @@ export async function runStageCli(
         const result: ProfileFetchResult = await fetchProfilePages({
           client,
           from,
+          ...profileDeadline(env, startedAt),
           sinceDay: flags.since ? parseUtcDay(flags.since, "--since") : null,
           sleep: sleepFn,
           now: () => nowFn().getTime(),

@@ -422,6 +422,7 @@ re-reading the queue; requests cancelled before that publication never enter res
 | `HAPSU_IMPORT_STORE` | `r2://<catalog bucket>/import/` | or `file:///dir`; required for `sql` (`import` job) |
 | `HAPSU_R2_ACCESS_KEY_ID`, `HAPSU_R2_SECRET_ACCESS_KEY` | derived from the token | both or neither |
 | `HAPSU_MAINTENANCE_TOKEN` | `HAPSU_CATALOG_TOKEN` | needs Workers R2 Data Catalog Write |
+| `HAPSU_JOB_TIME_LEFT_MS` | set by `JobsContainer` | what is left of the step attempt when the job starts; the Node stager's `fetch-profiles` ends its last request 60 s before it (#292) |
 | `HAPSU_COMPACTION_WAIT_SECONDS` | `900` | wait for a running compaction after disabling |
 | `HAPSU_COMPACTION_POLL_SECONDS` | `15` | |
 | `HAPSU_GDPR_LEASE_SECONDS` | `900` | lease duration, at least 180; renewed every third of it |

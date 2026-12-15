@@ -11,6 +11,7 @@ import type { JobCommand, JobReport, JobStepResult, Json } from "./jobs.ts";
 import { log } from "./log.ts";
 import {
   DEFAULT_JOB_STEP_POLICY,
+  freshStubRunner,
   type JobRunner,
   type JobStepPolicy,
   runJobAttempt,
@@ -512,7 +513,7 @@ export class GdprWorkflow extends WorkflowEntrypoint<Env, GdprParams> {
       action: params.action,
       batch: params.batch,
     });
-    const runner = this.env.GDPR_CONTAINER.getByName(event.instanceId);
+    const runner = freshStubRunner(() => this.env.GDPR_CONTAINER.getByName(event.instanceId));
     try {
       const output = await runGdpr(step, runner, params, owner);
       log("jobs.workflow.done", { instanceId: event.instanceId, ok: true, ...output });

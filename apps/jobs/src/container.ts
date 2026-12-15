@@ -101,8 +101,14 @@ export class JobsContainer extends DurableObject<Env> {
     return container;
   }
 
-  /** Starts (or reuses) the container, runs one job command, and returns its redacted output. */
+  /**
+   * Starts (or reuses) the container, runs one job command, and returns its redacted output.
+   * `request.timeoutMs` counts from this call, so a slow start shortens the job instead of
+   * pushing it past the Workflows step timeout. The job learns what is left from
+   * `HAPSU_JOB_TIME_LEFT_MS` (#292).
+   */
   async runJob(request: JobRunRequest): Promise<JobRun> {
+    const entered = Date.now();
     const runnerKind: JobRunnerKind = request.runner ?? "python";
     if (runnerKind === "node-stage" && !this.allowNodeStage) {
       throw new Error("node-stage runner is only permitted on ImportContainer");
@@ -122,12 +128,13 @@ export class JobsContainer extends DurableObject<Env> {
     await this.waitUntilReady(container);
 
     const started = Date.now();
+    const timeLeftMs = Math.max(request.timeoutMs - (started - entered), 1_000);
     const cmd =
       runnerKind === "node-stage"
         ? [NODE_PATH, STAGE_SCRIPT_PATH, ...request.argv]
         : [CLI_PATH, ...request.argv];
     const process = await container.exec(cmd, {
-      env: jobEnv,
+      env: { ...jobEnv, HAPSU_JOB_TIME_LEFT_MS: String(timeLeftMs) },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -135,7 +142,7 @@ export class JobsContainer extends DurableObject<Env> {
     const timer = setTimeout(() => {
       timedOut = true;
       process.kill(SIGKILL);
-    }, request.timeoutMs);
+    }, timeLeftMs);
     try {
       const output = await process.output();
       const decode = (buffer: ArrayBuffer) => redact(new TextDecoder().decode(buffer), pairs);

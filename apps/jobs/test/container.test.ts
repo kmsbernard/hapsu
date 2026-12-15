@@ -51,6 +51,31 @@ describe("JobsContainer", () => {
     expect(run).toMatchObject({ timedOut: true, exitCode: 137 });
   });
 
+  it("counts a slow start against the timeout and tells the job what is left (#292)", async () => {
+    const fake = new FakeContainer(["hang"]);
+    const exec = fake.exec.bind(fake);
+    const called = Date.now();
+    fake.exec = async (cmd, options) => {
+      if (cmd[0] === "true" && Date.now() - called < 1_500)
+        throw new Error("container is starting");
+      return exec(cmd, options);
+    };
+    await attachFake("do-slow-start", fake);
+    const run = await stub("do-slow-start").runJob({
+      argv: ["ttl"],
+      timeoutMs: 3_000,
+      freshContainer: false,
+    });
+    const total = Date.now() - called;
+    expect(run).toMatchObject({ timedOut: true, exitCode: 137 });
+    const left = Number(fake.jobs[0]?.options?.env?.HAPSU_JOB_TIME_LEFT_MS);
+    expect(left).toBeGreaterThanOrEqual(1_000);
+    expect(left).toBeLessThanOrEqual(1_600);
+    // Killed about 3 s after the call, not 3 s after the job started.
+    expect(total).toBeLessThan(4_000);
+    expect(run.durationMs).toBeLessThanOrEqual(left + 200);
+  }, 10_000);
+
   it("waits for a starting container to accept exec", async () => {
     const fake = new FakeContainer([{ exitCode: 0, stdout: report({ ok: true }) }]);
     let probes = 0;

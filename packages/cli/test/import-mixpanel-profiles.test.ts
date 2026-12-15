@@ -8,7 +8,11 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { QueryEngine } from "@hapsu/mcp/src/sql/engine.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runStageCli, type StageCliDeps } from "../../../apps/jobs/container/src/stage/cli.ts";
+import {
+  profileDeadline,
+  runStageCli,
+  type StageCliDeps,
+} from "../../../apps/jobs/container/src/stage/cli.ts";
 import { FileObjectStore } from "../../../apps/jobs/container/src/stage/file-store.ts";
 import {
   MAX_RATE_LIMIT_WAITS,
@@ -34,16 +38,20 @@ import {
   MIXPANEL_QUERY_HOSTS,
   MixpanelClient,
   MixpanelExportError,
+  PROFILE_REQUEST_INTERVAL_MS,
   type ProfilePage,
   type ProfilePageRequest,
 } from "../src/import/mixpanel-client.ts";
 import {
   FIRST_PROFILE_PAGE,
   fetchProfilePages,
+  MAX_PROFILE_PAGE_RETRIES,
   MAX_PROFILE_PAGES_PER_STEP,
   PROFILE_IDLE_TIMEOUT_MS,
+  PROFILE_STAGING_RESERVE_MS,
   PROFILE_STEP_BUDGET_MS,
   type ProfilePosition,
+  profilePageRetryWaitMs,
 } from "../src/import/mixpanel-profiles.ts";
 import {
   planProfiles,
@@ -239,6 +247,67 @@ describe("MixpanelClient.fetchProfilePage", () => {
     }
   });
 
+  it("ends a whole request at timeoutMs, even when every chunk meets the idle timeout (#292)", async () => {
+    let sent = 0;
+    const trickle: typeof fetch = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            sent++;
+            controller.enqueue(new TextEncoder().encode(sent === 1 ? '{"results":[' : " "));
+          },
+        }),
+      );
+    const slow = new MixpanelClient({
+      region: "eu",
+      projectId: "12345",
+      serviceAccount: PAIR,
+      fetch: trickle,
+      idleTimeoutMs: 100,
+    });
+    const started = Date.now();
+    const err = await failure(slow.fetchProfilePage({ page: 0, timeoutMs: 200 }));
+    expect(err.kind).toBe("transient");
+    expect(err.message).toMatch(/no complete answer within/);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    // Each chunk came well inside the idle timeout, so only the request limit ended it.
+    expect(sent).toBeGreaterThan(3);
+  });
+
+  it("ends a slow error body at timeoutMs and keeps the status outcome (#292)", async () => {
+    for (const [status, kind] of [
+      [503, "transient"],
+      [401, "auth"],
+      [403, "auth"],
+      [429, "rate_limited"],
+    ] as const) {
+      const trickle: typeof fetch = async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              await new Promise((resolve) => setTimeout(resolve, 20));
+              controller.enqueue(new TextEncoder().encode("x "));
+            },
+          }),
+          { status },
+        );
+      const slow = new MixpanelClient({
+        region: "eu",
+        projectId: "12345",
+        serviceAccount: PAIR,
+        fetch: trickle,
+        idleTimeoutMs: 100,
+      });
+      const started = Date.now();
+      const err = await failure(
+        slow.fetchProfilePage({ page: 1, sessionId: "-s", timeoutMs: 200 }),
+      );
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect({ status: err.status, kind: err.kind }).toEqual({ status, kind });
+    }
+  });
+
   it("counts profiles with one request and estimates the time a full fetch takes", async () => {
     const api = fakeMixpanel(many(5));
     expect(await client(api.fetch).countProfiles()).toEqual({ total: 5, pageSize: 2 });
@@ -265,17 +334,26 @@ describe("fetchProfilePages", () => {
         page: number,
       ) => Partial<ProfilePage> | Error | undefined;
       readonly requestMs?: number;
+      /** Clock at the start of paging: container startup before the stager ran. */
+      readonly startMs?: number;
+      readonly deadline?: number;
     } = {},
   ) {
-    let clock = 0;
+    let clock = options.startMs ?? 0;
     const sleeps: number[] = [];
     const asked: number[] = [];
     let fetched = 0;
     const result = await fetchProfilePages({
       client: {
-        fetchProfilePage: async ({ page }: ProfilePageRequest) => {
-          clock += options.requestMs ?? 1_000;
+        fetchProfilePage: async ({ page, timeoutMs }: ProfilePageRequest) => {
+          const ms = options.requestMs ?? 1_000;
           asked.push(page);
+          // Like the client: the request ends at its limit, however its chunks arrive.
+          if (timeoutMs !== undefined && ms > timeoutMs) {
+            clock += timeoutMs;
+            throw new MixpanelExportError("no complete answer", "transient");
+          }
+          clock += ms;
           const answer = options.respond?.(asked.length, page);
           if (answer instanceof Error) throw answer;
           return {
@@ -297,6 +375,7 @@ describe("fetchProfilePages", () => {
       onPage: async (profiles) => {
         fetched += profiles.length;
       },
+      ...(options.deadline === undefined ? {} : { deadline: options.deadline }),
     }).catch((err: unknown) => err as MixpanelExportError);
     return { result, sleeps, asked, fetched, clock };
   }
@@ -377,11 +456,179 @@ describe("fetchProfilePages", () => {
     expect(empty.result).toMatchObject({ kind: "session_lost" });
   });
 
-  it("keeps the pages before a transient failure, and fails when it has none", async () => {
+  it("asks a page that failed transiently again, after one interval and then two (#292)", async () => {
     const outage = new MixpanelExportError("HTTP 503", "transient");
-    const later = await step(30, { respond: (n) => (n === 3 ? outage : undefined) });
+    const once = await step(30, { respond: (n) => (n === 3 ? outage : undefined) });
+    expect(once).toMatchObject({ asked: [0, 1, 2, 2], sleeps: [61_000], fetched: 30 });
+    expect(once.result).toMatchObject({ done: true, position: { fetched: 30 } });
+
+    const twice = await step(30, { respond: (n) => (n === 2 || n === 3 ? outage : undefined) });
+    expect(twice).toMatchObject({ asked: [0, 1, 1, 1, 2], sleeps: [61_000, 122_000] });
+    expect(twice.result).toMatchObject({ done: true });
+    expect([1, 2].map(profilePageRetryWaitMs)).toEqual([
+      PROFILE_REQUEST_INTERVAL_MS,
+      2 * PROFILE_REQUEST_INTERVAL_MS,
+    ]);
+
+    // The count starts again after a page that worked.
+    const apart = await step(40, {
+      respond: (n) => (n === 2 || n === 3 || n === 5 || n === 6 ? outage : undefined),
+    });
+    expect(apart).toMatchObject({ asked: [0, 1, 1, 1, 2, 2, 2, 3], fetched: 40 });
+    expect(apart.result).toMatchObject({ done: true });
+  });
+
+  it("keeps the pages before a page that keeps failing, and fails when it has none", async () => {
+    const outage = new MixpanelExportError("HTTP 503", "transient");
+    const later = await step(30, { respond: (n) => (n >= 3 ? outage : undefined) });
+    expect(later.asked).toEqual([0, 1, 2, 2, 2]);
+    expect(later.sleeps).toHaveLength(MAX_PROFILE_PAGE_RETRIES);
     expect(later.result).toMatchObject({ done: false, position: { page: 2, fetched: 20 } });
-    expect((await step(30, { respond: () => outage })).result).toBe(outage);
+    const none = await step(30, { respond: () => outage });
+    expect(none.asked).toEqual([0, 0, 0]);
+    expect(none.result).toBe(outage);
+    // A retry that would end past the step's time is not started.
+    const late = await step(30, {
+      from: { page: 1, sessionId: "s1", pageSize: 10, total: 30, fetched: 10 },
+      requestMs: PROFILE_STEP_BUDGET_MS - 30_000,
+      respond: (n) => (n === 2 ? outage : undefined),
+    });
+    expect(late).toMatchObject({ asked: [1, 2], sleeps: [] });
+    expect(late.result).toMatchObject({ done: false, position: { page: 2 } });
+  });
+
+  describe("the attempt deadline (#292)", () => {
+    // The container kills the job 30 s before the 30-minute step timeout, counted from the start
+    // of the attempt; the stager keeps the staging reserve free before that.
+    const DEADLINE = 30 * 60_000 - 30_000 - PROFILE_STAGING_RESERVE_MS;
+    const at100 = { page: 100, sessionId: "s1", pageSize: 10, total: 1_860, fetched: 1_000 };
+    const outage = new MixpanelExportError("HTTP 503", "transient");
+
+    it("keeps the pages of a slow start when a late page fails, instead of retrying past the deadline", async () => {
+      // 90 s of startup, 24 paced pages, then page 124 fails: the review's reproduction.
+      const res = await step(1_860, {
+        from: at100,
+        startMs: 90_000,
+        deadline: DEADLINE,
+        respond: (n) => (n === 25 ? outage : undefined),
+      });
+      expect(res.result).toMatchObject({ done: false, position: { page: 124, fetched: 1_240 } });
+      expect(res.fetched).toBe(240);
+      expect(res.clock).toBeLessThanOrEqual(DEADLINE);
+      // Page 124 is not even asked for. A failure one page earlier is real and is not retried.
+      expect(res.asked).not.toContain(124);
+      const earlier = await step(1_860, {
+        from: at100,
+        startMs: 90_000,
+        deadline: DEADLINE,
+        respond: (n) => (n === 24 ? outage : undefined),
+      });
+      expect(earlier.asked.filter((p) => p === 123)).toHaveLength(1);
+      expect(earlier.result).toMatchObject({
+        done: false,
+        position: { page: 123, fetched: 1_230 },
+      });
+      expect(earlier.clock).toBeLessThanOrEqual(DEADLINE);
+    });
+
+    it("starts a retry only when its wait and a whole request still fit", async () => {
+      const from = { page: 1, sessionId: "s1", pageSize: 10, total: 30, fetched: 10 };
+      const fits = 61_000 + PROFILE_IDLE_TIMEOUT_MS;
+      // The page fails with exactly enough time for one retry left, then too little.
+      for (const [spare, retried] of [
+        [fits, true],
+        [fits - 1, false],
+      ] as const) {
+        const res = await step(30, {
+          from,
+          deadline: 1_000 + spare,
+          respond: (n) => (n === 1 ? outage : undefined),
+        });
+        expect(res.asked.slice(0, 2)).toEqual(retried ? [1, 1] : [1]);
+        expect(res.clock).toBeLessThanOrEqual(1_000 + spare);
+      }
+    });
+
+    it("cuts a slow request at the deadline and keeps the pages read before it", async () => {
+      const from = { page: 1, sessionId: "s1", pageSize: 10, total: 40, fetched: 10 };
+      // Page 1 ends at 130 s; page 2 starts with exactly one request's time left and is cut.
+      const res = await step(40, { from, requestMs: 130_000, deadline: 250_000 });
+      expect(res.asked).toEqual([1, 2]);
+      expect(res.result).toMatchObject({ done: false, position: { page: 2, fetched: 20 } });
+      expect(res.clock).toBe(250_000);
+      // A step that has no page yet fails as transient, which the Workflow retries.
+      const none = await step(40, { from, requestMs: 130_000, deadline: 50_000 });
+      expect(none.result).toMatchObject({ kind: "transient" });
+      expect(none.clock).toBe(50_000);
+    });
+
+    it("fails a paced step as transient when not even its first page fits", async () => {
+      // Too little left for the pacing wait and one request: no progress, so no partial result,
+      // which the Workflow would refuse to retry.
+      const res = await step(1_860, {
+        from: at100,
+        deadline: 61_000 + PROFILE_IDLE_TIMEOUT_MS - 1,
+      });
+      expect(res.asked).toEqual([]);
+      expect(res.sleeps).toEqual([]);
+      expect(res.result).toMatchObject({ kind: "transient" });
+      // With exactly enough time, it reads the page.
+      const ok = await step(1_860, { from: at100, deadline: 61_000 + PROFILE_IDLE_TIMEOUT_MS });
+      expect(ok.asked).toEqual([100]);
+    });
+
+    it("comes from what the container says is left of the attempt", () => {
+      expect(profileDeadline({ HAPSU_JOB_TIME_LEFT_MS: "1740000" }, 5_000)).toEqual({
+        deadline: 5_000 + 1_740_000 - PROFILE_STAGING_RESERVE_MS,
+      });
+      for (const env of [
+        {},
+        { HAPSU_JOB_TIME_LEFT_MS: "soon" },
+        { HAPSU_JOB_TIME_LEFT_MS: "-1" },
+      ]) {
+        expect(profileDeadline(env, 5_000)).toEqual({});
+      }
+    });
+  });
+
+  it("starts a retry only when its wait and a whole request fit the paging budget", async () => {
+    const outage = new MixpanelExportError("HTTP 503", "transient");
+    const from = { page: 1, sessionId: "s1", pageSize: 10, total: 30, fetched: 10 };
+    // First retry: the failure ends at R; R + 61 s + 2 min must fit the 27 minutes.
+    const first = PROFILE_STEP_BUDGET_MS - 61_000 - PROFILE_IDLE_TIMEOUT_MS;
+    for (const [requestMs, asked] of [
+      [first, [1, 1]],
+      [first + 1, [1]],
+    ] as const) {
+      const res = await step(30, {
+        from,
+        requestMs,
+        respond: (n) => (n === 1 ? outage : undefined),
+      });
+      expect(res.asked.slice(0, 2)).toEqual(asked);
+    }
+    // Second retry: two failures end at 2R + 61 s; that + 122 s + 2 min must fit.
+    const second = (PROFILE_STEP_BUDGET_MS - 61_000 - 122_000 - PROFILE_IDLE_TIMEOUT_MS) / 2;
+    for (const [requestMs, asked] of [
+      [second, [1, 1, 1]],
+      [second + 1, [1, 1]],
+    ] as const) {
+      const res = await step(30, {
+        from,
+        requestMs,
+        respond: (n) => (n <= 2 ? outage : undefined),
+      });
+      expect(res.asked.slice(0, 3)).toEqual(asked);
+    }
+  });
+
+  it("does not retry 401, 403 or other failures as transient", async () => {
+    for (const kind of ["auth", "failed", "unreachable"] as const) {
+      const error = new MixpanelExportError(`simulated ${kind}`, kind);
+      const res = await step(30, { respond: (n) => (n === 2 ? error : undefined) });
+      expect(res).toMatchObject({ asked: [0, 1], sleeps: [] });
+      expect(res.result).toBe(error);
+    }
   });
 });
 
