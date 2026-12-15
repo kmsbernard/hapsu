@@ -34,6 +34,19 @@ export interface JobStepPolicy {
   maxReportBytes: number;
 }
 
+/**
+ * A runner that takes a new Durable Object stub from `get` for every call (#292). A stub whose
+ * instance went away, as on a host restart, keeps failing with "Connection closed: this Durable
+ * Object instance is no longer active", so a step retry through the stub of the failed attempt
+ * fails within seconds. Cloudflare's advice for that error is a new stub.
+ */
+export function freshStubRunner(get: () => JobRunner): JobRunner {
+  return {
+    runJob: (request) => get().runJob(request),
+    stop: () => get().stop(),
+  };
+}
+
 export const DEFAULT_JOB_STEP_POLICY: JobStepPolicy = {
   timeoutMs: 15 * 60_000,
   retries: { limit: 2, delay: "1 minute", backoff: "exponential" },

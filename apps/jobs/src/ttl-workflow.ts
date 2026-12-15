@@ -6,6 +6,7 @@ import type { JobCommand, JobStepResult } from "./jobs.ts";
 import { log } from "./log.ts";
 import {
   DEFAULT_JOB_STEP_POLICY,
+  freshStubRunner,
   type JobStepPolicy,
   runJobStep,
   stopContainerStep,
@@ -99,7 +100,7 @@ export class TtlWorkflow extends WorkflowEntrypoint<Env, TtlParams> {
       job: command.job,
       args: command.args,
     });
-    const runner = this.env.JOBS_CONTAINER.getByName(event.instanceId);
+    const runner = freshStubRunner(() => this.env.JOBS_CONTAINER.getByName(event.instanceId));
     let result: JobStepResult;
     try {
       result = await runJobStep(step, runner, "ttl", command, TTL_STEP_POLICY);

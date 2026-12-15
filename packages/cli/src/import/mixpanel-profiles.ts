@@ -15,6 +15,16 @@ export const MAX_PROFILE_PAGES_PER_STEP = 25;
 export const PROFILE_RATE_LIMIT_WAIT_MS = 60_000;
 export const MAX_PROFILE_RATE_LIMIT_WAITS = 3;
 /**
+ * A page that fails transiently (network, 408, 5xx) is asked again on the same session, after
+ * waiting one request interval and then two (#292): at least the pacing gap, so a retry never
+ * spends more of the hourly query quota than the paced fetch does. 401, 403 and 429 are not
+ * retried here.
+ */
+export const MAX_PROFILE_PAGE_RETRIES = 2;
+export function profilePageRetryWaitMs(retry: number): number {
+  return PROFILE_REQUEST_INTERVAL_MS * 2 ** (retry - 1);
+}
+/**
  * A step starts no page after this, and no wait that would end later. The Workflow kills the step after 29.5
  * minutes, which would lose its pages; stopping early only costs another step.
  */
@@ -67,6 +77,7 @@ export async function fetchProfilePages(options: {
   const fits = (waitMs: number) => now() - started + waitMs <= PROFILE_STEP_BUDGET_MS;
   let position = options.from;
   let rateLimitWaits = 0;
+  let pageRetries = 0;
   let pausedAlready = false;
 
   for (let read = 0; read < MAX_PROFILE_PAGES_PER_STEP; ) {
@@ -91,6 +102,15 @@ export async function fetchProfilePages(options: {
         pausedAlready = true;
         continue;
       }
+      if (err.kind === "transient" && pageRetries < MAX_PROFILE_PAGE_RETRIES) {
+        const wait = profilePageRetryWaitMs(pageRetries + 1);
+        if (fits(wait)) {
+          pageRetries++;
+          await sleep(wait);
+          pausedAlready = true;
+          continue;
+        }
+      }
       // Keeps the pages this step already has. The next step starts with the failed one, and if
       // that fails again there, the step's own retries apply.
       if (err.kind === "transient" && read > 0) break;
@@ -98,6 +118,7 @@ export async function fetchProfilePages(options: {
     }
 
     pausedAlready = false;
+    pageRetries = 0;
     await onPage(page.profiles);
     read++;
     // Both come from page 0; later pages leave them out, which is not a short result.

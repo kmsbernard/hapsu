@@ -34,16 +34,19 @@ import {
   MIXPANEL_QUERY_HOSTS,
   MixpanelClient,
   MixpanelExportError,
+  PROFILE_REQUEST_INTERVAL_MS,
   type ProfilePage,
   type ProfilePageRequest,
 } from "../src/import/mixpanel-client.ts";
 import {
   FIRST_PROFILE_PAGE,
   fetchProfilePages,
+  MAX_PROFILE_PAGE_RETRIES,
   MAX_PROFILE_PAGES_PER_STEP,
   PROFILE_IDLE_TIMEOUT_MS,
   PROFILE_STEP_BUDGET_MS,
   type ProfilePosition,
+  profilePageRetryWaitMs,
 } from "../src/import/mixpanel-profiles.ts";
 import {
   planProfiles,
@@ -377,11 +380,54 @@ describe("fetchProfilePages", () => {
     expect(empty.result).toMatchObject({ kind: "session_lost" });
   });
 
-  it("keeps the pages before a transient failure, and fails when it has none", async () => {
+  it("asks a page that failed transiently again, after one interval and then two (#292)", async () => {
     const outage = new MixpanelExportError("HTTP 503", "transient");
-    const later = await step(30, { respond: (n) => (n === 3 ? outage : undefined) });
+    const once = await step(30, { respond: (n) => (n === 3 ? outage : undefined) });
+    expect(once).toMatchObject({ asked: [0, 1, 2, 2], sleeps: [61_000], fetched: 30 });
+    expect(once.result).toMatchObject({ done: true, position: { fetched: 30 } });
+
+    const twice = await step(30, { respond: (n) => (n === 2 || n === 3 ? outage : undefined) });
+    expect(twice).toMatchObject({ asked: [0, 1, 1, 1, 2], sleeps: [61_000, 122_000] });
+    expect(twice.result).toMatchObject({ done: true });
+    expect([1, 2].map(profilePageRetryWaitMs)).toEqual([
+      PROFILE_REQUEST_INTERVAL_MS,
+      2 * PROFILE_REQUEST_INTERVAL_MS,
+    ]);
+
+    // The count starts again after a page that worked.
+    const apart = await step(40, {
+      respond: (n) => (n === 2 || n === 3 || n === 5 || n === 6 ? outage : undefined),
+    });
+    expect(apart).toMatchObject({ asked: [0, 1, 1, 1, 2, 2, 2, 3], fetched: 40 });
+    expect(apart.result).toMatchObject({ done: true });
+  });
+
+  it("keeps the pages before a page that keeps failing, and fails when it has none", async () => {
+    const outage = new MixpanelExportError("HTTP 503", "transient");
+    const later = await step(30, { respond: (n) => (n >= 3 ? outage : undefined) });
+    expect(later.asked).toEqual([0, 1, 2, 2, 2]);
+    expect(later.sleeps).toHaveLength(MAX_PROFILE_PAGE_RETRIES);
     expect(later.result).toMatchObject({ done: false, position: { page: 2, fetched: 20 } });
-    expect((await step(30, { respond: () => outage })).result).toBe(outage);
+    const none = await step(30, { respond: () => outage });
+    expect(none.asked).toEqual([0, 0, 0]);
+    expect(none.result).toBe(outage);
+    // A retry that would end past the step's time is not started.
+    const late = await step(30, {
+      from: { page: 1, sessionId: "s1", pageSize: 10, total: 30, fetched: 10 },
+      requestMs: PROFILE_STEP_BUDGET_MS - 30_000,
+      respond: (n) => (n === 2 ? outage : undefined),
+    });
+    expect(late).toMatchObject({ asked: [1, 2], sleeps: [] });
+    expect(late.result).toMatchObject({ done: false, position: { page: 2 } });
+  });
+
+  it("does not retry 401, 403 or other failures as transient", async () => {
+    for (const kind of ["auth", "failed", "unreachable"] as const) {
+      const error = new MixpanelExportError(`simulated ${kind}`, kind);
+      const res = await step(30, { respond: (n) => (n === 2 ? error : undefined) });
+      expect(res).toMatchObject({ asked: [0, 1], sleeps: [] });
+      expect(res.result).toBe(error);
+    }
   });
 });
 
