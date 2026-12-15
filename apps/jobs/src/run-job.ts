@@ -50,6 +50,12 @@ export interface JobStepOptions {
    * accepts. The caller decides from `report.ok`, e.g. GDPR's `StalePrepare` commit.
    */
   acceptFailure?: (report: JobReport) => boolean;
+  /**
+   * Fail a timed-out attempt without retry, with this text after the error. Without it, a
+   * timeout is retried like any other missing report. Used where a retry would time out again,
+   * such as the Mixpanel `stage` step (#278).
+   */
+  noRetryOnTimeout?: string;
   /** Persist and log this instead of the job's report, to keep step output small and fixed. */
   summarize?: (report: JobReport) => JobReport;
   /**
@@ -157,7 +163,8 @@ export async function runJobAttempt(
  *   error; other exit 1 failures and exit 2 throw NonRetryableError, unless
  *   `options.acceptFailure` takes the report, which is then returned.
  * - A missing report (timeout, kill, lost container, start failure) throws a plain error,
- *   which Workflows retries per `policy.retries`. Retries start from a fresh container so a
+ *   which Workflows retries per `policy.retries`. With `options.noRetryOnTimeout`, a timeout
+ *   throws NonRetryableError (`[step_timeout]`) instead. Retries start from a fresh container so a
  *   stray earlier attempt cannot keep running beside the new one.
  * - The step result holds the redacted report (or its summary) and the command arguments,
  *   never the environment. The caller stops the container with `stopContainerStep` in a
@@ -189,7 +196,14 @@ export async function runJobStep(
         ctx.attempt,
         options,
       );
-      if (result.kind === "retryable") throw new Error(`${name}: ${result.reason}`);
+      if (result.kind === "retryable") {
+        if (result.run.timedOut && options.noRetryOnTimeout !== undefined) {
+          throw new NonRetryableError(
+            `${name}: [step_timeout] timed out at the ${Math.round(policy.timeoutMs / 60_000)}-minute step limit, not retried. ${options.noRetryOnTimeout}`,
+          );
+        }
+        throw new Error(`${name}: ${result.reason}`);
+      }
       if (result.kind === "terminal") {
         const codeTag = result.errorCode ? `[${result.errorCode}] ` : "";
         throw new NonRetryableError(

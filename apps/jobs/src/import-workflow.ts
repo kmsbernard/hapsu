@@ -179,6 +179,19 @@ export const IMPORT_SHORT_STEP_POLICY: JobStepPolicy = {
   retries: { limit: 2, delay: "30 seconds", backoff: "exponential" },
 };
 
+/**
+ * What a Mixpanel `stage` step that hit its time limit tells the user (#278). A retry would read
+ * the same export again and time out again, so the run fails at once and names a smaller
+ * `--batch-days`: half the current value, at least 1.
+ */
+export function mixpanelStageTimeoutHint(batchDays: number): string {
+  if (batchDays <= 1) {
+    return "The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help.";
+  }
+  const smaller = Math.max(1, Math.floor(batchDays / 2));
+  return `Rerun with --batch-days ${smaller} (this run used ${batchDays}).`;
+}
+
 /** Container `stage` step (stream export parts → normalize/sort → upload chunks & baselines). Locked at 30 min. */
 export const IMPORT_STAGE_POLICY: JobStepPolicy = {
   ...DEFAULT_JOB_STEP_POLICY,
@@ -628,7 +641,8 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
 
   /**
    * Streams and stages one Mixpanel batch. On HTTP 429 the Workflow sleeps rather than the
-   * container, so no container is billed for the wait, and the run lock is extended first.
+   * container, so no container is billed for the wait, and the run lock is extended first. A
+   * step that hits its time limit fails the run without retry and names a smaller `--batch-days`.
    */
   private async stageMixpanelBatch(
     step: WorkflowStep,
@@ -646,7 +660,10 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         stepName,
         stageBatchCommand(params, batch, [], owner),
         IMPORT_STAGE_POLICY,
-        { acceptFailure: (report) => report.error_code === "rate_limited" },
+        {
+          acceptFailure: (report) => report.error_code === "rate_limited",
+          noRetryOnTimeout: mixpanelStageTimeoutHint(params.batchDays),
+        },
       );
       if (stageStep.report.ok !== false) {
         try {
