@@ -86,6 +86,7 @@ import {
   ImportWorkflowError,
   type ImportWorkflowParams,
   importSourceOfRun,
+  stripWorkflowStepCounter,
 } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, Redactor, UsageError } from "../io.ts";
 import { NetworkRetryError } from "../net.ts";
@@ -493,6 +494,8 @@ export type ImportFailureCause =
 export interface LastWorkflowStep {
   readonly name: string;
   readonly status: "succeeded" | "failed" | "unfinished";
+  /** A failed step's last attempt error, as a category (`stepErrorCategory`), never its text. */
+  readonly error_category?: string;
 }
 
 /** Added to every failure JSON, and said in one stderr line without a terminal. */
@@ -606,19 +609,63 @@ function describeWorkflowEnd(
   return `${what}; ${describeLastStep(last)}`;
 }
 
+/** Steps that run after a failure to clean up: they never stand for the failure (#300). */
+const CLEANUP_STEP_NAMES: ReadonlySet<string> = new Set(["stop container", "cleanup-run"]);
+
+function isCleanupEntry(s: WorkflowStepInfo): boolean {
+  if (s.type === "rollback") return true;
+  return CLEANUP_STEP_NAMES.has(stripWorkflowStepCounter(s.name?.trim() ?? ""));
+}
+
+/**
+ * The step to name for an instance: for an errored or failed instance, the last step that failed,
+ * passing over rollback entries and the cleanup steps that run after it (#300); otherwise, and
+ * when no step failed, the last entry (#295).
+ */
 export function lastWorkflowStep(
   steps: readonly WorkflowStepInfo[] | undefined,
+  status?: string,
 ): LastWorkflowStep | null {
-  const last = steps?.[steps.length - 1];
-  if (!last) return null;
-  return {
-    name: last.name?.trim() || "(unnamed)",
-    status: last.success === true ? "succeeded" : last.success === false ? "failed" : "unfinished",
+  const all = steps ?? [];
+  let chosen = all[all.length - 1];
+  if (!chosen) return null;
+  if (status === "errored" || status === "failed") {
+    const failed = all.filter((s) => s.success === false);
+    const work = failed.filter((s) => !isCleanupEntry(s));
+    chosen = work.at(-1) ?? failed.at(-1) ?? chosen;
+  }
+  const result: LastWorkflowStep = {
+    name: chosen.name?.trim() || "(unnamed)",
+    status:
+      chosen.success === true ? "succeeded" : chosen.success === false ? "failed" : "unfinished",
   };
+  if (result.status !== "failed") return result;
+  const category = stepErrorCategory(chosen);
+  return category ? { ...result, error_category: category } : result;
+}
+
+/**
+ * The category of a failed step's last attempt error, from a fixed list: a `[code]` Hapsu writes,
+ * or one of the Workflows platform errors seen in #244. Never the error text itself, which can
+ * carry vendor responses (#295).
+ */
+export function stepErrorCategory(s: WorkflowStepInfo): string | undefined {
+  const error = s.attempts?.at(-1)?.error;
+  if (!error) return undefined;
+  const code = extractWorkflowErrorCode(error);
+  if (code) return code;
+  const name = typeof error.name === "string" ? error.name : "";
+  const message = typeof error.message === "string" ? error.message : "";
+  if (/internal workflows? error/i.test(message)) return "platform_internal";
+  if (/^network connection lost\.?$/i.test(message.trim())) return "network_lost";
+  if (/timeout/i.test(name) || /\btimed out\b/i.test(message)) return "timeout";
+  return "other";
 }
 
 function describeLastStep(last: LastWorkflowStep | null): string {
-  return last ? `last step "${last.name}" ${last.status}` : "no step ran";
+  if (!last) return "no step ran";
+  const category = last.error_category ? ` (${last.error_category})` : "";
+  return `last step "${last.name}" ${last.status}${category}`;
 }
 
 /** `[import] failed at step secret_put: cloudflare_api, HTTP 500` */
@@ -1507,7 +1554,7 @@ async function runImport(
       const terminalStatus = String(finalInfo.status ?? "unknown");
       reportStep(`ImportWorkflow instance ${wfInstanceId} ended: ${terminalStatus}`);
       // Read as the poll reads them: no steps listed means no step ran.
-      const lastStep = lastWorkflowStep(finalInfo.steps);
+      const lastStep = lastWorkflowStep(finalInfo.steps, terminalStatus);
       const workflowFailure = (
         errorCode?: string,
         cause: ImportFailureCause = "workflow",

@@ -1538,6 +1538,79 @@ describe("every failure names its step and a cause category (#295)", () => {
       steps: [STORED, CREATED, ENDED],
     },
     {
+      name: "workflow, errored after a failed fetch step, then cleanup and rollback (#244)",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: erroredOnRead({
+          steps: [
+            { name: "prepare-run-1", type: "step", success: true },
+            { name: "fetch-profiles b002 p0-1", type: "step", success: true },
+            { name: "fetch-profiles b002 p25-1", type: "step", success: true },
+            {
+              name: "fetch-profiles b002 p50-1",
+              type: "step",
+              success: false,
+              attempts: [
+                {
+                  success: false,
+                  error: {
+                    name: "Error",
+                    message: "Attempt failed due to internal workflows error",
+                  },
+                },
+                { success: false, error: { name: "Error", message: `${VENDOR} ${PROJECT}` } },
+                { success: false, error: { name: "Error", message: "Network connection lost." } },
+              ],
+            },
+            { name: "stop container-1", type: "step", success: true },
+            { name: "prepare-run-1", type: "rollback", success: true },
+          ],
+        }),
+      }),
+      flags: ["--wait"],
+      failure: {
+        step: "workflow",
+        cause: "workflow",
+        workflow_status: "errored",
+        last_step: {
+          name: "fetch-profiles b002 p50-1",
+          status: "failed",
+          error_category: "network_lost",
+        },
+      },
+      line: '[import] failed at step workflow: workflow, status errored, last step "fetch-profiles b002 p50-1" failed (network_lost)',
+      steps: [STORED, CREATED, ENDED],
+    },
+    {
+      name: "workflow, errored with a vendor error on the failed step's last attempt",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: erroredOnRead({
+          steps: [
+            { name: "prepare-run-1", type: "step", success: true },
+            {
+              name: "fetch-profiles b001 p0-1",
+              type: "step",
+              success: false,
+              attempts: [
+                { success: false, error: { name: "Error", message: `${VENDOR} ${PROJECT}` } },
+              ],
+            },
+            { name: "stop container-1", type: "step", success: true },
+          ],
+        }),
+      }),
+      flags: ["--wait"],
+      failure: {
+        step: "workflow",
+        cause: "workflow",
+        workflow_status: "errored",
+        last_step: { name: "fetch-profiles b001 p0-1", status: "failed", error_category: "other" },
+      },
+      line: '[import] failed at step workflow: workflow, status errored, last step "fetch-profiles b001 p0-1" failed (other)',
+      steps: [STORED, CREATED, ENDED],
+    },
+    {
       name: "workflow, errored with a known error code",
       setup: () => ({
         env: CREDENTIALS,
