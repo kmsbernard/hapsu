@@ -278,7 +278,7 @@ Other §3 items:
 | Endpoint | `POST https://{mixpanel\|eu.mixpanel\|in.mixpanel}.com/api/query/engage?project_id=…`, form-encoded body [docs] |
 | Auth | Same service account, same `MIXPANEL_SERVICE_ACCOUNT` secret. Nothing new to store |
 | Paging | First response gives `session_id`, `page: 0`, `page_size`, `total`. Send `session_id` and `page + 1` until a page has fewer than `page_size` results [docs] |
-| Limits | 60 queries/hour, 5 concurrent, per project [docs] |
+| Limits | Query API: 60 queries/minute, 200/hour, 5 concurrent, per project [docs, rechecked 2026-12-16]. 60/hour is the Raw Data Export limit. Hapsu paces long profile results at one request every 61 s as its own, stricter policy |
 | Plan | Available on Free, Growth and Enterprise [docs] |
 
 - **Path differs from the request.** Earlier notes named `/api/2.0/engage`. Today's docs give `/api/query/engage`. The new path answers in all three regions and the old one in the US (401 without credentials), so use the documented one.
@@ -289,14 +289,14 @@ Other §3 items:
 
 Use a fixed sequence, one page at a time:
 
-1. **Fetch steps.** Each container step reads up to 25 pages, normalizes them, applies privacy rules, and writes compressed row files to the run's R2 staging prefix. It returns `{session_id, next_page, total, done}`. Raw profiles never rest on R2.
+1. **Fetch steps.** Each container step reads up to 5 pages (25 until #299), normalizes them, applies privacy rules, and writes compressed row files to the run's R2 staging prefix. It returns `{session_id, next_page, total, done}`. Raw profiles never rest on R2.
 2. **One stage step** reads those files into `ImportStager`, which sorts them and writes the normal chunks and manifest. Page order therefore cannot change chunk hashes.
 3. **plan, load, finalize** run unchanged, for the single day `S` (§3.9.4).
 
 | Situation | Action |
 |---|---|
 | 50 pages or fewer (up to 50,000 profiles) | No pacing |
-| More than 50 pages | One request every 61 seconds, so the run stays under quota and the session stays active. 25 pages take about 26 minutes, inside the 30-minute step limit |
+| More than 50 pages | One request every 61 seconds, so the run stays under quota and the session stays active. 5 pages take about 5 minutes. Steps of 25 pages (about 26 minutes) were often lost when the call returned (#299) |
 | 429 | Wait 60 seconds and retry up to 3 times inside the step, to keep the session alive. Then return `rate_limited`; the Workflow sleeps 15 minutes (§3.6 loop, lock refreshed) and tries the same session |
 | Session expired, or fewer rows than `total` at the end | `profiles_restart`: discard the files and start again at page 0 with a new session. At most 2 restarts, like PostHog's `export_restart_required` |
 | Restarts used up | Fail with `profiles_incomplete`. **Events stay loaded and the watermark stays advanced**; the next run does profiles only |

@@ -49,7 +49,10 @@ const ERROR_DETAIL_MAX_CHARS = 300;
 const DEFAULT_PROFILE_PAGE_SIZE = 1_000;
 /** Profile results up to this many pages are read without pacing. */
 export const UNPACED_PROFILE_PAGES = 50;
-/** Pause before each request of a longer result: just under Mixpanel's 60 queries per hour. */
+/**
+ * Pause before each request of a longer result: Hapsu's own pacing policy, under 60 requests an hour.
+ * Stricter than Mixpanel's documented Query API limits (60 a minute, 200 an hour, 5 concurrent).
+ */
 export const PROFILE_REQUEST_INTERVAL_MS = 61_000;
 
 /** Null before the first page: its size is not known yet. */

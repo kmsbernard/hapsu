@@ -279,10 +279,11 @@ export function estimateWorstCaseImportSteps(
 
 /**
  * Steps set aside for a profile snapshot, whose size is not known before its first request: 1 million
- * profiles (40 fetch steps) read three times, 8 rate-limit waits each time (a lock refresh and another
- * fetch), then stage, plan, load, finalize and marker.
+ * profiles (1,000 pages, 200 fetch steps of 5 pages, #299) read three times, 8 rate-limit waits each
+ * time (a lock refresh and another fetch), then stage, plan, load, finalize and marker. This is the
+ * largest profile count the run's step estimate covers.
  */
-export const PROFILE_STEP_ALLOWANCE = 3 * (40 + 2 * MAX_RATE_LIMIT_WAITS) + 5;
+export const PROFILE_STEP_ALLOWANCE = 3 * (200 + 2 * MAX_RATE_LIMIT_WAITS) + 5;
 
 /**
  * The same estimate `hapsu-jobs` makes in `prepare-run` (`apps/jobs/container/src/stage/cli.ts`):

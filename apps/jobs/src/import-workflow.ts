@@ -382,7 +382,7 @@ async function rollbackImportRun(
  *   `finalize` → `advance-watermark`) → best-effort `cleanup-run`.
  * - `source: "mixpanel"`: one `stage` per batch does export and staging together, with a 15-minute
  *   sleep on `rate_limited`. Everything before and after it is the same. After the event batches
- *   come the user profiles: `fetch-profiles` per 25 pages → `stage-profiles` → `plan` → `load` →
+ *   come the user profiles: `fetch-profiles` per 5 pages (#299) → `stage-profiles` → `plan` → `load` →
  *   `finalize` → `advance-profile-marker`. They can also run alone, without event days.
  * - Always stops `IMPORT_CONTAINER` (`standard-2`) in `finally`.
  */
