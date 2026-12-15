@@ -11,9 +11,10 @@
  *
  * With `s` the stamp, `F` the batch start and `E` the day after the batch end (UTC midnight, ms):
  * - a stamp that is not a number of at least the 2000-01-01 epoch in ms (missing, a string, zero,
- *   epoch seconds): passed through, because the stager then falls back to `mp_processing_time_ms`
- *   or the event time. Mixpanel treats a comparison of a missing or non-numeric value as false, so
- *   `not (s >= MIN)` is true for all of them;
+ *   epoch seconds): passed through to the stager's own parser, which takes a valid epoch-seconds
+ *   value as the stamp and falls back to `mp_processing_time_ms` or the event time only for an
+ *   unusable one. In Mixpanel's expression rules a comparison of a missing or non-numeric value is
+ *   undefined (not false), and `not` of undefined is true, so `not (s >= MIN)` passes all of them;
  * - rows whose day is `s` (`-5 min <= s - t <= 5 days`): `s` is in `[F, E)`;
  * - possible backfills, whose day is the event time `t >= F` (`s - t > 5 days`): `s >= F + 5 days`;
  * - rows whose event time runs ahead of the stamp (`t - s > 5 min`), whose day is also `t`: kept
@@ -61,7 +62,7 @@ export function mixpanelStampWhere(fromDay: string, toDay: string): string {
 
 /**
  * Mixpanel's documented comparison of a property with a number: undefined (null here) unless the
- * value is a number. Logical operators treat undefined as false.
+ * value is a number. `and` and `or` treat undefined as false; `not` of undefined is true.
  */
 function atLeast(value: unknown, bound: number): boolean | null {
   return typeof value === "number" && Number.isFinite(value) ? value >= bound : null;
@@ -74,7 +75,7 @@ const truthy = (value: boolean | null): boolean => value === true;
 /**
  * What the `where` expression selects, for tests: the expression evaluated on one exported event
  * with Mixpanel's documented semantics (a comparison of a missing or non-numeric value is
- * undefined, and `and`, `or` and `not` treat undefined as false).
+ * undefined; `and` and `or` treat it as false, and `not` of it is true).
  */
 export function matchesMixpanelStampFilter(event: unknown, bounds: MixpanelStampBounds): boolean {
   const properties =
@@ -146,5 +147,8 @@ export function mixpanelBatchHint(input: MixpanelBatchHintInput): string | null 
   if (steps !== undefined && input.maxSteps !== undefined && steps > input.maxSteps) {
     return `${head}; --batch-days ${smaller} would meet ${target}, but this range then needs ${steps} Workflow steps (cap: ${input.maxSteps}); split the range with --from and --to and use --batch-days ${smaller}`;
   }
-  return `${head}; --batch-days ${smaller} meets ${target}`;
+  // Without both --from and --to the run's batches and steps are not known here.
+  return input.stepsAt
+    ? `${head}; --batch-days ${smaller} meets ${target}`
+    : `${head}; --batch-days ${smaller} meets ${target} for a full batch; a long range may need --from and --to to stay under the 6,000-step cap`;
 }

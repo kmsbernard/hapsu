@@ -134,7 +134,8 @@ const FIXTURE = [
     exported: true,
   },
   { row: event("stamp-only", null, F + 6 * HOUR), today: true, exported: true },
-  // Stamps the stager does not read as milliseconds: it falls back, so the filter passes them.
+  // Stamps that are not milliseconds: the filter passes them to the stager, which reads valid
+  // epoch seconds as the stamp and falls back to the processing or event time otherwise.
   ...(
     [
       ["stamp-string", "soon"],
@@ -222,6 +223,16 @@ describe("the Mixpanel receive-stamp filter", () => {
     );
   });
 
+  it("passes a valid epoch-seconds stamp to the stager, which files the row by that stamp", async () => {
+    // Event time June 9 23:00, stamp June 10 00:00 in seconds, processing time June 9 23:30.
+    const row = event("seconds-wins", F - HOUR, F / 1_000, {
+      mp_processing_time_ms: F - 30 * MINUTE,
+    });
+    expect(matchesMixpanelStampFilter(row, BOUNDS)).toBe(true);
+    // Stored in the June 10 batch: the seconds stamp, not the June 9 fallbacks, decided the day.
+    expect(await storedIds([...ordinary, row])).toContain("seconds-wins");
+  });
+
   it("keeps the ahead row up to one day, identical to today; drops it beyond a day", async () => {
     // Event time early in the batch, stamp `ahead` earlier: before the batch for every row here.
     const t = F + 2 * HOUR;
@@ -295,10 +306,10 @@ describe("the batch size hint", () => {
   it("names the largest smaller batch that meets the target, or says plainly none does", () => {
     expect(mixpanelBatchHint({ rowsPerDay: 584_000, batchDays: 5 })).toBeNull();
     expect(mixpanelBatchHint({ rowsPerDay: 600_000, batchDays: 5 })).toBe(
-      `Batch size:   about 600,000 recent export rows a day; --batch-days 4 meets ${TARGET}`,
+      `Batch size:   about 600,000 recent export rows a day; --batch-days 4 meets ${TARGET} for a full batch; a long range may need --from and --to to stay under the 6,000-step cap`,
     );
     expect(mixpanelBatchHint({ rowsPerDay: 1_500_000, batchDays: 5 })).toBe(
-      `Batch size:   about 1,500,000 recent export rows a day; --batch-days 1 meets ${TARGET}`,
+      `Batch size:   about 1,500,000 recent export rows a day; --batch-days 1 meets ${TARGET} for a full batch; a long range may need --from and --to to stay under the 6,000-step cap`,
     );
     expect(mixpanelBatchHint({ rowsPerDay: 2_000_000, batchDays: 5 })).toBe(
       `Batch size:   about 2,000,000 recent export rows a day; no smaller --batch-days meets ${TARGET}, not even 1`,
@@ -314,7 +325,15 @@ describe("the batch size hint", () => {
       mixpanelBatchHint({ rowsPerDay: 600_000, batchDays: 5, longestBatchDays: 1 }),
     ).toBeNull();
     // A three-day window: the batch is 3 days, so the hint starts from 3.
-    expect(mixpanelBatchHint({ rowsPerDay: 1_000_000, batchDays: 5, longestBatchDays: 3 })).toBe(
+    expect(
+      mixpanelBatchHint({
+        rowsPerDay: 1_000_000,
+        batchDays: 5,
+        longestBatchDays: 3,
+        stepsAt: () => 100,
+        maxSteps: 6_000,
+      }),
+    ).toBe(
       `Batch size:   about 1,000,000 recent export rows a day; --batch-days 2 meets ${TARGET}`,
     );
   });

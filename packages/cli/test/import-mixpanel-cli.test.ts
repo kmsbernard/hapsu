@@ -543,7 +543,7 @@ describe("hapsu import mixpanel", () => {
     expect(hinted.code, hinted.output).toBe(EXIT_OK);
     expect(h.mixpanelUrls.filter((url) => url.includes("/api/2.0/export"))).toHaveLength(1);
     expect(hinted.stderr).toContain(
-      "warning: Batch size:   about 120,000 recent export rows a day; --batch-days 29 meets the estimate for the 900-second stage target (half the 30-minute limit)",
+      "warning: Batch size:   about 120,000 recent export rows a day; --batch-days 29 meets the estimate for the 900-second stage target (half the 30-minute limit) for a full batch; a long range may need --from and --to to stay under the 6,000-step cap",
     );
     const quiet = await h.run("--mixpanel-project", "123", "--dry-run");
     expect(quiet.stderr).not.toContain("Batch size:");
@@ -555,6 +555,15 @@ describe("hapsu import mixpanel", () => {
     );
     expect(oneDay.code, oneDay.output).toBe(EXIT_OK);
     expect(oneDay.stderr).not.toContain("Batch size:");
+    // With --from alone the run's batches are not known here, so the advice is for a full batch.
+    const fromOnly = await h.run(
+      "--mixpanel-project",
+      "123",
+      ...["--from", "2026-06-12", "--batch-days", "30", "--dry-run"],
+    );
+    expect(fromOnly.code, fromOnly.output).toBe(EXIT_OK);
+    expect(fromOnly.stderr).toContain("--batch-days 29 meets");
+    expect(fromOnly.stderr).toContain("for a full batch; a long range may need --from and --to");
   });
 
   it("warns above 100,000 profiles and suggests --detach", async () => {
