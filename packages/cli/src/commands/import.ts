@@ -1847,18 +1847,27 @@ async function runImport(
     const projectId = validateImportProjectId(hapsuProjectRaw ?? DEFAULT_HAPSU_PROJECT_ID);
 
     // Upfront step budget check when both --from and --to are explicit.
-    if (mode === "import" && explicitFrom && explicitTo) {
-      const previewBatches = splitIntoTargetBatches(
-        explicitRunId ?? "preview",
-        explicitFrom,
-        explicitTo,
-        effectiveBatchDays,
-      );
-      const estSteps = estimateImportRunSteps(
+    const knownWindow =
+      mode === "import" && explicitFrom && explicitTo
+        ? { fromDay: explicitFrom, toDay: explicitTo }
+        : null;
+    const previewBatchesAt = (batchDays: number) =>
+      knownWindow
+        ? splitIntoTargetBatches(
+            explicitRunId ?? "preview",
+            knownWindow.fromDay,
+            knownWindow.toDay,
+            batchDays,
+          )
+        : [];
+    const stepsAt = (batchDays: number) =>
+      estimateImportRunSteps(
         source.id,
-        previewBatches,
+        previewBatchesAt(batchDays),
         source.importsProfiles(requestedOrigin),
       );
+    if (knownWindow) {
+      const estSteps = stepsAt(effectiveBatchDays);
       if (estSteps > MAX_ESTIMATED_IMPORT_STEPS) {
         throw new UsageError(
           `requested range ${explicitFrom}..${explicitTo} at --batch-days ${effectiveBatchDays} estimates ${estSteps} Workflow steps (cap: ${MAX_ESTIMATED_IMPORT_STEPS}); increase --batch-days or split the range with --from/--to`,
@@ -1869,7 +1878,19 @@ async function runImport(
     const existingJobSecrets = await api.workerSecretNames(names.worker.jobs);
     const secretStored = existingJobSecrets.includes(source.secretName);
     const credential = await source.resolveCredential(
-      { ...sourceContext, hapsuProjectId: projectId },
+      {
+        ...sourceContext,
+        hapsuProjectId: projectId,
+        batchDays: effectiveBatchDays,
+        ...(knownWindow
+          ? {
+              longestBatchDays: Math.max(
+                ...previewBatchesAt(effectiveBatchDays).map((batch) => batch.dayCount),
+              ),
+              stepsAt,
+            }
+          : {}),
+      },
       requestedOrigin,
       secretStored,
     );

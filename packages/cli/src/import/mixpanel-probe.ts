@@ -179,6 +179,8 @@ export type MixpanelProbeResult =
   | {
       readonly ok: true;
       readonly clocks: readonly EventClocks[];
+      /** Exported events per date in the dates the timezone check read, repeats included. */
+      readonly eventsPerDay: number;
       /** Null when profiles are off or Mixpanel gave no count. */
       readonly profiles: ProfileTotals | null;
       /** Why there is no count. */
@@ -212,9 +214,11 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
   // reads seven, which can be large when earlier dates were busy (a weekday-only project on a
   // Monday). At most two export requests before retries; each may retry once, all count toward
   // the export quota.
-  let sample = await ask(() => sampleEventClocks(client, options.now, TIMEZONE_PROBE_RECENT_DAYS));
+  let sampledDays = TIMEZONE_PROBE_RECENT_DAYS;
+  let sample = await ask(() => sampleEventClocks(client, options.now, sampledDays));
   if (!(sample instanceof MixpanelExportError) && sample.events < TIMEZONE_PROBE_EVENTS) {
-    sample = await ask(() => sampleEventClocks(client, options.now, TIMEZONE_PROBE_DAYS));
+    sampledDays = TIMEZONE_PROBE_DAYS;
+    sample = await ask(() => sampleEventClocks(client, options.now, sampledDays));
   }
   const clocks = sample instanceof MixpanelExportError ? sample : sample.clocks;
   if (clocks instanceof MixpanelExportError) {
@@ -224,9 +228,11 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
       detail: clocks.message,
     };
   }
-  if (!options.profiles) return { ok: true, clocks, profiles: null };
+  const eventsPerDay = (sample as EventSample).events / sampledDays;
+  if (!options.profiles) return { ok: true, clocks, eventsPerDay, profiles: null };
   const profiles = await ask(() => client.countProfiles());
-  if (!(profiles instanceof MixpanelExportError)) return { ok: true, clocks, profiles };
+  if (!(profiles instanceof MixpanelExportError))
+    return { ok: true, clocks, eventsPerDay, profiles };
   if (profiles.kind === "auth") {
     return {
       ok: false,
@@ -234,5 +240,5 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
       detail: `the service account can export events but not user profiles; pass --no-profiles to import events only (${profiles.message})`,
     };
   }
-  return { ok: true, clocks, profiles: null, profilesProblem: profiles.message };
+  return { ok: true, clocks, eventsPerDay, profiles: null, profilesProblem: profiles.message };
 }

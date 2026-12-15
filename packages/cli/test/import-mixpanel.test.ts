@@ -597,6 +597,7 @@ describe("staging Mixpanel events", () => {
     const err = await stager.finalize().catch((e) => e);
     expect(err).toBeInstanceOf(TimezoneMismatchError);
     expect(err).toMatchObject({ rowsAhead: 10, rowsWithBothStamps: 10 });
+    expect(err.message).toContain("check --mixpanel-timezone");
     expect(store.puts).toBe(0);
 
     const { rows } = await stage(events, "Asia/Seoul");
