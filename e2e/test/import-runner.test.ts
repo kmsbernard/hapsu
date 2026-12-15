@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { CheckableImportSpec } from "@hapsu/harness/import";
 import { TABLES } from "@hapsu/schema";
 import { describe, expect, it } from "vitest";
@@ -11,6 +13,7 @@ import {
   buildSyntheticPostHogExportLines,
   createPurePostHogImportSpec,
 } from "../../harness/services/posthog/import-spec.ts";
+import { KNOWN_REMEDIATION_CODES } from "../src/cli-failure.ts";
 import type { ImportStageId } from "../src/import-runner.ts";
 import {
   CHECK_D_COST_BASIS,
@@ -282,6 +285,8 @@ interface HarnessRigOptions {
   readonly mutateEdges?: (rows: (Record<string, unknown> & { __ingest_ts: string })[]) => void;
   readonly importRunFail?: boolean;
   readonly importRunStderr?: string;
+  /** Replaces the failed import's stdout (the CLI's final `--json` object). */
+  readonly importRunStdout?: string;
   readonly initFail?: boolean;
   readonly initStderr?: string;
   readonly verifyFail?: boolean;
@@ -443,7 +448,10 @@ async function createRig(opts: HarnessRigOptions = {}) {
         }
         return {
           code: opts.importRunFail ? 1 : 0,
-          stdout: JSON.stringify({ ok: !opts.importRunFail }),
+          stdout:
+            opts.importRunFail && opts.importRunStdout !== undefined
+              ? opts.importRunStdout
+              : JSON.stringify({ ok: !opts.importRunFail }),
           stderr: opts.importRunFail
             ? (opts.importRunStderr ?? `import error using ${FAKE_VENDOR_KEY}`)
             : "",
@@ -641,43 +649,150 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     }
   });
 
-  it("keeps a bounded, redacted import_run stderr tail in the log and report on failure", async () => {
-    const noisy = Array.from({ length: 80 }, (_, i) => `progress line ${i}`).join("\n");
+  // Synthetic identifiers no redaction rule knows: a short project ID and a distinct_id.
+  const SHORT_PROJECT = "40417";
+  const DISTINCT_ID = "dist-x9q2";
+  const vendorBody = `{"error":"unknown distinct_id ${DISTINCT_ID} in project ${SHORT_PROJECT}"}`;
+  const progressOnlyStderr = [
+    "[import] Mixpanel project timezone: UTC (from --mixpanel-timezone)",
+    "Checking the service account against Mixpanel and reading recent events for the timezone check (can take a minute on a busy project)...",
+    `[import] Fetch time:   unknown (profiles not counted: Mixpanel profile count: HTTP 400 (${vendorBody}))`,
+    "[import] Waiting 30s for MIXPANEL_SERVICE_ACCOUNT to reach hapsu-fake-jobs...",
+  ].join("\n");
+
+  async function failedImportRun(stdout: string, stderr: string) {
     const rig = await createRig({
       service: "mixpanel",
       importRunFail: true,
-      importRunStderr: [
-        noisy,
-        `Authorization: Basic ${Buffer.from(`fake-sa.user:${FAKE_VENDOR_KEY}`).toString("base64")}`,
-        `secret ${FAKE_VENDOR_KEY} for project ${FAKE_VENDOR_PROJECT}`,
-        `${ESC}[31merror:${ESC}[0m ImportWorkflow abc failed: stage batch 2026-12-05: synthetic cause`,
-      ].join("\n"),
+      importRunStdout: stdout,
+      importRunStderr: stderr,
     });
     const report = await runImportE2e(makeMixpanelSpec(), rig.config, rig.deps);
     expect(report.failed_stages).toEqual(["import_run"]);
-    const tail = String(
-      report.stages.find((s) => s.id === "import_run")?.metrics?.stderr_tail ?? "",
-    );
-    expect(tail).toContain(
-      "error: ImportWorkflow abc failed: stage batch 2026-12-05: synthetic cause",
-    );
-    expect(tail).not.toContain("progress line 0\n");
-    expect(tail.split("\n").length).toBeLessThanOrEqual(30);
-    expect(tail.length).toBeLessThanOrEqual(CLI_TAIL_MAX_CHARS);
+    const metrics = report.stages.find((s) => s.id === "import_run")?.metrics ?? {};
     const logText = rig.logs.join("\n");
-    expect(logText).toContain("import_run stderr tail");
-    for (const surface of [logText, JSON.stringify(report), tail]) {
-      expect(surface).not.toContain(ESC);
+    for (const surface of [logText, JSON.stringify(report)]) {
+      expect(surface).not.toContain(SHORT_PROJECT);
+      expect(surface).not.toContain(DISTINCT_ID);
       expect(surface).not.toContain(FAKE_VENDOR_KEY);
-      expect(surface).not.toContain(FAKE_VENDOR_PROJECT);
       expect(surface).not.toContain(FAKE_TOKEN);
+      expect(surface).not.toContain(ESC);
+      expect(surface).not.toContain("stderr_tail");
     }
-    // A passing import keeps no tail.
+    return { metrics, logText };
+  }
+
+  it("keeps only the recognized fields of an errored-instance JSON and stderr step markers", async () => {
+    const instanceId = "mixpanel-20261215T170705Z-0a1b2c3d-w4e5f6a7b";
+    const { metrics, logText } = await failedImportRun(
+      JSON.stringify(
+        {
+          ok: false,
+          status: "errored",
+          instance: FAKE_INSTANCE,
+          workflow: "hapsu-fake-import",
+          instance_id: instanceId,
+          error_code: "export_failed",
+          error: `stage batch 2026-12-12: [export_failed] Mixpanel export: HTTP 400 (${vendorBody})`,
+        },
+        null,
+        2,
+      ),
+      progressOnlyStderr,
+    );
+    expect(metrics.cli_failure).toEqual({
+      ok: false,
+      status: "errored",
+      error_code: "export_failed",
+      instance_id: instanceId,
+    });
+    expect(metrics.stderr_context).toEqual([
+      "mixpanel_timezone",
+      "mixpanel_probe",
+      "notice",
+      "secret_propagation_wait",
+    ]);
+    expect(logText).toContain('import_run failure: {"ok":false,"status":"errored"');
+    expect(logText).toContain(
+      "stderr steps: mixpanel_timezone > mixpanel_probe > notice > secret_propagation_wait",
+    );
+  });
+
+  it("keeps the remediation code of a blocker JSON with progress-only stderr", async () => {
+    const { metrics } = await failedImportRun(
+      JSON.stringify(
+        {
+          ok: false,
+          error: "Mixpanel check failed",
+          detail: `Mixpanel export: HTTP 503 (${vendorBody})`,
+          remediation: { code: "mixpanel_check_failed", title: "Mixpanel check failed", fix: "x" },
+        },
+        null,
+        2,
+      ),
+      progressOnlyStderr.split("\n").slice(0, 3).join("\n"),
+    );
+    expect(metrics.cli_failure).toEqual({ ok: false, remediation_code: "mixpanel_check_failed" });
+    expect(metrics.stderr_context).toEqual(["mixpanel_timezone", "mixpanel_probe", "notice"]);
+  });
+
+  it("keeps the method, templated path and status of a Cloudflare API error on stderr", async () => {
+    const { metrics } = await failedImportRun(
+      "",
+      [
+        progressOnlyStderr.split("\n").slice(0, 3).join("\n"),
+        `error: PUT /workers/scripts/hapsu-fake-jobs/secrets: HTTP 500 (internal; ${DISTINCT_ID} ${SHORT_PROJECT}) (after 4 attempts)`,
+      ].join("\n"),
+    );
+    expect(metrics.cli_failure).toBeNull();
+    expect(metrics.stderr_context).toEqual([
+      "mixpanel_timezone",
+      "mixpanel_probe",
+      "notice",
+      "error PUT /workers/scripts/<id>/secrets HTTP 500",
+    ]);
+  });
+
+  it("records unrecognized codes, statuses and instance IDs as unrecognized, never their value", async () => {
+    const { metrics } = await failedImportRun(
+      JSON.stringify({
+        ok: false,
+        status: DISTINCT_ID,
+        error_code: `user_${SHORT_PROJECT}`,
+        instance_id: DISTINCT_ID,
+        last_status: SHORT_PROJECT,
+        remediation: { code: DISTINCT_ID },
+        error: `POST /workflows/${DISTINCT_ID}/instances: HTTP 429`,
+      }),
+      `error: ${vendorBody}\nunexpected ${DISTINCT_ID}\nunexpected ${SHORT_PROJECT}`,
+    );
+    expect(metrics.cli_failure).toEqual({
+      ok: false,
+      status: "unrecognized",
+      error_code: "unrecognized",
+      remediation_code: "unrecognized",
+      instance_id: "unrecognized",
+      last_status: "unrecognized",
+      http: { method: "POST", path: "/workflows/<id>/instances", status: 429 },
+    });
+    expect(metrics.stderr_context).toEqual(["error", "other x2"]);
+    // A passing import keeps no failure summary.
     const ok = await createRig({ service: "mixpanel" });
     const okReport = await runImportE2e(makeMixpanelSpec(), ok.config, ok.deps);
-    expect(okReport.stages.find((s) => s.id === "import_run")?.metrics).not.toHaveProperty(
-      "stderr_tail",
+    const okMetrics = okReport.stages.find((s) => s.id === "import_run")?.metrics;
+    expect(okMetrics).not.toHaveProperty("cli_failure");
+    expect(okMetrics).not.toHaveProperty("stderr_context");
+  });
+
+  it("knows every BlockerCode of the CLI as a remediation code", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("../../packages/cli/src/cf/blockers.ts", import.meta.url)),
+      "utf8",
     );
+    const union = /export type BlockerCode =([^;]*);/.exec(src)?.[1] ?? "";
+    const codes = [...union.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
+    expect(codes.length).toBeGreaterThan(10);
+    expect([...KNOWN_REMEDIATION_CODES].sort()).toEqual([...codes].sort());
   });
 
   it("redacts every credential form at the end of a failed cf_init stderr, in log and report", async () => {

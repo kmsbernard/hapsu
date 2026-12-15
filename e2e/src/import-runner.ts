@@ -33,6 +33,7 @@ import {
 } from "@hapsu/harness/import";
 import { inspectStateDir } from "@hapsu/harness/state-dir";
 import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
+import { summarizeCliFailureJson, summarizeCliStderr } from "./cli-failure.ts";
 import {
   CF_API,
   type CliRunner,
@@ -949,13 +950,18 @@ export async function runImportE2e(
           if (importOk) {
             return { range_from: normalizedRange.from, range_to: normalizedRange.to };
           }
-          // Keep a bounded, redacted stderr tail so an import failure is diagnosable, as cf_init does.
-          const stderrTail = scrubCliTail(res.stderr, redactor);
-          if (stderrTail) say(`import_run stderr tail:\n${stderrTail}`);
+          // Public output: only recognized failure fields and stderr step markers. The CLI's own
+          // text can carry vendor response detail, so none of it is copied.
+          const cliFailure = summarizeCliFailureJson(res.stdout) ?? null;
+          const stderrContext = summarizeCliStderr(res.stderr);
+          say(
+            `import_run failure: ${JSON.stringify(cliFailure)}; stderr steps: ${stderrContext.join(" > ") || "none"}`,
+          );
           return {
             range_from: normalizedRange.from,
             range_to: normalizedRange.to,
-            stderr_tail: stderrTail,
+            cli_failure: cliFailure,
+            stderr_context: stderrContext,
           };
         });
 
