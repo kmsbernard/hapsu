@@ -31,6 +31,11 @@ export function profilePageRetryWaitMs(retry: number): number {
 export const PROFILE_STEP_BUDGET_MS = 27 * 60_000;
 /** Shorter than the export's: one page has to fit between the budget and the kill. */
 export const PROFILE_IDLE_TIMEOUT_MS = 2 * 60_000;
+/**
+ * Kept free before the attempt's deadline for writing the staged pages and the report (#292). The
+ * stager subtracts it from the time the container reports left (`HAPSU_JOB_TIME_LEFT_MS`).
+ */
+export const PROFILE_STAGING_RESERVE_MS = 60_000;
 
 /** Where the paging of one result stands. Holds nothing but counters and Mixpanel's session ID. */
 export interface ProfilePosition {
@@ -71,10 +76,19 @@ export async function fetchProfilePages(options: {
   /** Milliseconds of any clock. */
   readonly now: () => number;
   readonly onPage: (profiles: readonly unknown[]) => Promise<void>;
+  /**
+   * On the `now` clock: when the last request must have ended, counted from the start of the step
+   * attempt, so container startup counts too (#292). No request or wait ends later, and a wait is
+   * started only when a whole page request (`PROFILE_IDLE_TIMEOUT_MS`) still fits after it.
+   */
+  readonly deadline?: number;
 }): Promise<ProfileFetchResult> {
-  const { client, sinceDay, sleep, now, onPage } = options;
+  const { client, sinceDay, sleep, now, onPage, deadline } = options;
   const started = now();
-  const fits = (waitMs: number) => now() - started + waitMs <= PROFILE_STEP_BUDGET_MS;
+  const left = () => (deadline === undefined ? Number.POSITIVE_INFINITY : deadline - now());
+  const fits = (waitMs: number) =>
+    now() - started + waitMs <= PROFILE_STEP_BUDGET_MS &&
+    waitMs + PROFILE_IDLE_TIMEOUT_MS <= left();
   let position = options.from;
   let rateLimitWaits = 0;
   let pageRetries = 0;
@@ -88,7 +102,11 @@ export async function fetchProfilePages(options: {
     }
     let page: Awaited<ReturnType<MixpanelClient["fetchProfilePage"]>>;
     try {
-      page = await client.fetchProfilePage({ ...position, sinceDay });
+      page = await client.fetchProfilePage({
+        ...position,
+        sinceDay,
+        ...(deadline === undefined ? {} : { timeoutMs: Math.max(0, left()) }),
+      });
     } catch (err) {
       if (!(err instanceof MixpanelExportError)) throw err;
       if (err.kind === "rate_limited") {
