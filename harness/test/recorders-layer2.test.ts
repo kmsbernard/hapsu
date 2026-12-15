@@ -212,6 +212,38 @@ describe("H2a Layer 2 call facts (§7.2)", () => {
     expect(dKeys).toContain("call_fact:duplicate_call_marker");
     expect(dKeys).toContain("call_fact:missing_identity_call");
   });
+
+  it("accepts any one of call.users on a marked call and rejects a third ID", () => {
+    const call: Call = {
+      marker: "users#1",
+      kind: "track",
+      name: "Viewed",
+      user: "$device:d-1",
+      users: ["$device:d-1", "u-1"],
+    };
+    const run = (row: { distinct_id?: string; user_id?: string }) =>
+      checkLayer2CallFacts({
+        scenarioId: "users",
+        protocol: "test",
+        sender: CLIENT_SENDER,
+        calls: [call],
+        events: [
+          {
+            event_id: "e-users",
+            event_kind: "track",
+            event_name: "Viewed",
+            ...row,
+            properties: { hapsu_step: "users#1" },
+          },
+        ],
+        identityEdges: [],
+      });
+    expect(run({ distinct_id: "$device:d-1" }).failures).toEqual([]);
+    expect(run({ distinct_id: "u-1", user_id: "u-1" }).failures).toEqual([]);
+    const miss = run({ distinct_id: "u-other", user_id: "u-other" });
+    expect(miss.failures.map((f) => f.groupKey)).toEqual(["call_fact:user_mismatch"]);
+    expect(miss.matchedCalls).toBe(0);
+  });
 });
 
 describe("H2a & H2b protocol-agnostic recorders", () => {

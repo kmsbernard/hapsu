@@ -79,8 +79,13 @@ function rowHasMarker(row: Record<string, unknown>, marker: string): boolean {
   return false;
 }
 
-function rowMatchesUser(row: Record<string, unknown>, user: string): boolean {
-  return row.distinct_id === user || row.user_id === user;
+function rowMatchesUser(
+  row: Record<string, unknown>,
+  user: string,
+  users?: readonly string[],
+): boolean {
+  const allowed = users ?? [user];
+  return allowed.some((u) => row.distinct_id === u || row.user_id === u);
 }
 
 /**
@@ -200,12 +205,12 @@ export function checkLayer2CallFacts(input: Layer2Input): Layer2Result {
             );
           }
         }
-        if (call.user !== undefined && !rowMatchesUser(row, call.user)) {
+        if (call.user !== undefined && !rowMatchesUser(row, call.user, call.users)) {
           callOk = false;
           push(
             "call_fact",
             "call_fact:user_mismatch",
-            `Call "${label}": expected distinct_id or user_id="${call.user}", got distinct_id="${String(row.distinct_id)}", user_id="${String(row.user_id)}"`,
+            `Call "${label}": expected distinct_id or user_id="${call.users ? call.users.join('" or "') : call.user}", got distinct_id="${String(row.distinct_id)}", user_id="${String(row.user_id)}"`,
           );
         }
         if (callOk) matchedCalls++;

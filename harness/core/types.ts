@@ -100,6 +100,12 @@ export interface Call {
   /** True when the call is intentionally discarded by the adapter (Layer 2 asserts 0 matching rows). */
   readonly discarded?: boolean | undefined;
   readonly user?: string | undefined;
+  /**
+   * Optional: on a marked call, the row's `distinct_id` or `user_id` may equal any one of these
+   * instead of `user` (for a vendor that may rewrite the ID later, e.g. an identity merge).
+   * `user` still drives rendering.
+   */
+  readonly users?: readonly string[] | undefined;
   readonly anonymousId?: string | undefined;
   readonly previousId?: string | undefined;
   readonly groupId?: string | undefined;

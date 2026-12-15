@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OracleBlockedError } from "../core/index.ts";
-import { markerDay } from "../import/check-b.ts";
+import { markerDay, verifyImportedRowsAgainstSlice } from "../import/check-b.ts";
 import { mixpanelService } from "../services/index.ts";
 import {
   createMixpanelImportSpec,
@@ -12,6 +13,7 @@ import {
   MIXPANEL_IMPORT_GENERATOR_V2,
   mixpanelRegionFromHost,
 } from "../services/mixpanel/import.ts";
+import { buildSyntheticMixpanelExportLines } from "../services/mixpanel/import-spec.ts";
 
 const TOKEN = "seededtoken0123456789abcdef00000";
 const USER = "seeded-sa.fake";
@@ -254,5 +256,56 @@ describe("Mixpanel seed generator v2 and coerced marker days (design §3.8.1 row
     for (const other of ["2026-12-12T16:00:00", "2026-12-11T16:00:00", "2026-12-12#x", "x"]) {
       expect(markerDay(other)).toBe(other);
     }
+  });
+});
+
+describe("Mixpanel import slice: anonymous event #1 after Mixpanel's ID merge (#246)", () => {
+  const day = "2026-12-12";
+  const userId = `seed-user-${day}`;
+
+  async function verify(rewrite: (props: Record<string, unknown>) => Record<string, unknown>) {
+    const spec = createMixpanelImportSpec();
+    const args = {
+      generatorVersion: MIXPANEL_IMPORT_GENERATOR_V1,
+      seed: "hapsu-mixpanel-seed-v1",
+      day,
+    };
+    const events: EventsRow[] = [];
+    const identityEdges: IdentityEdgesRow[] = [];
+    for (const line of buildSyntheticMixpanelExportLines(args)) {
+      const record = JSON.parse(line) as { event: string; properties: Record<string, unknown> };
+      const properties =
+        record.event === "product_viewed" ? rewrite(record.properties) : record.properties;
+      const out = await spec.normalizeStored({ ...record, properties }, { projectId: "p" });
+      events.push(...out.events);
+      identityEdges.push(...out.identityEdges);
+    }
+    return verifyImportedRowsAgainstSlice({
+      spec,
+      expected: spec.computeExpectedSlice(args),
+      events,
+      identityEdges,
+      rejectedCount: 0,
+      check: "check_b",
+    });
+  }
+
+  it("passes with the $device: ID as sent (not merged yet)", async () => {
+    expect((await verify((p) => p)).failures).toEqual([]);
+  });
+
+  it("passes with the seed user as distinct_id and $user_id (merged)", async () => {
+    const report = await verify((p) => ({ ...p, distinct_id: userId, $user_id: userId }));
+    expect(report.failures).toEqual([]);
+    expect(report.verdict).toBe("PASS");
+  });
+
+  it("fails on any other user ID", async () => {
+    const report = await verify((p) => ({
+      ...p,
+      distinct_id: "someone-else",
+      $user_id: "someone-else",
+    }));
+    expect(report.failures.map((f) => f.check)).toEqual(["call_fact"]);
   });
 });
