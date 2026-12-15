@@ -80,6 +80,8 @@ export interface SourceContext {
 export interface CredentialContext extends SourceContext {
   /** Hapsu `project_id` the rows go to. */
   readonly hapsuProjectId: string;
+  /** `--batch-days` of this run. */
+  readonly batchDays: number;
 }
 
 /** Settings of an earlier run, so a repeat run needs no flags. */

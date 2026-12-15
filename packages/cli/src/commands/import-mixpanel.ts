@@ -7,6 +7,7 @@ import {
   estimateProfileFetchSeconds,
   validateMixpanelProjectId,
 } from "../import/mixpanel-client.ts";
+import { mixpanelBatchHint } from "../import/mixpanel-filter.ts";
 import {
   checkTimezone,
   type EventClocks,
@@ -153,6 +154,8 @@ interface Checked {
   readonly timezoneProblem?: string;
   readonly profiles: ProfileTotals | null;
   readonly profilesProblem?: string;
+  /** From the timezone check's download; absent when it did not run. */
+  readonly eventsPerDay?: number;
 }
 
 /** Applies the timezone guard. In a terminal the operator can correct the timezone on the spot. */
@@ -228,6 +231,7 @@ async function checkCredential(
   ): Promise<Checked> => ({
     ...(await guardTimezone(ctx, origin, result.clocks)),
     ...(secret !== undefined ? { secret } : {}),
+    eventsPerDay: result.eventsPerDay,
     profiles: result.profiles,
     ...(result.profilesProblem ? { profilesProblem: result.profilesProblem } : {}),
   });
@@ -321,6 +325,13 @@ async function resolveCredential(
     notices.push(`Timezone:     ${origin.timezone} (not checked: ${why})`);
     report.timezone_check = { status: "not_checked", reason: why };
   }
+
+  // Needs no request of its own: the timezone check already read the recent export.
+  const batchHint =
+    checked.eventsPerDay === undefined
+      ? null
+      : mixpanelBatchHint(checked.eventsPerDay, ctx.batchDays);
+  if (batchHint !== null) warnings.push(batchHint);
 
   if (!origin.profiles) {
     notices.push("Profiles:     skipped (--no-profiles)");

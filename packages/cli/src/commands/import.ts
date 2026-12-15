@@ -1869,7 +1869,7 @@ async function runImport(
     const existingJobSecrets = await api.workerSecretNames(names.worker.jobs);
     const secretStored = existingJobSecrets.includes(source.secretName);
     const credential = await source.resolveCredential(
-      { ...sourceContext, hapsuProjectId: projectId },
+      { ...sourceContext, hapsuProjectId: projectId, batchDays: effectiveBatchDays },
       requestedOrigin,
       secretStored,
     );

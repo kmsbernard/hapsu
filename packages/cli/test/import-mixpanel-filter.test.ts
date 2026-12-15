@@ -1,0 +1,238 @@
+// spec: 6.9.mixpanel
+/** The receive-stamp `where` filter of a Mixpanel batch export (#268). */
+import { gunzipSync } from "node:zlib";
+import { MixpanelProjectTimezone } from "@hapsu/ingest/src/adapters/mixpanel/stored.ts";
+import { describe, expect, it } from "vitest";
+import type { ObjectStore, StoredObject } from "../src/gdpr/store.ts";
+import { MixpanelClient } from "../src/import/mixpanel-client.ts";
+import {
+  estimatedMixpanelEventsPerDay,
+  matchesMixpanelStampFilter,
+  mixpanelBatchHint,
+  mixpanelStampBounds,
+  mixpanelStampWhere,
+} from "../src/import/mixpanel-filter.ts";
+import {
+  MIXPANEL_STREAM_OPTIONS,
+  mixpanelStageSource,
+  TimezoneMismatchError,
+} from "../src/import/mixpanel-source.ts";
+import { ImportStager } from "../src/import/stage.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+/** Batch 2026-06-10..11: F is its first midnight, E the midnight after it. */
+const F = Date.UTC(2026, 5, 10);
+const E = Date.UTC(2026, 5, 12);
+const BOUNDS = mixpanelStampBounds("2026-06-10", "2026-06-11");
+
+class MemoryStore implements ObjectStore {
+  readonly objects = new Map<string, Buffer>();
+  describe(key: string): string {
+    return `mem:${key}`;
+  }
+  async get(key: string): Promise<StoredObject | null> {
+    const data = this.objects.get(key);
+    return data ? { data, etag: "e" } : null;
+  }
+  async put(key: string, data: string | Uint8Array): Promise<string> {
+    this.objects.set(key, Buffer.from(data as Uint8Array));
+    return "e";
+  }
+  async list(prefix = ""): Promise<string[]> {
+    return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+  }
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+}
+
+/** An exported event with event time `t` and stamp `s` (ms; null leaves the stamp out). */
+function event(
+  id: string,
+  t: number | null,
+  s: number | null,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    event: "Order Completed",
+    properties: {
+      ...(t !== null ? { time: t } : {}),
+      distinct_id: "user-1",
+      $insert_id: id,
+      mp_lib: "web",
+      ...(s !== null ? { $mp_api_timestamp_ms: s } : {}),
+      ...extra,
+    },
+  };
+}
+
+async function storedIds(events: readonly unknown[], zone = "UTC"): Promise<string[]> {
+  const store = new MemoryStore();
+  const stager = new ImportStager({
+    runId: "imp-1-b001",
+    projectId: "my-app",
+    source: mixpanelStageSource(zone, new MixpanelProjectTimezone(zone)),
+    allowedWindow: { earliestDay: "2025-06-21", latestClosedDay: "2026-08-17" },
+    filterRange: { fromDay: "2026-06-10", toDay: "2026-06-11" },
+    store,
+    trackVerifyCounts: true,
+  });
+  const text = events.map((e) => JSON.stringify(e)).join("\n");
+  await stager.addStream(
+    (async function* () {
+      yield Buffer.from(text);
+    })(),
+    MIXPANEL_STREAM_OPTIONS,
+  );
+  const result = await stager.finalize();
+  return Object.values(result.manifest.days)
+    .flatMap((day) => day.events ?? [])
+    .flatMap((chunk) =>
+      gunzipSync(store.objects.get(chunk.key) ?? Buffer.alloc(0))
+        .toString("utf-8")
+        .trim()
+        .split("\n")
+        .map((line) => String((JSON.parse(line) as { event_id: unknown }).event_id)),
+    )
+    .sort();
+}
+
+const filtered = (events: readonly ReturnType<typeof event>[]) =>
+  events.filter((e) => matchesMixpanelStampFilter(e, BOUNDS));
+
+/** Ordinary traffic, so a few odd clocks stay under the timezone guard's 1%. */
+const ordinary = Array.from({ length: 300 }, (_, i) =>
+  event(`ok-${String(i).padStart(3, "0")}`, F + i * MINUTE, F + i * MINUTE + 2_000),
+);
+
+/** Each row: what the importer does today and what the filter does. */
+const FIXTURE = [
+  { row: event("in-batch", F + 10 * HOUR, F + 10 * HOUR + 500), today: true, exported: true },
+  // Late arrivals, assigned by their stamp.
+  { row: event("late-30h", F + 2 * HOUR, F + 32 * HOUR), today: true, exported: true },
+  { row: event("late-from-lookback", F - 3 * DAY, F + HOUR), today: true, exported: true },
+  {
+    row: event("late-5d-exactly", F - 4 * DAY, F - 4 * DAY + 5 * DAY),
+    today: true,
+    exported: true,
+  },
+  // Backfills, assigned by event time.
+  { row: event("backfill", F + 5 * HOUR, F + 5 * HOUR + 10 * DAY), today: true, exported: true },
+  { row: event("backfill-before", F - 2 * DAY, F + 8 * DAY), today: false, exported: true },
+  // Event time ahead of the stamp: within 5 minutes by the stamp, beyond it by event time.
+  { row: event("ahead-3min", F + HOUR + 3 * MINUTE, F + HOUR), today: true, exported: true },
+  { row: event("ahead-20h", F + 16 * HOUR, F - 4 * HOUR), today: true, exported: true },
+  { row: event("ahead-2d", F + 12 * HOUR, F + 12 * HOUR - 2 * DAY), today: true, exported: false },
+  // Without the stamp, or with only the processing time.
+  { row: event("no-stamp", F + 3 * HOUR, null), today: true, exported: true },
+  {
+    row: event("processing-only", F + 4 * HOUR, null, { mp_processing_time_ms: F + 4 * HOUR + 1 }),
+    today: true,
+    exported: true,
+  },
+  { row: event("stamp-only", null, F + 6 * HOUR), today: true, exported: true },
+  // Edges of the batch by stamp.
+  { row: event("edge-from", F - MINUTE, F), today: true, exported: true },
+  { row: event("edge-end", E - 2_000, E - 1), today: true, exported: true },
+  { row: event("after-batch", E + 2 * HOUR, E + 2 * HOUR), today: false, exported: false },
+  { row: event("lookback", F - 3 * DAY, F - 3 * DAY + 1_000), today: false, exported: false },
+  { row: event("lookahead-day", E + HOUR, E + HOUR + 1_000), today: false, exported: false },
+] as const;
+
+describe("the Mixpanel receive-stamp filter", () => {
+  it("builds one where expression from the stamp alone, in UTC milliseconds", () => {
+    expect(BOUNDS).toEqual({ fromMs: F - DAY, endMs: E, backfillMs: F + 5 * DAY });
+    expect(mixpanelStampWhere("2026-06-10", "2026-06-11")).toBe(
+      `not defined(properties["$mp_api_timestamp_ms"]) or (properties["$mp_api_timestamp_ms"] >= ${F - DAY} and (properties["$mp_api_timestamp_ms"] < ${E} or properties["$mp_api_timestamp_ms"] >= ${F + 5 * DAY}))`,
+    );
+  });
+
+  it("sends the filter as the export's where parameter, and nothing without it", async () => {
+    const urls: URL[] = [];
+    const client = new MixpanelClient({
+      region: "us",
+      projectId: "123",
+      serviceAccount: "importer.abc.mp-service-account:fake-secret-0a1b2c3d",
+      fetch: async (input) => {
+        urls.push(new URL(String(input)));
+        return new Response("");
+      },
+    });
+    const where = mixpanelStampWhere("2026-06-10", "2026-06-11");
+    for await (const _ of client.exportEvents("2026-06-04", "2026-06-12", where));
+    for await (const _ of client.exportEvents("2026-06-04", "2026-06-12"));
+    expect(urls[0]?.searchParams.get("where")).toBe(where);
+    expect(urls[1]?.searchParams.has("where")).toBe(false);
+    expect(urls[0]?.searchParams.has("limit")).toBe(false);
+  });
+
+  it.each(FIXTURE.map((f) => [f.row.properties.$insert_id, f] as const))(
+    "%s: stored today and exported as the table says",
+    async (_id, { row, today, exported }) => {
+      expect(matchesMixpanelStampFilter(row, BOUNDS)).toBe(exported);
+      expect((await storedIds([...ordinary, row])).includes(row.properties.$insert_id)).toBe(today);
+    },
+  );
+
+  it("stores the same event ids with and without the filter, but for rows over a day ahead", async () => {
+    const all = [...ordinary, ...FIXTURE.map((f) => f.row)];
+    const without = await storedIds(all);
+    const withFilter = await storedIds(filtered(all));
+    expect(without.filter((id) => id !== "ahead-2d")).toEqual(withFilter);
+    expect(without).toContain("ahead-2d");
+    // Every row the filter keeps out was one the batch drops anyway, except `ahead-2d`.
+    const kept = new Set(without);
+    const removed = all.filter((e) => !matchesMixpanelStampFilter(e, BOUNDS));
+    expect(removed.map((e) => e.properties.$insert_id).filter((id) => kept.has(id))).toEqual([
+      "ahead-2d",
+    ]);
+  });
+
+  it("keeps the ahead row up to one day, identical to today; drops it beyond a day", async () => {
+    // Event time early in the batch, stamp `ahead` earlier: before the batch for every row here.
+    const t = F + 2 * HOUR;
+    for (const [aheadMs, expected] of [
+      [20 * HOUR, true],
+      [DAY + 2 * HOUR, true],
+      [DAY + 2 * HOUR + 1, false],
+      [2 * DAY, false],
+    ] as const) {
+      const row = event("ahead", t, t - aheadMs);
+      // Today's code stores every one of them, on the day of its event time.
+      expect(await storedIds([...ordinary, row])).toContain("ahead");
+      expect(matchesMixpanelStampFilter(row, BOUNDS)).toBe(expected);
+    }
+  });
+
+  it("still lets the timezone guard see a wrong zone, which shifts every event within the day", async () => {
+    // A project whose events are 9 hours ahead of their stamps, as with Asia/Seoul read as UTC.
+    const shifted = Array.from({ length: 50 }, (_, i) =>
+      event(`kst-${i}`, F + 10 * HOUR + i * MINUTE + 9 * HOUR, F + 10 * HOUR + i * MINUTE),
+    );
+    const rows = [...ordinary.slice(0, 50), ...shifted];
+    expect(filtered(rows)).toHaveLength(rows.length);
+    await expect(storedIds(filtered(rows))).rejects.toThrow(TimezoneMismatchError);
+  });
+});
+
+describe("the batch size hint", () => {
+  it("estimates the events per day that fit 900 s, as the import guide states", () => {
+    expect(estimatedMixpanelEventsPerDay(1)).toBe(1_583_113);
+    expect(estimatedMixpanelEventsPerDay(2)).toBe(1_109_057);
+    expect(estimatedMixpanelEventsPerDay(5)).toBe(584_225);
+  });
+
+  it("names the largest smaller batch that fits, or says none does, in one line", () => {
+    expect(mixpanelBatchHint(584_000, 5)).toBeNull();
+    expect(mixpanelBatchHint(600_000, 5)).toBe(
+      "Batch size:   about 600,000 events a day recently; --batch-days 4 is more likely to fit the 30-minute stage step (an estimate)",
+    );
+    expect(mixpanelBatchHint(1_500_000, 5)).toContain("--batch-days 1 is more likely");
+    expect(mixpanelBatchHint(2_000_000, 5)).toBe(
+      "Batch size:   about 2,000,000 events a day recently; even --batch-days 1 may not fit the 30-minute stage step (an estimate)",
+    );
+    expect(mixpanelBatchHint(2_000_000, 1)).toContain("even --batch-days 1 may not fit");
+  });
+});

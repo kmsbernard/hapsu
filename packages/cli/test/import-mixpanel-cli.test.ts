@@ -526,6 +526,25 @@ describe("hapsu import mixpanel", () => {
     expect(events.code, events.output).toBe(EXIT_OK);
   });
 
+  it("hints at a smaller batch from the timezone check's download, without another request", async () => {
+    // 240,000 events over the two dates read: 120,000 a day, more than fits --batch-days 30.
+    const received = Date.parse("2026-06-14T10:00:00Z");
+    const line = JSON.stringify({
+      event: "O",
+      properties: { time: received, $mp_api_timestamp_ms: received },
+    });
+    const busy = Array.from({ length: 240_000 }, () => line).join("\n");
+    const h = createHarness({ env: CREDENTIALS, mixpanel: () => new Response(busy) });
+    const hinted = await h.run("--mixpanel-project", "123", "--batch-days", "30", "--dry-run");
+    expect(hinted.code, hinted.output).toBe(EXIT_OK);
+    expect(h.mixpanelUrls.filter((url) => url.includes("/api/2.0/export"))).toHaveLength(1);
+    expect(hinted.stderr).toContain(
+      "warning: Batch size:   about 120,000 events a day recently; --batch-days 29 is more likely to fit the 30-minute stage step (an estimate)",
+    );
+    const quiet = await h.run("--mixpanel-project", "123", "--dry-run");
+    expect(quiet.stderr).not.toContain("Batch size:");
+  });
+
   it("warns above 100,000 profiles and suggests --detach", async () => {
     profileCount.result = { total: 250_000, pageSize: 1_000 };
     const h = createHarness({ env: CREDENTIALS });
