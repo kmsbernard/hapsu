@@ -34,7 +34,7 @@ Not measured: Segment's long `429` limits (100 attempts or 12 hours, from the SD
 
 ## PostHog React Native 4.90.1 re-measurement (#276)
 
-Measured on 2026-12-16 after the legacy PostHog React Native pin moved from `4.87.3` to `4.90.1` (`@posthog/core` 1.69.9). The same seven retry scenarios ran once on the iOS simulator (iOS 27.2) and once on the Android emulator (API 36), against the local stub recorder. Counting is the same as above. The tables above stay as the `4.87.3` record.
+Measured on 2026-12-16 after the legacy PostHog React Native pin moved from `4.87.3` to `4.90.1` (`@posthog/core` 1.69.9). The same seven retry scenarios ran once on the iOS simulator (iOS 27.2) and once on the Android emulator (API 36), against the local stub recorder. The tables above stay as the `4.87.3` record. The counts come from the recorder's `requests.jsonl`, not from `postprocess.ts`, whose `analyzeRetry` counts only Worker answers and these runs answered from the stub. Failed requests are PostHog uploads carrying probe events that got the planned error or a dropped connection. Delivered counts the distinct probe event `uuid`s from those uploads that later arrived in a `2xx` answer. A `uuid` that arrived in more than one `2xx` answer would count as a duplicate.
 
 | Answer | iOS failed requests | iOS delivered | Android failed requests | Android delivered |
 |---|---:|---:|---:|---:|
@@ -51,7 +51,7 @@ No event was delivered twice. The behaviour is unchanged from `4.87.3`. `400` an
 
 ## PostHog React Native 5.2.4 (Capture v1) measurement (#276)
 
-Measured on 2026-12-16 after the Capture v1 React Native pin moved from `5.1.0` to `5.2.4` (`@posthog/core` 1.73.3). The same seven retry scenarios ran once on the iOS simulator (iOS 27.2) and once on the Android emulator (API 36), against the local stub recorder, with faults injected on `/i/v1/analytics/events`. Counting is the same as above. The `5.1.0` behaviour stays recorded in spec 6.2 (`6.2.posthog-v1-responses`, `#128`).
+Measured on 2026-12-16 after the Capture v1 React Native pin moved from `5.1.0` to `5.2.4` (`@posthog/core` 1.73.3). The same seven retry scenarios ran once on the iOS simulator (iOS 27.2) and once on the Android emulator (API 36), against the local stub recorder, with faults injected on `/i/v1/analytics/events`. The counts come from `requests.jsonl` in the same way as the `4.90.1` section. The `5.1.0` behaviour stays recorded in spec 6.2 (`6.2.posthog-v1-responses`, `#128`).
 
 | Answer | iOS failed requests | iOS delivered | Android failed requests | Android delivered |
 |---|---:|---:|---:|---:|
