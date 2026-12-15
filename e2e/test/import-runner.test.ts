@@ -281,6 +281,7 @@ interface HarnessRigOptions {
   readonly mutateEvents?: (rows: (Record<string, unknown> & { __ingest_ts: string })[]) => void;
   readonly mutateEdges?: (rows: (Record<string, unknown> & { __ingest_ts: string })[]) => void;
   readonly importRunFail?: boolean;
+  readonly importRunStderr?: string;
   readonly initFail?: boolean;
   readonly initStderr?: string;
   readonly verifyFail?: boolean;
@@ -443,7 +444,9 @@ async function createRig(opts: HarnessRigOptions = {}) {
         return {
           code: opts.importRunFail ? 1 : 0,
           stdout: JSON.stringify({ ok: !opts.importRunFail }),
-          stderr: opts.importRunFail ? `import error using ${FAKE_VENDOR_KEY}` : "",
+          stderr: opts.importRunFail
+            ? (opts.importRunStderr ?? `import error using ${FAKE_VENDOR_KEY}`)
+            : "",
         };
       }
       return { code: 1, stdout: "", stderr: `unexpected cli command: ${args.join(" ")}` };
@@ -636,6 +639,45 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
         expect(surface).not.toContain(fragment);
       }
     }
+  });
+
+  it("keeps a bounded, redacted import_run stderr tail in the log and report on failure", async () => {
+    const noisy = Array.from({ length: 80 }, (_, i) => `progress line ${i}`).join("\n");
+    const rig = await createRig({
+      service: "mixpanel",
+      importRunFail: true,
+      importRunStderr: [
+        noisy,
+        `Authorization: Basic ${Buffer.from(`fake-sa.user:${FAKE_VENDOR_KEY}`).toString("base64")}`,
+        `secret ${FAKE_VENDOR_KEY} for project ${FAKE_VENDOR_PROJECT}`,
+        `${ESC}[31merror:${ESC}[0m ImportWorkflow abc failed: stage batch 2026-12-05: synthetic cause`,
+      ].join("\n"),
+    });
+    const report = await runImportE2e(makeMixpanelSpec(), rig.config, rig.deps);
+    expect(report.failed_stages).toEqual(["import_run"]);
+    const tail = String(
+      report.stages.find((s) => s.id === "import_run")?.metrics?.stderr_tail ?? "",
+    );
+    expect(tail).toContain(
+      "error: ImportWorkflow abc failed: stage batch 2026-12-05: synthetic cause",
+    );
+    expect(tail).not.toContain("progress line 0\n");
+    expect(tail.split("\n").length).toBeLessThanOrEqual(30);
+    expect(tail.length).toBeLessThanOrEqual(CLI_TAIL_MAX_CHARS);
+    const logText = rig.logs.join("\n");
+    expect(logText).toContain("import_run stderr tail");
+    for (const surface of [logText, JSON.stringify(report), tail]) {
+      expect(surface).not.toContain(ESC);
+      expect(surface).not.toContain(FAKE_VENDOR_KEY);
+      expect(surface).not.toContain(FAKE_VENDOR_PROJECT);
+      expect(surface).not.toContain(FAKE_TOKEN);
+    }
+    // A passing import keeps no tail.
+    const ok = await createRig({ service: "mixpanel" });
+    const okReport = await runImportE2e(makeMixpanelSpec(), ok.config, ok.deps);
+    expect(okReport.stages.find((s) => s.id === "import_run")?.metrics).not.toHaveProperty(
+      "stderr_tail",
+    );
   });
 
   it("redacts every credential form at the end of a failed cf_init stderr, in log and report", async () => {

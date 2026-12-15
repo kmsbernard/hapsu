@@ -940,14 +940,22 @@ export async function runImportE2e(
             timeoutMs: config.importTimeoutMs,
           });
           const parsed = parseJsonObject(res.stdout);
+          const importOk = res.code === 0 && parsed?.ok !== false;
           checks.push({
             name: "import_cli_exit_zero",
-            ok: res.code === 0 && parsed?.ok !== false,
+            ok: importOk,
             detail: `exit=${res.code}, ok=${String(parsed?.ok ?? res.code === 0)}`,
           });
+          if (importOk) {
+            return { range_from: normalizedRange.from, range_to: normalizedRange.to };
+          }
+          // Keep a bounded, redacted stderr tail so an import failure is diagnosable, as cf_init does.
+          const stderrTail = scrubCliTail(res.stderr, redactor);
+          if (stderrTail) say(`import_run stderr tail:\n${stderrTail}`);
           return {
             range_from: normalizedRange.from,
             range_to: normalizedRange.to,
+            stderr_tail: stderrTail,
           };
         });
 
