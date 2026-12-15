@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "lifecycle",
+  "seq": 2,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "posthog-react-native",
+    "version": "4.90.1",
+    "device": "ios"
+  },
+  "received_at": "2026-12-15T19:17:29.221Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "posthog-react-native/4.90.1"
+    },
+    "body_base64": "eyJhcGlfa2V5IjoicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCIsImJhdGNoIjpbeyJkaXN0aW5jdF9pZCI6IjAxYTI3YjIyLTZmODEtNzhkNi05MzFhLWYzN2Q4NTk4MGMwMCIsImV2ZW50IjoiQXBwbGljYXRpb24gT3BlbmVkIiwicHJvcGVydGllcyI6eyIkYWN0aXZlX2ZlYXR1cmVfZmxhZ3MiOltdLCIkbGliIjoicG9zdGhvZy1yZWFjdC1uYXRpdmUiLCIkbGliX3ZlcnNpb24iOiI0LjkwLjEiLCIkZGV2aWNlX3R5cGUiOiJNb2JpbGUiLCIkYXBwX2J1aWxkIjoiMSIsIiRhcHBfbmFtZSI6IkhhcHN1IFJOIFJlY29yZGVyIiwiJGFwcF9uYW1lc3BhY2UiOiJkZXYuaGFwc3Uucm5yZWNvcmRlciIsIiRhcHBfdmVyc2lvbiI6IjEuMC4wIiwiJGRldmljZV9tYW51ZmFjdHVyZXIiOiJBcHBsZSIsIiRkZXZpY2VfbmFtZSI6IlNpbXVsYXRvciBpT1MiLCIkb3NfbmFtZSI6ImlPUyIsIiRvc192ZXJzaW9uIjoiMjcuMiIsIiRpc19lbXVsYXRvciI6dHJ1ZSwiJGxvY2FsZSI6ImVuLUtSIiwiJHRpbWV6b25lIjoiQXNpYS9TZW91bCIsIiRzY3JlZW5faGVpZ2h0Ijo4NzQsIiRzY3JlZW5fd2lkdGgiOjQwMiwidXJsIjoiZGV2LmhhcHN1LnJucmVjb3JkZXI6Ly8vP19fZXhwb191cmw9aHR0cCUzQSUyRiUyRjEyNy4wLjAuMSUzQTgwODEmX19leHBvX2Rpc2FibGVfZmFiPTEmX19leHBvX2Rpc2FibGVfYXV0b19sYXVuY2g9MSZfX2V4cG9fZGlzYWJsZV9vbmJvYXJkaW5nPTEiLCIkc2Vzc2lvbl9pZCI6IjAxYTI3YjIzLTY5N2UtN2NiZi1iMWE4LWE1NTlkMDgwOWY0YyIsIiRwcm9jZXNzX3BlcnNvbl9wcm9maWxlIjpmYWxzZSwiJGlzX2lkZW50aWZpZWQiOmZhbHNlLCIkcmVjb3JkaW5nX3N0YXR1cyI6ImRpc2FibGVkIn0sInRpbWVzdGFtcCI6IjIwMjYtMTItMTVUMTk6MTc6MjguMDYzWiIsInV1aWQiOiIwMWEyN2IyMy02OTdmLTdmMTUtYmZiOC00MTViZDdlMWI3NTcifSx7ImRpc3RpbmN0X2lkIjoiMDFhMjdiMjItNmY4MS03OGQ2LTkzMWEtZjM3ZDg1OTgwYzAwIiwiZXZlbnQiOiJiZWZvcmVfYmFja2dyb3VuZCIsInByb3BlcnRpZXMiOnsiJGFjdGl2ZV9mZWF0dXJlX2ZsYWdzIjpbXSwiJGxpYiI6InBvc3Rob2ctcmVhY3QtbmF0aXZlIiwiJGxpYl92ZXJzaW9uIjoiNC45MC4xIiwiJGRldmljZV90eXBlIjoiTW9iaWxlIiwiJGFwcF9idWlsZCI6IjEiLCIkYXBwX25hbWUiOiJIYXBzdSBSTiBSZWNvcmRlciIsIiRhcHBfbmFtZXNwYWNlIjoiZGV2LmhhcHN1LnJucmVjb3JkZXIiLCIkYXBwX3ZlcnNpb24iOiIxLjAuMCIsIiRkZXZpY2VfbWFudWZhY3R1cmVyIjoiQXBwbGUiLCIkZGV2aWNlX25hbWUiOiJTaW11bGF0b3IgaU9TIiwiJG9zX25hbWUiOiJpT1MiLCIkb3NfdmVyc2lvbiI6IjI3LjIiLCIkaXNfZW11bGF0b3IiOnRydWUsIiRsb2NhbGUiOiJlbi1LUiIsIiR0aW1lem9uZSI6IkFzaWEvU2VvdWwiLCIkc2NyZWVuX2hlaWdodCI6ODc0LCIkc2NyZWVuX3dpZHRoIjo0MDIsImhhcHN1X3N0ZXAiOiJsaWZlY3ljbGUjMSIsIiRzZXNzaW9uX2lkIjoiMDFhMjdiMjMtNjk3ZS03Y2JmLWIxYTgtYTU1OWQwODA5ZjRjIiwiJHByb2Nlc3NfcGVyc29uX3Byb2ZpbGUiOmZhbHNlLCIkaXNfaWRlbnRpZmllZCI6ZmFsc2UsIiRyZWNvcmRpbmdfc3RhdHVzIjoiZGlzYWJsZWQifSwidGltZXN0YW1wIjoiMjAyNi0xMi0xNVQxOToxNzoyOC4xOTlaIiwidXVpZCI6IjAxYTI3YjIzLTZhMDctNzg5OC05ZTliLTM5ODkzYzM2MWVjZCJ9XSwic2VudF9hdCI6IjIwMjYtMTItMTVUMTk6MTc6MjkuMjE5WiJ9",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"distinct_id\":\"01a27b22-6f81-78d6-931a-f37d85980c00\",\"event\":\"Application Opened\",\"properties\":{\"$active_feature_flags\":[],\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.90.1\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Apple\",\"$device_name\":\"Simulator iOS\",\"$os_name\":\"iOS\",\"$os_version\":\"27.2\",\"$is_emulator\":true,\"$locale\":\"en-KR\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":874,\"$screen_width\":402,\"url\":\"dev.hapsu.rnrecorder:///?__expo_url=http%3A%2F%2F127.0.0.1%3A8081&__expo_disable_fab=1&__expo_disable_auto_launch=1&__expo_disable_onboarding=1\",\"$session_id\":\"01a27b23-697e-7cbf-b1a8-a559d0809f4c\",\"$process_person_profile\":false,\"$is_identified\":false,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-12-15T19:17:28.063Z\",\"uuid\":\"01a27b23-697f-7f15-bfb8-415bd7e1b757\"},{\"distinct_id\":\"01a27b22-6f81-78d6-931a-f37d85980c00\",\"event\":\"before_background\",\"properties\":{\"$active_feature_flags\":[],\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.90.1\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Apple\",\"$device_name\":\"Simulator iOS\",\"$os_name\":\"iOS\",\"$os_version\":\"27.2\",\"$is_emulator\":true,\"$locale\":\"en-KR\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":874,\"$screen_width\":402,\"hapsu_step\":\"lifecycle#1\",\"$session_id\":\"01a27b23-697e-7cbf-b1a8-a559d0809f4c\",\"$process_person_profile\":false,\"$is_identified\":false,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-12-15T19:17:28.199Z\",\"uuid\":\"01a27b23-6a07-7898-9e9b-39893c361ecd\"}],\"sent_at\":\"2026-12-15T19:17:29.219Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

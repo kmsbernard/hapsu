@@ -12,10 +12,10 @@
     },
     "posthog": {
       "package": "posthog-react-native",
-      "version": "4.87.3",
+      "version": "4.90.1",
       "protocol": "posthog",
       "results_name": "posthog-react-native",
-      "reference_fixtures": "fixtures/posthog/rn-{platform}/4.87.3/recorded-{platform}",
+      "reference_fixtures": "fixtures/posthog/rn-{platform}/4.90.1/recorded-{platform}",
       "responses_ts_column": 3
     }
   },

@@ -336,6 +336,8 @@ const senders: readonly Sender[] = [
     automated: true,
     transport: "http",
     driverScript: "apps/ingest/contract/sdk/posthog_contract.py",
+    pinnedLegacyReason:
+      "Intentionally pinned to posthog 7.x for V0 /batch/ coverage: posthog 8.x removed the V0 path and sends Capture v1 only, which the python-v1 sender covers",
     steps: ["track", "identify", "screen", "group", "alias", "flush"],
   },
   {
@@ -365,12 +367,14 @@ const senders: readonly Sender[] = [
     class: "client",
     runtime: "rn-expo",
     package: "posthog-react-native",
-    version: "4.87.3",
+    version: "4.90.1",
     reportsAs: ["posthog-react-native"],
     automated: false,
     transport: "http",
     noBrowserPrivacyMarkersReason:
       "Native React Native app does not emit browser page URLs or browser User-Agent",
+    pinnedLegacyReason:
+      "Intentionally pinned to posthog-react-native 4.x for V0 /batch/ coverage: 5.x removed the V0 path and sends Capture v1 only, which the rn-ios-v1 and rn-android-v1 senders cover",
     steps: [
       "track",
       "identify",
@@ -390,12 +394,14 @@ const senders: readonly Sender[] = [
     class: "client",
     runtime: "rn-expo",
     package: "posthog-react-native",
-    version: "4.87.3",
+    version: "4.90.1",
     reportsAs: ["posthog-react-native"],
     automated: false,
     transport: "http",
     noBrowserPrivacyMarkersReason:
       "Native React Native app does not emit browser page URLs or browser User-Agent",
+    pinnedLegacyReason:
+      "Intentionally pinned to posthog-react-native 4.x for V0 /batch/ coverage: 5.x removed the V0 path and sends Capture v1 only, which the rn-ios-v1 and rn-android-v1 senders cover",
     steps: [
       "track",
       "identify",

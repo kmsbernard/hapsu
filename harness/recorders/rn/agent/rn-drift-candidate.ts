@@ -696,7 +696,7 @@ export function buildScratchPackageJson(args: {
   nextDeps[target.packageName] = targetVersion;
   next.dependencies = nextDeps;
 
-  // When changing posthog-react-native away from the base 4.87.3 pin, drop the stale
+  // When changing posthog-react-native away from the base app pin, drop the stale
   // `@posthog/core` override so npm resolves the new SDK version's compatible core package.
   if (
     target.packageName === "posthog-react-native" &&

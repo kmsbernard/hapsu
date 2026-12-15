@@ -358,12 +358,12 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     }
   });
 
-  it("preserves RN 4.87.3 config, provides reproducible 5.1.0 build config, and resolves SDK versions dynamically", () => {
+  it("preserves the RN 4.90.1 base config, provides a reproducible 5.2.4 build config, and resolves SDK versions dynamically", () => {
     const appPkg = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "harness/recorders/rn/app/package.json"), "utf8"),
     ) as { dependencies: Record<string, string>; overrides: Record<string, string> };
-    expect(appPkg.dependencies["posthog-react-native"]).toBe("4.87.3");
-    expect(appPkg.overrides["@posthog/core"]).toBe("1.69.2");
+    expect(appPkg.dependencies["posthog-react-native"]).toBe("4.90.1");
+    expect(appPkg.overrides["@posthog/core"]).toBe("1.69.9");
 
     const v1Pkg = JSON.parse(
       fs.readFileSync(

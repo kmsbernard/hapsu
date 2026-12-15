@@ -51,6 +51,11 @@ function manifestSenders(): SenderPin[] {
   return senders;
 }
 
+/** Guide rows and manifest senders are matched per package, with pinned legacy rows kept apart. */
+function pinKey(packageName: string, legacy: boolean): string {
+  return legacy ? `${packageName} (legacy)` : packageName;
+}
+
 function guidePins(): Map<string, Set<string>> {
   const markdown = readFileSync(path.join(repoRoot, "docs/guides/sdks.md"), "utf8");
   const start = markdown.indexOf("## 1. Supported");
@@ -63,36 +68,36 @@ function guidePins(): Map<string, Set<string>> {
     const packageName = [...(cells[2] ?? "").matchAll(/`([^`]+)`/g)]
       .map((hit) => hit[1] ?? "")
       .find((name) => /[A-Za-z]/.test(name) && !/^\d/.test(name));
+    const legacy = /\bLegacy\b/.test(cells[1] ?? "");
     const versionCell = cells[3] ?? "";
     const version =
       versionCell.match(/tested `([^`]+)`/)?.[1] ??
       versionCell.match(/recorded with `([^`]+)`/)?.[1];
     expect(packageName, line).toBeTruthy();
     expect(version, line).toBeTruthy();
-    const set = pins.get(packageName ?? "") ?? new Set<string>();
+    const key = pinKey(packageName ?? "", legacy);
+    const set = pins.get(key) ?? new Set<string>();
     set.add(version ?? "");
-    pins.set(packageName ?? "", set);
+    pins.set(key, set);
   }
   return pins;
 }
 
 describe("SDK guide version pins", () => {
-  it("match the non-legacy adapted manifest sender versions", () => {
+  it("match the adapted manifest sender versions, legacy rows against pinned legacy senders", () => {
     const documented = guidePins();
     const v1Adapted = posthogCaptureV1Adapted();
     const senders = manifestSenders().filter(
-      (sender) =>
-        !sender.legacy &&
-        (v1Adapted || !(sender.protocol === "posthog" && sender.id.endsWith("-v1"))),
+      (sender) => v1Adapted || !(sender.protocol === "posthog" && sender.id.endsWith("-v1")),
     );
     expect(documented.size).toBeGreaterThan(0);
-    for (const [packageName, versions] of documented) {
+    for (const [key, versions] of documented) {
       const pinned = new Set(
         senders
-          .filter((sender) => sender.packageName === packageName)
+          .filter((sender) => pinKey(sender.packageName, sender.legacy) === key)
           .map((sender) => sender.version),
       );
-      expect([...pinned].sort(), packageName).toEqual([...versions].sort());
+      expect([...pinned].sort(), key).toEqual([...versions].sort());
     }
   });
 });

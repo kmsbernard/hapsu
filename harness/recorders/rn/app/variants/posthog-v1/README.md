@@ -2,13 +2,13 @@
 
 Reproducible dependency manifests (`package.json` and `package-lock.json`) for recording
 `posthog-react-native` 5.2.4 (Capture v1, `POST /i/v1/analytics/events` with `Authorization: Bearer`)
-on iOS Simulator and Android Emulator in `#128`, while preserving the committed `4.87.3`
-(`@posthog/core` `1.69.2`) configuration and evidence in `harness/recorders/rn/app/`.
+on iOS Simulator and Android Emulator in `#128`, while preserving the committed `4.90.1`
+(`@posthog/core` `1.69.9`) configuration and evidence in `harness/recorders/rn/app/`.
 
 ## Differences from `harness/recorders/rn/app/package.json`
 
-- `dependencies["posthog-react-native"]`: `"4.87.3"` -> `"5.2.4"`
-- `overrides["@posthog/core"]`: `"1.69.2"` -> `"1.73.3"`
+- `dependencies["posthog-react-native"]`: `"4.90.1"` -> `"5.2.4"`
+- `overrides["@posthog/core"]`: `"1.69.9"` -> `"1.73.3"`
 - Every other dependency pin (Expo 58.1.0, React Native 0.88.1, Segment RN 2.24.2, Mixpanel RN 4.1.1) is unchanged.
 
 ## Reproducible build (for `#128` on Mac)
