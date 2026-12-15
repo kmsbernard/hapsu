@@ -77,6 +77,8 @@ The default is `UTC`. Two guards catch a wrong timezone before any rows are writ
 - During the run, a batch fails with `timezone_mismatch` if more than 1% of its events appear to occur more than 5 minutes after Mixpanel received them, and the error tells you to check `--mixpanel-timezone`. This guard judges only the rows the batch can keep: it counts the events its filtered export returns ([§8](#8-verification-recovery--cleanup)) that carry both an event time and a receive time, and it notices only event times ahead of the receive time, not behind it. A wrong timezone, as an offset from UTC, shifts event times by at most 14 hours, so on its own the guard is a second line of defence, not a full timezone check.
 - The credential check above is what checks the timezone. It runs when the service account is in the environment (`MIXPANEL_SERVICE_ACCOUNT_USERNAME` and `MIXPANEL_SERVICE_ACCOUNT_SECRET`) or entered at the prompt, so a first import always runs it. A repeat run that uses only the stored Worker secret cannot read it back, skips the check, and says so in the plan (`Timezone: ... (not checked: ...)`). It reuses the timezone of the earlier run when the CLI finds that run's saved settings. Set the two variables to have it checked again.
 
+Every run prints the timezone it uses and where it came from (`Mixpanel project timezone: ... (from --mixpanel-timezone | from the earlier run of this project | the default ...)`), on stderr without a terminal or with `--json`. The saved settings come from the 5 most recent Workflow runs or, with R2 credentials set, the import profile in R2, so a repeat run long after the first should pass `--mixpanel-timezone` again.
+
 ---
 
 ## 4. Recommended Cutover Sequence

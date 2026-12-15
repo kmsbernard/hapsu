@@ -87,8 +87,26 @@ async function askTimezone(ui: WizardUi): Promise<string> {
   );
 }
 
+/** Where a run's project timezone came from (#288). */
+export type MixpanelTimezoneSource = "flag" | "earlier_run" | "prompt" | "default";
+
+/**
+ * The line every run prints before it contacts Mixpanel. A repeat run that finds no saved
+ * settings falls back to the UTC default, and this line is how the operator notices.
+ */
+export function mixpanelTimezoneLine(timezone: string, source: MixpanelTimezoneSource): string {
+  const from: Record<MixpanelTimezoneSource, string> = {
+    flag: "from --mixpanel-timezone",
+    earlier_run: "from the earlier run of this project",
+    prompt: "as entered",
+    default:
+      "the default; no saved settings of an earlier run were found, so pass --mixpanel-timezone if the project uses another timezone",
+  };
+  return `Mixpanel project timezone: ${timezone} (${from[source]})`;
+}
+
 async function resolveOrigin(
-  { flags, ui, mode }: SourceContext,
+  { flags, ui, mode, io }: SourceContext,
   inherited: MixpanelOrigin | null,
 ): Promise<MixpanelOrigin> {
   let region = flags["mixpanel-region"]
@@ -120,13 +138,24 @@ async function resolveOrigin(
   let timezone = flags["mixpanel-timezone"]
     ? parseMixpanelTimezone(flags["mixpanel-timezone"])
     : inherited?.timezone;
+  let timezoneSource: MixpanelTimezoneSource = flags["mixpanel-timezone"]
+    ? "flag"
+    : timezone !== undefined
+      ? "earlier_run"
+      : "default";
   if (timezone === undefined && ui && mode === "import") {
     const old = await ui.confirm({
       message: "Was this Mixpanel project created before 2023?",
       initialValue: false,
     });
-    if (old) timezone = await askTimezone(ui);
+    if (old) {
+      timezone = await askTimezone(ui);
+      timezoneSource = "prompt";
+    }
   }
+  const timezoneLine = mixpanelTimezoneLine(timezone ?? "UTC", timezoneSource);
+  if (ui) ui.info(timezoneLine);
+  else io.stderr(`[import] ${timezoneLine}\n`);
   const profilesWereOff = inherited?.profiles === false;
   return {
     region: region ?? "us",
