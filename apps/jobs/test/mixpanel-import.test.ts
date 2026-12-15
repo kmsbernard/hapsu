@@ -10,11 +10,7 @@ import {
   rateLimitSleepSeconds,
   stagePrepareRunCommand,
 } from "../src/import-commands.ts";
-import {
-  MAX_RATE_LIMIT_WAITS,
-  recheckedSecretProblem,
-  validateImportParams,
-} from "../src/import-workflow.ts";
+import { MAX_RATE_LIMIT_WAITS, validateImportParams } from "../src/import-workflow.ts";
 import { redact, redactions } from "../src/jobs.ts";
 import {
   attachFake,
@@ -204,44 +200,6 @@ describe("the Mixpanel credential", () => {
       "POSTHOG_API_KEY secret is not configured on hapsu-jobs",
     );
     expect(importSecretProblem(posthog, { POSTHOG_API_KEY: POSTHOG_KEY })).toBeNull();
-  });
-
-  describe("is checked again once after a wait when the preflight does not see it (#279)", () => {
-    const params = validateImportParams(PARAMS, new Date("2026-06-20T12:00:00Z"));
-    const setup = (afterWait: string | undefined) => {
-      const secrets: { MIXPANEL_SERVICE_ACCOUNT?: string | undefined } = {};
-      const wait = vi.fn(async () => {
-        secrets.MIXPANEL_SERVICE_ACCOUNT = afterWait;
-      });
-      const check = vi.fn(() => importSecretProblem(params, secrets));
-      return { wait, check, run: () => recheckedSecretProblem(check, wait) };
-    };
-
-    it("passes when the second check finds it", async () => {
-      const { wait, check, run } = setup(MIXPANEL_PAIR);
-      await expect(run()).resolves.toBeNull();
-      expect(wait).toHaveBeenCalledTimes(1);
-      expect(check).toHaveBeenCalledTimes(2);
-    });
-
-    it("fails with today's message when it is still missing", async () => {
-      const { wait, check, run } = setup(undefined);
-      await expect(run()).resolves.toBe(
-        "MIXPANEL_SERVICE_ACCOUNT secret is not configured on hapsu-jobs",
-      );
-      expect(wait).toHaveBeenCalledTimes(1);
-      expect(check).toHaveBeenCalledTimes(2);
-    });
-
-    it("does not wait when the first check finds it", async () => {
-      const wait = vi.fn(async () => {});
-      const check = vi.fn(() =>
-        importSecretProblem(params, { MIXPANEL_SERVICE_ACCOUNT: MIXPANEL_PAIR }),
-      );
-      await expect(recheckedSecretProblem(check, wait)).resolves.toBeNull();
-      expect(wait).not.toHaveBeenCalled();
-      expect(check).toHaveBeenCalledTimes(1);
-    });
   });
 
   it("reaches only node-stage processes of a Mixpanel import", async () => {

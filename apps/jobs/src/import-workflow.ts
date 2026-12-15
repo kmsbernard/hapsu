@@ -168,27 +168,6 @@ export const MAX_POLLS_PER_BATCH = 45;
 /** Max fresh `export-start` restarts per batch on `export_restart_required`. */
 export const MAX_EXPORT_RESTARTS_PER_BATCH = 2;
 
-/**
- * A secret stored right before the run may not be visible to the Workflow yet (#279): the
- * preflight waits this long once and checks again before it fails.
- */
-export const SECRET_RECHECK_DELAY: WorkflowDelayDuration = "30 seconds";
-export const SECRET_RECHECK_STEP_NAME = "preflight: wait for secret";
-
-/**
- * The secret problem after one recheck, or null. Checks, and when there is a problem waits once
- * and checks again, so a just-stored secret has time to reach the Worker. The problem returned is
- * the one from the second check, worded as before.
- */
-export async function recheckedSecretProblem(
-  check: () => string | null,
-  wait: () => Promise<void>,
-): Promise<string | null> {
-  if (check() === null) return null;
-  await wait();
-  return check();
-}
-
 /** Bounded wait when another job (TTL / GDPR) holds the PyIceberg lease (5 min × 18 = 90 min). */
 export const LEASE_BUSY_RETRY_DELAY: WorkflowDelayDuration = "5 minutes";
 export const MAX_LEASE_BUSY_RETRIES = 18;
@@ -371,7 +350,6 @@ async function rollbackImportRun(
  *
  * Pure orchestrator (no vendor or R2 code, no `nodejs_compat`, no R2 binding):
  * - Preflight: validate params & confirm the source's secret is bound before starting a container.
- *   A missing or unusable secret is checked once more after `SECRET_RECHECK_DELAY` (#279).
  * - Step 0: `prepare-run` with ONE guard saga rollback (never per-batch, never in `catch`).
  * - `action === "verify"`: `prepare-run --mode verify` → `verify` → `cleanup-run`.
  * - `action === "import"`: `prepare-run` → per-batch (`export-start` → `export-status` with
@@ -398,10 +376,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       throw new NonRetryableError(message);
     }
 
-    const secretProblem = await recheckedSecretProblem(
-      () => importSecretProblem(params, this.env),
-      () => step.sleep(SECRET_RECHECK_STEP_NAME, SECRET_RECHECK_DELAY),
-    );
+    const secretProblem = importSecretProblem(params, this.env);
     if (secretProblem) {
       const message = `preflight: [config_error] ${secretProblem}`;
       log("jobs.workflow.failed", {
