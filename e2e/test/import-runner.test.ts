@@ -172,6 +172,15 @@ async function buildMixpanelTableRows(projectId: string) {
     for (const ev of out.events) events.push({ ...ev, __ingest_ts: ev.received_at });
     for (const ed of out.identityEdges) edges.push({ ...ed, __ingest_ts: ed.received_at });
   }
+  // The stager keeps the earliest edge per (from_id, to_id) per day (spec 6.9.mixpanel).
+  edges.sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)));
+  const seenPairs = new Set<string>();
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i] as TableRow;
+    const pair = JSON.stringify([e.from_id, e.to_id, e.__ingest_ts.slice(0, 10)]);
+    if (seenPairs.has(pair)) edges.splice(i--, 1);
+    else seenPairs.add(pair);
+  }
   // The snapshot also holds an earlier seeded day's profile, as a live seeded project would.
   const earlier = buildSyntheticMixpanelEngageRecords({ ...opts, day: "2026-12-04" });
   for (const line of [...buildSyntheticMixpanelEngageRecords(opts), ...earlier]) {
@@ -277,9 +286,62 @@ interface HarnessRigOptions {
   readonly verifyFail?: boolean;
   readonly rerunAddsEvents?: number;
   readonly rerunAddsEdges?: number;
+  /** Profile snapshot rows the rerun adds (copies of the seeded day's profile row). */
+  readonly rerunAddsProfileRows?: number;
   readonly stagingLeftovers?: readonly string[];
   readonly teardownLeftovers?: readonly string[];
   readonly service?: "posthog" | "mixpanel";
+}
+
+/**
+ * What `hapsu init` writes to the same project on the run day (`packages/cli/src/cf/init.ts`): one
+ * track event over `/v1/track` and one PostHog `$identify` with its identity edge.
+ */
+function initTrafficRows(projectId: string, receivedAt: string) {
+  const base = { project_id: projectId, received_at: receivedAt, __ingest_ts: receivedAt };
+  return {
+    events: [
+      {
+        ...base,
+        event_id: "init-track",
+        event_kind: "track",
+        event_name: "hapsu_init_check",
+        source_protocol: "segment",
+      },
+      {
+        ...base,
+        event_id: "init-identify",
+        event_kind: "identify",
+        event_name: "$identify",
+        source_protocol: "posthog",
+      },
+    ] as TableRow[],
+    edges: [
+      {
+        ...base,
+        from_id: "init-anon",
+        to_id: "init-user",
+        edge_type: "observed",
+        source_protocol: "posthog",
+      },
+    ] as TableRow[],
+  };
+}
+
+/** Applies the `source_protocol` and `__ingest_ts` window filters a Check D query carries. */
+function applySqlFilters(sql: string, rows: readonly TableRow[]): TableRow[] {
+  const protocol = /source_protocol = '([^']+)'/.exec(sql)?.[1];
+  const window = /__ingest_ts >= TIMESTAMP '([^']+)' AND __ingest_ts < TIMESTAMP '([^']+)'/.exec(
+    sql,
+  );
+  return rows.filter((r) => {
+    if (protocol !== undefined && r.source_protocol !== protocol) return false;
+    if (window) {
+      const t = Date.parse(r.__ingest_ts);
+      if (t < Date.parse(window[1] as string) || t >= Date.parse(window[2] as string)) return false;
+    }
+    return true;
+  });
 }
 
 async function createRig(opts: HarnessRigOptions = {}) {
@@ -287,6 +349,9 @@ async function createRig(opts: HarnessRigOptions = {}) {
   const { events, edges } = await buildSeededTableRows(project, opts.service);
   opts.mutateEvents?.(events);
   opts.mutateEdges?.(edges);
+  const init = initTrafficRows(project, "2026-12-08T12:00:05.000Z");
+  events.push(...init.events);
+  edges.push(...init.edges);
 
   let rerunExecuted = false;
   const cliCalls: { args: readonly string[]; env: Readonly<Record<string, string | undefined>> }[] =
@@ -365,7 +430,12 @@ async function createRig(opts: HarnessRigOptions = {}) {
         }
         if (args.includes("--no-watermark")) {
           rerunExecuted = true;
-          return { code: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
+          // A Mixpanel rerun fetches the profiles again and loads them on the snapshot day.
+          const output =
+            opts.service === "mixpanel"
+              ? { profiles: { snapshotDay: SEED_DAY, since: null, fetched: 2, rowsLoaded: 2 } }
+              : {};
+          return { code: 0, stdout: JSON.stringify({ ok: true, output }), stderr: "" };
         }
         return {
           code: opts.importRunFail ? 1 : 0,
@@ -383,18 +453,32 @@ async function createRig(opts: HarnessRigOptions = {}) {
       if (sql.startsWith("SELECT COUNT(*)")) {
         if (sql.includes("hapsu.events")) {
           const extra = rerunExecuted ? (opts.rerunAddsEvents ?? 0) : 0;
-          return mcpRpcResponse({ ok: true, columns: ["n"], rows: [[events.length + extra]] });
+          const n = applySqlFilters(sql, events).length + extra;
+          return mcpRpcResponse({ ok: true, columns: ["n"], rows: [[n]] });
         }
         if (sql.includes("hapsu.identity_edges")) {
           const extra = rerunExecuted ? (opts.rerunAddsEdges ?? 0) : 0;
-          return mcpRpcResponse({ ok: true, columns: ["n"], rows: [[edges.length + extra]] });
+          const n = applySqlFilters(sql, edges).length + extra;
+          return mcpRpcResponse({ ok: true, columns: ["n"], rows: [[n]] });
         }
+      }
+      if (sql.startsWith("SELECT source_protocol, event_name, received_at, __ingest_ts FROM")) {
+        const cols = ["source_protocol", "event_name", "received_at", "__ingest_ts"];
+        const rows = applySqlFilters(sql, events);
+        const profileRow = rows.find((r) => r.event_name === "$identify");
+        const extra = rerunExecuted && profileRow ? (opts.rerunAddsProfileRows ?? 0) : 0;
+        for (let i = 0; i < extra; i++) rows.push(profileRow as TableRow);
+        return mcpRpcResponse({
+          ok: true,
+          columns: cols,
+          rows: rows.map((r) => cols.map((c) => r[c])),
+        });
       }
       if (sql.includes("FROM hapsu.events")) {
         return mcpRpcResponse({
           ok: true,
           columns: eventCols,
-          rows: events.map((row) =>
+          rows: applySqlFilters(sql, events).map((row) =>
             eventCols.map((c) => {
               const v = row[c];
               return v !== null && typeof v === "object" ? JSON.stringify(v) : v;
@@ -406,7 +490,7 @@ async function createRig(opts: HarnessRigOptions = {}) {
         return mcpRpcResponse({
           ok: true,
           columns: edgeCols,
-          rows: edges.map((row) => edgeCols.map((c) => row[c])),
+          rows: applySqlFilters(sql, edges).map((row) => edgeCols.map((c) => row[c])),
         });
       }
       return mcpRpcResponse({ ok: false, error: { code: "unexpected_sql", message: sql } });
@@ -856,6 +940,182 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     const serialized = JSON.stringify(rig.getWrittenReport());
     expect(serialized).not.toContain(FAKE_VENDOR_KEY);
     expect(serialized).not.toContain(FAKE_VENDOR_PROJECT);
+  });
+
+  it("counts and asserts imported rows only, leaving out the hapsu init traffic (#282)", async () => {
+    for (const service of ["posthog", "mixpanel"] as const) {
+      const rig = await createRig({ service });
+      const spec = service === "mixpanel" ? makeMixpanelSpec() : makeFakeSpec();
+      const sqls: string[] = [];
+      const fetchRows = rig.deps.fetch;
+      rig.deps = {
+        ...rig.deps,
+        fetch: async (input, init) => {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            params?: { arguments?: { sql?: string } };
+          };
+          sqls.push(body.params?.arguments?.sql ?? "");
+          return fetchRows(input, init);
+        },
+      };
+      const report = await runImportE2e(spec, rig.config, rig.deps);
+      expect(report.verdict, service).toBe("PASS");
+      // Every row and count query of verify_rows and import_rerun selects the imported rows only.
+      const rowQueries = sqls.filter(
+        (q) =>
+          q.includes("FROM hapsu.") &&
+          !q.includes("INTERVAL '1 hour'") &&
+          !/^SELECT COUNT\(\*\) AS n FROM hapsu.identity_edges$/.test(q),
+      );
+      // 2 row queries, 2 counts before and after the rerun; Mixpanel adds its profile rows twice.
+      expect(rowQueries.length, service).toBe(service === "mixpanel" ? 8 : 6);
+      for (const q of rowQueries) {
+        expect(q, service).toContain(`source_protocol = '${service}'`);
+        expect(q, service).toContain("__ingest_ts >= TIMESTAMP '2026-12-04T00:00:00Z'");
+      }
+      const rerun = report.stages.find((st) => st.id === "import_rerun");
+      const verify = report.stages.find((st) => st.id === "verify_rows");
+      if (service === "mixpanel") {
+        // 5 seed events + 2 snapshot rows; 1 stored edge. Init adds 2 events and 1 edge, not counted.
+        expect(rerun?.metrics).toMatchObject({
+          events_before: 7,
+          events_after: 7,
+          edges_before: 1,
+          edges_after: 1,
+        });
+        expect(verify?.metrics).toMatchObject({
+          imported_events: 5,
+          imported_edges: 1,
+          expected_stored_edges: 1,
+        });
+        expect(verify?.checks.find((c) => c.name === "stored_identity_edges_exact")).toMatchObject({
+          ok: true,
+          detail: "expected=1, stored=1, duplicate_pairs=0",
+        });
+      }
+    }
+  });
+
+  it("records the rerun's profile counts and fails a rerun that adds a profile row", async () => {
+    const clean = await createRig({ service: "mixpanel" });
+    const cleanReport = await runImportE2e(makeMixpanelSpec(), clean.config, clean.deps);
+    expect(cleanReport.verdict).toBe("PASS");
+    const rerun = cleanReport.stages.find((st) => st.id === "import_rerun");
+    expect(rerun?.metrics).toMatchObject({
+      profiles_fetched: 2,
+      profile_rows_loaded: 2,
+      profile_rows_before: 2,
+      profile_rows_after: 2,
+    });
+    expect(rerun?.checks.find((c) => c.name === "zero_physical_rows_added_profiles")?.ok).toBe(
+      true,
+    );
+
+    const added = await createRig({ service: "mixpanel", rerunAddsProfileRows: 1 });
+    const addedReport = await runImportE2e(makeMixpanelSpec(), added.config, added.deps);
+    expect(addedReport.verdict).toBe("FAIL");
+    expect(addedReport.failed_stages).toEqual(["import_rerun"]);
+    const check = addedReport.stages
+      .find((st) => st.id === "import_rerun")
+      ?.checks.find((c) => c.name === "zero_physical_rows_added_profiles");
+    expect(check).toMatchObject({
+      ok: false,
+      detail: "before=2, after=3, fetched=2, rows_loaded=2",
+    });
+
+    // A service without a profile snapshot records no profile counts.
+    const posthog = await createRig();
+    const posthogReport = await runImportE2e(makeFakeSpec(), posthog.config, posthog.deps);
+    const posthogRerun = posthogReport.stages.find((st) => st.id === "import_rerun");
+    expect(posthogRerun?.metrics).not.toHaveProperty("profiles_fetched");
+    expect(posthogRerun?.checks.map((c) => c.name)).not.toContain(
+      "zero_physical_rows_added_profiles",
+    );
+  });
+
+  it("fails Mixpanel Check D on a duplicate stored edge pair or a missing stored edge (#282)", async () => {
+    const duplicate = await createRig({
+      service: "mixpanel",
+      mutateEdges: (rows) => {
+        const first = rows[0];
+        if (!first) throw new Error("expected the seed edge");
+        rows.push({ ...first, event_id: "later-event" });
+      },
+    });
+    const dupReport = await runImportE2e(makeMixpanelSpec(), duplicate.config, duplicate.deps);
+    expect(dupReport.verdict).toBe("FAIL");
+    const dupCheck = dupReport.stages
+      .find((st) => st.id === "verify_rows")
+      ?.checks.find((c) => c.name === "stored_identity_edges_exact");
+    expect(dupCheck).toMatchObject({
+      ok: false,
+      detail: "expected=1, stored=2, duplicate_pairs=1",
+    });
+
+    const missing = await createRig({
+      service: "mixpanel",
+      mutateEdges: (rows) => {
+        rows.length = 0;
+      },
+    });
+    const missingReport = await runImportE2e(makeMixpanelSpec(), missing.config, missing.deps);
+    expect(missingReport.verdict).toBe("FAIL");
+    expect(
+      missingReport.stages
+        .find((st) => st.id === "verify_rows")
+        ?.checks.find((c) => c.name === "stored_identity_edges_exact")?.ok,
+    ).toBe(false);
+  });
+
+  it("asserts distinct_id_kind on every imported Mixpanel seed row: unmerged, merged, wrong (#283)", async () => {
+    const userId = `seed-user-${SEED_DAY}`;
+    const kindCheck = (report: ImportE2eReport) =>
+      report.stages
+        .find((st) => st.id === "verify_rows")
+        ?.checks.find((c) => c.name === "distinct_id_kind_valid");
+
+    const unmerged = await createRig({ service: "mixpanel" });
+    const unmergedReport = await runImportE2e(makeMixpanelSpec(), unmerged.config, unmerged.deps);
+    expect(unmergedReport.verdict).toBe("PASS");
+    expect(kindCheck(unmergedReport)?.ok).toBe(true);
+    expect(
+      unmergedReport.stages.find((st) => st.id === "verify_rows")?.metrics?.distinct_id_kinds,
+    ).toEqual({
+      [`${SEED_DAY}#1`]: "anonymous",
+      [`${SEED_DAY}#2`]: "user",
+      [`${SEED_DAY}#3`]: "user",
+      [`${SEED_DAY}#4`]: "user",
+      [`${SEED_DAY}#marker`]: "user",
+    });
+
+    const mergeFirst = (rows: TableRow[], patch: Record<string, unknown>) => {
+      const row = rows.find((r) => r.event_name === "product_viewed");
+      if (!row) throw new Error("expected event #1");
+      Object.assign(row, patch);
+    };
+    const merged = await createRig({
+      service: "mixpanel",
+      mutateEvents: (rows) =>
+        mergeFirst(rows, { distinct_id: userId, user_id: userId, distinct_id_kind: "user" }),
+    });
+    const mergedReport = await runImportE2e(makeMixpanelSpec(), merged.config, merged.deps);
+    expect(mergedReport.verdict).toBe("PASS");
+    expect(kindCheck(mergedReport)?.detail).toContain(`${SEED_DAY}#1=user`);
+
+    // The merged ID with the unmerged kind, and a kind no event carries.
+    for (const patch of [
+      { distinct_id: userId, user_id: userId, distinct_id_kind: "anonymous" },
+      { distinct_id_kind: "unknown" },
+    ]) {
+      const wrong = await createRig({
+        service: "mixpanel",
+        mutateEvents: (rows) => mergeFirst(rows, patch),
+      });
+      const wrongReport = await runImportE2e(makeMixpanelSpec(), wrong.config, wrong.deps);
+      expect(wrongReport.verdict).toBe("FAIL");
+      expect(kindCheck(wrongReport)?.ok).toBe(false);
+      expect(kindCheck(wrongReport)?.detail).toContain(`Event "${SEED_DAY}#1"`);
+    }
   });
 
   it("fails Mixpanel Check D when the seeded day's profile is missing or its traits drift", async () => {
