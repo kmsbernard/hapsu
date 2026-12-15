@@ -25,6 +25,35 @@ export interface ExpectedSeedSlice {
    * job sends them after `liveRequests`; event checks ignore them.
    */
   readonly snapshotRequests?: readonly RawRequest[] | undefined;
+  /**
+   * Per seed event, the `(distinct_id, distinct_id_kind)` pairs its imported row may carry. Checks
+   * B, C and D fail an imported seed row that carries none of them. Omitted: not asserted.
+   */
+  readonly expectedIdentities?: readonly ExpectedEventIdentity[] | undefined;
+  /**
+   * The identity edges the instance stores for this slice after the stager's per-day
+   * deduplication, as an exact multiset. Only Check D asserts it: Checks B and C see one edge per
+   * imported row, before deduplication. Omitted: not asserted.
+   */
+  readonly expectedStoredEdges?: readonly ExpectedStoredEdge[] | undefined;
+}
+
+/** The identity forms one seed event's imported row may take (see `ExpectedSeedSlice`). */
+export interface ExpectedEventIdentity {
+  readonly eventId: string;
+  /** The call marker, used in reports instead of the ID values. */
+  readonly label: string;
+  readonly allowed: readonly {
+    readonly distinctId: string;
+    readonly distinctIdKind: string;
+  }[];
+}
+
+/** One stored `identity_edges` row Check D expects (see `ExpectedSeedSlice`). */
+export interface ExpectedStoredEdge {
+  readonly fromId: string;
+  readonly toId: string;
+  readonly edgeType: string;
 }
 
 /** One profile the seed job wrote, as the import must store it. */
@@ -131,6 +160,8 @@ export interface ImportCheckReport {
   readonly expectedEventCount: number;
   readonly importedEventCount: number;
   readonly importedEdgeCount: number;
+  /** Stored `distinct_id_kind` per seed event label, for the events `expectedIdentities` lists. */
+  readonly distinctIdKinds?: Readonly<Record<string, string>> | undefined;
   readonly missingEventIds: readonly string[];
   readonly extraEventIds: readonly string[];
   readonly failures: readonly ImportCheckFailure[];

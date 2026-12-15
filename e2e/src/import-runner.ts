@@ -10,9 +10,12 @@
  *   1. `cf_init`       — `hapsu init --disposable --label import --single-token --json`
  *   2. `wait_tables`   — Poll Basin SQL until both `events` and `identity_edges` answer
  *   3. `import_run`    — `hapsu` with `spec.cli.run(range)` over closed readable seeded days
- *   4. `verify_rows`   — Compare `events` & `identity_edges` against expected slice + `checkTimes`
+ *   4. `verify_rows`   — Compare imported `events` & `identity_edges` (the service's
+ *                        `source_protocol` in the seeded window; `hapsu init` rows excluded) against
+ *                        the expected slice + `checkTimes`, its `distinct_id_kind` forms and its
+ *                        stored edges after deduplication
  *   5. `import_verify` — `hapsu` with `spec.cli.verify()` reports OK
- *   6. `import_rerun`  — `hapsu` with `spec.cli.rerun(range)` adds 0 physical rows to both tables
+ *   6. `import_rerun`  — `hapsu` with `spec.cli.rerun(range)` adds 0 imported physical rows to both tables
  *                        and leaves 0 objects under `spec.stagingPrefix`
  *   7. `cf_teardown`   — Always runs in `finally` whenever an instance was created; 0 leftovers
  */
@@ -30,6 +33,7 @@ import {
 } from "@hapsu/harness/import";
 import { inspectStateDir } from "@hapsu/harness/state-dir";
 import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
+import { summarizeCliFailureJson, summarizeCliStderr } from "./cli-failure.ts";
 import {
   CF_API,
   type CliRunner,
@@ -937,14 +941,27 @@ export async function runImportE2e(
             timeoutMs: config.importTimeoutMs,
           });
           const parsed = parseJsonObject(res.stdout);
+          const importOk = res.code === 0 && parsed?.ok !== false;
           checks.push({
             name: "import_cli_exit_zero",
-            ok: res.code === 0 && parsed?.ok !== false,
+            ok: importOk,
             detail: `exit=${res.code}, ok=${String(parsed?.ok ?? res.code === 0)}`,
           });
+          if (importOk) {
+            return { range_from: normalizedRange.from, range_to: normalizedRange.to };
+          }
+          // Public output: only recognized failure fields and stderr step markers. The CLI's own
+          // text can carry vendor response detail, so none of it is copied.
+          const cliFailure = summarizeCliFailureJson(res.stdout) ?? null;
+          const stderrContext = summarizeCliStderr(res.stderr);
+          say(
+            `import_run failure: ${JSON.stringify(cliFailure)}; stderr steps: ${stderrContext.join(" > ") || "none"}`,
+          );
           return {
             range_from: normalizedRange.from,
             range_to: normalizedRange.to,
+            cli_failure: cliFailure,
+            stderr_context: stderrContext,
           };
         });
 
@@ -958,19 +975,25 @@ export async function runImportE2e(
           const windowStart = `${addDaysUtc(normalizedRange.from, -1)}T00:00:00Z`;
           const windowEnd = `${addDaysUtc(normalizedRange.to, 2)}T00:00:00Z`;
 
+          // Imported rows only (#282): `hapsu init` also writes one event over another protocol and
+          // one PostHog `$identify` with its edge to this project, on the run day.
+          // Profiles the seed slice expects, set by verify_rows; the rerun must fetch at least these.
+          let expectedProfileCount: number | null = null;
+          const importedRowsWhere =
+            `WHERE __ingest_ts >= TIMESTAMP ${sqlString(windowStart)} ` +
+            `AND __ingest_ts < TIMESTAMP ${sqlString(windowEnd)} ` +
+            `AND project_id = ${sqlString(config.project)} ` +
+            `AND source_protocol = ${sqlString(spec.protocol)}`;
+
           await runStage("verify_rows", async (checks) => {
             const evRes = await callMcpTool(deps.fetch, activeMcpUrl, activeMcpToken, "run_sql", {
               sql:
-                `SELECT ${eventCols.join(", ")} FROM hapsu.events ` +
-                `WHERE __ingest_ts >= TIMESTAMP ${sqlString(windowStart)} ` +
-                `AND __ingest_ts < TIMESTAMP ${sqlString(windowEnd)} ` +
-                `AND project_id = ${sqlString(config.project)} ` +
+                `SELECT ${eventCols.join(", ")} FROM hapsu.events ${importedRowsWhere} ` +
                 `ORDER BY event_id LIMIT ${ROW_QUERY_LIMIT}`,
             });
             const edRes = await callMcpTool(deps.fetch, activeMcpUrl, activeMcpToken, "run_sql", {
               sql:
-                `SELECT ${edgeCols.join(", ")} FROM hapsu.identity_edges ` +
-                `WHERE project_id = ${sqlString(config.project)} ` +
+                `SELECT ${edgeCols.join(", ")} FROM hapsu.identity_edges ${importedRowsWhere} ` +
                 `LIMIT ${ROW_QUERY_LIMIT}`,
             });
 
@@ -1083,6 +1106,7 @@ export async function runImportE2e(
                         .slice(0, 3)
                         .join(" | "),
               });
+              expectedProfileCount = profileReport.expectedProfileCount;
               profileMetrics = {
                 snapshot_day: snapshotDay,
                 expected_profiles: profileReport.expectedProfileCount,
@@ -1114,12 +1138,51 @@ export async function runImportE2e(
                       .join(" | "),
             });
 
+            const kindFailures = verification.failures.filter(
+              (f) => f.check === "distinct_id_kind",
+            );
+            if (expected.expectedIdentities) {
+              checks.push({
+                name: "distinct_id_kind_valid",
+                ok: kindFailures.length === 0,
+                detail:
+                  kindFailures.length === 0
+                    ? Object.entries(verification.distinctIdKinds ?? {})
+                        .map(([label, kind]) => `${label}=${kind}`)
+                        .join(", ")
+                    : kindFailures
+                        .map((f) => f.detail)
+                        .slice(0, 3)
+                        .join(" | "),
+              });
+            }
+
+            // Stored edges after the stager's per-day deduplication, as an exact multiset (#282).
+            let storedEdgeMetrics: Record<string, unknown> = {};
+            if (expected.expectedStoredEdges) {
+              const edgeKey = (from: unknown, to: unknown, type: unknown) =>
+                JSON.stringify([from, to, type]);
+              const want = expected.expectedStoredEdges
+                .map((e) => edgeKey(e.fromId, e.toId, e.edgeType))
+                .sort();
+              const got = identityEdges.map((e) => edgeKey(e.from_id, e.to_id, e.edge_type)).sort();
+              const exact = want.length === got.length && want.every((k, i) => k === got[i]);
+              const duplicatePairs = got.length - new Set(got).size;
+              checks.push({
+                name: "stored_identity_edges_exact",
+                ok: exact,
+                detail: `expected=${want.length}, stored=${got.length}, duplicate_pairs=${duplicatePairs}`,
+              });
+              storedEdgeMetrics = { expected_stored_edges: want.length };
+            }
+
             const otherFailures = verification.failures.filter(
               (f) =>
                 f.check !== "missing_event_ids" &&
                 f.check !== "extra_event_ids" &&
                 f.check !== "duplicate_event_ids" &&
-                f.check !== "check_times",
+                f.check !== "check_times" &&
+                f.check !== "distinct_id_kind",
             );
             checks.push({
               name: "edges_and_call_facts_valid",
@@ -1139,6 +1202,10 @@ export async function runImportE2e(
               imported_edges: verification.importedEdgeCount,
               missing_event_ids: verification.missingEventIds.length,
               extra_event_ids: verification.extraEventIds.length,
+              ...storedEdgeMetrics,
+              ...(verification.distinctIdKinds
+                ? { distinct_id_kinds: verification.distinctIdKinds }
+                : {}),
               ...profileMetrics,
             };
           });
@@ -1179,13 +1246,9 @@ export async function runImportE2e(
 
           // --- Stage 6: import_rerun ---
           await runStage("import_rerun", async (checks) => {
-            const countEventsSql =
-              `SELECT COUNT(*) AS n FROM hapsu.events ` +
-              `WHERE __ingest_ts >= TIMESTAMP '2020-01-01T00:00:00Z' ` +
-              `AND project_id = ${sqlString(config.project)}`;
-            const countEdgesSql =
-              `SELECT COUNT(*) AS n FROM hapsu.identity_edges ` +
-              `WHERE project_id = ${sqlString(config.project)}`;
+            // Imported rows only, as in verify_rows (#282).
+            const countEventsSql = `SELECT COUNT(*) AS n FROM hapsu.events ${importedRowsWhere}`;
+            const countEdgesSql = `SELECT COUNT(*) AS n FROM hapsu.identity_edges ${importedRowsWhere}`;
 
             const readCounts = async () => {
               const [ev, ed] = await Promise.all([
@@ -1200,14 +1263,42 @@ export async function runImportE2e(
                 ev.status === 200 && ev.envelope?.ok ? toNumber(ev.envelope.rows?.[0]?.[0]) : null;
               const edCount =
                 ed.status === 200 && ed.envelope?.ok ? toNumber(ed.envelope.rows?.[0]?.[0]) : null;
-              return { evCount, edCount };
+              return { evCount, edCount, profileCount: await readProfileRows() };
+            };
+
+            // Profile snapshot rows on the run's snapshot day, picked by the spec as in verify_rows.
+            const profileSpec = spec.profiles;
+            const snapshotDay = normalizedRange.to;
+            const profileCols = ["source_protocol", "event_name", "received_at", "__ingest_ts"];
+            const readProfileRows = async (): Promise<number | null> => {
+              if (!profileSpec) return null;
+              const res = await callMcpTool(deps.fetch, activeMcpUrl, activeMcpToken, "run_sql", {
+                sql:
+                  `SELECT ${profileCols.join(", ")} FROM hapsu.events ${importedRowsWhere} ` +
+                  `LIMIT ${ROW_QUERY_LIMIT}`,
+              });
+              if (res.status !== 200 || res.envelope?.ok !== true) return null;
+              const rows = res.envelope.rows ?? [];
+              if (rows.length >= ROW_QUERY_LIMIT) return null;
+              return rows
+                .map((row) =>
+                  mapSqlRowToTableRow<EventsRow>(
+                    res.envelope?.columns ?? profileCols,
+                    row,
+                    TABLES.events,
+                  ),
+                )
+                .filter((row) => profileSpec.isSnapshotRow(row, snapshotDay)).length;
             };
 
             const before = await readCounts();
             checks.push({
               name: "pre_rerun_counts_queried",
-              ok: before.evCount !== null && before.edCount !== null,
-              detail: `events=${String(before.evCount)}, edges=${String(before.edCount)}`,
+              ok:
+                before.evCount !== null &&
+                before.edCount !== null &&
+                (!profileSpec || before.profileCount !== null),
+              detail: `events=${String(before.evCount)}, edges=${String(before.edCount)}${profileSpec ? `, profile_rows=${String(before.profileCount)}` : ""}`,
             });
 
             const args = [
@@ -1255,6 +1346,39 @@ export async function runImportE2e(
               detail: `before=${String(before.edCount)}, after=${String(after.edCount)}`,
             });
 
+            // What the rerun's profile pass fetched and loaded; absent when it imported none.
+            let profileMetrics: Record<string, unknown> = {};
+            if (profileSpec) {
+              const output =
+                parsed?.output && typeof parsed.output === "object"
+                  ? (parsed.output as Record<string, unknown>)
+                  : null;
+              const summary =
+                output?.profiles && typeof output.profiles === "object"
+                  ? (output.profiles as Record<string, unknown>)
+                  : null;
+              // `--no-watermark` with `--from` fetches every profile again (spec 6.9), so a missing
+              // or zero fetch count means the profile pass did not run and the check would be vacuous.
+              const fetched = summary ? toNumber(summary.fetched) : null;
+              const loaded = summary ? toNumber(summary.rowsLoaded) : null;
+              const minFetched = Math.max(1, expectedProfileCount ?? 1);
+              const addedProfiles =
+                before.profileCount !== null && after.profileCount !== null
+                  ? after.profileCount - before.profileCount
+                  : null;
+              checks.push({
+                name: "zero_physical_rows_added_profiles",
+                ok: addedProfiles === 0 && fetched !== null && fetched >= minFetched,
+                detail: `before=${String(before.profileCount)}, after=${String(after.profileCount)}, fetched=${String(fetched)} (expected >= ${minFetched}), rows_loaded=${String(loaded)}`,
+              });
+              profileMetrics = {
+                profiles_fetched: fetched,
+                profile_rows_loaded: loaded,
+                profile_rows_before: before.profileCount,
+                profile_rows_after: after.profileCount,
+              };
+            }
+
             const bucket = instanceNames(activeInstance).bucket;
             const listFn =
               deps.listStagingObjects ??
@@ -1281,6 +1405,7 @@ export async function runImportE2e(
               events_after: after.evCount,
               edges_before: before.edCount,
               edges_after: after.edCount,
+              ...profileMetrics,
               staging_objects_left: stagingObjects.length,
             };
           });

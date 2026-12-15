@@ -227,6 +227,25 @@ function buildSlice(options: {
 
   const calls = eventSpecs.map((s) => s.call);
   const eventIds = eventSpecs.map((s) => id(s.label));
+  // `distinct_id_kind` per seed event (spec 6.9.mixpanel). Every exported event carries `$user_id`
+  // equal to `distinct_id` (the marker's is filled in by Mixpanel), so it is `user`, except #1 before
+  // the ID merge, whose `$device:` distinct_id is `anonymous`.
+  const asUser = (distinctId: string) => [{ distinctId, distinctIdKind: "user" }];
+  const allowedIdentities: Record<string, { distinctId: string; distinctIdKind: string }[]> = {
+    anon_track: [
+      { distinctId: ids.anonDistinctId, distinctIdKind: "anonymous" },
+      { distinctId: ids.userId, distinctIdKind: "user" },
+    ],
+    identified_track: asUser(ids.userId),
+    pageview: asUser(ids.userId),
+    unicode_track: asUser(ids.userId),
+    seed_marker: asUser(ids.markerUser),
+  };
+  const expectedIdentities = eventSpecs.map((s) => ({
+    eventId: id(s.label),
+    label: s.call.marker as string,
+    allowed: allowedIdentities[s.label] ?? [],
+  }));
   const track = renderSync(calls, { key: fakeKey, now, eventIds });
   const profiles = buildProfiles({ generatorVersion: version, seed, day, now });
 
@@ -240,6 +259,10 @@ function buildSlice(options: {
     sender,
     liveRequests: [withoutRequestGeo(track)],
     snapshotRequests: profiles.liveRequests,
+    expectedIdentities,
+    // #1 (once merged) and #2 each yield the `observed` edge from the device to the seed user; the
+    // stager keeps the earliest per pair per day (spec 6.9.mixpanel `identity_edges`).
+    expectedStoredEdges: [{ fromId: ids.anonDistinctId, toId: ids.userId, edgeType: "observed" }],
   };
 }
 
@@ -318,6 +341,16 @@ export function buildSyntheticMixpanelExportLines(options: {
     }[];
     for (const record of records) {
       const { token: _token, time, ...rest } = record.properties;
+      // Mixpanel fills `$user_id` (equal to `distinct_id`) on an event sent without one, except
+      // under a `$device:` ID (measured on scratch 2026-12-12, design §3.8.1 row 3).
+      const distinctId = rest.distinct_id;
+      if (
+        rest.$user_id === undefined &&
+        typeof distinctId === "string" &&
+        !distinctId.startsWith("$device:")
+      ) {
+        rest.$user_id = distinctId;
+      }
       const timeMs = Number(time) * 1_000;
       const stampMs = timeMs + SYNTHETIC_STAMP_DELAY_MS;
       lines.push(
