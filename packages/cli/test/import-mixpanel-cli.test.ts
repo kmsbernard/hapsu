@@ -7,7 +7,7 @@ import {
   importCommand,
   SECRET_PROPAGATION_WAIT_MS,
 } from "../src/commands/import.ts";
-import { MIXPANEL_PROBE_PROGRESS } from "../src/commands/import-mixpanel.ts";
+import { MIXPANEL_PROBE_PROGRESS, mixpanelTimezoneLine } from "../src/commands/import-mixpanel.ts";
 import { checkLiveRowsBefore } from "../src/import/live-rows.ts";
 import { mixpanelEnvironmentSecrets } from "../src/import/mixpanel-secret.ts";
 import { type EngineConfig, EXIT_FAILED, EXIT_OK, type Io } from "../src/io.ts";
@@ -896,6 +896,115 @@ describe("hapsu import mixpanel", () => {
     expect(s.text()).toContain("Role: Consumer");
     expect(s.text()).toContain("they usually contain names and email addresses");
     expectNoSecrets(output + s.text());
+  });
+
+  describe("prints the timezone in use and its source before contacting Mixpanel (#288)", () => {
+    const SEOUL_RUN = {
+      id: "mixpanel-old-w1",
+      status: "complete",
+      params: {
+        source: "mixpanel",
+        mixpanelRegion: "us",
+        mixpanelProjectId: "123",
+        mixpanelTimezone: "Asia/Seoul",
+        projectId: "app",
+      },
+    };
+    const FROM_FLAG = "Mixpanel project timezone: Asia/Seoul (from --mixpanel-timezone)";
+    const FROM_EARLIER =
+      "Mixpanel project timezone: Asia/Seoul (from the earlier run of this project)";
+    const DEFAULT =
+      "Mixpanel project timezone: UTC (the default; pass --mixpanel-timezone if the project uses another timezone)";
+
+    it.each([
+      ["flag", "Asia/Seoul", FROM_FLAG],
+      ["earlier_run", "Asia/Seoul", FROM_EARLIER],
+      ["prompt", "Asia/Seoul", "Mixpanel project timezone: Asia/Seoul (as entered)"],
+      ["default", "UTC", DEFAULT],
+    ] as const)("names the source %s", (source, timezone, line) => {
+      expect(mixpanelTimezoneLine(timezone, source)).toBe(line);
+    });
+
+    it.each([
+      ["--mixpanel-timezone", [SEOUL_RUN], ["--mixpanel-timezone", "Asia/Seoul"], FROM_FLAG],
+      ["the earlier run", [SEOUL_RUN], [], FROM_EARLIER],
+      ["the UTC default", [], [], DEFAULT],
+    ])("non-interactive and --json, from %s, on stderr", async (_, runs, flags, line) => {
+      for (const mode of [[], ["--json"]]) {
+        const h = createHarness({ stored: true, runs });
+        const { code, stdout, stderr } = await h.run(
+          ...["--mixpanel-project", "123", "--project", "app", "--detach", ...flags, ...mode],
+        );
+        expect(code, stderr).toBe(EXIT_OK);
+        expect(stderr).toContain(`[import] ${line}\n`);
+        expect(stdout).not.toContain("Mixpanel project timezone");
+        if (mode.length > 0) JSON.parse(stdout);
+      }
+    });
+
+    it("--dry-run --json and --verify print it too", async () => {
+      const dry = createHarness();
+      const json = await dry.run("--mixpanel-project", "123", "--dry-run", "--json");
+      expect(json.code, json.stderr).toBe(EXIT_OK);
+      expect(json.stderr).toContain(`[import] ${DEFAULT}\n`);
+      const verify = createHarness({ runs: [SEOUL_RUN] });
+      const started = await verify.run("--mixpanel-project", "123", "--verify", "--detach");
+      expect(started.code, started.stderr).toBe(EXIT_OK);
+      expect(started.stderr).toContain(`[import] ${FROM_EARLIER}\n`);
+    });
+
+    it("in the guided flow, after declining the saved profile, says only that UTC is the default", async () => {
+      const s = scriptedUi([
+        ["Continue importing Mixpanel 123 (US)", false],
+        ["data stored", "us"],
+        ["project ID", "123"],
+        ["created before 2023", false],
+        ["Hapsu project_id", "app"],
+        ["Start remote Mixpanel history import", true],
+      ]);
+      const h = createHarness({ ui: s.ui, stored: true, runs: [SEOUL_RUN] });
+      const { code, output } = await h.run("--detach");
+      expect(code, output + s.text()).toBe(EXIT_OK);
+      expect(s.left).toEqual([]);
+      expect(s.text()).toContain(DEFAULT);
+      expect(s.text()).not.toContain("no saved settings");
+    });
+
+    it("in the guided flow, from the flag, the earlier run, the default or the prompt", async () => {
+      const cases: [
+        string,
+        readonly (readonly [string, string | boolean])[],
+        unknown[],
+        string[],
+      ][] = [
+        [FROM_FLAG, [], [SEOUL_RUN], ["--mixpanel-timezone", "Asia/Seoul"]],
+        [FROM_EARLIER, [], [SEOUL_RUN], []],
+        [DEFAULT, [["created before 2023", false]], [], []],
+        [
+          "Mixpanel project timezone: Asia/Seoul (as entered)",
+          [
+            ["created before 2023", true],
+            ["Project timezone", "Asia/Seoul"],
+          ],
+          [],
+          [],
+        ],
+      ];
+      for (const [line, prompts, runs, flags] of cases) {
+        const s = scriptedUi([...prompts, ["Start remote Mixpanel history import", true]]);
+        const h = createHarness({
+          ui: s.ui,
+          stored: true,
+          runs: runs as (typeof SEOUL_RUN)[],
+        });
+        const { code, output } = await h.run(
+          ...["--mixpanel-project", "123", "--project", "app", "--detach", ...flags],
+        );
+        expect(code, output + s.text()).toBe(EXIT_OK);
+        expect(s.left).toEqual([]);
+        expect(s.text()).toContain(line);
+      }
+    });
   });
 
   it("stores and starts nothing when the plan is declined", async () => {
