@@ -18,7 +18,7 @@ import {
   validateImportParams,
 } from "../src/import-workflow.ts";
 import { type JobCommand, type JobRun, redact, redactions } from "../src/jobs.ts";
-import { type JobRunner, runJobStep } from "../src/run-job.ts";
+import { type JobRunner, runJobStep, STEP_DEADLINE_MARGIN_MS } from "../src/run-job.ts";
 import {
   attachFake,
   FakeContainer,
@@ -391,6 +391,47 @@ describe("a Mixpanel stage step that hits the 30-minute limit (#278)", () => {
     expect((error as Error).message).toBe(
       "stage b066: [step_timeout] timed out at the 30-minute step limit, not retried. Rerun with --batch-days 2 (this run used 5).",
     );
+  });
+
+  it("fails without retry when the runner has not returned at the deadline (slow start)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { step, attempts } = retryingStep();
+      let calls = 0;
+      const stuck: JobRunner = {
+        runJob: () => {
+          calls++;
+          return new Promise<JobRun>(() => {});
+        },
+        stop: async () => ({ wasRunning: true }),
+      };
+      let settled: unknown;
+      const pending = runJobStep(step, stuck, "stage b001", command, IMPORT_STAGE_POLICY, {
+        noRetryOnTimeout: mixpanelStageTimeoutHint(5),
+      }).then(
+        () => {
+          settled = "resolved";
+        },
+        (e: unknown) => {
+          settled = e;
+        },
+      );
+      const deadline = IMPORT_STAGE_POLICY.timeoutMs - STEP_DEADLINE_MARGIN_MS;
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(settled).toBeInstanceOf(NonRetryableError);
+      expect((settled as Error).message).toBe(
+        "stage b001: [step_timeout] timed out at the 30-minute step limit, not retried. Rerun with --batch-days 2 (this run used 5).",
+      );
+      // Before the Workflows step timeout (30 minutes from the attempt's start), and only once.
+      expect(deadline).toBeLessThan(IMPORT_STAGE_POLICY.timeoutMs);
+      expect(attempts()).toBe(1);
+      expect(calls).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("still retries a lost container that did not time out", async () => {
