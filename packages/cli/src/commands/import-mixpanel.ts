@@ -99,8 +99,7 @@ export function mixpanelTimezoneLine(timezone: string, source: MixpanelTimezoneS
     flag: "from --mixpanel-timezone",
     earlier_run: "from the earlier run of this project",
     prompt: "as entered",
-    default:
-      "the default; no saved settings of an earlier run were found, so pass --mixpanel-timezone if the project uses another timezone",
+    default: "the default; pass --mixpanel-timezone if the project uses another timezone",
   };
   return `Mixpanel project timezone: ${timezone} (${from[source]})`;
 }

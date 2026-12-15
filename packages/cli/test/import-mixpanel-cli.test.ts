@@ -914,7 +914,7 @@ describe("hapsu import mixpanel", () => {
     const FROM_EARLIER =
       "Mixpanel project timezone: Asia/Seoul (from the earlier run of this project)";
     const DEFAULT =
-      "Mixpanel project timezone: UTC (the default; no saved settings of an earlier run were found, so pass --mixpanel-timezone if the project uses another timezone)";
+      "Mixpanel project timezone: UTC (the default; pass --mixpanel-timezone if the project uses another timezone)";
 
     it.each([
       ["flag", "Asia/Seoul", FROM_FLAG],
@@ -951,6 +951,23 @@ describe("hapsu import mixpanel", () => {
       const started = await verify.run("--mixpanel-project", "123", "--verify", "--detach");
       expect(started.code, started.stderr).toBe(EXIT_OK);
       expect(started.stderr).toContain(`[import] ${FROM_EARLIER}\n`);
+    });
+
+    it("in the guided flow, after declining the saved profile, says only that UTC is the default", async () => {
+      const s = scriptedUi([
+        ["Continue importing Mixpanel 123 (US)", false],
+        ["data stored", "us"],
+        ["project ID", "123"],
+        ["created before 2023", false],
+        ["Hapsu project_id", "app"],
+        ["Start remote Mixpanel history import", true],
+      ]);
+      const h = createHarness({ ui: s.ui, stored: true, runs: [SEOUL_RUN] });
+      const { code, output } = await h.run("--detach");
+      expect(code, output + s.text()).toBe(EXIT_OK);
+      expect(s.left).toEqual([]);
+      expect(s.text()).toContain(DEFAULT);
+      expect(s.text()).not.toContain("no saved settings");
     });
 
     it("in the guided flow, from the flag, the earlier run, the default or the prompt", async () => {
