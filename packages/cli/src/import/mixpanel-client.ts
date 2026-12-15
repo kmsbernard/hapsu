@@ -86,6 +86,8 @@ export class MixpanelExportError extends Error {
   readonly kind: MixpanelErrorKind;
   readonly status?: number;
   readonly retryAfterMs?: number;
+  /** The message without Mixpanel's response text, which can carry identifiers (#295). */
+  readonly summary: string;
 
   constructor(
     message: string,
@@ -94,10 +96,12 @@ export class MixpanelExportError extends Error {
       readonly status?: number;
       readonly retryAfterMs?: number | undefined;
       readonly cause?: unknown;
+      readonly summary?: string;
     } = {},
   ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.kind = kind;
+    this.summary = options.summary ?? message;
     if (options.status !== undefined) this.status = options.status;
     if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
   }
@@ -232,7 +236,11 @@ export class MixpanelClient {
     } catch (err) {
       // The same query was accepted for page 0, so what Mixpanel refuses now is the session.
       if (page > 0 && err instanceof MixpanelExportError && err.kind === "failed") {
-        throw new MixpanelExportError(err.message, "session_lost", { cause: err });
+        throw new MixpanelExportError(err.message, "session_lost", {
+          cause: err,
+          summary: err.summary,
+          ...(err.status !== undefined ? { status: err.status } : {}),
+        });
       }
       throw err;
     }
@@ -421,22 +429,27 @@ export class MixpanelClient {
   ): Promise<MixpanelExportError> {
     const status = res.status;
     const detail = await this.errorDetail(res, overall);
-    const message = `${what}: HTTP ${status}${detail ? ` (${detail})` : ""}`;
+    const summary = `${what}: HTTP ${status}`;
+    const message = `${summary}${detail ? ` (${detail})` : ""}`;
     if (status === 429) {
       return new MixpanelExportError(message, "rate_limited", {
         status,
+        summary,
         retryAfterMs: parseRetryAfterMs(res.headers.get("retry-after"), this.now()),
       });
     }
     if (status === 401 || status === 403) {
-      return new MixpanelExportError(
-        `${message}; check the region, the project ID and the service account's role`,
-        "auth",
-        { status },
-      );
+      const hint = "; check the region, the project ID and the service account's role";
+      return new MixpanelExportError(`${message}${hint}`, "auth", {
+        status,
+        summary: `${summary}${hint}`,
+      });
     }
     const transient = status === 408 || status >= 500;
-    return new MixpanelExportError(message, transient ? "transient" : "failed", { status });
+    return new MixpanelExportError(message, transient ? "transient" : "failed", {
+      status,
+      summary,
+    });
   }
 
   /** The status decides what happens next, so a body that cannot be read only loses the detail. */
@@ -461,7 +474,11 @@ export class MixpanelClient {
     if (err instanceof MixpanelExportError) {
       return err.message.startsWith(what)
         ? err
-        : new MixpanelExportError(`${what}: ${err.message}`, err.kind, { cause: err });
+        : new MixpanelExportError(`${what}: ${err.message}`, err.kind, {
+            cause: err,
+            summary: `${what}: ${err.summary}`,
+            ...(err.status !== undefined ? { status: err.status } : {}),
+          });
     }
     if (err instanceof RedirectRefusedError) {
       return new MixpanelExportError(`${what}: ${err.message}`, "failed");

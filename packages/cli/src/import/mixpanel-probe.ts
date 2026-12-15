@@ -186,7 +186,13 @@ export type MixpanelProbeResult =
       /** Why there is no count. */
       readonly profilesProblem?: string;
     }
-  | { readonly ok: false; readonly reason: "auth" | "unavailable"; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly reason: "auth" | "unavailable";
+      /** Hapsu's description: never Mixpanel's response text (#295). */
+      readonly detail: string;
+      readonly httpStatus?: number;
+    };
 
 /** Checks that the service account can read the project's events and, if wanted, its profiles. */
 export async function probeMixpanel(options: MixpanelProbeOptions): Promise<MixpanelProbeResult> {
@@ -225,7 +231,8 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
     return {
       ok: false,
       reason: clocks.kind === "auth" ? "auth" : "unavailable",
-      detail: clocks.message,
+      detail: clocks.summary,
+      ...(clocks.status !== undefined ? { httpStatus: clocks.status } : {}),
     };
   }
   const eventsPerDay = (sample as EventSample).events / sampledDays;
@@ -237,8 +244,9 @@ export async function probeMixpanel(options: MixpanelProbeOptions): Promise<Mixp
     return {
       ok: false,
       reason: "auth",
-      detail: `the service account can export events but not user profiles; pass --no-profiles to import events only (${profiles.message})`,
+      detail: `the service account can export events but not user profiles; pass --no-profiles to import events only (${profiles.summary})`,
+      ...(profiles.status !== undefined ? { httpStatus: profiles.status } : {}),
     };
   }
-  return { ok: true, clocks, eventsPerDay, profiles: null, profilesProblem: profiles.message };
+  return { ok: true, clocks, eventsPerDay, profiles: null, profilesProblem: profiles.summary };
 }

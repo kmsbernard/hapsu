@@ -277,6 +277,8 @@ async function checkCredential(
     throw new SourceBlockedError(
       result.reason === "auth" ? "mixpanel_auth_failed" : "mixpanel_check_failed",
       result.detail,
+      undefined,
+      result.httpStatus,
     );
   }
   if (!needed || ctx.dryRun) {

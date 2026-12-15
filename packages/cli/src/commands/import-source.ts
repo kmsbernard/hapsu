@@ -119,6 +119,8 @@ export class SourceBlockedError extends Error {
     readonly code: BlockerCode,
     readonly detail: string,
     readonly fixOverride?: string,
+    /** The source's HTTP status, for the failure report (#295). */
+    readonly httpStatus?: number,
   ) {
     super(detail);
   }
