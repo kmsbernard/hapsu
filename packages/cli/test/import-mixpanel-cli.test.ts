@@ -1,10 +1,12 @@
 // spec: 6.9.mixpanel
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { validateImportParams } from "../../../apps/jobs/src/import-commands.ts";
 import type { WizardUi } from "../src/cf/ui.ts";
 import {
   type ImportCommandDeps,
   importCommand,
+  mixpanelStageTimeoutHint,
   SECRET_PROPAGATION_WAIT_MS,
 } from "../src/commands/import.ts";
 import { MIXPANEL_PROBE_PROGRESS, mixpanelTimezoneLine } from "../src/commands/import-mixpanel.ts";
@@ -1798,5 +1800,134 @@ describe("every failure names its step and a cause category (#295)", () => {
       expectNoVendorText(json);
       expectNoVendorText(text);
     });
+  });
+
+  describe("round 2 review (#296)", () => {
+    const both = async (h: () => ReturnType<typeof createHarness>, args: readonly string[]) => ({
+      json: await h().run(...args, "--json"),
+      text: await human(h(), args),
+    });
+    const TIMEOUT_ERROR = {
+      name: "NonRetryableError",
+      message: `stage b001: exit 1: [step_timeout] ${VENDOR} distinct_id=synthetic_visitor`,
+    };
+
+    it("the CLI's hint is the jobs Worker's text", () => {
+      // `apps/jobs` cannot be imported here (`cloudflare:workers`), so compare its source.
+      const jobs = readFileSync(
+        new URL("../../../apps/jobs/src/import-workflow.ts", import.meta.url),
+        "utf-8",
+      );
+      expect(jobs).toContain(
+        '"The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help."',
+      );
+      expect(jobs).toContain(
+        `\`Rerun with --batch-days \${smaller} (this run used \${batchDays}).\``,
+      );
+      expect(mixpanelStageTimeoutHint(4)).toBe("Rerun with --batch-days 2 (this run used 4).");
+      expect(mixpanelStageTimeoutHint(3)).toBe("Rerun with --batch-days 1 (this run used 3).");
+    });
+
+    it.each([
+      [5, "Rerun with --batch-days 2 (this run used 5)."],
+      [1, "The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help."],
+    ])(
+      "a stage timeout of a new run at --batch-days %i names the smaller setting",
+      async (days, hint) => {
+        expect(hint).toBe(mixpanelStageTimeoutHint(days));
+        const h = () =>
+          createHarness({
+            env: CREDENTIALS,
+            intercept: erroredOnRead({
+              error: TIMEOUT_ERROR,
+              steps: [{ name: "stage b001", type: "step", success: false }],
+            }),
+          });
+        const { json, text } = await both(h, [...ARGS, "--batch-days", String(days), "--wait"]);
+        const report = JSON.parse(json.stdout);
+        expect(report).toMatchObject({
+          step: "workflow",
+          cause: "workflow",
+          error_code: "step_timeout",
+        });
+        expect(report.error).toContain(hint);
+        expect(text.stderr).toContain(hint);
+        for (const out of [json, text]) {
+          expect(failureLine(out.stderr)).toEqual([
+            '[import] failed at step workflow: workflow, status errored, error code step_timeout, last step "stage b001" failed',
+          ]);
+          expect(out.stdout + out.stderr).not.toContain(VENDOR);
+          expect(out.stdout + out.stderr).not.toContain("synthetic_visitor");
+        }
+      },
+    );
+
+    it.each([
+      [5, "Rerun with --batch-days 2 (this run used 5)."],
+      [1, "The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help."],
+    ])(
+      "on reattach, the hint comes from the original run's --batch-days %i",
+      async (days, hint) => {
+        const h = () => {
+          const harness = createHarness({
+            runs: [
+              {
+                id: "mixpanel-a-w1",
+                status: "errored",
+                params: { source: "mixpanel", action: "import", batchDays: days },
+              },
+            ],
+          });
+          Object.assign(harness.runs()[0] as object, {
+            error: TIMEOUT_ERROR,
+            steps: [{ name: "stage b001", type: "step", success: false }],
+          });
+          return harness;
+        };
+        // The poller throws for an errored run; the hint must survive that path.
+        const { json, text } = await both(h, ["--attach", "mixpanel-a-w1", "--wait"]);
+        expect(json.code).toBe(EXIT_FAILED);
+        expect(JSON.parse(json.stdout).error).toContain(hint);
+        expect(text.stderr).toContain(hint);
+        expect(text.stdout + text.stderr + json.stdout).not.toContain(VENDOR);
+      },
+    );
+
+    it.each([
+      [500, "cloudflare_api"],
+      [403, "cloudflare_auth"],
+    ])(
+      "a failed Cloudflare account listing (HTTP %i) is %s, with exit 2",
+      async (status, cause) => {
+        const h = () =>
+          createHarness({
+            env: { ...CREDENTIALS, CLOUDFLARE_ACCOUNT_ID: "" },
+            intercept: (m, path) =>
+              m === "GET" && path === "/client/v4/accounts"
+                ? Response.json(
+                    { success: false, result: null, errors: [{ code: 10_000, message: VENDOR }] },
+                    { status },
+                  )
+                : undefined,
+          });
+        const { json, text } = await both(h, [...ARGS, "--detach"]);
+        expect(json.code).toBe(2);
+        expect(text.code).toBe(2);
+        expect(failureFields(JSON.parse(json.stdout))).toEqual({
+          step: "probe",
+          cause,
+          http_status: status,
+        });
+        for (const out of [json, text]) {
+          expect(failureLine(out.stderr)).toEqual([
+            `[import] failed at step probe: ${cause}, HTTP ${status}`,
+          ]);
+          expect(out.stdout + out.stderr).not.toContain(VENDOR);
+        }
+        const said = JSON.parse(json.stdout).error as string;
+        if (status === 500) expect(said).not.toContain("rejected");
+        else expect(said).toContain("rejected this token");
+      },
+    );
   });
 });

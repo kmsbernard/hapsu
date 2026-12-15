@@ -102,12 +102,18 @@ export class ImportWorkflowError extends Error {
   readonly timedOut: boolean;
   /** The instance's steps when it ended, so a failure can name the last one (#295). */
   readonly steps: readonly WorkflowStepInfo[] | undefined;
+  /** The run's params, so a reattached run can still name its batch size (#295). */
+  readonly params: Readonly<Record<string, unknown>> | undefined;
 
   constructor(
     message: string,
     status: string,
     detail?: unknown,
-    options: { readonly timedOut?: boolean; readonly steps?: readonly WorkflowStepInfo[] } = {},
+    options: {
+      readonly timedOut?: boolean;
+      readonly steps?: readonly WorkflowStepInfo[];
+      readonly params?: Readonly<Record<string, unknown>>;
+    } = {},
   ) {
     super(message);
     this.status = status;
@@ -115,6 +121,7 @@ export class ImportWorkflowError extends Error {
     this.errorCode = extractWorkflowErrorCode(detail ?? message);
     this.timedOut = options.timedOut === true;
     this.steps = options.steps;
+    this.params = options.params;
   }
 }
 
@@ -190,7 +197,7 @@ export async function followImportWorkflow(
           `ImportWorkflow ${options.workflowName}/${options.instanceId} ended with status "${status}"${errText ? `: ${errText}` : ""}`,
           status,
           info.error,
-          { steps },
+          { steps, ...(info.params ? { params: info.params } : {}) },
         );
       }
       return {

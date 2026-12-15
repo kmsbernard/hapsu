@@ -578,6 +578,18 @@ function apiBlocker(err: ApiError): {
   return { detail: describeApiError(err), failure: { http_status: err.status } };
 }
 
+/**
+ * What a Mixpanel `stage` timeout tells the user: the same text as `mixpanelStageTimeoutHint` in
+ * `apps/jobs/src/import-workflow.ts`, built here from the run's batch size (a test keeps them equal).
+ */
+export function mixpanelStageTimeoutHint(batchDays: number): string {
+  if (batchDays <= 1) {
+    return "The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help.";
+  }
+  const smaller = Math.max(1, Math.floor(batchDays / 2));
+  return `Rerun with --batch-days ${smaller} (this run used ${batchDays}).`;
+}
+
 /** Hapsu's description of a Workflow that did not complete: codes and step names only (#295). */
 function describeWorkflowEnd(
   status: string,
@@ -1463,6 +1475,7 @@ async function runImport(
               // No message in place of a missing error: it would only repeat the status (#295).
               ...(err.detail !== undefined && err.detail !== null ? { error: err.detail } : {}),
               ...(err.steps ? { steps: err.steps } : {}),
+              ...(err.params ? { params: err.params } : {}),
             };
           } else if (err instanceof ApiError) {
             const msg = `${describeApiError(err)} (import continues running on Cloudflare — re-attach with: ${attachCmd})`;
@@ -1522,8 +1535,18 @@ async function runImport(
 
       if (terminalStatus !== "complete") {
         const errCode = extractWorkflowErrorCode(finalInfo.error);
-        // Not the Workflow's error text: it can carry vendor responses (#295).
-        const errText = describeWorkflowEnd(terminalStatus, finalInfo.error, errCode, lastStep);
+        // Not the Workflow's error text: it can carry vendor responses (#295). A Mixpanel stage
+        // timeout gets its advice back from the run's own batch size (spec 6.9, #278).
+        const batchDays = runParams.batchDays;
+        const timeoutHint =
+          errCode === "step_timeout" &&
+          runSource.id === "mixpanel" &&
+          typeof batchDays === "number" &&
+          Number.isSafeInteger(batchDays) &&
+          batchDays > 0
+            ? mixpanelStageTimeoutHint(batchDays)
+            : undefined;
+        const errText = `${describeWorkflowEnd(terminalStatus, finalInfo.error, errCode, lastStep)}${timeoutHint ? `. ${timeoutHint}` : ""}`;
         const mappedBlocker = blockerCodeForWorkflowError(errCode);
         if (mappedBlocker) {
           const { cause: _workflow, ...failure } = workflowFailure(errCode);
