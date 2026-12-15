@@ -320,7 +320,7 @@ export class MixpanelClient {
         }),
         overall,
       );
-      if (!res.ok) throw await this.httpError(res, what);
+      if (!res.ok) throw await this.httpError(res, what, overall);
       yield* this.decodeBody(res, overall);
     } catch (err) {
       throw this.wrap(err, what);
@@ -414,9 +414,13 @@ export class MixpanelClient {
     }
   }
 
-  private async httpError(res: Response, what: string): Promise<MixpanelExportError> {
+  private async httpError(
+    res: Response,
+    what: string,
+    overall?: Promise<never>,
+  ): Promise<MixpanelExportError> {
     const status = res.status;
-    const detail = await this.errorDetail(res);
+    const detail = await this.errorDetail(res, overall);
     const message = `${what}: HTTP ${status}${detail ? ` (${detail})` : ""}`;
     if (status === 429) {
       return new MixpanelExportError(message, "rate_limited", {
@@ -436,11 +440,11 @@ export class MixpanelClient {
   }
 
   /** The status decides what happens next, so a body that cannot be read only loses the detail. */
-  private async errorDetail(res: Response): Promise<string> {
+  private async errorDetail(res: Response, overall?: Promise<never>): Promise<string> {
     const chunks: Uint8Array[] = [];
     let bytes = 0;
     try {
-      for await (const chunk of this.decodeBody(res)) {
+      for await (const chunk of this.decodeBody(res, overall)) {
         chunks.push(chunk);
         bytes += chunk.byteLength;
         if (bytes >= ERROR_BODY_MAX_BYTES) break;

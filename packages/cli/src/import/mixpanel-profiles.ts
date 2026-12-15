@@ -89,6 +89,10 @@ export async function fetchProfilePages(options: {
   const fits = (waitMs: number) =>
     now() - started + waitMs <= PROFILE_STEP_BUDGET_MS &&
     waitMs + PROFILE_IDLE_TIMEOUT_MS <= left();
+  /** A transient retry needs its wait and a whole request inside both limits (spec 6.9). */
+  const retryFits = (waitMs: number) =>
+    now() - started + waitMs + PROFILE_IDLE_TIMEOUT_MS <= PROFILE_STEP_BUDGET_MS &&
+    waitMs + PROFILE_IDLE_TIMEOUT_MS <= left();
   let position = options.from;
   let rateLimitWaits = 0;
   let pageRetries = 0;
@@ -97,7 +101,14 @@ export async function fetchProfilePages(options: {
   for (let read = 0; read < MAX_PROFILE_PAGES_PER_STEP; ) {
     if (read > 0 && !fits(0)) break;
     if (!pausedAlready && isProfileFetchPaced(position.total, position.pageSize)) {
-      if (!fits(PROFILE_REQUEST_INTERVAL_MS)) break;
+      if (!fits(PROFILE_REQUEST_INTERVAL_MS)) {
+        if (read > 0) break;
+        // No page read means no progress to report, which the Workflow would not retry.
+        throw new MixpanelExportError(
+          "Mixpanel profiles: too little of the step attempt left for a paced page",
+          "transient",
+        );
+      }
       await sleep(PROFILE_REQUEST_INTERVAL_MS);
     }
     let page: Awaited<ReturnType<MixpanelClient["fetchProfilePage"]>>;
@@ -122,7 +133,7 @@ export async function fetchProfilePages(options: {
       }
       if (err.kind === "transient" && pageRetries < MAX_PROFILE_PAGE_RETRIES) {
         const wait = profilePageRetryWaitMs(pageRetries + 1);
-        if (fits(wait)) {
+        if (retryFits(wait)) {
           pageRetries++;
           await sleep(wait);
           pausedAlready = true;
