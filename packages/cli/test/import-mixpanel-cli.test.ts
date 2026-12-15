@@ -524,14 +524,18 @@ describe("hapsu import mixpanel", () => {
   });
 
   it("counts profile steps in the step budget the way hapsu-jobs does", async () => {
-    // 254 one-day batches: 4 + 254 * 23 = 5,846 steps for events, plus 173 for profiles = 6,019.
+    // 233 one-day batches: 4 + 233 * 23 = 5,363 steps for events, plus 653 for profiles = 6,016
+    // (5-page fetch steps, #299). One day fewer fits: 5,340 + 653 = 5,993.
     const h = createHarness({ env: CREDENTIALS });
-    const range = ["--from", "2025-10-02", "--to", "2026-06-12", "--batch-days", "1"];
+    const range = ["--from", "2025-10-23", "--to", "2026-06-12", "--batch-days", "1"];
     await expect(h.run("--mixpanel-project", "123", ...range, "--dry-run")).rejects.toThrow(
-      "estimates 6019 Workflow steps (cap: 6000)",
+      "estimates 6016 Workflow steps (cap: 6000)",
     );
     const events = await h.run("--mixpanel-project", "123", ...range, "--no-profiles", "--dry-run");
     expect(events.code, events.output).toBe(EXIT_OK);
+    const shorter = ["--from", "2025-10-24", "--to", "2026-06-12", "--batch-days", "1"];
+    const fits = await h.run("--mixpanel-project", "123", ...shorter, "--dry-run");
+    expect(fits.code, fits.output).toBe(EXIT_OK);
   });
 
   it("hints at a smaller batch from the timezone check's download, without another request", async () => {

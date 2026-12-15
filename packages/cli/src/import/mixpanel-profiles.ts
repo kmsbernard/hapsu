@@ -9,8 +9,14 @@ import {
 } from "./mixpanel-client.ts";
 import type { StageOutcome, StageSource } from "./stage.ts";
 
-/** Most pages one container step reads. With pacing they take about 26 minutes. */
-export const MAX_PROFILE_PAGES_PER_STEP = 25;
+/**
+ * Most pages one container step reads (#299). Paced at one request every 61 seconds, 5 pages take
+ * about 5 minutes, so each Workflow-to-container call stays short. Calls of about 26 minutes (25
+ * pages) were often lost when they returned ("internal workflows error"), and retrying the same
+ * long call did not help. The pacing wait runs before every paced page, also the first page of a
+ * step, so more steps do not raise the request rate.
+ */
+export const MAX_PROFILE_PAGES_PER_STEP = 5;
 /** A short wait on HTTP 429 keeps the session alive. After the last one the Workflow waits. */
 export const PROFILE_RATE_LIMIT_WAIT_MS = 60_000;
 export const MAX_PROFILE_RATE_LIMIT_WAITS = 3;
