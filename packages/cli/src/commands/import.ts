@@ -537,9 +537,61 @@ function failureOfError(step: ImportStep, err: unknown): ImportFailure {
       http_status: err.status,
     };
   }
-  if (err instanceof NetworkRetryError) return { step, cause: "network" };
-  if (err instanceof UsageError) return { step, cause: "usage" };
+  if (err instanceof NetworkRetryError || isDroppedResponse(err)) return { step, cause: "network" };
+  // A usage error that wraps a Cloudflare error keeps the Cloudflare cause; the exit code stays 2.
+  if (err instanceof UsageError) {
+    return err.cause instanceof ApiError
+      ? failureOfError(step, err.cause)
+      : { step, cause: "usage" };
+  }
   return { step, cause: "unexpected" };
+}
+
+/** `fetch()` failing, or a response body that stops while it is read (undici: "terminated"). */
+function isDroppedResponse(err: unknown): boolean {
+  return (
+    err instanceof TypeError && (err.message === "terminated" || err.message === "fetch failed")
+  );
+}
+
+/**
+ * A Cloudflare error as Hapsu describes it: the request, the status and Cloudflare's numeric codes.
+ * Never the response's message text, which can echo identifiers (#295).
+ */
+export function describeApiError(err: ApiError): string {
+  const what = err.operation ?? "Cloudflare API";
+  if (err.status === 0) return `${what}: network error`;
+  const codes = err.codes.length > 0 ? ` (code ${err.codes.join(", ")})` : "";
+  return `${what}: HTTP ${err.status}${codes}`;
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof ApiError) return describeApiError(err);
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** A Cloudflare 401/403 for a blocker: the description and the status of the failure report. */
+function apiBlocker(err: ApiError): {
+  readonly detail: string;
+  readonly failure: Partial<ImportFailure>;
+} {
+  return { detail: describeApiError(err), failure: { http_status: err.status } };
+}
+
+/** Hapsu's description of a Workflow that did not complete: codes and step names only (#295). */
+function describeWorkflowEnd(
+  status: string,
+  error: unknown,
+  errorCode: string | undefined,
+  last: LastWorkflowStep | null,
+): string {
+  const hasError = error !== undefined && error !== null && error !== "";
+  const what = errorCode
+    ? `status "${status}", error code ${errorCode}`
+    : hasError
+      ? `status "${status}" with an error of no known code`
+      : `status "${status}" without an error`;
+  return `${what}; ${describeLastStep(last)}`;
 }
 
 export function lastWorkflowStep(
@@ -1063,7 +1115,7 @@ async function runImport(
         : await api.listWorkers();
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        return fail("cf_token_missing_workers_edit", { detail: err.message });
+        return fail("cf_token_missing_workers_edit", apiBlocker(err));
       }
       throw err;
     }
@@ -1152,7 +1204,7 @@ async function runImport(
       if (err instanceof ApiError && err.status === 404) {
         importWorkflowMissing = true;
       } else if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        return fail("cf_token_missing_workers_edit", { detail: err.message });
+        return fail("cf_token_missing_workers_edit", apiBlocker(err));
       } else {
         throw err;
       }
@@ -1413,7 +1465,7 @@ async function runImport(
               ...(err.steps ? { steps: err.steps } : {}),
             };
           } else if (err instanceof ApiError) {
-            const msg = `${err.message} (import continues running on Cloudflare — re-attach with: ${attachCmd})`;
+            const msg = `${describeApiError(err)} (import continues running on Cloudflare — re-attach with: ${attachCmd})`;
             return failWith(
               failureOfError(step, err),
               {
@@ -1443,9 +1495,12 @@ async function runImport(
       reportStep(`ImportWorkflow instance ${wfInstanceId} ended: ${terminalStatus}`);
       // Read as the poll reads them: no steps listed means no step ran.
       const lastStep = lastWorkflowStep(finalInfo.steps);
-      const workflowFailure = (errorCode?: string): ImportFailure => ({
+      const workflowFailure = (
+        errorCode?: string,
+        cause: ImportFailureCause = "workflow",
+      ): ImportFailure => ({
         step,
-        cause: "workflow",
+        cause,
         workflow_status: terminalStatus,
         ...(errorCode ? { error_code: errorCode } : {}),
         last_step: lastStep,
@@ -1467,14 +1522,16 @@ async function runImport(
 
       if (terminalStatus !== "complete") {
         const errCode = extractWorkflowErrorCode(finalInfo.error);
-        const errText =
-          formatWorkflowError(finalInfo.error) ||
-          `status "${terminalStatus}" without an error; ${describeLastStep(lastStep)}`;
+        // Not the Workflow's error text: it can carry vendor responses (#295).
+        const errText = describeWorkflowEnd(terminalStatus, finalInfo.error, errCode, lastStep);
         const mappedBlocker = blockerCodeForWorkflowError(errCode);
         if (mappedBlocker) {
           const { cause: _workflow, ...failure } = workflowFailure(errCode);
+          // Hapsu's own "gave up after N waits" decides the advice (`blockers.ts`); nothing else
+          // of the error text is shown.
+          const waits = /\bgave up after \d+ waits\b/.exec(formatWorkflowError(finalInfo.error));
           return fail(mappedBlocker, {
-            detail: errText,
+            detail: waits ? `${errText}; ${waits[0]}` : errText,
             runSource: runSource.id,
             extraJson: {
               status: terminalStatus,
@@ -1526,11 +1583,12 @@ async function runImport(
           run_id: typeof outObj.runId === "string" ? outObj.runId : opts.runId,
           verify: verifyObj,
           ...(runSource.verify.notes.length > 0 ? { notes: runSource.verify.notes } : {}),
-          ...(ok ? {} : { step, cause: "verify_mismatch" }),
+          ...(ok ? {} : workflowFailure(undefined, "verify_mismatch")),
         };
         emitOutput(io, json, payload, () =>
           formatVerifyText(runSource, verifyObj, ok, names.bucket),
         );
+        if (!ok) noteFailure(workflowFailure(undefined, "verify_mismatch"));
         if (ui) {
           if (ok) ui.outro("Verification PASSED.");
           else ui.error("Verification found count mismatches.");
@@ -1614,7 +1672,7 @@ async function runImport(
       const targetSource = await sourceOfRun(targetId, (info) => {
         firstInfo = info;
       });
-      return tailAndFinish(targetId, {
+      return await tailAndFinish(targetId, {
         source: targetSource,
         reattached: true,
         ...(firstInfo ? { firstInfo } : {}),
@@ -1681,7 +1739,7 @@ async function runImport(
         secretNames = await api.workerSecretNames(names.worker.jobs);
       } catch (err) {
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          return fail("cf_token_missing_workers_edit", { detail: err.message });
+          return fail("cf_token_missing_workers_edit", apiBlocker(err));
         }
         throw err;
       }
@@ -1742,7 +1800,7 @@ async function runImport(
         await api.deleteWorkerSecret(names.worker.jobs, source.secretName);
       } catch (err) {
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          return fail("cf_token_missing_workers_edit", { detail: err.message });
+          return fail("cf_token_missing_workers_edit", apiBlocker(err));
         }
         throw err;
       }
@@ -1787,7 +1845,7 @@ async function runImport(
           ],
         });
         if (action === "attach") {
-          return tailAndFinish(running.id, { source: runningSource, reattached: true });
+          return await tailAndFinish(running.id, { source: runningSource, reattached: true });
         }
         if (action === "exit") {
           ui.outro(`Leaving ${running.id} running on Cloudflare.`);
@@ -1890,7 +1948,7 @@ async function runImport(
         if (err instanceof PrivacyConfigError) {
           throw new UsageError(err.message);
         }
-        const detail = err instanceof Error ? err.message : String(err);
+        const detail = describeError(err);
         if (ui) {
           ui.warn(`Could not read PRIVACY_* settings from ${names.worker.ingest} (${detail}).`);
           const proceedDefaults = await ui.confirm({
@@ -1905,11 +1963,13 @@ async function runImport(
         } else if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
           return fail("cf_token_missing_workers_edit", {
             detail: `Could not read PRIVACY_* settings from ${names.worker.ingest}: ${detail}`,
+            failure: { http_status: err.status },
             fixOverride: `Grant Workers Scripts Read/Edit on CLOUDFLARE_API_TOKEN so Hapsu can read PRIVACY_* settings from ${names.worker.ingest}.`,
           });
         } else {
           throw new UsageError(
             `could not read PRIVACY_* settings from ${names.worker.ingest}: ${detail}`,
+            { cause: err },
           );
         }
       }
@@ -2205,7 +2265,7 @@ async function runImport(
           break;
         } catch (err) {
           if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-            const missingEdit = { detail: err.message };
+            const missingEdit = apiBlocker(err);
             if (!ui) return fail("cf_token_missing_workers_edit", missingEdit);
             renderBlockerNote(ui, describeBlocker("cf_token_missing_workers_edit", missingEdit));
             const fixChoice = await ui.select<"paste" | "wrangler" | "cancel">({
@@ -2315,13 +2375,13 @@ async function runImport(
       reportStep(`Created ImportWorkflow instance ${triggeredId}`);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        return fail("cf_token_missing_workers_edit", { detail: err.message });
+        return fail("cf_token_missing_workers_edit", apiBlocker(err));
       }
       throw err;
     }
 
     // Phase D (+ Phase E on completion)
-    return tailAndFinish(triggeredId, {
+    return await tailAndFinish(triggeredId, {
       source,
       reattached: false,
       expectedAction: mode,
@@ -2338,6 +2398,7 @@ async function runImport(
       return fail(err.code, {
         detail: err.detail,
         ...(err.fixOverride ? { fixOverride: err.fixOverride } : {}),
+        ...(err.httpStatus !== undefined ? { failure: { http_status: err.httpStatus } } : {}),
       });
     }
     // Any other error: `main()` prints it, after the step it failed at (#295). With `--json`,
@@ -2345,9 +2406,14 @@ async function runImport(
     const failure = failureOfError(step, err);
     noteFailure(failure);
     if (json) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = describeError(err);
       io.stdout(`${JSON.stringify({ ok: false, error: message, ...failure }, null, 2)}\n`);
       return err instanceof UsageError ? EXIT_USAGE : EXIT_FAILED;
+    }
+    if (err instanceof ApiError) {
+      // `main()` would print Cloudflare's message text.
+      io.stderr(`error: ${describeApiError(err)}\n`);
+      return EXIT_FAILED;
     }
     throw err;
   }

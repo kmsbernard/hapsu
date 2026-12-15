@@ -45,11 +45,14 @@ export class ApiError extends Error {
   override name = "ApiError";
   readonly status: number;
   readonly codes: readonly number[];
+  /** `METHOD /path` of the request, when the error came from one: Hapsu text, no response body. */
+  readonly operation: string | undefined;
 
-  constructor(message: string, status: number, codes: readonly number[] = []) {
+  constructor(message: string, status: number, codes: readonly number[] = [], operation?: string) {
     super(message);
     this.status = status;
     this.codes = codes;
+    this.operation = operation;
   }
 }
 
@@ -316,7 +319,8 @@ export class CloudflareApi {
         err instanceof NetworkRetryError
           ? err.message
           : redactSecrets(err instanceof Error ? err.message : "network error", callSecrets);
-      throw new ApiError(`${method} ${redactPath(path, callSecrets)}: ${msg}`, 0);
+      const operation = `${method} ${redactPath(path, callSecrets)}`;
+      throw new ApiError(`${operation}: ${msg}`, 0, [], operation);
     }
     const res = result.response;
     const text = await res.text();
@@ -1189,9 +1193,11 @@ function apiError(
     notes.push(`attempt ${meta.attempts}`);
   }
   const suffix = notes.length > 0 ? ` (${notes.join("; ")})` : "";
+  const operation = `${method} ${redactPath(path, secrets)}`;
   return new ApiError(
-    `${method} ${redactPath(path, secrets)}: HTTP ${status}${errors ? ` (${errors})` : ""}${suffix}`,
+    `${operation}: HTTP ${status}${errors ? ` (${errors})` : ""}${suffix}`,
     status,
     extractEnvelopeErrorCodes(body),
+    operation,
   );
 }

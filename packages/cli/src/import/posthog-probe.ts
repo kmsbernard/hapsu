@@ -233,9 +233,8 @@ export async function validatePostHogKey(
     return {
       ok: false,
       reason: "unauthorized",
-      detail: exportProbe.detail
-        ? `PostHog rejected the API key (HTTP 401): ${exportProbe.detail}`
-        : `PostHog rejected the API key (HTTP 401) at ${host}. Check that the key is active and matches your PostHog Cloud region.`,
+      // Never PostHog's own text: it can name projects, users or keys (#295).
+      detail: `PostHog rejected the API key (HTTP 401) at ${host}. Check that the key is active and matches your PostHog Cloud region.`,
     };
   }
 
@@ -243,7 +242,7 @@ export async function validatePostHogKey(
     return {
       ok: false,
       reason: "project_not_found",
-      detail: `PostHog project "${options.projectId}" was not found at ${host} (HTTP 404). Check your project ID and PostHog host.`,
+      detail: `The PostHog project was not found at ${host} (HTTP 404). Check your project ID and PostHog host.`,
     };
   }
 
@@ -266,16 +265,14 @@ export async function validatePostHogKey(
     return {
       ok: false,
       reason: "unauthorized",
-      detail: queryProbe.detail
-        ? `PostHog rejected the API key (HTTP 401): ${queryProbe.detail}`
-        : `PostHog rejected the API key (HTTP 401) at ${host}.`,
+      detail: `PostHog rejected the API key (HTTP 401) at ${host}.`,
     };
   }
   if (queryProbe.status === 404) {
     return {
       ok: false,
       reason: "project_not_found",
-      detail: `PostHog project "${options.projectId}" was not found at ${host} (HTTP 404).`,
+      detail: `The PostHog project was not found at ${host} (HTTP 404).`,
     };
   }
 
@@ -304,6 +301,6 @@ export async function validatePostHogKey(
   return {
     ok: false,
     reason: "api_error",
-    detail: `PostHog returned HTTP ${bad.status}${bad.detail ? `: ${bad.detail}` : ""}`,
+    detail: `PostHog returned HTTP ${bad.status}`,
   };
 }

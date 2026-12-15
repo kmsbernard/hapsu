@@ -754,7 +754,9 @@ describe("hapsu import mixpanel", () => {
       Object.assign(h.runs()[0] as object, { error: { name: "Error", message: echo } });
       const { code, output } = await h.run("--attach", "--wait", ...json);
       expect(code).toBe(EXIT_FAILED);
-      expect(output).toContain("seen");
+      // The error text is not shown at all: it can carry vendor responses (#295).
+      expect(output).toContain("with an error of no known code");
+      expect(output).not.toContain("seen");
       expectNoSecrets(output);
     });
 
@@ -1442,8 +1444,8 @@ describe("every failure names its step and a cause category (#295)", () => {
         mixpanel: () => new Response(VENDOR, { status: 401 }),
       }),
       flags: ["--detach"],
-      failure: { step: "probe", cause: "source" },
-      line: "[import] failed at step probe: source",
+      failure: { step: "probe", cause: "source", http_status: 401 },
+      line: "[import] failed at step probe: source, HTTP 401",
       steps: [],
     },
     {
@@ -1479,8 +1481,8 @@ describe("every failure names its step and a cause category (#295)", () => {
           m === "PUT" && path.endsWith("/secrets") ? cfError(403) : undefined,
       }),
       flags: ["--detach"],
-      failure: { step: "secret_put", cause: "cloudflare_auth" },
-      line: "[import] failed at step secret_put: cloudflare_auth",
+      failure: { step: "secret_put", cause: "cloudflare_auth", http_status: 403 },
+      line: "[import] failed at step secret_put: cloudflare_auth, HTTP 403",
       steps: [],
     },
     {
@@ -1628,5 +1630,173 @@ describe("every failure names its step and a cause category (#295)", () => {
       "[import] MIXPANEL_SERVICE_ACCOUNT already stored on hapsu-prod-jobs; not written",
       expect.stringMatching(CREATED),
     ]);
+  });
+
+  describe("round 1 review (#296)", () => {
+    /** Synthetic identifiers and a secret form, as a vendor might echo them. */
+    const ECHO = `project_id=${PROJECT} distinct_id=synthetic_visitor echoed-by-vendor ${PAIR}`;
+    const IDS = /mixpanel-\d{8}T\d{6}Z-[0-9a-f]{8}-w[0-9a-f]{8}/g;
+    /** The whole of both streams, with Hapsu's own run IDs (random hex) taken out. */
+    const expectNoVendorText = (out: { stdout: string; stderr: string }) => {
+      const all = (out.stdout + out.stderr).replace(IDS, "<run>");
+      for (const text of [
+        "synthetic_visitor",
+        "distinct_id",
+        "project_id",
+        PROJECT,
+        "echoed-by-vendor",
+      ]) {
+        expect(all).not.toContain(text);
+      }
+      expectNoSecrets(all);
+    };
+    const both = async (h: () => ReturnType<typeof createHarness>, args: readonly string[]) => ({
+      json: await h().run(...args, "--json"),
+      text: await human(h(), args),
+    });
+
+    it("keeps vendor text and identifiers out of both streams, in both modes", async () => {
+      const cfEcho = (m: string, path: string) =>
+        m === "POST" && path.endsWith("/instances")
+          ? Response.json(
+              { success: false, result: null, errors: [{ code: 10_000, message: ECHO }] },
+              { status: 500 },
+            )
+          : undefined;
+      const scenarios: [string, () => ReturnType<typeof createHarness>, readonly string[]][] = [
+        [
+          "a Mixpanel 401 body",
+          () =>
+            createHarness({
+              env: CREDENTIALS,
+              mixpanel: () => new Response(ECHO, { status: 401 }),
+            }),
+          ["--detach"],
+        ],
+        [
+          "a Cloudflare 500 body",
+          () => createHarness({ env: CREDENTIALS, intercept: cfEcho }),
+          ["--detach"],
+        ],
+        [
+          "a Workflow error with a bracketed identifier",
+          () =>
+            createHarness({
+              env: CREDENTIALS,
+              intercept: erroredOnRead({
+                error: {
+                  name: "Error",
+                  message: `error for distinct_id [synthetic_visitor] ${ECHO}`,
+                },
+                steps: [{ name: "prepare-run-1", type: "step", success: false }],
+              }),
+            }),
+          ["--wait"],
+        ],
+      ];
+      for (const [name, h, flags] of scenarios) {
+        const { json, text } = await both(h, [...ARGS, ...flags]);
+        expect(json.code, name).toBe(EXIT_FAILED);
+        expect(text.code, name).toBe(EXIT_FAILED);
+        expect(JSON.parse(json.stdout).ok, name).toBe(false);
+        expectNoVendorText(json);
+        expectNoVendorText(text);
+        if (name.startsWith("a Workflow")) {
+          expect(JSON.parse(json.stdout)).not.toHaveProperty("error_code");
+          expect(json.stdout).toContain("with an error of no known code");
+        }
+      }
+    });
+
+    it("reports a response body that breaks off while the run is followed, in both modes", async () => {
+      const dropped = (m: string, path: string) =>
+        m === "GET" && /\/instances\/[^/]+$/.test(path)
+          ? new Response(
+              new ReadableStream({
+                pull(controller) {
+                  controller.error(new TypeError("terminated"));
+                },
+              }),
+              { status: 200 },
+            )
+          : undefined;
+      const h = () => createHarness({ env: CREDENTIALS, intercept: dropped });
+      const { json, text } = await both(h, [...ARGS, "--wait"]);
+      expect(json.code).toBe(EXIT_FAILED);
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        ok: false,
+        step: "workflow",
+        cause: "network",
+      });
+      for (const out of [json, text]) {
+        expect(failureLine(out.stderr)).toEqual(["[import] failed at step workflow: network"]);
+      }
+      expect(text.code).toBe(EXIT_FAILED);
+      expect(text.stdout).toBe("");
+    });
+
+    it("a verification mismatch names the status and last step, in both modes", async () => {
+      const h = () => {
+        const harness = createHarness({
+          runs: [
+            {
+              id: "mixpanel-a-w1",
+              status: "complete",
+              params: { source: "mixpanel", action: "verify", mixpanelProjectId: "123" },
+            },
+          ],
+        });
+        Object.assign(harness.runs()[0] as object, {
+          output: {
+            action: "verify",
+            ok: false,
+            verify: { ok: false, checked_pairs: 1, mismatches: [{ day: "2026-06-10" }] },
+          },
+          steps: [{ name: "verify-1", type: "step", success: true }],
+        });
+        return harness;
+      };
+      const { json, text } = await both(h, ["--attach", "mixpanel-a-w1"]);
+      expect(json.code).toBe(EXIT_FAILED);
+      expect(failureFields(JSON.parse(json.stdout))).toEqual({
+        step: "workflow",
+        cause: "verify_mismatch",
+        workflow_status: "complete",
+        last_step: { name: "verify-1", status: "succeeded" },
+      });
+      for (const out of [json, text]) {
+        expect(stepLines(out.stderr)).toEqual([
+          "[import] ImportWorkflow instance mixpanel-a-w1 ended: complete",
+          '[import] failed at step workflow: verify_mismatch, status complete, last step "verify-1" succeeded',
+        ]);
+      }
+      expect(text.code).toBe(EXIT_FAILED);
+    });
+
+    it("a Cloudflare outage before the probe is cloudflare_api, not usage, and keeps exit 2", async () => {
+      const outage = (m: string, path: string) =>
+        m === "GET" && path.endsWith(`/workers/scripts/${INSTANCE}-ingest/settings`)
+          ? Response.json(
+              { success: false, result: null, errors: [{ code: 10_013, message: ECHO }] },
+              { status: 500 },
+            )
+          : undefined;
+      const h = () => createHarness({ env: CREDENTIALS, intercept: outage });
+      const { json, text } = await both(h, [...ARGS, "--detach"]);
+      expect(json.code).toBe(2);
+      expect(failureFields(JSON.parse(json.stdout))).toEqual({
+        step: "probe",
+        cause: "cloudflare_api",
+        http_status: 500,
+      });
+      expect(text.code).toBe(2);
+      for (const out of [json, text]) {
+        expect(failureLine(out.stderr)).toEqual([
+          "[import] failed at step probe: cloudflare_api, HTTP 500",
+        ]);
+      }
+      expectNoVendorText(json);
+      expectNoVendorText(text);
+    });
   });
 });

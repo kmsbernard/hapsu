@@ -249,9 +249,49 @@ export function formatWorkflowError(err: unknown): string {
  */
 export function extractWorkflowErrorCode(err: unknown): string | undefined {
   const text = formatWorkflowError(err);
-  const match = /\[([a-z][a-z0-9_]{1,63})\]/.exec(text);
-  return match?.[1];
+  // Only a code Hapsu emits: any other bracketed word can be vendor text (#295).
+  for (const match of text.matchAll(/\[([a-z][a-z0-9_]{1,63})\]/g)) {
+    const code = match[1] as string;
+    if (KNOWN_WORKFLOW_ERROR_CODES.has(code)) return code;
+  }
+  return undefined;
 }
+
+/**
+ * The `[code]` tags `apps/jobs` writes into a Workflow error: its own (`import-workflow.ts`,
+ * `run-job.ts`) and the container's `error_code` values (`container/src/stage/cli.ts`, the Python
+ * CLI).
+ */
+export const KNOWN_WORKFLOW_ERROR_CODES: ReadonlySet<string> = new Set([
+  "commit_unknown",
+  "config_error",
+  "error",
+  "export_failed",
+  "export_restart_required",
+  "export_timeout",
+  "gdpr_batch_open",
+  "lease_busy",
+  "lease_lost",
+  "mixpanel_auth",
+  "mixpanel_host_unreachable",
+  "nothing_imported",
+  "posthog_auth",
+  "posthog_host_unreachable",
+  "profiles_incomplete",
+  "profiles_restart",
+  "rate_limited",
+  "run_lock_lost",
+  "run_locked",
+  "stale_prepare",
+  "step_budget_exceeded",
+  "step_timeout",
+  "store_error",
+  "terminal",
+  "timezone_mismatch",
+  "transient",
+  "verify_baseline_missing",
+  "verify_failed",
+]);
 
 /**
  * Which source a run imports from. Both share one Workflow, so text about a run must come from the
