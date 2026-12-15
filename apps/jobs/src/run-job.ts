@@ -43,6 +43,13 @@ export const DEFAULT_JOB_STEP_POLICY: JobStepPolicy = {
 /** Time left for the step to return after the process is killed. */
 const KILL_MARGIN_MS = 30_000;
 
+/**
+ * With `noRetryOnTimeout`, the step gives up this long before the Workflows step timeout,
+ * counted from the start of the attempt, so container startup counts too. It is shorter than
+ * KILL_MARGIN_MS, so a container that started quickly still reports its own timeout first.
+ */
+export const STEP_DEADLINE_MARGIN_MS = 15_000;
+
 /** Per-call options of `runJobStep`. All optional; the TTL step uses none. */
 export interface JobStepOptions {
   /**
@@ -50,6 +57,16 @@ export interface JobStepOptions {
    * accepts. The caller decides from `report.ok`, e.g. GDPR's `StalePrepare` commit.
    */
   acceptFailure?: (report: JobReport) => boolean;
+  /**
+   * Fail a timed-out attempt without retry, with this text after the error. Without it, a
+   * timeout is retried like any other missing report. Used where a retry would time out again,
+   * such as the Mixpanel `stage` step (#278). The attempt also has its own deadline,
+   * `STEP_DEADLINE_MARGIN_MS` before the step timeout and measured from the attempt's start,
+   * so a slow container start cannot let the Workflows timeout fire first and retry the step.
+   * A process still running then is replaced by the next container start (`freshContainer`),
+   * which the import rollback does first.
+   */
+  noRetryOnTimeout?: string;
   /** Persist and log this instead of the job's report, to keep step output small and fixed. */
   summarize?: (report: JobReport) => JobReport;
   /**
@@ -157,7 +174,8 @@ export async function runJobAttempt(
  *   error; other exit 1 failures and exit 2 throw NonRetryableError, unless
  *   `options.acceptFailure` takes the report, which is then returned.
  * - A missing report (timeout, kill, lost container, start failure) throws a plain error,
- *   which Workflows retries per `policy.retries`. Retries start from a fresh container so a
+ *   which Workflows retries per `policy.retries`. With `options.noRetryOnTimeout`, a timeout
+ *   throws NonRetryableError (`[step_timeout]`) instead. Retries start from a fresh container so a
  *   stray earlier attempt cannot keep running beside the new one.
  * - The step result holds the redacted report (or its summary) and the command arguments,
  *   never the environment. The caller stops the container with `stopContainerStep` in a
@@ -181,15 +199,23 @@ export async function runJobStep(
     name,
     { retries: policy.retries, timeout: policy.timeoutMs },
     async (ctx): Promise<JobStepResult> => {
-      const result = await runJobAttempt(
-        runner,
-        name,
-        command,
-        policy.timeoutMs,
-        ctx.attempt,
-        options,
-      );
-      if (result.kind === "retryable") throw new Error(`${name}: ${result.reason}`);
+      const hint = options.noRetryOnTimeout;
+      const timeoutError = () =>
+        new NonRetryableError(
+          `${name}: [step_timeout] timed out at the ${Math.round(policy.timeoutMs / 60_000)}-minute step limit, not retried. ${hint}`,
+        );
+      const attempt = runJobAttempt(runner, name, command, policy.timeoutMs, ctx.attempt, options);
+      const result =
+        hint === undefined
+          ? await attempt
+          : await withDeadline(attempt, policy.timeoutMs - STEP_DEADLINE_MARGIN_MS, () => {
+              log("jobs.step.deadline", { step: name, job: command.job, attempt: ctx.attempt });
+              return timeoutError();
+            });
+      if (result.kind === "retryable") {
+        if (result.run.timedOut && hint !== undefined) throw timeoutError();
+        throw new Error(`${name}: ${result.reason}`);
+      }
       if (result.kind === "terminal") {
         const codeTag = result.errorCode ? `[${result.errorCode}] ` : "";
         throw new NonRetryableError(
@@ -213,6 +239,17 @@ export async function runJobStep(
       rollbackConfig: rollback.config,
     },
   );
+}
+
+/** Settles like `promise`, or rejects with `onDeadline()` after `ms`, whichever comes first. */
+function withDeadline<T>(promise: Promise<T>, ms: number, onDeadline: () => Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(onDeadline()), ms);
+  });
+  // The attempt may still settle after the deadline; nothing waits for it then.
+  promise.catch(() => {});
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
 /**

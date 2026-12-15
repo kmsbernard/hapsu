@@ -1,6 +1,7 @@
 // spec: 6.9.mixpanel
 import { introspectWorkflowInstance, runInDurableObject } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+import { env, type WorkflowStep } from "cloudflare:workers";
+import { NonRetryableError } from "cloudflare:workflows";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { CLI_PATH, type JobsContainer } from "../src/container.ts";
 import type { Env } from "../src/env.ts";
@@ -10,8 +11,14 @@ import {
   rateLimitSleepSeconds,
   stagePrepareRunCommand,
 } from "../src/import-commands.ts";
-import { MAX_RATE_LIMIT_WAITS, validateImportParams } from "../src/import-workflow.ts";
-import { redact, redactions } from "../src/jobs.ts";
+import {
+  IMPORT_STAGE_POLICY,
+  MAX_RATE_LIMIT_WAITS,
+  mixpanelStageTimeoutHint,
+  validateImportParams,
+} from "../src/import-workflow.ts";
+import { type JobCommand, type JobRun, redact, redactions } from "../src/jobs.ts";
+import { type JobRunner, runJobStep, STEP_DEADLINE_MARGIN_MS } from "../src/run-job.ts";
 import {
   attachFake,
   FakeContainer,
@@ -324,5 +331,136 @@ describe("ImportWorkflow with source: mixpanel", { timeout: 30_000 }, () => {
     expect(ran.filter((l) => l === "refresh-lock")).toHaveLength(MAX_RATE_LIMIT_WAITS);
     expect(ran).toContain("cleanup-run");
     expect(logged()).toContain("[rate_limited]");
+  });
+});
+
+describe("a Mixpanel stage step that hits the 30-minute limit (#278)", () => {
+  it.each([
+    [5, "Rerun with --batch-days 2 (this run used 5)."],
+    [4, "Rerun with --batch-days 2 (this run used 4)."],
+    [3, "Rerun with --batch-days 1 (this run used 3)."],
+    [2, "Rerun with --batch-days 1 (this run used 2)."],
+    [30, "Rerun with --batch-days 15 (this run used 30)."],
+    [1, "The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help."],
+  ])("with --batch-days %i names what to rerun with", (batchDays, hint) => {
+    expect(mixpanelStageTimeoutHint(batchDays)).toBe(hint);
+  });
+
+  const run = (timedOut: boolean): JobRun => ({
+    exitCode: 137,
+    stdout: "",
+    stderrTail: "",
+    durationMs: IMPORT_STAGE_POLICY.timeoutMs - 30_000,
+    timedOut,
+    reusedContainer: true,
+  });
+  /** Calls the step like Workflows does: up to `retries.limit` retries unless the error is NonRetryable. */
+  function retryingStep(): { step: WorkflowStep; attempts: () => number } {
+    let attempts = 0;
+    const step = {
+      do: async <T>(
+        _name: string,
+        config: { retries: { limit: number } },
+        cb: (ctx: { attempt: number }) => Promise<T>,
+      ) => {
+        for (;;) {
+          attempts++;
+          try {
+            return await cb({ attempt: attempts });
+          } catch (error) {
+            if (error instanceof NonRetryableError || attempts > config.retries.limit) throw error;
+          }
+        }
+      },
+    } as unknown as WorkflowStep;
+    return { step, attempts: () => attempts };
+  }
+  const runner = (timedOut: boolean): JobRunner => ({
+    runJob: async () => run(timedOut),
+    stop: async () => ({ wasRunning: false }),
+  });
+  const command: JobCommand = { runner: "node-stage", job: "stage", args: [] };
+
+  it("fails the run once, without retry, and names a smaller --batch-days", async () => {
+    const { step, attempts } = retryingStep();
+    const error = await runJobStep(step, runner(true), "stage b066", command, IMPORT_STAGE_POLICY, {
+      noRetryOnTimeout: mixpanelStageTimeoutHint(5),
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NonRetryableError);
+    expect(attempts()).toBe(1);
+    expect((error as Error).message).toBe(
+      "stage b066: [step_timeout] timed out at the 30-minute step limit, not retried. Rerun with --batch-days 2 (this run used 5).",
+    );
+  });
+
+  it("fails without retry when the runner has not returned at the deadline (slow start)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { step, attempts } = retryingStep();
+      let calls = 0;
+      const stuck: JobRunner = {
+        runJob: () => {
+          calls++;
+          return new Promise<JobRun>(() => {});
+        },
+        stop: async () => ({ wasRunning: true }),
+      };
+      let settled: unknown;
+      const pending = runJobStep(step, stuck, "stage b001", command, IMPORT_STAGE_POLICY, {
+        noRetryOnTimeout: mixpanelStageTimeoutHint(5),
+      }).then(
+        () => {
+          settled = "resolved";
+        },
+        (e: unknown) => {
+          settled = e;
+        },
+      );
+      const deadline = IMPORT_STAGE_POLICY.timeoutMs - STEP_DEADLINE_MARGIN_MS;
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(settled).toBeInstanceOf(NonRetryableError);
+      expect((settled as Error).message).toBe(
+        "stage b001: [step_timeout] timed out at the 30-minute step limit, not retried. Rerun with --batch-days 2 (this run used 5).",
+      );
+      // Before the Workflows step timeout (30 minutes from the attempt's start), and only once.
+      expect(deadline).toBeLessThan(IMPORT_STAGE_POLICY.timeoutMs);
+      expect(attempts()).toBe(1);
+      expect(calls).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still retries a lost container that did not time out", async () => {
+    const { step, attempts } = retryingStep();
+    const error = await runJobStep(
+      step,
+      runner(false),
+      "stage b066",
+      command,
+      IMPORT_STAGE_POLICY,
+      {
+        noRetryOnTimeout: mixpanelStageTimeoutHint(5),
+      },
+    ).catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(NonRetryableError);
+    expect(attempts()).toBe(IMPORT_STAGE_POLICY.retries.limit + 1);
+  });
+
+  it("retries a timeout as before when the step does not opt out", async () => {
+    const { step, attempts } = retryingStep();
+    const error = await runJobStep(
+      step,
+      runner(true),
+      "stage b001",
+      command,
+      IMPORT_STAGE_POLICY,
+    ).catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(NonRetryableError);
+    expect((error as Error).message).toBe("stage b001: timed out");
+    expect(attempts()).toBe(IMPORT_STAGE_POLICY.retries.limit + 1);
   });
 });
