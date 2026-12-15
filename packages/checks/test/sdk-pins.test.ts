@@ -91,6 +91,12 @@ describe("SDK guide version pins", () => {
       (sender) => v1Adapted || !(sender.protocol === "posthog" && sender.id.endsWith("-v1")),
     );
     expect(documented.size).toBeGreaterThan(0);
+    // Both PostHog RN rows must stay documented; iterating only documented keys would miss a removed row.
+    expect(documented.has("posthog-react-native"), "posthog-react-native row").toBe(true);
+    expect(
+      documented.has("posthog-react-native (legacy)"),
+      "posthog-react-native (legacy) row",
+    ).toBe(true);
     for (const [key, versions] of documented) {
       const pinned = new Set(
         senders

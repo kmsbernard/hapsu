@@ -5,8 +5,10 @@
  * Android emulator (13/13 scenarios) and iOS simulator (12/12 required),
  * summarized in docs/evidence/rn-error-retries.md. iOS confirms the
  * RN 400/401/413/429/503 behavior below; its optional long 401 run was not performed.
+ * The PostHog RN column was measured on 4.87.3 and re-measured unchanged on 4.90.1
+ * (7 retry scenarios on each platform, #276).
  *
- * | Status | Segment RN 2.24.2              | segment-analytics-python 2.4.0           | posthog-react-native 4.87.3 (@posthog/core 1.69) | posthog (Python) 7.91          |
+ * | Status | Segment RN 2.24.2              | segment-analytics-python 2.4.0           | posthog-react-native 4.90.1 (@posthog/core 1.69) | posthog (Python) 7.91          |
  * |--------|--------------------------------|------------------------------------------|--------------------------------------------------|--------------------------------|
  * | 2xx    | dequeued                       | done                                     | dequeued (any 2xx)                               | done (only 200)                |
  * | 400    | dropped on first attempt       | dropped                                  | dropped on first attempt                         | dropped                        |

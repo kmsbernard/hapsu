@@ -471,14 +471,14 @@ All three SDK protocols land in the exact same `events` and `identity_edges` tab
 ### HTTP Error Responses & Measured SDK Retry Behavior
 
 > [!NOTE]
-> **Retry summary:** Revoked/unknown keys return `401`, and keys over byte quota return `429` (`quota_exceeded`, `Retry-After <= 60 s`). PostHog legacy RN (`4.87.3`), Python (`7.91.4` / `8.15.2` / `8.17.4`), and `posthog-node` (`6.8.3` / `6.10.0`) drop after 4 attempts; `posthog-react-native` `5.1.0` honors `Retry-After` and persists across restarts. Segment RN `2.24.2` retries up to its cap; Segment Python re-queues for up to 30 min. **Do not use Segment RN `<= 2.22.x`** (retries `401` indefinitely).
+> **Retry summary:** Revoked/unknown keys return `401`, and keys over byte quota return `429` (`quota_exceeded`, `Retry-After <= 60 s`). PostHog legacy RN (`4.87.3` / `4.90.1`), Python (`7.91.4` / `8.15.2` / `8.17.4`), and `posthog-node` (`6.8.3` / `6.10.0`) drop after 4 attempts; `posthog-react-native` (`5.1.0` / `5.2.4`) honors `Retry-After` and persists across restarts. Segment RN `2.24.2` retries up to its cap; Segment Python re-queues for up to 30 min. **Do not use Segment RN `<= 2.22.x`** (retries `401` indefinitely).
 
 <details>
 <summary>Expand Segment &amp; PostHog HTTP error &amp; retry matrix</summary>
 
 Shell error responses return a stable JSON code `{"error":"<code>"}` with no echoed request content. PostHog live ingest rejection of `historical_migration: true` (evaluated only after write-key authentication succeeds) returns a PostHog-shaped `400` validation error `{"type":"validation_error","code":"historical_migration_not_supported","detail":"...","attr":"historical_migration"}` directing operators to `hapsu import posthog`.
 
-| HTTP | Error code(s) | Cause | Segment RN `2.24.2` (Android & iOS) | Segment Python `2.4.0` | PostHog RN `4.87.3` (Android & iOS) | PostHog Python `7.91.4` |
+| HTTP | Error code(s) | Cause | Segment RN `2.24.2` (Android & iOS) | Segment Python `2.4.0` | PostHog RN `4.87.3` / `4.90.1` (Android & iOS) | PostHog Python `7.91.4` |
 |---|---|---|---|---|---|---|
 | `400` | `malformed_body`, `bad_gzip`, `read_failed`, `historical_migration_not_supported` | Invalid JSON, missing batch array, corrupt gzip, or PostHog `historical_migration: true` on live ingest | Dropped on 1st attempt | Dropped | Dropped on 1st attempt | Dropped |
 | `401` | `missing_write_key`, `unknown_write_key` | Missing or revoked/unknown key | Dropped on 1st attempt (Android: 0 retries over 608 s) | Dropped | Dropped on 1st attempt | Dropped |
@@ -501,7 +501,7 @@ Mixpanel routes (`/track`, `/engage`, `/groups`) return `{"status": 0, "error": 
 <details>
 <summary>Expand Mixpanel measured SDK retry matrix</summary>
 
-| Case | Hapsu response | Web `2.87.0` (batched / unbatched) | Python `5.6.0` | RN iOS `4.1.0` (66 s window) | RN Android `4.1.0` (66 s window) | RN JS `4.1.0` (66 s window) |
+| Case | Hapsu response | Web `2.87.0` (batched / unbatched) | Python `5.6.0` | RN iOS `4.1.0` / `4.1.1` (66 s window) | RN Android `4.1.0` / `4.1.1` (66 s window) | RN JS `4.1.0` / `4.1.1` (66 s window) |
 |---|---|---|---|---|---|---|
 | Unknown/missing token or undecodable body (`malformed_body`, `bad_gzip`) | `200` `{"status": 0, "error": "..."}` | Dropped on 1st attempt / Dropped on 1st attempt | 1 attempt, raises `MixpanelException` | Dropped on 1st attempt (0 resends over 65 s) | Dropped on 1st attempt (0 resends over 65 s) | Dropped on 1st attempt (0 resends over 65 s) |
 | Truncated upload (`read_failed`) | `400` `{"status": 0, "error": "read_failed"}` | Dropped on 1st attempt / Dropped | 1 attempt, raises `MixpanelException` | Retried (2 attempts; recovers on transient) | Retried (2 attempts; recovers on transient) | 1 attempt (drops 1st record, keeps rest) |
