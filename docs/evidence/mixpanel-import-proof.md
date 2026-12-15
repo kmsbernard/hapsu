@@ -94,12 +94,10 @@ The first dispatch for #282 and #283 ([run 49597567699](https://github.com/kmsbe
 
 Promoted only what Check D checked on live rows; the table headings name it.
 
-- `6.9.mixpanel`: `project_id`; `event_id` from the exported `$insert_id`; `__ingest_ts` equal to `received_at`; `sent_at` `NULL`; time columns that pass the §6.3 invariants.
+- `6.9.mixpanel`: `project_id`; `event_id` from the exported `$insert_id`; `__ingest_ts` equal to `received_at`; `sent_at` `NULL`; time columns that pass the §6.3 invariants; `distinct_id_kind` on the imported seed rows ([#283](https://github.com/kmsbernard/hapsu/issues/283), [run 49607267229](https://github.com/kmsbernard/hapsu/actions/runs/49607267229)); `identity_edges` for the deduplicated `observed` edge asserted exactly ([#282](https://github.com/kmsbernard/hapsu/issues/282), [run 49607267229](https://github.com/kmsbernard/hapsu/actions/runs/49607267229); `$merge` exportability stays `[unverified]`).
 - `6.9.mixpanel-profiles`: `event_kind` / `event_name`; `distinct_id`; the seed's asserted `$set` traits (`$email`, `$name`, `plan`, `seed_name`; the date-shaped v1 `seed_day` is excluded from expectations); `received_at` and `__ingest_ts` at `S` midnight UTC; `occurred_at` inside `[S - 30 days, S]`. `--verify` passed, but its profile reconciliation stays Proposed.
 
 Everything else stays Proposed, including the following:
-- `distinct_id_kind`: the merged form was measured by the Check B shape run. Checks B, C and D now assert it on imported rows ([#283](https://github.com/kmsbernard/hapsu/issues/283)), and live Check D passed it on 2026-12-15 (above). Promoting the row is left to the maintainer.
-- `identity_edges`: live Check D asserted the stored edge exactly on 2026-12-15 (above, [#282](https://github.com/kmsbernard/hapsu/issues/282)). Promoting the row is left to the maintainer.
 - `received_at = s`: only the invariants were checked, not the exact choice between `s` and `t`.
 - Server-key stripping, geo, the timezone guards, and discards.
 - Profile push-token removal, deduplication and the incremental marker.
