@@ -178,7 +178,7 @@ Anything not listed follows the live `/track` mapping (spec 6.3) through the sam
 | `context.ip` | NULL; no sampled or probed row carried an IP |
 | `source_protocol` | `mixpanel` |
 
-**Strip after use** (otherwise they stay in `properties` [run]): `$import` (on `/import` rows, measured §3.8.1), `$mp_api_endpoint`, `$mp_api_timestamp_ms`, `$mp_event_size`, `$mp_raw_user_agent`, `mp_processing_time_ms`, `mp_country_code`, `$region`, `$city`. The sample also shows `$distinct_id_before_identity`, `$is_reshuffled` and `$preshuffle_distinct_id`; strip them once confirmed to be server-added.
+**Strip after use** (otherwise they stay in `properties` [run]): `$import` (on `/import` rows, measured §3.8.1), `$mp_api_endpoint`, `$mp_api_timestamp_ms`, `$mp_event_size`, `$mp_raw_user_agent`, `mp_processing_time_ms`, `mp_country_code`, `$region`, `$city`. The ID merge keys `$distinct_id_before_identity`, `$is_reshuffled` and `$preshuffle_distinct_id` are stripped as well (confirmed server-added 2026-12-15, #284).
 
 **Deduplication limits**
 - React Native SDKs send no `$insert_id`, so live rows get `h1:` IDs while exported rows carry Mixpanel's ID. An event sent to **both** systems does not collapse. As with PostHog, the guide must say: no dual sending.

@@ -241,15 +241,22 @@ const ROW_TESTS: Record<(typeof COVERED_ROWS)[number], () => Promise<void>> = {
   },
 
   "6.9.mixpanel#keys-mixpanel-added-on-its-servers": async () => {
-    const kept = {
+    // `$import` marks `/import` rows. The ID merge keys are on events Mixpanel's ID merge rewrote
+    // (#284). Each is dropped on its own and together.
+    const added = {
+      $import: true,
       $distinct_id_before_identity: "$device:device-1",
       $is_reshuffled: true,
-      $preshuffle_distinct_id: "x",
+      $preshuffle_distinct_id: "$device:device-1",
     };
-    const { row: r } = await row(stored({ ...kept, $import: true }));
-    // `$import` marks `/import` rows and is dropped. The last three stay until live measurement
-    // confirms that Mixpanel adds them.
-    expect(r.properties).toEqual({ $insert_id: "insert-1", amount: 4200, ...kept });
+    const base = { $insert_id: "insert-1", amount: 4200 };
+    for (const [key, value] of Object.entries(added)) {
+      expect((await row(stored({ [key]: value }))).row.properties).toEqual(base);
+    }
+    const { row: r } = await row(stored(added));
+    expect(r.properties).toEqual(base);
+    // Dropped after use: the receive stamp still sets `received_at`.
+    expect(r.received_at).toBe(iso(S));
   },
 
   "6.9.mixpanel#identity-edges": async () => {
