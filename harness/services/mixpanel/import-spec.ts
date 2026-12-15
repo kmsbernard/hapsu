@@ -161,6 +161,11 @@ function buildSlice(options: {
         kind: "track",
         name: "product_viewed",
         user: ids.anonDistinctId,
+        // Sent anonymously. Once event #2 links the device, Mixpanel's ID merge can rewrite the
+        // exported `distinct_id` and `$user_id` to the seed user, at a time Mixpanel chooses (still
+        // `$device:` 60 s after sending on scratch, merged on the seeded day 2026-12-12 by
+        // 2026-12-15). Either form is accepted; any third ID fails.
+        users: [ids.anonDistinctId, ids.userId],
         properties: {
           hapsu_harness: baseTag,
           $device_id: ids.deviceId,
