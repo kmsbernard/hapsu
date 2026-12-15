@@ -52,7 +52,7 @@ Both imported identity edges are `observed` from `$device:<device>` to the seed 
 |---|---|
 | Total runtime | 348.6 s (09:30:25Z to 09:36:14Z) |
 | Estimated cost | **0.095 USD** against the 1 USD ceiling. The runner's model: 2 `standard-2` containers for the whole runtime, plus 0.07 USD fixed for requests, R2, catalog and Basin operations, at Cloudflare list prices. This is not a billed amount |
-| Teardown | clean by the runner's own check. No independent Cloudflare API listing was made after the run: this session has no Cloudflare credential, and the token stays in the repository secret |
+| Teardown | clean by the runner's own check. An independent read-only Cloudflare API listing on 2026-12-15 found nothing of the instance. Hapsu resources remaining: `hapsu-docs` (3 Workers, 1 R2 bucket, 3 container applications, 3 Workflows, 2 pipelines, 2 streams, 2 sinks) and `hapsu-seg-rx-f62435` (1 Worker). Also present: 1 Worker and 2 R2 buckets outside Hapsu. The account has no D1 databases or queues |
 
 ### Open questions from Check D (not failures)
 
