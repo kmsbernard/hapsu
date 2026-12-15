@@ -284,7 +284,7 @@ Time breakdown, derived as in the rc.5 follow-up (R2 chunk upload times and per-
 
 ### Stage step of one day, `--batch-days 1`
 
-The day is 2026-11-07: 2026-11-03..07 streamed the most lines of the 73 rehearsal batches, and 2026-11-07 has the most distinct events of its 5 days. No per-day distinct counts outside this batch were recorded, so it is the busiest day known, not proven the busiest of the year.
+The day is 2026-11-07: 2026-11-03..07 streamed the most lines of the 73 rehearsal batches, and 2026-11-07 has the most distinct events of its 5 days. This report has no complete daily series of distinct counts across all 363 days (only a few days, such as 2026-03-01..05 above, have them), so 2026-11-07 is the busiest known day of the densest batch, not proven the busiest of the year.
 
 | Measure | 2026-11-07, `--batch-days 1` |
 |---|---|
@@ -300,13 +300,13 @@ The day is 2026-11-07: 2026-11-03..07 streamed the most lines of the 73 rehearsa
 
 Owner decision (2026-12-15): v0 supports Mixpanel imports up to 50 million events a month, about 1.6 million a day.
 
-Model, for a project whose export does not repeat rows: a batch of `b` days streams about `(b + 2.1) × N` lines for `N` events a day (1 look-back day from the filter's `F - 1 day` bound, plus the 1.1 look-ahead share measured in the #268 b2 check) and keeps `b × N` rows. The two steps above measured 120 to 150 µs per streamed line and 71 to 78 µs per row inside the batch for sort, chunking and upload [m]. The 2.1 is cautious: in the sample's filtered requests the extra lines were 0.97 per in-batch line for the 1-day batch and 2.0 batch-days' worth for the 5-day batch [m].
+Model, for a project whose export does not repeat rows: a batch of `b` days streams about `(b + 2.1) × N` lines for `N` events a day (1 look-back day from the filter's `F - 1 day` bound, plus the 1.1 look-ahead share measured in the #268 b2 check) and keeps `b × N` rows. The two steps above measured 120 to 150 µs per streamed line and 71 to 78 µs per row inside the batch for sort, chunking and upload [m]. The 2.1 is cautious: in the sample's filtered requests the extra lines were 0.97 per in-batch line for the 1-day batch and 2.0 batch-days' worth for the 5-day batch [m]. Step times use the rate pairs 120/78 µs and 150/78 µs (per streamed line / per kept row). The volume columns use the slower pair, 150/78 µs, except where a range is given.
 
 | `--batch-days` | Step time at 1.6M events a day [e] | Largest daily volume inside 900 s [e] | Largest inside 1,800 s [e] |
 |---|---|---|---|
 | 1 | about 720 to 870 s | about 1.66M to 2.0M | about 3.3M to 4.0M |
-| 2 | about 1,100 to 1,230 s | about 1.17M | about 2.3M |
-| 5 | about 1,650 to 2,330 s | about 620k | about 1.2M |
+| 2 | about 1,040 to 1,230 s | about 1.17M | about 2.3M |
+| 5 | about 1,990 to 2,330 s, over the 1,800 s limit | about 620k | about 1.2M |
 
 - **1.6 million events a day fits one stage step at `--batch-days 1`** [e]: 3 to 20% under the 900-second target and 2.1x to 2.5x under the 30-minute limit. A 1.4x run-to-run spread, as seen on rc.4, would still leave the step at about 1,220 s.
 - Memory: a 1-day batch of 1.6 million rows keeps fewer rows than the 5-day batch above (3.99 million, peak 2,124 MiB of 6 GiB) [e].
