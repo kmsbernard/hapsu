@@ -250,3 +250,136 @@ Not run. A profile import has no date window: each run fetches every profile (ab
 | **Total** | | **about 0.08 USD** of the 0.40 USD approved |
 
 `hapsu teardown --name hapsu-mx268ewg438 --yes` (rc.5) finished in 28 s and reported `leftovers: []`. It deleted 3 Workers, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams and the bucket with its catalog and both tables. An independent check through the Cloudflare API afterwards found no Worker, bucket, container application, Workflow, pipeline, stream, sink or Durable Object namespace of the instance, and no registry entry. The account held only what it held before (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu).
+
+## Filtered stage step (2026-12-15)
+
+A second short measurement for [#268](https://github.com/kmsbernard/hapsu/issues/268) and the profile part of the #244 rerun box, after the receive-stamp `where` filter (#287) merged. One disposable instance, `hapsu-mx268fku0wk3`, was created with `hapsu init --disposable --teardown-on-failure --source repo` from `main` at `e84922d` at 13:17Z, so the Workers, the jobs image and the import CLI all carry the filter (#280, #281, #287 and #289 included). No live traffic. Source: the read-only `mixpanel/sample` project, US region, `UTC` (the timezone probe matched 700 recent events). The owner approved 0.32 USD for the stage measurement and, separately, the profile check (first 0.35 USD, raised to 0.42 USD before the second profile run), with at most 0.50 USD for both together. Tags: **[m]** measured, **[e]** estimated.
+
+### Stage step of 2026-11-03..07, default `--batch-days` (5)
+
+`--no-profiles --no-watermark`, the same batch as the rc.5 follow-up above.
+
+| Measure | rc.5, no filter | `main`, filter |
+|---|---|---|
+| Lines streamed | 8,008,402 | **5,592,636** (70%) |
+| Bytes received by the import container | 1,096 MB | 801 MB |
+| Rows inside the batch | 3,989,325 | 3,989,325 |
+| `outside_range` | 4,019,077 | 1,603,311 |
+| `repeated_rows` | 3,223,315 | 3,223,315 |
+| Stored events | 766,010 | **766,010** |
+| Stored edges / repeat edges deduplicated | 15,241 / 3,810,560 | 15,241 / 3,810,560 |
+| Chunks | 60 | 60 |
+| Stage step time | 1,594 s (89%) | **1,124 s (62%)**, attempt 1, inside the 30-minute limit |
+| Peak container memory / disk | 2,117 MiB / 1.69 GB | 2,124 MiB / 1.69 GB (minute peak, during the sort) |
+
+The stored count matches the unfiltered run: `--verify` over the 5 days found 766,010 distinct exported events and 766,010 in Hapsu, over 729 (day, event name) pairs, with 0 mismatches and 0 surplus. Per day: 144,219, 149,806, 152,867, 156,567 and 162,551.
+
+Time breakdown, derived as in the rc.5 follow-up (R2 chunk upload times and per-minute container metrics):
+
+| Phase | rc.5 | `main`, filter |
+|---|---|---|
+| Download and parse | about 1,240 s (78%) | **about 840 s (75%)**. CPU at 99.7% of the one vCPU in every full minute, about 0.95 MB/s, about 6,660 lines/s (150 µs per line) |
+| Sort (5 event days) | about 167 s (10%) | about 124 s (11%): 24.0, 24.9, 24.9 and 25.4 s before days 2 to 5, the first day estimated like them |
+| Chunk build and upload | about 184 s (12%) | about 160 s (14%): 122 s for the 55 event chunks, 35 s for the 5 edge days, 4 s for the manifest, verify baselines and exit |
+
+### Stage step of one day, `--batch-days 1`
+
+The day is 2026-11-07: 2026-11-03..07 streamed the most lines of the 73 rehearsal batches, and 2026-11-07 has the most distinct events of its 5 days. This report has no complete daily series of distinct counts across all 363 days (only a few days, such as 2026-03-01..05 above, have them), so 2026-11-07 is the busiest known day of the densest batch, not proven the busiest of the year.
+
+| Measure | 2026-11-07, `--batch-days 1` |
+|---|---|
+| Lines streamed / bytes received | 1,471,200 / about 189 MB |
+| Rows inside the batch / `outside_range` | 748,310 / 722,890 |
+| `repeated_rows` | 585,759 |
+| Events / edges | 162,551 / 3,146. All 13 chunks were identical to the 5-day run's chunks for that day and were skipped at load, so the stage step did its full work and no rows were loaded |
+| Stage step time | **235 s (13%)**, attempt 1 |
+| Breakdown | download and parse about 176 s (8,360 lines/s, 120 µs per line); sort about 25 s; event chunks 25 s; edge chunk 8 s; manifest and exit 1 s |
+| Peak container memory | 1,325 MiB |
+
+### What the supported volume rests on
+
+Owner decision (2026-12-15): v0 supports Mixpanel imports up to 50 million events a month, about 1.6 million a day.
+
+Model, for a project whose export does not repeat rows: a batch of `b` days streams about `(b + 2.1) × N` lines for `N` events a day (1 look-back day from the filter's `F - 1 day` bound, plus the 1.1 look-ahead share measured in the #268 b2 check) and keeps `b × N` rows. The two steps above measured 120 to 150 µs per streamed line and 71 to 78 µs per row inside the batch for sort, chunking and upload [m]. The 2.1 is cautious: in the sample's filtered requests the extra lines were 0.97 per in-batch line for the 1-day batch and 2.0 batch-days' worth for the 5-day batch [m]. Step times use the rate pairs 120/78 µs and 150/78 µs (per streamed line / per kept row). The volume columns use the slower pair, 150/78 µs, except where a range is given.
+
+| `--batch-days` | Step time at 1.6M events a day [e] | Largest daily volume inside 900 s [e] | Largest inside 1,800 s [e] |
+|---|---|---|---|
+| 1 | about 720 to 870 s | about 1.66M to 2.0M | about 3.3M to 4.0M |
+| 2 | about 1,040 to 1,230 s | about 1.17M | about 2.3M |
+| 5 | about 1,990 to 2,330 s, over the 1,800 s limit | about 620k | about 1.2M |
+
+- **1.6 million events a day fits one stage step at `--batch-days 1`** [e]: 3 to 20% under the 900-second target and 2.1x to 2.5x under the 30-minute limit. A 1.4x run-to-run spread, as seen on rc.4, would still leave the step at about 1,220 s.
+- Memory: a 1-day batch of 1.6 million rows keeps fewer rows than the 5-day batch above (3.99 million, peak 2,124 MiB of 6 GiB) [e].
+- Not measured: a project without repeats, any day with more than 162,551 distinct events, and any step with more than 5.6 million streamed lines.
+
+### #244: profile rerun, attempted
+
+The plan was two full profile snapshots on the same instance, each with `--from 2026-11-07 --to 2026-11-07 --batch-days 1 --no-watermark` and profiles on, so the snapshot day `S` was 2026-11-07 both times. Run 1 **errored** and loaded no profiles:
+
+| Step | Time | Result |
+|---|---|---|
+| Stage of the event day 2026-11-07 | 290 s | ok (235 s an hour earlier for the same day, above) |
+| Plan, load and finalize of that day | 8 s | ok, every chunk skipped |
+| Fetch profile pages 0 to 99 (4 steps of 25 pages, paced at 61 s) | 25 to 26 min each, 1 h 43 min in total | ok |
+| Fetch profile pages 100 to 124 | 39 min, 3 attempts | failed: `Network connection lost.` after 20 min, then `Connection closed: this Durable Object instance is no longer active` after 10 s, then `WorkflowInternalError` after 16 min |
+
+The errors came from the Cloudflare platform, not from Mixpanel (no 401, 403 or 429). The fetch step allows 2 retries, so the Workflow failed and discarded the 100 pages fetched before. Run 1 cost 0.145 USD. Two complete runs after it would have taken the profile check to about 0.52 USD, over its 0.42 USD limit, so run 2 was not started. **Profile rerun idempotency stays unverified.**
+
+### Cost and teardown
+
+| Item | Usage | Cost (no free allowance) |
+|---|---|---|
+| Stage measurement: import container | 10,199 GiB-s memory, 1,369 vCPU-s, 20,399 GB-s disk | 0.054 USD |
+| Profile attempt: import container | 52,317 GiB-s memory, 321 vCPU-s, 104,635 GB-s disk | 0.145 USD |
+| R2 operations, whole session | about 840 Class A, about 390 Class B | under 0.01 USD at list price |
+| Workers, R2 SQL, storage | a few queries, under 1 GB stored for 3 h | about 0 USD |
+| **Total** | | **about 0.20 USD** (stage measurement 0.054 of 0.32 approved; profile attempt 0.145 of 0.42) |
+
+`hapsu teardown --name hapsu-mx268fku0wk3 --yes` (from the same checkout) finished in 56 s at 16:19Z and reported `leftovers: []`. It deleted 3 Workers, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams, 3 registry images and the bucket with its catalog. An independent listing through the Cloudflare API afterwards showed no Worker, bucket, container application, Workflow, pipeline, stream, sink, Durable Object namespace or registry image of the instance. The account held only what it held before (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu).
+
+## Profile rerun check (2026-12-15, second attempt)
+
+A second try at the profile part of the #244 rerun box, after the profile fetch retry (#292) and the import step reporting (#295) merged. One disposable instance, `hapsu-mx244pc17ml4`, was created at 18:47Z with `hapsu init --disposable --teardown-on-failure --source repo` from `main` at `d9a5201`, so the Workers, the jobs image and the import CLI all carry both changes. No live traffic. Source: the read-only `mixpanel/sample` project, US region, `UTC` (the probe matched 702 recent events; 185,813 profiles). The owner approved 0.50 USD measured for two complete runs.
+
+The plan was two full profile snapshots with the same command, `--from 2026-03-01 --to 2026-03-01 --batch-days 1 --no-watermark` with profiles on (snapshot day `S` = 2026-03-01), then a comparison of physical with distinct profile rows after each run. The CLI has no profiles-only mode, so one small event day came along.
+
+### Run 1
+
+The first start at 18:50Z stopped in the CLI probe before any Workflow existed (`Mixpanel export 2026-12-13..2026-12-14: no data for 120s`, reported as step `probe`, cause `source`). An immediate restart passed. Run 1 then ran from 18:54Z to 21:36Z (2 h 42 min) and **errored**:
+
+| Step | Attempts | Time | Result |
+|---|---|---|---|
+| Stage, plan, load and finalize of 2026-03-01 | 1 each | 18:55 to 18:57 | ok |
+| `fetch-profiles` p0 (pages 0 to 24) | 1 | 24 min 56 s | ok |
+| `fetch-profiles` p25 (pages 25 to 49) | 1 | 26 min 0 s | ok |
+| `fetch-profiles` p50 (pages 50 to 74) | 5 | 1 h 48 min | failed, the Workflow rolled back |
+
+| p50 attempt | Duration | Error | Wait before the next attempt |
+|---|---|---|---|
+| 1 | 30 min 0 s | `Attempt failed due to internal workflows error` | 0 |
+| 2 | 26 min 1 s | `Attempt failed due to internal workflows error` | 0 |
+| 3 | 7 min 2 s | `Network connection lost.` | 8 min 3 s |
+| 4 | 25 min 58 s | `Attempt failed due to internal workflows error` | 0 |
+| 5 | 10 min 59 s | `Network connection lost.` | none, last attempt |
+
+- **The fetch itself worked.** Attempt 2 wrote its page file (3.29 MB) to R2 2 s before the step failed. In attempt 1 the container received about 100 KB a minute until about 20:14, then idled until the 30-minute step limit. The two steps that succeeded took as long as the attempts that failed at completion.
+- **Backoff:** the policy's waits are 2, 4, 8 and 16 minutes. Only the 8-minute wait was seen; after each `internal workflows error` the next attempt started at once.
+- **Platform log:** a `wrangler tail` of the jobs Worker, started at 20:46Z, logged `jobs.container.stop_failed` with `Durable Object reset because its code was updated.` at 20:59:09Z. Nothing was deployed after `hapsu init`.
+- No 401, 403 or 429. Page retries inside a failed attempt are not in its step output, so they were not counted; the two steps that succeeded reported none.
+- **Step reporting:** the CLI's failure line named the wrong step, `last step "prepare-run-1" succeeded`, because the last entry of the instance's steps is the rollback of `prepare-run-1` (#300).
+- **Rows after run 1:** the event day holds 35,657 physical = 35,657 distinct rows. 0 profile rows were loaded, and the rollback removed the staged profile files.
+
+Run 2 was not started. Two complete runs after the failed one would have needed about 0.38 USD more, over the 0.50 USD approval. Filed as [#299](https://github.com/kmsbernard/hapsu/issues/299): the fetch step fails at completion on container calls of about 26 minutes, and the step retries from #292 do not recover it. **Profile rerun idempotency stays unverified at this scale.**
+
+### Cost and teardown
+
+| Item | Usage | Cost (no free allowance) |
+|---|---|---|
+| Import container | 56,517 GiB-s memory, 63.5 vCPU-s, 113,034 GB-s disk | 0.151 USD |
+| R2 operations | about 95 Class A, about 82 Class B | under 0.001 USD at list price |
+| Workers, R2 SQL, storage | a few queries, one event day and staged profile files stored for under 3 h | about 0 USD |
+| **Total** | | **about 0.15 USD** of the 0.50 USD approved |
+
+`hapsu teardown --name hapsu-mx244pc17ml4 --yes` (from the same checkout) finished in 48 s at 21:38Z and reported `leftovers: []`. It deleted 3 Workers with their secrets, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams, 3 registry images and the bucket. An independent read-only listing through the Cloudflare API afterwards showed no Worker, bucket, container application, Workflow, pipeline, stream, sink, Durable Object namespace or registry image of the instance, and no D1 database or queue. The account held only what it held before (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu). The deploy token cannot list KV, and the instance creates no KV namespace.
+
+Independent review: pending

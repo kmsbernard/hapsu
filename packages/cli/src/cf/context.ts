@@ -154,8 +154,17 @@ export async function resolveAccount(
   if (accounts.length === 1) return (accounts[0] as CloudflareAccount).id;
   if (accounts.length > 1 && options.pick) return await options.pick(accounts);
   if (status > 0 && status !== 200) {
+    // The status travels as the cause, so a report can tell an outage from a rejected token (#295).
+    const cause = new ApiError(`GET /accounts: HTTP ${status}`, status, [], "GET /accounts");
+    if (status >= 500) {
+      throw new UsageError(
+        `Cloudflare could not list accounts (HTTP ${status}): retry later, or pass --account-id`,
+        { cause },
+      );
+    }
     throw new UsageError(
       `Cloudflare rejected this token (HTTP ${status} listing accounts): check that you copied the full API token value, or pass --account-id if the token is scoped without account listing`,
+      { cause },
     );
   }
   throw new UsageError(

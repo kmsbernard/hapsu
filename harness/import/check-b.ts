@@ -185,7 +185,30 @@ export function verifyImportedRowsAgainstSlice(options: {
     });
   }
 
-  // 3. Layer 2 call facts & identity edges (§7.2, §9.2).
+  // 3. Expected identity form per seed event (`distinct_id` paired with `distinct_id_kind`).
+  const distinctIdKinds: Record<string, string> = {};
+  for (const identity of expected.expectedIdentities ?? []) {
+    const row = events.find((e) => e.event_id === identity.eventId);
+    if (!row) continue; // Already reported as a missing event_id.
+    distinctIdKinds[identity.label] = row.distinct_id_kind;
+    const ok = identity.allowed.some(
+      (a) => a.distinctId === row.distinct_id && a.distinctIdKind === row.distinct_id_kind,
+    );
+    if (!ok) {
+      // Name the ID forms by their expected kind, not by value.
+      const form = identity.allowed.find((a) => a.distinctId === row.distinct_id);
+      const got = form ? `the ${form.distinctIdKind} distinct_id` : "an unexpected distinct_id";
+      const want = identity.allowed
+        .map((a) => `"${a.distinctIdKind}" with the ${a.distinctIdKind} distinct_id`)
+        .join(" or ");
+      failures.push({
+        check: "distinct_id_kind",
+        detail: `Event "${identity.label}": distinct_id_kind="${row.distinct_id_kind}" with ${got}; expected ${want}`,
+      });
+    }
+  }
+
+  // 4. Layer 2 call facts & identity edges (§7.2, §9.2).
   const layer2 = checkLayer2CallFacts({
     scenarioId: `import-${expected.generatorVersion}-${expected.day}`,
     protocol: spec.protocol,
@@ -228,6 +251,7 @@ export function verifyImportedRowsAgainstSlice(options: {
     expectedEventCount: expected.expectedEventIds.length,
     importedEventCount: events.length,
     importedEdgeCount: identityEdges.length,
+    ...(expected.expectedIdentities ? { distinctIdKinds } : {}),
     missingEventIds,
     extraEventIds,
     failures,

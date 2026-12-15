@@ -100,18 +100,28 @@ export class ImportWorkflowError extends Error {
   readonly detail: unknown;
   readonly errorCode: string | undefined;
   readonly timedOut: boolean;
+  /** The instance's steps when it ended, so a failure can name the last one (#295). */
+  readonly steps: readonly WorkflowStepInfo[] | undefined;
+  /** The run's params, so a reattached run can still name its batch size (#295). */
+  readonly params: Readonly<Record<string, unknown>> | undefined;
 
   constructor(
     message: string,
     status: string,
     detail?: unknown,
-    options: { readonly timedOut?: boolean } = {},
+    options: {
+      readonly timedOut?: boolean;
+      readonly steps?: readonly WorkflowStepInfo[];
+      readonly params?: Readonly<Record<string, unknown>>;
+    } = {},
   ) {
     super(message);
     this.status = status;
     this.detail = detail;
     this.errorCode = extractWorkflowErrorCode(detail ?? message);
     this.timedOut = options.timedOut === true;
+    this.steps = options.steps;
+    this.params = options.params;
   }
 }
 
@@ -187,6 +197,7 @@ export async function followImportWorkflow(
           `ImportWorkflow ${options.workflowName}/${options.instanceId} ended with status "${status}"${errText ? `: ${errText}` : ""}`,
           status,
           info.error,
+          { steps, ...(info.params ? { params: info.params } : {}) },
         );
       }
       return {
@@ -245,9 +256,49 @@ export function formatWorkflowError(err: unknown): string {
  */
 export function extractWorkflowErrorCode(err: unknown): string | undefined {
   const text = formatWorkflowError(err);
-  const match = /\[([a-z][a-z0-9_]{1,63})\]/.exec(text);
-  return match?.[1];
+  // Only a code Hapsu emits: any other bracketed word can be vendor text (#295).
+  for (const match of text.matchAll(/\[([a-z][a-z0-9_]{1,63})\]/g)) {
+    const code = match[1] as string;
+    if (KNOWN_WORKFLOW_ERROR_CODES.has(code)) return code;
+  }
+  return undefined;
 }
+
+/**
+ * The `[code]` tags `apps/jobs` writes into a Workflow error: its own (`import-workflow.ts`,
+ * `run-job.ts`) and the container's `error_code` values (`container/src/stage/cli.ts`, the Python
+ * CLI).
+ */
+export const KNOWN_WORKFLOW_ERROR_CODES: ReadonlySet<string> = new Set([
+  "commit_unknown",
+  "config_error",
+  "error",
+  "export_failed",
+  "export_restart_required",
+  "export_timeout",
+  "gdpr_batch_open",
+  "lease_busy",
+  "lease_lost",
+  "mixpanel_auth",
+  "mixpanel_host_unreachable",
+  "nothing_imported",
+  "posthog_auth",
+  "posthog_host_unreachable",
+  "profiles_incomplete",
+  "profiles_restart",
+  "rate_limited",
+  "run_lock_lost",
+  "run_locked",
+  "stale_prepare",
+  "step_budget_exceeded",
+  "step_timeout",
+  "store_error",
+  "terminal",
+  "timezone_mismatch",
+  "transient",
+  "verify_baseline_missing",
+  "verify_failed",
+]);
 
 /**
  * Which source a run imports from. Both share one Workflow, so text about a run must come from the
@@ -267,7 +318,7 @@ export function importSourceOfRun(run: {
  * Strips Cloudflare Workflows REST's optional `-<count>` step-name suffix (e.g. `prepare-run-1`,
  * `export-start b001-1`) while preserving YYYY-MM-DD dates in `load b001 2026-06-10`.
  */
-function stripWorkflowStepCounter(rawName: string): string {
+export function stripWorkflowStepCounter(rawName: string): string {
   const trimmed = rawName.trim();
   const loadWithDate = /^(load b\d{3} \d{4}-\d{2}-\d{2})(?:-\d+)?$/.exec(trimmed);
   if (loadWithDate?.[1]) return loadWithDate[1];

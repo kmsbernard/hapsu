@@ -1,10 +1,12 @@
 // spec: 6.9.mixpanel
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { validateImportParams } from "../../../apps/jobs/src/import-commands.ts";
 import type { WizardUi } from "../src/cf/ui.ts";
 import {
   type ImportCommandDeps,
   importCommand,
+  mixpanelStageTimeoutHint,
   SECRET_PROPAGATION_WAIT_MS,
 } from "../src/commands/import.ts";
 import { MIXPANEL_PROBE_PROGRESS, mixpanelTimezoneLine } from "../src/commands/import-mixpanel.ts";
@@ -86,6 +88,8 @@ interface Setup {
   readonly ui?: WizardUi;
   readonly deps?: ImportCommandDeps;
   readonly createEngine?: Io["createEngine"];
+  /** Answers a Cloudflare request in place of the fake, or looks at it first (undefined). */
+  readonly intercept?: (method: string, path: string, cf: FakeCloudflare) => Response | undefined;
 }
 
 function createHarness(setup: Setup = {}) {
@@ -150,7 +154,7 @@ function createHarness(setup: Setup = {}) {
         const path = new URL(url).pathname;
         if (method === "PUT" && path.endsWith("/secrets")) events.push("put secret");
         if (method === "POST" && path.endsWith("/instances")) events.push("create instance");
-        return cf.fetch(input, init);
+        return setup.intercept?.(method, path, cf) ?? cf.fetch(input, init);
       }
       if (new URL(url).host.endsWith("mixpanel.com")) {
         mixpanelUrls.push(url);
@@ -520,14 +524,18 @@ describe("hapsu import mixpanel", () => {
   });
 
   it("counts profile steps in the step budget the way hapsu-jobs does", async () => {
-    // 254 one-day batches: 4 + 254 * 23 = 5,846 steps for events, plus 173 for profiles = 6,019.
+    // 233 one-day batches: 4 + 233 * 23 = 5,363 steps for events, plus 653 for profiles = 6,016
+    // (5-page fetch steps, #299). One day fewer fits: 5,340 + 653 = 5,993.
     const h = createHarness({ env: CREDENTIALS });
-    const range = ["--from", "2025-10-02", "--to", "2026-06-12", "--batch-days", "1"];
+    const range = ["--from", "2025-10-23", "--to", "2026-06-12", "--batch-days", "1"];
     await expect(h.run("--mixpanel-project", "123", ...range, "--dry-run")).rejects.toThrow(
-      "estimates 6019 Workflow steps (cap: 6000)",
+      "estimates 6016 Workflow steps (cap: 6000)",
     );
     const events = await h.run("--mixpanel-project", "123", ...range, "--no-profiles", "--dry-run");
     expect(events.code, events.output).toBe(EXIT_OK);
+    const shorter = ["--from", "2025-10-24", "--to", "2026-06-12", "--batch-days", "1"];
+    const fits = await h.run("--mixpanel-project", "123", ...shorter, "--dry-run");
+    expect(fits.code, fits.output).toBe(EXIT_OK);
   });
 
   it("hints at a smaller batch from the timezone check's download, without another request", async () => {
@@ -752,7 +760,9 @@ describe("hapsu import mixpanel", () => {
       Object.assign(h.runs()[0] as object, { error: { name: "Error", message: echo } });
       const { code, output } = await h.run("--attach", "--wait", ...json);
       expect(code).toBe(EXIT_FAILED);
-      expect(output).toContain("seen");
+      // The error text is not shown at all: it can carry vendor responses (#295).
+      expect(output).toContain("with an error of no known code");
+      expect(output).not.toContain("seen");
       expectNoSecrets(output);
     });
 
@@ -1348,6 +1358,653 @@ describe("hapsu import mixpanel", () => {
     ).rejects.toThrow(/--no-profiles is an option of `hapsu import mixpanel`/);
     await expect(importCommand(["amplitude"], h.io)).rejects.toThrow(
       'unknown import source "amplitude" (supported: posthog, mixpanel)',
+    );
+  });
+});
+
+describe("every failure names its step and a cause category (#295)", () => {
+  /** Vendor free text that must stay out of the step lines and the failure fields. */
+  const VENDOR = "vendor-says-quota-exceeded-for-acct-77";
+  const PROJECT = "93";
+  const ARGS = ["--mixpanel-project", PROJECT, "--project", "app", "--yes"];
+  const FIELDS = ["step", "cause", "http_status", "error_code", "workflow_status", "last_step"];
+
+  /** The lines this change adds: one per step, and the failure. */
+  const stepLines = (stderr: string) =>
+    stderr
+      .split("\n")
+      .filter((l) =>
+        /^\[import\] (Stored |Created ImportWorkflow |ImportWorkflow instance |failed at step |MIXPANEL_SERVICE_ACCOUNT already)/.test(
+          l,
+        ),
+      );
+  const failureLine = (stderr: string) =>
+    stepLines(stderr).filter((l) => l.startsWith("[import] failed at step "));
+  const failureFields = (json: Record<string, unknown>) =>
+    Object.fromEntries(FIELDS.filter((k) => k in json).map((k) => [k, json[k]]));
+
+  /** Without --json, through `main()`, which prints an error that leaves the command. */
+  const human = async (h: ReturnType<typeof createHarness>, args: readonly string[]) => {
+    let stdout = "";
+    let stderr = "";
+    const code = await main(["import", "mixpanel", "--name", INSTANCE, ...args], {
+      ...h.io,
+      stdout: (t) => {
+        stdout += t;
+      },
+      stderr: (t) => {
+        stderr += t;
+      },
+    });
+    return { code, stdout, stderr };
+  };
+
+  const expectClean = (stderr: string, json?: Record<string, unknown>) => {
+    const added = stepLines(stderr).join("\n");
+    expect(added).not.toContain(VENDOR);
+    expect(failureLine(stderr).join("\n")).not.toContain(PROJECT);
+    if (json) {
+      const fields = JSON.stringify(failureFields(json));
+      expect(fields).not.toContain(VENDOR);
+      expect(fields).not.toContain(PROJECT);
+    }
+    expectNoSecrets(stderr + JSON.stringify(json ?? {}));
+  };
+
+  const cfError = (status: number) =>
+    Response.json(
+      { success: false, result: null, errors: [{ code: 10_000, message: VENDOR }] },
+      { status },
+    );
+
+  interface Case {
+    readonly name: string;
+    readonly setup: () => Setup;
+    readonly before?: (h: ReturnType<typeof createHarness>) => void;
+    readonly flags: readonly string[];
+    readonly failure: Record<string, unknown>;
+    readonly line: string;
+    /** Step lines before the failure line, in order. */
+    readonly steps: readonly RegExp[];
+  }
+
+  const erroredOnRead =
+    (fields: Record<string, unknown>) => (method: string, path: string, cf: FakeCloudflare) => {
+      if (method === "GET" && /\/instances\/[^/]+$/.test(path)) {
+        for (const run of cf.workflowInstances.get(WORKFLOW) ?? []) {
+          Object.assign(run, { status: "errored", ...fields });
+        }
+      }
+      return undefined;
+    };
+
+  const STORED = /^\[import\] Stored MIXPANEL_SERVICE_ACCOUNT on hapsu-prod-jobs$/;
+  const CREATED = /^\[import\] Created ImportWorkflow instance mixpanel-[\w-]+$/;
+  const ENDED = /^\[import\] ImportWorkflow instance mixpanel-[\w-]+ ended: errored$/;
+
+  const cases: Case[] = [
+    {
+      name: "probe",
+      setup: () => ({
+        env: CREDENTIALS,
+        mixpanel: () => new Response(VENDOR, { status: 401 }),
+      }),
+      flags: ["--detach"],
+      failure: { step: "probe", cause: "source", http_status: 401 },
+      line: "[import] failed at step probe: source, HTTP 401",
+      steps: [],
+    },
+    {
+      name: "busy_check",
+      setup: () => ({ env: CREDENTIALS }),
+      before: (h) => {
+        h.cf.workflowInstances.set(`${JOBS}-ttl`, [
+          { id: "ttl-1", status: "running", created_on: "2026-06-15T11:00:00Z" },
+        ]);
+      },
+      flags: ["--detach"],
+      failure: { step: "busy_check", cause: "busy" },
+      line: "[import] failed at step busy_check: busy",
+      steps: [],
+    },
+    {
+      name: "secret_put (HTTP 500)",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: (m, path) =>
+          m === "PUT" && path.endsWith("/secrets") ? cfError(500) : undefined,
+      }),
+      flags: ["--detach"],
+      failure: { step: "secret_put", cause: "cloudflare_api", http_status: 500 },
+      line: "[import] failed at step secret_put: cloudflare_api, HTTP 500",
+      steps: [],
+    },
+    {
+      name: "secret_put (HTTP 403)",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: (m, path) =>
+          m === "PUT" && path.endsWith("/secrets") ? cfError(403) : undefined,
+      }),
+      flags: ["--detach"],
+      failure: { step: "secret_put", cause: "cloudflare_auth", http_status: 403 },
+      line: "[import] failed at step secret_put: cloudflare_auth, HTTP 403",
+      steps: [],
+    },
+    {
+      name: "instance_create",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: (m, path) =>
+          m === "POST" && path.endsWith("/instances") ? cfError(500) : undefined,
+      }),
+      flags: ["--detach"],
+      failure: { step: "instance_create", cause: "cloudflare_api", http_status: 500 },
+      line: "[import] failed at step instance_create: cloudflare_api, HTTP 500",
+      steps: [STORED],
+    },
+    {
+      name: "workflow, errored without an error and no step",
+      setup: () => ({ env: CREDENTIALS, intercept: erroredOnRead({ steps: [] }) }),
+      flags: ["--wait"],
+      failure: {
+        step: "workflow",
+        cause: "workflow",
+        workflow_status: "errored",
+        last_step: null,
+      },
+      line: "[import] failed at step workflow: workflow, status errored, no step ran",
+      steps: [STORED, CREATED, ENDED],
+    },
+    {
+      name: "workflow, errored without an error after a failed step",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: erroredOnRead({
+          steps: [
+            { name: "prepare-run-1", type: "step", success: true },
+            { name: "load b001 2026-06-12", type: "step", success: false },
+          ],
+        }),
+      }),
+      flags: ["--wait"],
+      failure: {
+        step: "workflow",
+        cause: "workflow",
+        workflow_status: "errored",
+        last_step: { name: "load b001 2026-06-12", status: "failed" },
+      },
+      line: '[import] failed at step workflow: workflow, status errored, last step "load b001 2026-06-12" failed',
+      steps: [STORED, CREATED, ENDED],
+    },
+    {
+      name: "workflow, errored after a failed fetch step, then cleanup and rollback (#244)",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: erroredOnRead({
+          steps: [
+            { name: "prepare-run-1", type: "step", success: true },
+            { name: "fetch-profiles b002 p0-1", type: "step", success: true },
+            { name: "fetch-profiles b002 p25-1", type: "step", success: true },
+            {
+              name: "fetch-profiles b002 p50-1",
+              type: "step",
+              success: false,
+              attempts: [
+                {
+                  success: false,
+                  error: {
+                    name: "Error",
+                    message: "Attempt failed due to internal workflows error",
+                  },
+                },
+                { success: false, error: { name: "Error", message: `${VENDOR} ${PROJECT}` } },
+                { success: false, error: { name: "Error", message: "Network connection lost." } },
+              ],
+            },
+            { name: "stop container-1", type: "step", success: true },
+            { name: "prepare-run-1", type: "rollback", success: true },
+          ],
+        }),
+      }),
+      flags: ["--wait"],
+      failure: {
+        step: "workflow",
+        cause: "workflow",
+        workflow_status: "errored",
+        last_step: {
+          name: "fetch-profiles b002 p50-1",
+          status: "failed",
+          error_category: "network_lost",
+        },
+      },
+      line: '[import] failed at step workflow: workflow, status errored, last step "fetch-profiles b002 p50-1" failed (network_lost)',
+      steps: [STORED, CREATED, ENDED],
+    },
+    {
+      name: "workflow, errored with a vendor error on the failed step's last attempt",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: erroredOnRead({
+          steps: [
+            { name: "prepare-run-1", type: "step", success: true },
+            {
+              name: "fetch-profiles b001 p0-1",
+              type: "step",
+              success: false,
+              attempts: [
+                { success: false, error: { name: "Error", message: `${VENDOR} ${PROJECT}` } },
+              ],
+            },
+            { name: "stop container-1", type: "step", success: true },
+          ],
+        }),
+      }),
+      flags: ["--wait"],
+      failure: {
+        step: "workflow",
+        cause: "workflow",
+        workflow_status: "errored",
+        last_step: { name: "fetch-profiles b001 p0-1", status: "failed", error_category: "other" },
+      },
+      line: '[import] failed at step workflow: workflow, status errored, last step "fetch-profiles b001 p0-1" failed (other)',
+      steps: [STORED, CREATED, ENDED],
+    },
+    {
+      name: "workflow, errored with a known error code",
+      setup: () => ({
+        env: CREDENTIALS,
+        intercept: erroredOnRead({
+          error: { name: "Error", message: `[mixpanel_auth] ${VENDOR}` },
+          steps: [{ name: "prepare-run-1", type: "step", success: null }],
+        }),
+      }),
+      flags: ["--wait"],
+      failure: {
+        step: "workflow",
+        cause: "source",
+        workflow_status: "errored",
+        error_code: "mixpanel_auth",
+        last_step: { name: "prepare-run-1", status: "unfinished" },
+      },
+      line: '[import] failed at step workflow: source, status errored, error code mixpanel_auth, last step "prepare-run-1" unfinished',
+      steps: [STORED, CREATED, ENDED],
+    },
+  ];
+
+  const expectSteps = (stderr: string, c: Case) => {
+    const lines = stepLines(stderr);
+    expect(lines).toHaveLength(c.steps.length + 1);
+    c.steps.forEach((re, i) => {
+      expect(lines[i]).toMatch(re);
+    });
+    expect(lines.at(-1)).toBe(c.line);
+  };
+
+  it.each(cases)(
+    "$name, with --json: the failure JSON on stdout, one line per step on stderr",
+    async (c) => {
+      const h = createHarness(c.setup());
+      c.before?.(h);
+      const { code, stdout, stderr } = await h.run(...ARGS, ...c.flags, "--json");
+      expect(code, stderr).toBe(EXIT_FAILED);
+      const json = JSON.parse(stdout) as Record<string, unknown>;
+      expect(json.ok).toBe(false);
+      expect(failureFields(json)).toEqual(c.failure);
+      expectSteps(stderr, c);
+      expectClean(stderr, json);
+    },
+  );
+
+  it.each(cases)("$name, without --json: the same lines on stderr", async (c) => {
+    const h = createHarness(c.setup());
+    c.before?.(h);
+    const { code, stdout, stderr } = await human(h, [...ARGS, ...c.flags]);
+    expect(code, stderr).toBe(EXIT_FAILED);
+    expect(stdout).toBe("");
+    expectSteps(stderr, c);
+    expectClean(stderr);
+  });
+
+  it("says what an errored instance without an error did, in the error line too", async () => {
+    const h = createHarness({ env: CREDENTIALS, intercept: erroredOnRead({ steps: [] }) });
+    const { stderr } = await human(h, [...ARGS, "--wait"]);
+    expect(stderr).toMatch(
+      /error: ImportWorkflow mixpanel-[\w-]+ failed: status "errored" without an error; no step ran\n/,
+    );
+  });
+
+  it("a run that succeeds prints one line per step, and the JSON stays on stdout", async () => {
+    const h = createHarness({
+      env: CREDENTIALS,
+      intercept: (method, path, cf) => {
+        if (method === "GET" && /\/instances\/[^/]+$/.test(path)) {
+          for (const run of cf.workflowInstances.get(WORKFLOW) ?? []) {
+            Object.assign(run, {
+              status: "complete",
+              output: { action: "import", status: "loaded" },
+            });
+          }
+        }
+        return undefined;
+      },
+    });
+    const { code, stdout, stderr } = await h.run(...ARGS, "--wait", "--json");
+    expect(code, stderr).toBe(EXIT_OK);
+    expect(JSON.parse(stdout)).toMatchObject({ ok: true, status: "loaded" });
+    const lines = stepLines(stderr);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(STORED);
+    expect(lines[1]).toMatch(CREATED);
+    expect(lines[2]).toMatch(
+      /^\[import\] ImportWorkflow instance mixpanel-[\w-]+ ended: complete$/,
+    );
+  });
+
+  it("a reused secret says it was not written", async () => {
+    const h = createHarness({ stored: true });
+    const { code, stderr } = await h.run(...ARGS, "--detach", "--json");
+    expect(code, stderr).toBe(EXIT_OK);
+    expect(stepLines(stderr)).toEqual([
+      "[import] MIXPANEL_SERVICE_ACCOUNT already stored on hapsu-prod-jobs; not written",
+      expect.stringMatching(CREATED),
+    ]);
+  });
+
+  describe("round 1 review (#296)", () => {
+    /** Synthetic identifiers and a secret form, as a vendor might echo them. */
+    const ECHO = `project_id=${PROJECT} distinct_id=synthetic_visitor echoed-by-vendor ${PAIR}`;
+    const IDS = /mixpanel-\d{8}T\d{6}Z-[0-9a-f]{8}-w[0-9a-f]{8}/g;
+    /** The whole of both streams, with Hapsu's own run IDs (random hex) taken out. */
+    const expectNoVendorText = (out: { stdout: string; stderr: string }) => {
+      const all = (out.stdout + out.stderr).replace(IDS, "<run>");
+      for (const text of [
+        "synthetic_visitor",
+        "distinct_id",
+        "project_id",
+        PROJECT,
+        "echoed-by-vendor",
+      ]) {
+        expect(all).not.toContain(text);
+      }
+      expectNoSecrets(all);
+    };
+    const both = async (h: () => ReturnType<typeof createHarness>, args: readonly string[]) => ({
+      json: await h().run(...args, "--json"),
+      text: await human(h(), args),
+    });
+
+    it("keeps vendor text and identifiers out of both streams, in both modes", async () => {
+      const cfEcho = (m: string, path: string) =>
+        m === "POST" && path.endsWith("/instances")
+          ? Response.json(
+              { success: false, result: null, errors: [{ code: 10_000, message: ECHO }] },
+              { status: 500 },
+            )
+          : undefined;
+      const scenarios: [string, () => ReturnType<typeof createHarness>, readonly string[]][] = [
+        [
+          "a Mixpanel 401 body",
+          () =>
+            createHarness({
+              env: CREDENTIALS,
+              mixpanel: () => new Response(ECHO, { status: 401 }),
+            }),
+          ["--detach"],
+        ],
+        [
+          "a Cloudflare 500 body",
+          () => createHarness({ env: CREDENTIALS, intercept: cfEcho }),
+          ["--detach"],
+        ],
+        [
+          "a Workflow error with a bracketed identifier",
+          () =>
+            createHarness({
+              env: CREDENTIALS,
+              intercept: erroredOnRead({
+                error: {
+                  name: "Error",
+                  message: `error for distinct_id [synthetic_visitor] ${ECHO}`,
+                },
+                steps: [{ name: "prepare-run-1", type: "step", success: false }],
+              }),
+            }),
+          ["--wait"],
+        ],
+      ];
+      for (const [name, h, flags] of scenarios) {
+        const { json, text } = await both(h, [...ARGS, ...flags]);
+        expect(json.code, name).toBe(EXIT_FAILED);
+        expect(text.code, name).toBe(EXIT_FAILED);
+        expect(JSON.parse(json.stdout).ok, name).toBe(false);
+        expectNoVendorText(json);
+        expectNoVendorText(text);
+        if (name.startsWith("a Workflow")) {
+          expect(JSON.parse(json.stdout)).not.toHaveProperty("error_code");
+          expect(json.stdout).toContain("with an error of no known code");
+        }
+      }
+    });
+
+    it("reports a response body that breaks off while the run is followed, in both modes", async () => {
+      const dropped = (m: string, path: string) =>
+        m === "GET" && /\/instances\/[^/]+$/.test(path)
+          ? new Response(
+              new ReadableStream({
+                pull(controller) {
+                  controller.error(new TypeError("terminated"));
+                },
+              }),
+              { status: 200 },
+            )
+          : undefined;
+      const h = () => createHarness({ env: CREDENTIALS, intercept: dropped });
+      const { json, text } = await both(h, [...ARGS, "--wait"]);
+      expect(json.code).toBe(EXIT_FAILED);
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        ok: false,
+        step: "workflow",
+        cause: "network",
+      });
+      for (const out of [json, text]) {
+        expect(failureLine(out.stderr)).toEqual(["[import] failed at step workflow: network"]);
+      }
+      expect(text.code).toBe(EXIT_FAILED);
+      expect(text.stdout).toBe("");
+    });
+
+    it("a verification mismatch names the status and last step, in both modes", async () => {
+      const h = () => {
+        const harness = createHarness({
+          runs: [
+            {
+              id: "mixpanel-a-w1",
+              status: "complete",
+              params: { source: "mixpanel", action: "verify", mixpanelProjectId: "123" },
+            },
+          ],
+        });
+        Object.assign(harness.runs()[0] as object, {
+          output: {
+            action: "verify",
+            ok: false,
+            verify: { ok: false, checked_pairs: 1, mismatches: [{ day: "2026-06-10" }] },
+          },
+          steps: [{ name: "verify-1", type: "step", success: true }],
+        });
+        return harness;
+      };
+      const { json, text } = await both(h, ["--attach", "mixpanel-a-w1"]);
+      expect(json.code).toBe(EXIT_FAILED);
+      expect(failureFields(JSON.parse(json.stdout))).toEqual({
+        step: "workflow",
+        cause: "verify_mismatch",
+        workflow_status: "complete",
+        last_step: { name: "verify-1", status: "succeeded" },
+      });
+      for (const out of [json, text]) {
+        expect(stepLines(out.stderr)).toEqual([
+          "[import] ImportWorkflow instance mixpanel-a-w1 ended: complete",
+          '[import] failed at step workflow: verify_mismatch, status complete, last step "verify-1" succeeded',
+        ]);
+      }
+      expect(text.code).toBe(EXIT_FAILED);
+    });
+
+    it("a Cloudflare outage before the probe is cloudflare_api, not usage, and keeps exit 2", async () => {
+      const outage = (m: string, path: string) =>
+        m === "GET" && path.endsWith(`/workers/scripts/${INSTANCE}-ingest/settings`)
+          ? Response.json(
+              { success: false, result: null, errors: [{ code: 10_013, message: ECHO }] },
+              { status: 500 },
+            )
+          : undefined;
+      const h = () => createHarness({ env: CREDENTIALS, intercept: outage });
+      const { json, text } = await both(h, [...ARGS, "--detach"]);
+      expect(json.code).toBe(2);
+      expect(failureFields(JSON.parse(json.stdout))).toEqual({
+        step: "probe",
+        cause: "cloudflare_api",
+        http_status: 500,
+      });
+      expect(text.code).toBe(2);
+      for (const out of [json, text]) {
+        expect(failureLine(out.stderr)).toEqual([
+          "[import] failed at step probe: cloudflare_api, HTTP 500",
+        ]);
+      }
+      expectNoVendorText(json);
+      expectNoVendorText(text);
+    });
+  });
+
+  describe("round 2 review (#296)", () => {
+    const both = async (h: () => ReturnType<typeof createHarness>, args: readonly string[]) => ({
+      json: await h().run(...args, "--json"),
+      text: await human(h(), args),
+    });
+    const TIMEOUT_ERROR = {
+      name: "NonRetryableError",
+      message: `stage b001: exit 1: [step_timeout] ${VENDOR} distinct_id=synthetic_visitor`,
+    };
+
+    it("the CLI's hint is the jobs Worker's text", () => {
+      // `apps/jobs` cannot be imported here (`cloudflare:workers`), so compare its source.
+      const jobs = readFileSync(
+        new URL("../../../apps/jobs/src/import-workflow.ts", import.meta.url),
+        "utf-8",
+      );
+      expect(jobs).toContain(
+        '"The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help."',
+      );
+      expect(jobs).toContain(
+        `\`Rerun with --batch-days \${smaller} (this run used \${batchDays}).\``,
+      );
+      expect(mixpanelStageTimeoutHint(4)).toBe("Rerun with --batch-days 2 (this run used 4).");
+      expect(mixpanelStageTimeoutHint(3)).toBe("Rerun with --batch-days 1 (this run used 3).");
+    });
+
+    it.each([
+      [5, "Rerun with --batch-days 2 (this run used 5)."],
+      [1, "The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help."],
+    ])(
+      "a stage timeout of a new run at --batch-days %i names the smaller setting",
+      async (days, hint) => {
+        expect(hint).toBe(mixpanelStageTimeoutHint(days));
+        const h = () =>
+          createHarness({
+            env: CREDENTIALS,
+            intercept: erroredOnRead({
+              error: TIMEOUT_ERROR,
+              steps: [{ name: "stage b001", type: "step", success: false }],
+            }),
+          });
+        const { json, text } = await both(h, [...ARGS, "--batch-days", String(days), "--wait"]);
+        const report = JSON.parse(json.stdout);
+        expect(report).toMatchObject({
+          step: "workflow",
+          cause: "workflow",
+          error_code: "step_timeout",
+        });
+        expect(report.error).toContain(hint);
+        expect(text.stderr).toContain(hint);
+        for (const out of [json, text]) {
+          expect(failureLine(out.stderr)).toEqual([
+            '[import] failed at step workflow: workflow, status errored, error code step_timeout, last step "stage b001" failed',
+          ]);
+          expect(out.stdout + out.stderr).not.toContain(VENDOR);
+          expect(out.stdout + out.stderr).not.toContain("synthetic_visitor");
+        }
+      },
+    );
+
+    it.each([
+      [5, "Rerun with --batch-days 2 (this run used 5)."],
+      [1, "The batch is already one day (--batch-days 1), so a smaller --batch-days cannot help."],
+    ])(
+      "on reattach, the hint comes from the original run's --batch-days %i",
+      async (days, hint) => {
+        const h = () => {
+          const harness = createHarness({
+            runs: [
+              {
+                id: "mixpanel-a-w1",
+                status: "errored",
+                params: { source: "mixpanel", action: "import", batchDays: days },
+              },
+            ],
+          });
+          Object.assign(harness.runs()[0] as object, {
+            error: TIMEOUT_ERROR,
+            steps: [{ name: "stage b001", type: "step", success: false }],
+          });
+          return harness;
+        };
+        // The poller throws for an errored run; the hint must survive that path.
+        const { json, text } = await both(h, ["--attach", "mixpanel-a-w1", "--wait"]);
+        expect(json.code).toBe(EXIT_FAILED);
+        expect(JSON.parse(json.stdout).error).toContain(hint);
+        expect(text.stderr).toContain(hint);
+        expect(text.stdout + text.stderr + json.stdout).not.toContain(VENDOR);
+      },
+    );
+
+    it.each([
+      [500, "cloudflare_api"],
+      [403, "cloudflare_auth"],
+    ])(
+      "a failed Cloudflare account listing (HTTP %i) is %s, with exit 2",
+      async (status, cause) => {
+        const h = () =>
+          createHarness({
+            env: { ...CREDENTIALS, CLOUDFLARE_ACCOUNT_ID: "" },
+            intercept: (m, path) =>
+              m === "GET" && path === "/client/v4/accounts"
+                ? Response.json(
+                    { success: false, result: null, errors: [{ code: 10_000, message: VENDOR }] },
+                    { status },
+                  )
+                : undefined,
+          });
+        const { json, text } = await both(h, [...ARGS, "--detach"]);
+        expect(json.code).toBe(2);
+        expect(text.code).toBe(2);
+        expect(failureFields(JSON.parse(json.stdout))).toEqual({
+          step: "probe",
+          cause,
+          http_status: status,
+        });
+        for (const out of [json, text]) {
+          expect(failureLine(out.stderr)).toEqual([
+            `[import] failed at step probe: ${cause}, HTTP ${status}`,
+          ]);
+          expect(out.stdout + out.stderr).not.toContain(VENDOR);
+        }
+        const said = JSON.parse(json.stdout).error as string;
+        if (status === 500) expect(said).not.toContain("rejected");
+        else expect(said).toContain("rejected this token");
+      },
     );
   });
 });

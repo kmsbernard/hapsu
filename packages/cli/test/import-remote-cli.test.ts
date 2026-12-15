@@ -1495,3 +1495,47 @@ describe("Mixpanel progress uses the step names hapsu-jobs emits", () => {
     );
   });
 });
+
+describe("PostHog probe blockers carry the HTTP status (#295)", () => {
+  const VENDOR = "vendor-echo project 12345 distinct_id=synthetic_visitor";
+  it.each([401, 403, 404, 500])("HTTP %i, in both modes", async (status) => {
+    for (const json of [true, false]) {
+      const cf = new FakeCloudflare();
+      setupRemoteInstance(cf);
+      const { io, stdout, stderr } = makeIo(
+        combinedFetch(cf, () => Response.json({ detail: VENDOR }, { status })),
+        {
+          env: {
+            CLOUDFLARE_API_TOKEN: CF_TOKEN,
+            CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+            POSTHOG_API_KEY: PH_KEY,
+          },
+        },
+      );
+      const code = await importCommand(
+        [
+          "posthog",
+          "--name",
+          INSTANCE,
+          "--posthog-project",
+          "12345",
+          "--yes",
+          ...(json ? ["--json"] : []),
+        ],
+        io,
+      );
+      expect(code).toBe(EXIT_FAILED);
+      expect(stderr()).toContain(`[import] failed at step probe: source, HTTP ${status}\n`);
+      if (json) {
+        expect(JSON.parse(stdout())).toMatchObject({
+          step: "probe",
+          cause: "source",
+          http_status: status,
+        });
+      }
+      expect(stdout() + stderr()).not.toContain("vendor-echo");
+      expect(stdout() + stderr()).not.toContain("synthetic_visitor");
+      expect(stdout() + stderr()).not.toContain(PH_KEY);
+    }
+  });
+});

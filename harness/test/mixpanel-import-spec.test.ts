@@ -263,7 +263,10 @@ describe("Mixpanel import slice: anonymous event #1 after Mixpanel's ID merge (#
   const day = "2026-12-12";
   const userId = `seed-user-${day}`;
 
-  async function verify(rewrite: (props: Record<string, unknown>) => Record<string, unknown>) {
+  async function verify(
+    rewrite: (props: Record<string, unknown>) => Record<string, unknown>,
+    mutateRows: (events: EventsRow[]) => void = () => {},
+  ) {
     const spec = createMixpanelImportSpec();
     const args = {
       generatorVersion: MIXPANEL_IMPORT_GENERATOR_V1,
@@ -280,6 +283,7 @@ describe("Mixpanel import slice: anonymous event #1 after Mixpanel's ID merge (#
       events.push(...out.events);
       identityEdges.push(...out.identityEdges);
     }
+    mutateRows(events);
     return verifyImportedRowsAgainstSlice({
       spec,
       expected: spec.computeExpectedSlice(args),
@@ -290,14 +294,57 @@ describe("Mixpanel import slice: anonymous event #1 after Mixpanel's ID merge (#
     });
   }
 
-  it("passes with the $device: ID as sent (not merged yet)", async () => {
-    expect((await verify((p) => p)).failures).toEqual([]);
+  it("passes with the $device: ID as sent (not merged yet), stored as anonymous", async () => {
+    const report = await verify((p) => p);
+    expect(report.failures).toEqual([]);
+    expect(report.distinctIdKinds).toEqual({
+      [`${day}#1`]: "anonymous",
+      [`${day}#2`]: "user",
+      [`${day}#3`]: "user",
+      [`${day}#4`]: "user",
+      [`${day}#marker`]: "user",
+    });
   });
 
-  it("passes with the seed user as distinct_id and $user_id (merged)", async () => {
+  it("passes with the seed user as distinct_id and $user_id (merged), stored as user", async () => {
     const report = await verify((p) => ({ ...p, distinct_id: userId, $user_id: userId }));
     expect(report.failures).toEqual([]);
     expect(report.verdict).toBe("PASS");
+    expect(report.distinctIdKinds?.[`${day}#1`]).toBe("user");
+  });
+
+  it("fails an imported seed row with an unexpected distinct_id_kind (#283)", async () => {
+    // Each row: which event, the stored kind, and the expected failure detail.
+    const rows: [string, string, string][] = [
+      // The merged ID still stored as anonymous: the kind must follow the ID form.
+      [
+        "product_viewed",
+        "anonymous",
+        `Event "${day}#1": distinct_id_kind="anonymous" with the user distinct_id; expected "anonymous" with the anonymous distinct_id or "user" with the user distinct_id`,
+      ],
+      [
+        "order_completed",
+        "unknown",
+        `Event "${day}#2": distinct_id_kind="unknown" with the user distinct_id; expected "user" with the user distinct_id`,
+      ],
+      [
+        "hapsu_seed_marker",
+        "anonymous",
+        `Event "${day}#marker": distinct_id_kind="anonymous" with the user distinct_id; expected "user" with the user distinct_id`,
+      ],
+    ];
+    for (const [eventName, kind, detail] of rows) {
+      const report = await verify(
+        (p) => ({ ...p, distinct_id: userId, $user_id: userId }),
+        (events) => {
+          const row = events.find((e) => e.event_name === eventName);
+          if (!row) throw new Error(`no ${eventName}`);
+          Object.assign(row, { distinct_id_kind: kind });
+        },
+      );
+      expect(report.verdict, eventName).toBe("FAIL");
+      expect(report.failures, eventName).toEqual([{ check: "distinct_id_kind", detail }]);
+    }
   });
 
   it("fails when either field names a third party, even beside a listed ID", async () => {
@@ -310,7 +357,8 @@ describe("Mixpanel import slice: anonymous event #1 after Mixpanel's ID merge (#
         distinct_id: distinctId,
         $user_id: userIdValue,
       }));
-      expect(report.failures.map((f) => f.check)).toEqual(["call_fact"]);
+      // The ID form is not one of #1's, so the distinct_id_kind check fails as well.
+      expect(report.failures.map((f) => f.check)).toEqual(["distinct_id_kind", "call_fact"]);
     }
   });
 
@@ -320,6 +368,6 @@ describe("Mixpanel import slice: anonymous event #1 after Mixpanel's ID merge (#
       distinct_id: "someone-else",
       $user_id: "someone-else",
     }));
-    expect(report.failures.map((f) => f.check)).toEqual(["call_fact"]);
+    expect(report.failures.map((f) => f.check)).toEqual(["distinct_id_kind", "call_fact"]);
   });
 });

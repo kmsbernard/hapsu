@@ -135,6 +135,7 @@ function blockedByProbe(
     probe.reason === "host_unreachable" ? "posthog_host_unreachable" : "posthog_auth_failed",
     probe.detail,
     fixOverride,
+    probe.httpStatus,
   );
 }
 

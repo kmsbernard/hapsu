@@ -49,7 +49,10 @@ const ERROR_DETAIL_MAX_CHARS = 300;
 const DEFAULT_PROFILE_PAGE_SIZE = 1_000;
 /** Profile results up to this many pages are read without pacing. */
 export const UNPACED_PROFILE_PAGES = 50;
-/** Pause before each request of a longer result: just under Mixpanel's 60 queries per hour. */
+/**
+ * Pause before each request of a longer result: Hapsu's own pacing policy, under 60 requests an hour.
+ * Stricter than Mixpanel's documented Query API limits (60 a minute, 200 an hour, 5 concurrent).
+ */
 export const PROFILE_REQUEST_INTERVAL_MS = 61_000;
 
 /** Null before the first page: its size is not known yet. */
@@ -86,6 +89,8 @@ export class MixpanelExportError extends Error {
   readonly kind: MixpanelErrorKind;
   readonly status?: number;
   readonly retryAfterMs?: number;
+  /** The message without Mixpanel's response text, which can carry identifiers (#295). */
+  readonly summary: string;
 
   constructor(
     message: string,
@@ -94,10 +99,12 @@ export class MixpanelExportError extends Error {
       readonly status?: number;
       readonly retryAfterMs?: number | undefined;
       readonly cause?: unknown;
+      readonly summary?: string;
     } = {},
   ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.kind = kind;
+    this.summary = options.summary ?? message;
     if (options.status !== undefined) this.status = options.status;
     if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
   }
@@ -118,6 +125,11 @@ export interface ProfilePageRequest {
   readonly sessionId?: string | null;
   /** Only profiles whose `$last_seen` is on or after this day (YYYY-MM-DD). */
   readonly sinceDay?: string | null;
+  /**
+   * Gives up on the whole request after this long, as `transient`, however steadily its chunks
+   * arrive. The idle timeout restarts with every chunk, so it cannot bound a response (#292).
+   */
+  readonly timeoutMs?: number;
 }
 
 export interface ProfilePage {
@@ -196,7 +208,7 @@ export class MixpanelClient {
    * same result is `session_lost`.
    */
   async fetchProfilePage(request: ProfilePageRequest): Promise<ProfilePage> {
-    const { page, sessionId = null, sinceDay = null } = request;
+    const { page, sessionId = null, sinceDay = null, timeoutMs } = request;
     const form = new URLSearchParams();
     if (sinceDay) form.set("where", `properties["$last_seen"] >= "${sinceDay}T00:00:00"`);
     if (page > 0) {
@@ -209,20 +221,29 @@ export class MixpanelClient {
     const chunks: Uint8Array[] = [];
     try {
       const url = `https://${this.queryHost}/api/query/engage?${query}`;
-      for await (const chunk of this.request(what, url, {
-        method: "POST",
-        body: form.toString(),
-        headers: {
-          accept: "application/json",
-          "content-type": "application/x-www-form-urlencoded",
+      for await (const chunk of this.request(
+        what,
+        url,
+        {
+          method: "POST",
+          body: form.toString(),
+          headers: {
+            accept: "application/json",
+            "content-type": "application/x-www-form-urlencoded",
+          },
         },
-      })) {
+        timeoutMs,
+      )) {
         chunks.push(chunk);
       }
     } catch (err) {
       // The same query was accepted for page 0, so what Mixpanel refuses now is the session.
       if (page > 0 && err instanceof MixpanelExportError && err.kind === "failed") {
-        throw new MixpanelExportError(err.message, "session_lost", { cause: err });
+        throw new MixpanelExportError(err.message, "session_lost", {
+          cause: err,
+          summary: err.summary,
+          ...(err.status !== undefined ? { status: err.status } : {}),
+        });
       }
       throw err;
     }
@@ -276,8 +297,26 @@ export class MixpanelClient {
       readonly body?: string;
       readonly headers: Readonly<Record<string, string>>;
     },
+    timeoutMs?: number,
   ): AsyncGenerator<Uint8Array> {
     const controller = new AbortController();
+    let overallTimer: NodeJS.Timeout | undefined;
+    const overall =
+      timeoutMs === undefined
+        ? undefined
+        : new Promise<never>((_, reject) => {
+            overallTimer = setTimeout(
+              () =>
+                reject(
+                  new MixpanelExportError(
+                    `no complete answer within ${Math.round(timeoutMs / 1_000)}s`,
+                    "transient",
+                  ),
+                ),
+              Math.max(0, timeoutMs),
+            );
+          });
+    overall?.catch(() => {});
     try {
       const res = await this.withIdleTimeout(
         this.fetchImpl(url, {
@@ -290,21 +329,23 @@ export class MixpanelClient {
             ...init.headers,
           },
         }),
+        overall,
       );
-      if (!res.ok) throw await this.httpError(res, what);
-      yield* this.decodeBody(res);
+      if (!res.ok) throw await this.httpError(res, what, overall);
+      yield* this.decodeBody(res, overall);
     } catch (err) {
       throw this.wrap(err, what);
     } finally {
+      clearTimeout(overallTimer);
       // Also runs when the consumer stops early, so a failed batch does not keep downloading.
       controller.abort();
     }
   }
 
-  private async *decodeBody(res: Response): AsyncGenerator<Uint8Array> {
+  private async *decodeBody(res: Response, overall?: Promise<never>): AsyncGenerator<Uint8Array> {
     const reader = res.body?.getReader();
     try {
-      yield* this.decode(res, this.readBody(reader));
+      yield* this.decode(res, this.readBody(reader, overall));
     } finally {
       // Releases the connection when reading stops early, also for a `fetch` that ignores the
       // abort signal. Here and not in `readBody`, which may not have started or may be waiting.
@@ -347,17 +388,21 @@ export class MixpanelClient {
 
   private async *readBody(
     reader: ReadableStreamDefaultReader<Uint8Array> | undefined,
+    overall?: Promise<never>,
   ): AsyncGenerator<Uint8Array> {
     if (!reader) return;
     while (true) {
-      const { done, value } = await this.withIdleTimeout(reader.read());
+      const { done, value } = await this.withIdleTimeout(reader.read(), overall);
       if (done) return;
       yield value;
     }
   }
 
-  /** Counts only time spent waiting for Mixpanel, not time the consumer spends on a chunk. */
-  private async withIdleTimeout<T>(pending: Promise<T>): Promise<T> {
+  /**
+   * Counts only time spent waiting for Mixpanel, not time the consumer spends on a chunk. Also
+   * settles when `overall`, the limit of the whole request, rejects.
+   */
+  private async withIdleTimeout<T>(pending: Promise<T>, overall?: Promise<never>): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const idle = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -372,7 +417,7 @@ export class MixpanelClient {
       );
     });
     try {
-      return await Promise.race([pending, idle]);
+      return await Promise.race(overall ? [pending, idle, overall] : [pending, idle]);
     } finally {
       clearTimeout(timer);
       // The loser of the race is settled later by `controller.abort()`.
@@ -380,33 +425,42 @@ export class MixpanelClient {
     }
   }
 
-  private async httpError(res: Response, what: string): Promise<MixpanelExportError> {
+  private async httpError(
+    res: Response,
+    what: string,
+    overall?: Promise<never>,
+  ): Promise<MixpanelExportError> {
     const status = res.status;
-    const detail = await this.errorDetail(res);
-    const message = `${what}: HTTP ${status}${detail ? ` (${detail})` : ""}`;
+    const detail = await this.errorDetail(res, overall);
+    const summary = `${what}: HTTP ${status}`;
+    const message = `${summary}${detail ? ` (${detail})` : ""}`;
     if (status === 429) {
       return new MixpanelExportError(message, "rate_limited", {
         status,
+        summary,
         retryAfterMs: parseRetryAfterMs(res.headers.get("retry-after"), this.now()),
       });
     }
     if (status === 401 || status === 403) {
-      return new MixpanelExportError(
-        `${message}; check the region, the project ID and the service account's role`,
-        "auth",
-        { status },
-      );
+      const hint = "; check the region, the project ID and the service account's role";
+      return new MixpanelExportError(`${message}${hint}`, "auth", {
+        status,
+        summary: `${summary}${hint}`,
+      });
     }
     const transient = status === 408 || status >= 500;
-    return new MixpanelExportError(message, transient ? "transient" : "failed", { status });
+    return new MixpanelExportError(message, transient ? "transient" : "failed", {
+      status,
+      summary,
+    });
   }
 
   /** The status decides what happens next, so a body that cannot be read only loses the detail. */
-  private async errorDetail(res: Response): Promise<string> {
+  private async errorDetail(res: Response, overall?: Promise<never>): Promise<string> {
     const chunks: Uint8Array[] = [];
     let bytes = 0;
     try {
-      for await (const chunk of this.decodeBody(res)) {
+      for await (const chunk of this.decodeBody(res, overall)) {
         chunks.push(chunk);
         bytes += chunk.byteLength;
         if (bytes >= ERROR_BODY_MAX_BYTES) break;
@@ -423,7 +477,11 @@ export class MixpanelClient {
     if (err instanceof MixpanelExportError) {
       return err.message.startsWith(what)
         ? err
-        : new MixpanelExportError(`${what}: ${err.message}`, err.kind, { cause: err });
+        : new MixpanelExportError(`${what}: ${err.message}`, err.kind, {
+            cause: err,
+            summary: `${what}: ${err.summary}`,
+            ...(err.status !== undefined ? { status: err.status } : {}),
+          });
     }
     if (err instanceof RedirectRefusedError) {
       return new MixpanelExportError(`${what}: ${err.message}`, "failed");
