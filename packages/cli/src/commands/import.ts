@@ -21,6 +21,7 @@ import {
   type WorkerBinding,
   type WorkflowInstanceInfo,
   type WorkflowInstanceSummary,
+  type WorkflowStepInfo,
 } from "../cf/api.ts";
 import {
   createStoredAuthManager,
@@ -87,6 +88,7 @@ import {
   importSourceOfRun,
 } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, Redactor, UsageError } from "../io.ts";
+import { NetworkRetryError } from "../net.ts";
 import { table } from "../text.ts";
 import { mixpanelImport } from "./import-mixpanel.ts";
 import { posthogImport } from "./import-posthog.ts";
@@ -471,6 +473,100 @@ function emitOutput(io: Io, json: boolean, payload: unknown, formatText: () => s
   }
 }
 
+/** The step an import was at when it failed, in the order the steps run (#295). */
+export type ImportStep = "probe" | "busy_check" | "secret_put" | "instance_create" | "workflow";
+
+/** What kind of thing went wrong. Only codes, never vendor text. */
+export type ImportFailureCause =
+  | "cloudflare_auth"
+  | "cloudflare_api"
+  | "network"
+  | "source"
+  | "busy"
+  | "setup"
+  | "usage"
+  | "workflow"
+  | "verify_mismatch"
+  | "unexpected";
+
+/** The last step of a Workflow instance, or `null` when no step ran. */
+export interface LastWorkflowStep {
+  readonly name: string;
+  readonly status: "succeeded" | "failed" | "unfinished";
+}
+
+/** Added to every failure JSON, and said in one stderr line without a terminal. */
+export interface ImportFailure {
+  readonly step: ImportStep;
+  readonly cause: ImportFailureCause;
+  readonly http_status?: number;
+  readonly error_code?: string;
+  readonly workflow_status?: string;
+  readonly last_step?: LastWorkflowStep | null;
+}
+
+function causeOfBlocker(code: BlockerCode): ImportFailureCause {
+  switch (code) {
+    case "cf_token_missing_workers_edit":
+      return "cloudflare_auth";
+    case "import_already_running":
+    case "jobs_workflow_busy_for_secret":
+      return "busy";
+    case "jobs_worker_outdated":
+    case "verify_baseline_missing":
+      return "setup";
+    case "posthog_auth_failed":
+    case "posthog_host_unreachable":
+    case "mixpanel_auth_failed":
+    case "mixpanel_check_failed":
+    case "mixpanel_timezone_mismatch":
+    case "mixpanel_profiles_incomplete":
+      return "source";
+    default:
+      return "unexpected";
+  }
+}
+
+/** Status codes and class names only: an error message can carry vendor text. */
+function failureOfError(step: ImportStep, err: unknown): ImportFailure {
+  if (err instanceof ApiError) {
+    if (err.status === 0) return { step, cause: "network" };
+    return {
+      step,
+      cause: err.status === 401 || err.status === 403 ? "cloudflare_auth" : "cloudflare_api",
+      http_status: err.status,
+    };
+  }
+  if (err instanceof NetworkRetryError) return { step, cause: "network" };
+  if (err instanceof UsageError) return { step, cause: "usage" };
+  return { step, cause: "unexpected" };
+}
+
+export function lastWorkflowStep(
+  steps: readonly WorkflowStepInfo[] | undefined,
+): LastWorkflowStep | null {
+  const last = steps?.[steps.length - 1];
+  if (!last) return null;
+  return {
+    name: last.name?.trim() || "(unnamed)",
+    status: last.success === true ? "succeeded" : last.success === false ? "failed" : "unfinished",
+  };
+}
+
+function describeLastStep(last: LastWorkflowStep | null): string {
+  return last ? `last step "${last.name}" ${last.status}` : "no step ran";
+}
+
+/** `[import] failed at step secret_put: cloudflare_api, HTTP 500` */
+export function formatImportFailureLine(f: ImportFailure): string {
+  const parts: string[] = [f.cause];
+  if (f.http_status !== undefined) parts.push(`HTTP ${f.http_status}`);
+  if (f.workflow_status !== undefined) parts.push(`status ${f.workflow_status}`);
+  if (f.error_code !== undefined) parts.push(`error code ${f.error_code}`);
+  if (f.last_step !== undefined) parts.push(describeLastStep(f.last_step));
+  return `failed at step ${f.step}: ${parts.join(", ")}`;
+}
+
 function emitBlockerFailure(options: {
   readonly io: Io;
   readonly ui: WizardUi | null;
@@ -797,18 +893,47 @@ async function runImport(
       ...(about.fixOverride ? { fixOverride: about.fixOverride } : {}),
       importSource: about.runSource ?? source.id,
     });
+  /** The step the run is at (#295). Every failure names it, with a cause category. */
+  let step: ImportStep = "probe";
+  /** One stderr line per step without a terminal, also with `--json` (#295). */
+  const reportStep = (msg: string) => {
+    if (!ui) io.stderr(`[import] ${msg}\n`);
+  };
+  const noteFailure = (failure: ImportFailure) => {
+    const line = formatImportFailureLine(failure);
+    if (ui) ui.info(`${line.charAt(0).toUpperCase()}${line.slice(1)}`);
+    else io.stderr(`[import] ${line}\n`);
+  };
   const fail = (
     code: BlockerCode,
-    about: BlockerDetail & { readonly extraJson?: Record<string, unknown> } = {},
-  ): number =>
-    emitBlockerFailure({
+    about: BlockerDetail & {
+      readonly extraJson?: Record<string, unknown>;
+      readonly failure?: Partial<ImportFailure>;
+    } = {},
+  ): number => {
+    const failure: ImportFailure = { step, cause: causeOfBlocker(code), ...about.failure };
+    const exitCode = emitBlockerFailure({
       io,
       ui,
       json,
       blocker: describeBlocker(code, about),
       ...(confirmedInstance ? { instanceName: confirmedInstance } : {}),
-      ...(about.extraJson ? { extraJson: about.extraJson } : {}),
+      extraJson: { ...about.extraJson, ...failure },
     });
+    noteFailure(failure);
+    return exitCode;
+  };
+  /** A failure JSON or text that is not a blocker. */
+  const failWith = (
+    failure: ImportFailure,
+    jsonPayload: Record<string, unknown>,
+    text: () => void,
+  ): number => {
+    if (json) io.stdout(`${JSON.stringify({ ...jsonPayload, ...failure }, null, 2)}\n`);
+    else text();
+    noteFailure(failure);
+    return EXIT_FAILED;
+  };
 
   if (ui) ui.intro(`hapsu import ${source.id}`);
 
@@ -990,6 +1115,7 @@ async function runImport(
       } else {
         const msg = `multiple Hapsu instances found (${discoveredInstances.join(", ")}); specify one with --name <instance>`;
         if (json) {
+          const failure: ImportFailure = { step, cause: "usage" };
           io.stdout(
             `${JSON.stringify(
               {
@@ -1001,11 +1127,13 @@ async function runImport(
                   title: "Multiple Hapsu instances found",
                   fix: `Re-run with --name <instance> (available: ${discoveredInstances.join(", ")})`,
                 },
+                ...failure,
               },
               null,
               2,
             )}\n`,
           );
+          noteFailure(failure);
           return EXIT_USAGE;
         }
         throw new UsageError(msg);
@@ -1063,6 +1191,7 @@ async function runImport(
       const attachCmd = `npx @hapsu/cli import ${opts.source.id} --name ${instanceName} --attach ${wfInstanceId}`;
       const statusCmd = `npx @hapsu/cli status --name ${instanceName}`;
       const shouldDetachNow = flags.detach === true || (!ui && flags.wait !== true);
+      step = "workflow";
 
       if (!opts.reattached) {
         if (ui) {
@@ -1279,28 +1408,23 @@ async function runImport(
             finalInfo = {
               id: wfInstanceId,
               status: err.status,
-              error: err.detail ?? err.message,
+              // No message in place of a missing error: it would only repeat the status (#295).
+              ...(err.detail !== undefined && err.detail !== null ? { error: err.detail } : {}),
+              ...(err.steps ? { steps: err.steps } : {}),
             };
           } else if (err instanceof ApiError) {
             const msg = `${err.message} (import continues running on Cloudflare — re-attach with: ${attachCmd})`;
-            if (json) {
-              io.stdout(
-                `${JSON.stringify(
-                  {
-                    ok: false,
-                    error: msg,
-                    instance: instanceName,
-                    instance_id: wfInstanceId,
-                    attach_command: attachCmd,
-                  },
-                  null,
-                  2,
-                )}\n`,
-              );
-            } else {
-              io.stderr(`error: ${msg}\n`);
-            }
-            return EXIT_FAILED;
+            return failWith(
+              failureOfError(step, err),
+              {
+                ok: false,
+                error: msg,
+                instance: instanceName,
+                instance_id: wfInstanceId,
+                attach_command: attachCmd,
+              },
+              () => io.stderr(`error: ${msg}\n`),
+            );
           } else {
             throw err;
           }
@@ -1316,23 +1440,39 @@ async function runImport(
         : opts.source;
 
       const terminalStatus = String(finalInfo.status ?? "unknown");
+      reportStep(`ImportWorkflow instance ${wfInstanceId} ended: ${terminalStatus}`);
+      // Read as the poll reads them: no steps listed means no step ran.
+      const lastStep = lastWorkflowStep(finalInfo.steps);
+      const workflowFailure = (errorCode?: string): ImportFailure => ({
+        step,
+        cause: "workflow",
+        workflow_status: terminalStatus,
+        ...(errorCode ? { error_code: errorCode } : {}),
+        last_step: lastStep,
+      });
       if (terminalStatus === "terminated") {
+        const failure = workflowFailure();
         const payload = {
           ok: false,
           status: "terminated",
           instance: instanceName,
           workflow: names.importWorkflow,
           instance_id: wfInstanceId,
+          ...failure,
         };
         emitOutput(io, json, payload, () => `ImportWorkflow ${wfInstanceId} was terminated.\n`);
+        noteFailure(failure);
         return EXIT_FAILED;
       }
 
       if (terminalStatus !== "complete") {
         const errCode = extractWorkflowErrorCode(finalInfo.error);
-        const errText = formatWorkflowError(finalInfo.error) || `status "${terminalStatus}"`;
+        const errText =
+          formatWorkflowError(finalInfo.error) ||
+          `status "${terminalStatus}" without an error; ${describeLastStep(lastStep)}`;
         const mappedBlocker = blockerCodeForWorkflowError(errCode);
         if (mappedBlocker) {
+          const { cause: _workflow, ...failure } = workflowFailure(errCode);
           return fail(mappedBlocker, {
             detail: errText,
             runSource: runSource.id,
@@ -1340,8 +1480,8 @@ async function runImport(
               status: terminalStatus,
               instance: instanceName,
               instance_id: wfInstanceId,
-              ...(errCode ? { error_code: errCode } : {}),
             },
+            failure,
           });
         }
         const failPayload = {
@@ -1350,17 +1490,12 @@ async function runImport(
           instance: instanceName,
           workflow: names.importWorkflow,
           instance_id: wfInstanceId,
-          ...(errCode ? { error_code: errCode } : {}),
           error: errText,
         };
-        if (json) {
-          io.stdout(`${JSON.stringify(failPayload, null, 2)}\n`);
-        } else if (ui) {
-          ui.error(`ImportWorkflow ${wfInstanceId} failed: ${errText}`);
-        } else {
-          io.stderr(`error: ImportWorkflow ${wfInstanceId} failed: ${errText}\n`);
-        }
-        return EXIT_FAILED;
+        return failWith(workflowFailure(errCode), failPayload, () => {
+          if (ui) ui.error(`ImportWorkflow ${wfInstanceId} failed: ${errText}`);
+          else io.stderr(`error: ImportWorkflow ${wfInstanceId} failed: ${errText}\n`);
+        });
       }
 
       // Completed! Distinguish `verify` vs `import` output (consult both output & params).
@@ -1391,6 +1526,7 @@ async function runImport(
           run_id: typeof outObj.runId === "string" ? outObj.runId : opts.runId,
           verify: verifyObj,
           ...(runSource.verify.notes.length > 0 ? { notes: runSource.verify.notes } : {}),
+          ...(ok ? {} : { step, cause: "verify_mismatch" }),
         };
         emitOutput(io, json, payload, () =>
           formatVerifyText(runSource, verifyObj, ok, names.bucket),
@@ -1454,6 +1590,7 @@ async function runImport(
 
     // --- Mode: `--attach [id]` ---
     if (mode === "attach") {
+      step = "workflow";
       if (importWorkflowMissing) {
         return fail("jobs_worker_outdated", {
           detail: `Workflow "${names.importWorkflow}" was not found`,
@@ -1465,10 +1602,11 @@ async function runImport(
       if (!targetId) {
         const msg = `no ImportWorkflow instances found for ${instanceName}`;
         if (json) {
-          io.stdout(
-            `${JSON.stringify({ ok: false, error: msg, instance: instanceName }, null, 2)}\n`,
+          return failWith(
+            { step, cause: "usage" },
+            { ok: false, error: msg, instance: instanceName },
+            () => {},
           );
-          return EXIT_FAILED;
         }
         throw new UsageError(msg);
       }
@@ -1485,6 +1623,7 @@ async function runImport(
 
     // --- Mode: `--cancel [id]` ---
     if (mode === "cancel") {
+      step = "workflow";
       if (importWorkflowMissing) {
         return fail("jobs_worker_outdated");
       }
@@ -1576,6 +1715,7 @@ async function runImport(
         }
       }
 
+      step = "busy_check";
       const busyOk = await waitForJobsWorkflowsIdle({
         source,
         api,
@@ -1590,9 +1730,14 @@ async function runImport(
         ...(deps.workflowPollIntervalMs !== undefined
           ? { pollIntervalMs: deps.workflowPollIntervalMs }
           : {}),
+        failure: { step, cause: "busy" },
       });
-      if (!busyOk.ok) return busyOk.exitCode;
+      if (!busyOk.ok) {
+        if (!ui) noteFailure({ step, cause: "busy" });
+        return busyOk.exitCode;
+      }
 
+      step = "secret_put";
       try {
         await api.deleteWorkerSecret(names.worker.jobs, source.secretName);
       } catch (err) {
@@ -2012,6 +2157,7 @@ async function runImport(
 
     // --- Post-Confirm Guard: Store/update the source's secret (immediate-deploy guard + 403 recovery) ---
     if (pendingSecret) {
+      step = "busy_check";
       const busyOk = await waitForJobsWorkflowsIdle({
         source,
         api,
@@ -2026,9 +2172,14 @@ async function runImport(
         ...(deps.workflowPollIntervalMs !== undefined
           ? { pollIntervalMs: deps.workflowPollIntervalMs }
           : {}),
+        failure: { step, cause: "busy" },
       });
-      if (!busyOk.ok) return busyOk.exitCode;
+      if (!busyOk.ok) {
+        if (!ui) noteFailure({ step, cause: "busy" });
+        return busyOk.exitCode;
+      }
 
+      step = "secret_put";
       for (;;) {
         try {
           const store = () =>
@@ -2049,6 +2200,7 @@ async function runImport(
             );
           } else {
             await store();
+            reportStep(`Stored ${source.secretName} on ${names.worker.jobs}`);
           }
           break;
         } catch (err) {
@@ -2134,7 +2286,12 @@ async function runImport(
       }
     }
 
+    if (!pendingSecret && secretStored && mode === "import") {
+      reportStep(`${source.secretName} already stored on ${names.worker.jobs}; not written`);
+    }
+
     // --- Trigger ImportWorkflow (NO secrets in params!) ---
+    step = "instance_create";
     const runId = explicitRunId ?? newImportRunId(now, source.id);
     const wfInstanceId = newWorkflowInstanceId(runId);
     const wfParams: ImportWorkflowParams = {
@@ -2155,6 +2312,7 @@ async function runImport(
     let triggeredId: string;
     try {
       triggeredId = await api.triggerWorkflow(names.importWorkflow, wfInstanceId, payload);
+      reportStep(`Created ImportWorkflow instance ${triggeredId}`);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         return fail("cf_token_missing_workers_edit", { detail: err.message });
@@ -2181,6 +2339,15 @@ async function runImport(
         detail: err.detail,
         ...(err.fixOverride ? { fixOverride: err.fixOverride } : {}),
       });
+    }
+    // Any other error: `main()` prints it, after the step it failed at (#295). With `--json`,
+    // stdout gets the failure JSON instead of nothing.
+    const failure = failureOfError(step, err);
+    noteFailure(failure);
+    if (json) {
+      const message = err instanceof Error ? err.message : String(err);
+      io.stdout(`${JSON.stringify({ ok: false, error: message, ...failure }, null, 2)}\n`);
+      return err instanceof UsageError ? EXIT_USAGE : EXIT_FAILED;
     }
     throw err;
   }
@@ -2252,6 +2419,8 @@ async function waitForJobsWorkflowsIdle(opts: {
   readonly instanceName: string;
   readonly now: Date;
   readonly pollIntervalMs?: number;
+  /** Fields of the failure JSON (#295). */
+  readonly failure: ImportFailure;
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly exitCode: number }> {
   const busy = await listBusyJobsWorkflows(opts.api, opts.names);
   if (busy.length === 0) return { ok: true };
@@ -2274,6 +2443,7 @@ async function waitForJobsWorkflowsIdle(opts: {
       json: opts.json,
       blocker,
       instanceName: opts.instanceName,
+      extraJson: { ...opts.failure },
     });
     return { ok: false, exitCode };
   }

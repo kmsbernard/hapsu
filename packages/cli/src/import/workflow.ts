@@ -100,18 +100,21 @@ export class ImportWorkflowError extends Error {
   readonly detail: unknown;
   readonly errorCode: string | undefined;
   readonly timedOut: boolean;
+  /** The instance's steps when it ended, so a failure can name the last one (#295). */
+  readonly steps: readonly WorkflowStepInfo[] | undefined;
 
   constructor(
     message: string,
     status: string,
     detail?: unknown,
-    options: { readonly timedOut?: boolean } = {},
+    options: { readonly timedOut?: boolean; readonly steps?: readonly WorkflowStepInfo[] } = {},
   ) {
     super(message);
     this.status = status;
     this.detail = detail;
     this.errorCode = extractWorkflowErrorCode(detail ?? message);
     this.timedOut = options.timedOut === true;
+    this.steps = options.steps;
   }
 }
 
@@ -187,6 +190,7 @@ export async function followImportWorkflow(
           `ImportWorkflow ${options.workflowName}/${options.instanceId} ended with status "${status}"${errText ? `: ${errText}` : ""}`,
           status,
           info.error,
+          { steps },
         );
       }
       return {
