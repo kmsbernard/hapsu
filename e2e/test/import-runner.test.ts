@@ -288,6 +288,8 @@ interface HarnessRigOptions {
   readonly rerunAddsEdges?: number;
   /** Profile snapshot rows the rerun adds (copies of the seeded day's profile row). */
   readonly rerunAddsProfileRows?: number;
+  /** Replaces the Mixpanel rerun's `output.profiles` summary; `null` leaves it out. */
+  readonly rerunProfilesSummary?: Record<string, unknown> | null;
   readonly stagingLeftovers?: readonly string[];
   readonly teardownLeftovers?: readonly string[];
   readonly service?: "posthog" | "mixpanel";
@@ -431,10 +433,11 @@ async function createRig(opts: HarnessRigOptions = {}) {
         if (args.includes("--no-watermark")) {
           rerunExecuted = true;
           // A Mixpanel rerun fetches the profiles again and loads them on the snapshot day.
-          const output =
-            opts.service === "mixpanel"
-              ? { profiles: { snapshotDay: SEED_DAY, since: null, fetched: 2, rowsLoaded: 2 } }
-              : {};
+          const summary =
+            opts.rerunProfilesSummary !== undefined
+              ? opts.rerunProfilesSummary
+              : { snapshotDay: SEED_DAY, since: null, fetched: 2, rowsLoaded: 2 };
+          const output = opts.service === "mixpanel" && summary ? { profiles: summary } : {};
           return { code: 0, stdout: JSON.stringify({ ok: true, output }), stderr: "" };
         }
         return {
@@ -1020,8 +1023,28 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
       ?.checks.find((c) => c.name === "zero_physical_rows_added_profiles");
     expect(check).toMatchObject({
       ok: false,
-      detail: "before=2, after=3, fetched=2, rows_loaded=2",
+      detail: "before=2, after=3, fetched=2 (expected >= 1), rows_loaded=2",
     });
+
+    // A rerun whose profile pass fetched nothing, or reported no count, fails even with rows unchanged.
+    for (const rerunProfilesSummary of [
+      { snapshotDay: SEED_DAY, since: null, fetched: 0, rowsLoaded: 0 },
+      { snapshotDay: SEED_DAY, since: null, rowsLoaded: 2 },
+      null,
+    ]) {
+      const vacuous = await createRig({ service: "mixpanel", rerunProfilesSummary });
+      const vacuousReport = await runImportE2e(makeMixpanelSpec(), vacuous.config, vacuous.deps);
+      const label = JSON.stringify(rerunProfilesSummary);
+      expect(vacuousReport.verdict, label).toBe("FAIL");
+      expect(vacuousReport.failed_stages, label).toEqual(["import_rerun"]);
+      const vacuousCheck = vacuousReport.stages
+        .find((st) => st.id === "import_rerun")
+        ?.checks.find((c) => c.name === "zero_physical_rows_added_profiles");
+      expect(vacuousCheck?.ok, label).toBe(false);
+      expect(vacuousCheck?.detail, label).toMatch(
+        /^before=2, after=2, fetched=(0|null) \(expected >= 1\)/,
+      );
+    }
 
     // A service without a profile snapshot records no profile counts.
     const posthog = await createRig();

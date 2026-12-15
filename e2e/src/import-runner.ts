@@ -963,6 +963,8 @@ export async function runImportE2e(
 
           // Imported rows only (#282): `hapsu init` also writes one event over another protocol and
           // one PostHog `$identify` with its edge to this project, on the run day.
+          // Profiles the seed slice expects, set by verify_rows; the rerun must fetch at least these.
+          let expectedProfileCount: number | null = null;
           const importedRowsWhere =
             `WHERE __ingest_ts >= TIMESTAMP ${sqlString(windowStart)} ` +
             `AND __ingest_ts < TIMESTAMP ${sqlString(windowEnd)} ` +
@@ -1090,6 +1092,7 @@ export async function runImportE2e(
                         .slice(0, 3)
                         .join(" | "),
               });
+              expectedProfileCount = profileReport.expectedProfileCount;
               profileMetrics = {
                 snapshot_day: snapshotDay,
                 expected_profiles: profileReport.expectedProfileCount,
@@ -1340,16 +1343,19 @@ export async function runImportE2e(
                 output?.profiles && typeof output.profiles === "object"
                   ? (output.profiles as Record<string, unknown>)
                   : null;
-              const fetched = summary ? toNumber(summary.fetched) : 0;
-              const loaded = summary ? toNumber(summary.rowsLoaded) : 0;
+              // `--no-watermark` with `--from` fetches every profile again (spec 6.9), so a missing
+              // or zero fetch count means the profile pass did not run and the check would be vacuous.
+              const fetched = summary ? toNumber(summary.fetched) : null;
+              const loaded = summary ? toNumber(summary.rowsLoaded) : null;
+              const minFetched = Math.max(1, expectedProfileCount ?? 1);
               const addedProfiles =
                 before.profileCount !== null && after.profileCount !== null
                   ? after.profileCount - before.profileCount
                   : null;
               checks.push({
                 name: "zero_physical_rows_added_profiles",
-                ok: addedProfiles === 0,
-                detail: `before=${String(before.profileCount)}, after=${String(after.profileCount)}, fetched=${String(fetched)}, rows_loaded=${String(loaded)}`,
+                ok: addedProfiles === 0 && fetched !== null && fetched >= minFetched,
+                detail: `before=${String(before.profileCount)}, after=${String(after.profileCount)}, fetched=${String(fetched)} (expected >= ${minFetched}), rows_loaded=${String(loaded)}`,
               });
               profileMetrics = {
                 profiles_fetched: fetched,
