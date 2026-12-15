@@ -336,3 +336,50 @@ The errors came from the Cloudflare platform, not from Mixpanel (no 401, 403 or 
 | **Total** | | **about 0.20 USD** (stage measurement 0.054 of 0.32 approved; profile attempt 0.145 of 0.42) |
 
 `hapsu teardown --name hapsu-mx268fku0wk3 --yes` (from the same checkout) finished in 56 s at 16:19Z and reported `leftovers: []`. It deleted 3 Workers, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams, 3 registry images and the bucket with its catalog. An independent listing through the Cloudflare API afterwards showed no Worker, bucket, container application, Workflow, pipeline, stream, sink, Durable Object namespace or registry image of the instance. The account held only what it held before (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu).
+
+## Profile rerun check (2026-12-15, second attempt)
+
+A second try at the profile part of the #244 rerun box, after the profile fetch retry (#292) and the import step reporting (#295) merged. One disposable instance, `hapsu-mx244pc17ml4`, was created at 18:47Z with `hapsu init --disposable --teardown-on-failure --source repo` from `main` at `d9a5201`, so the Workers, the jobs image and the import CLI all carry both changes. No live traffic. Source: the read-only `mixpanel/sample` project, US region, `UTC` (the probe matched 702 recent events; 185,813 profiles). The owner approved 0.50 USD measured for two complete runs.
+
+The plan was two full profile snapshots with the same command, `--from 2026-03-01 --to 2026-03-01 --batch-days 1 --no-watermark` with profiles on (snapshot day `S` = 2026-03-01), then a comparison of physical with distinct profile rows after each run. The CLI has no profiles-only mode, so one small event day came along.
+
+### Run 1
+
+The first start at 18:50Z stopped in the CLI probe before any Workflow existed (`Mixpanel export 2026-12-13..2026-12-14: no data for 120s`, reported as step `probe`, cause `source`). An immediate restart passed. Run 1 then ran from 18:54Z to 21:36Z (2 h 42 min) and **errored**:
+
+| Step | Attempts | Time | Result |
+|---|---|---|---|
+| Stage, plan, load and finalize of 2026-03-01 | 1 each | 18:55 to 18:57 | ok |
+| `fetch-profiles` p0 (pages 0 to 24) | 1 | 24 min 56 s | ok |
+| `fetch-profiles` p25 (pages 25 to 49) | 1 | 26 min 0 s | ok |
+| `fetch-profiles` p50 (pages 50 to 74) | 5 | 1 h 48 min | failed, the Workflow rolled back |
+
+| p50 attempt | Duration | Error | Wait before the next attempt |
+|---|---|---|---|
+| 1 | 30 min 0 s | `Attempt failed due to internal workflows error` | 0 |
+| 2 | 26 min 1 s | `Attempt failed due to internal workflows error` | 0 |
+| 3 | 7 min 2 s | `Network connection lost.` | 8 min 3 s |
+| 4 | 25 min 58 s | `Attempt failed due to internal workflows error` | 0 |
+| 5 | 10 min 59 s | `Network connection lost.` | none, last attempt |
+
+- **The fetch itself worked.** Attempt 2 wrote its page file (3.29 MB) to R2 2 s before the step failed. In attempt 1 the container received about 100 KB a minute until about 20:14, then idled until the 30-minute step limit. The two steps that succeeded took as long as the attempts that failed at completion.
+- **Backoff:** the policy's waits are 2, 4, 8 and 16 minutes. Only the 8-minute wait was seen; after each `internal workflows error` the next attempt started at once.
+- **Platform log:** a `wrangler tail` of the jobs Worker, started at 20:46Z, logged `jobs.container.stop_failed` with `Durable Object reset because its code was updated.` at 20:59:09Z. Nothing was deployed after `hapsu init`.
+- No 401, 403 or 429. Page retries inside a failed attempt are not in its step output, so they were not counted; the two steps that succeeded reported none.
+- **Step reporting:** the CLI's failure line named the wrong step, `last step "prepare-run-1" succeeded`, because the last entry of the instance's steps is the rollback of `prepare-run-1` (#300).
+- **Rows after run 1:** the event day holds 35,657 physical = 35,657 distinct rows. 0 profile rows were loaded, and the rollback removed the staged profile files.
+
+Run 2 was not started. Two complete runs after the failed one would have needed about 0.38 USD more, over the 0.50 USD approval. Filed as [#299](https://github.com/kmsbernard/hapsu/issues/299): the fetch step fails at completion on container calls of about 26 minutes, and the step retries from #292 do not recover it. **Profile rerun idempotency stays unverified at this scale.**
+
+### Cost and teardown
+
+| Item | Usage | Cost (no free allowance) |
+|---|---|---|
+| Import container | 56,517 GiB-s memory, 63.5 vCPU-s, 113,034 GB-s disk | 0.151 USD |
+| R2 operations | about 95 Class A, about 82 Class B | under 0.001 USD at list price |
+| Workers, R2 SQL, storage | a few queries, one event day and staged profile files stored for under 3 h | about 0 USD |
+| **Total** | | **about 0.15 USD** of the 0.50 USD approved |
+
+`hapsu teardown --name hapsu-mx244pc17ml4 --yes` (from the same checkout) finished in 48 s at 21:38Z and reported `leftovers: []`. It deleted 3 Workers with their secrets, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams, 3 registry images and the bucket. An independent read-only listing through the Cloudflare API afterwards showed no Worker, bucket, container application, Workflow, pipeline, stream, sink, Durable Object namespace or registry image of the instance, and no D1 database or queue. The account held only what it held before (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu). The deploy token cannot list KV, and the instance creates no KV namespace.
+
+Independent review: pending
