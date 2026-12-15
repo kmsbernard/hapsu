@@ -17,7 +17,9 @@ import {
   stageVerifyCommand,
   validateImportParams,
 } from "../src/import-commands.ts";
-import type { JobReport } from "../src/jobs.ts";
+import { IMPORT_PROFILE_FETCH_POLICY } from "../src/import-workflow.ts";
+import type { JobReport, JobRun, JobRunRequest } from "../src/jobs.ts";
+import { freshStubRunner, type JobRunner } from "../src/run-job.ts";
 import { attachFake, FakeContainer, MIXPANEL_PAIR, MIXPANEL_SECRET } from "./helpers.ts";
 
 const S = "2026-06-10";
@@ -379,6 +381,32 @@ describe("ImportWorkflow profile phase", { timeout: 30_000 }, () => {
     expect(labels(stuck)).not.toContain("stage-profiles");
   });
 
+  it("retries a fetch step whose container was lost, from that step's first page (#292)", async () => {
+    // The container restarted: the attempt returns no report.
+    const lostContainer = { exitCode: 137, stdout: "" };
+    const fake = container(true, [
+      partial(25),
+      lostContainer,
+      lostContainer,
+      partial(50),
+      COMPLETE,
+    ]);
+    const output = await finish("mpp-lost", fake, "complete");
+    expect(output).toMatchObject({ profiles: { restarts: 0, fetched: 60_000 } });
+    const pages = commands(fake, "fetch-profiles").map((c) => / --page (\d+)/.exec(c)?.[1] ?? "0");
+    expect(pages).toEqual(["0", "25", "25", "25", "50"]);
+    expect(count(fake, "stage-profiles")).toBe(1);
+  });
+
+  it("gives up on a fetch step after its retries, with the events in place", async () => {
+    const fake = container(true, () => ({ exitCode: 137, stdout: "" }));
+    await finish("mpp-lost-cap", fake, "errored");
+    expect(count(fake, "fetch-profiles")).toBe(IMPORT_PROFILE_FETCH_POLICY.retries.limit + 1);
+    const ran = labels(fake);
+    expect(ran.indexOf("advance-watermark")).toBeLessThan(ran.indexOf("fetch-profiles"));
+    expect(ran).not.toContain("stage-profiles");
+  });
+
   it("does not record the snapshot when loading it fails", async () => {
     const fake = container(false, [COMPLETE], { "import load": failed("load_failed") });
     await finish("mpp-load", fake, "errored");
@@ -390,5 +418,54 @@ describe("ImportWorkflow profile phase", { timeout: 30_000 }, () => {
     const fake = container(false, () => ok({ status: "partial", ...NO_PAGES }));
     await finish("mpp-stuck", fake, "errored");
     expect(count(fake, "fetch-profiles")).toBe(1);
+  });
+});
+
+describe("surviving a container or host restart (#292)", () => {
+  it("gives the fetch step 4 retries after 2, 4, 8 and 16 minutes, inside the step limits", () => {
+    expect(IMPORT_PROFILE_FETCH_POLICY.retries).toEqual({
+      limit: 4,
+      delay: "2 minutes",
+      backoff: "exponential",
+    });
+    // Workflows caps one attempt at 30 minutes.
+    expect(IMPORT_PROFILE_FETCH_POLICY.timeoutMs).toBe(30 * 60_000);
+    const delaysMin = [1, 2, 3, 4].map((n) => 2 * 2 ** (n - 1));
+    const worstCaseMin = 5 * 30 + delaysMin.reduce((a, b) => a + b, 0);
+    expect(delaysMin).toEqual([2, 4, 8, 16]);
+    expect(worstCaseMin).toBe(180);
+  });
+
+  it("asks for a new Durable Object stub on every call", async () => {
+    const run: JobRun = {
+      exitCode: 0,
+      stdout: "",
+      stderrTail: "",
+      durationMs: 1,
+      timedOut: false,
+      reusedContainer: false,
+    };
+    const stubs: number[] = [];
+    let made = 0;
+    const runner = freshStubRunner((): JobRunner => {
+      const id = ++made;
+      return {
+        runJob: async (_request: JobRunRequest) => {
+          stubs.push(id);
+          // The first stub's instance is gone, as at 16:03Z on 2026-12-15 (#244).
+          if (id === 1) {
+            throw new Error("Connection closed: this Durable Object instance is no longer active");
+          }
+          return run;
+        },
+        stop: async () => ({ wasRunning: false }),
+      };
+    });
+    const request: JobRunRequest = { argv: ["x"], timeoutMs: 1_000, freshContainer: false };
+    await expect(runner.runJob(request)).rejects.toThrow(/no longer active/);
+    await expect(runner.runJob(request)).resolves.toBe(run);
+    await runner.stop();
+    expect(stubs).toEqual([1, 2]);
+    expect(made).toBe(3);
   });
 });

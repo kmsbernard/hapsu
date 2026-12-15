@@ -118,6 +118,11 @@ export interface ProfilePageRequest {
   readonly sessionId?: string | null;
   /** Only profiles whose `$last_seen` is on or after this day (YYYY-MM-DD). */
   readonly sinceDay?: string | null;
+  /**
+   * Gives up on the whole request after this long, as `transient`, however steadily its chunks
+   * arrive. The idle timeout restarts with every chunk, so it cannot bound a response (#292).
+   */
+  readonly timeoutMs?: number;
 }
 
 export interface ProfilePage {
@@ -196,7 +201,7 @@ export class MixpanelClient {
    * same result is `session_lost`.
    */
   async fetchProfilePage(request: ProfilePageRequest): Promise<ProfilePage> {
-    const { page, sessionId = null, sinceDay = null } = request;
+    const { page, sessionId = null, sinceDay = null, timeoutMs } = request;
     const form = new URLSearchParams();
     if (sinceDay) form.set("where", `properties["$last_seen"] >= "${sinceDay}T00:00:00"`);
     if (page > 0) {
@@ -209,14 +214,19 @@ export class MixpanelClient {
     const chunks: Uint8Array[] = [];
     try {
       const url = `https://${this.queryHost}/api/query/engage?${query}`;
-      for await (const chunk of this.request(what, url, {
-        method: "POST",
-        body: form.toString(),
-        headers: {
-          accept: "application/json",
-          "content-type": "application/x-www-form-urlencoded",
+      for await (const chunk of this.request(
+        what,
+        url,
+        {
+          method: "POST",
+          body: form.toString(),
+          headers: {
+            accept: "application/json",
+            "content-type": "application/x-www-form-urlencoded",
+          },
         },
-      })) {
+        timeoutMs,
+      )) {
         chunks.push(chunk);
       }
     } catch (err) {
@@ -276,8 +286,26 @@ export class MixpanelClient {
       readonly body?: string;
       readonly headers: Readonly<Record<string, string>>;
     },
+    timeoutMs?: number,
   ): AsyncGenerator<Uint8Array> {
     const controller = new AbortController();
+    let overallTimer: NodeJS.Timeout | undefined;
+    const overall =
+      timeoutMs === undefined
+        ? undefined
+        : new Promise<never>((_, reject) => {
+            overallTimer = setTimeout(
+              () =>
+                reject(
+                  new MixpanelExportError(
+                    `no complete answer within ${Math.round(timeoutMs / 1_000)}s`,
+                    "transient",
+                  ),
+                ),
+              Math.max(0, timeoutMs),
+            );
+          });
+    overall?.catch(() => {});
     try {
       const res = await this.withIdleTimeout(
         this.fetchImpl(url, {
@@ -290,21 +318,23 @@ export class MixpanelClient {
             ...init.headers,
           },
         }),
+        overall,
       );
-      if (!res.ok) throw await this.httpError(res, what);
-      yield* this.decodeBody(res);
+      if (!res.ok) throw await this.httpError(res, what, overall);
+      yield* this.decodeBody(res, overall);
     } catch (err) {
       throw this.wrap(err, what);
     } finally {
+      clearTimeout(overallTimer);
       // Also runs when the consumer stops early, so a failed batch does not keep downloading.
       controller.abort();
     }
   }
 
-  private async *decodeBody(res: Response): AsyncGenerator<Uint8Array> {
+  private async *decodeBody(res: Response, overall?: Promise<never>): AsyncGenerator<Uint8Array> {
     const reader = res.body?.getReader();
     try {
-      yield* this.decode(res, this.readBody(reader));
+      yield* this.decode(res, this.readBody(reader, overall));
     } finally {
       // Releases the connection when reading stops early, also for a `fetch` that ignores the
       // abort signal. Here and not in `readBody`, which may not have started or may be waiting.
@@ -347,17 +377,21 @@ export class MixpanelClient {
 
   private async *readBody(
     reader: ReadableStreamDefaultReader<Uint8Array> | undefined,
+    overall?: Promise<never>,
   ): AsyncGenerator<Uint8Array> {
     if (!reader) return;
     while (true) {
-      const { done, value } = await this.withIdleTimeout(reader.read());
+      const { done, value } = await this.withIdleTimeout(reader.read(), overall);
       if (done) return;
       yield value;
     }
   }
 
-  /** Counts only time spent waiting for Mixpanel, not time the consumer spends on a chunk. */
-  private async withIdleTimeout<T>(pending: Promise<T>): Promise<T> {
+  /**
+   * Counts only time spent waiting for Mixpanel, not time the consumer spends on a chunk. Also
+   * settles when `overall`, the limit of the whole request, rejects.
+   */
+  private async withIdleTimeout<T>(pending: Promise<T>, overall?: Promise<never>): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const idle = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -372,7 +406,7 @@ export class MixpanelClient {
       );
     });
     try {
-      return await Promise.race([pending, idle]);
+      return await Promise.race(overall ? [pending, idle, overall] : [pending, idle]);
     } finally {
       clearTimeout(timer);
       // The loser of the race is settled later by `controller.abort()`.
@@ -380,9 +414,13 @@ export class MixpanelClient {
     }
   }
 
-  private async httpError(res: Response, what: string): Promise<MixpanelExportError> {
+  private async httpError(
+    res: Response,
+    what: string,
+    overall?: Promise<never>,
+  ): Promise<MixpanelExportError> {
     const status = res.status;
-    const detail = await this.errorDetail(res);
+    const detail = await this.errorDetail(res, overall);
     const message = `${what}: HTTP ${status}${detail ? ` (${detail})` : ""}`;
     if (status === 429) {
       return new MixpanelExportError(message, "rate_limited", {
@@ -402,11 +440,11 @@ export class MixpanelClient {
   }
 
   /** The status decides what happens next, so a body that cannot be read only loses the detail. */
-  private async errorDetail(res: Response): Promise<string> {
+  private async errorDetail(res: Response, overall?: Promise<never>): Promise<string> {
     const chunks: Uint8Array[] = [];
     let bytes = 0;
     try {
-      for await (const chunk of this.decodeBody(res)) {
+      for await (const chunk of this.decodeBody(res, overall)) {
         chunks.push(chunk);
         bytes += chunk.byteLength;
         if (bytes >= ERROR_BODY_MAX_BYTES) break;

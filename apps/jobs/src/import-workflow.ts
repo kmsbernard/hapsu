@@ -65,6 +65,7 @@ import type { JobReport, JobStepResult, Json } from "./jobs.ts";
 import { log } from "./log.ts";
 import {
   DEFAULT_JOB_STEP_POLICY,
+  freshStubRunner,
   type JobRunner,
   type JobStepPolicy,
   runJobAttempt,
@@ -196,6 +197,16 @@ export function mixpanelStageTimeoutHint(batchDays: number): string {
 export const IMPORT_STAGE_POLICY: JobStepPolicy = {
   ...DEFAULT_JOB_STEP_POLICY,
   timeoutMs: 30 * 60_000,
+};
+
+/**
+ * One `fetch-profiles` step (#292). Its pages are read again on retry, so a retry only costs time,
+ * and it outlasts a container or host restart: 4 retries after 2, 4, 8 and 16 minutes. Worst case
+ * of one step: 5 attempts of at most 30 minutes plus 30 minutes of delays, 3 hours.
+ */
+export const IMPORT_PROFILE_FETCH_POLICY: JobStepPolicy = {
+  ...IMPORT_STAGE_POLICY,
+  retries: { limit: 4, delay: "2 minutes", backoff: "exponential" },
 };
 
 export const IMPORT_PLAN_POLICY: JobStepPolicy = {
@@ -402,7 +413,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       throw new NonRetryableError(message);
     }
 
-    const runner = this.env.IMPORT_CONTAINER.getByName(event.instanceId);
+    const runner = freshStubRunner(() => this.env.IMPORT_CONTAINER.getByName(event.instanceId));
     try {
       // Step 0: Acquire run lock, sweep stale staging orphans (import mode), save profile,
       // resolve batches, and register the ONE guard rollback for the entire run.
@@ -795,7 +806,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         runner,
         stepName,
         stageFetchProfilesCommand(params, profiles, position, owner),
-        IMPORT_STAGE_POLICY,
+        IMPORT_PROFILE_FETCH_POLICY,
         {
           acceptFailure: ({ error_code }) =>
             error_code === "rate_limited" || error_code === "profiles_restart",
