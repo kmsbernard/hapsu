@@ -36,7 +36,10 @@ export interface StoredMixpanelEvent {
 
 /**
  * Keys Mixpanel adds on its servers. Read where a column needs them, then dropped. `$import` marks
- * rows sent to `/import` (measured on scratch, design §3.8.1). Mixpanel also fills `$user_id` on
+ * rows sent to `/import` (measured on scratch, design §3.8.1). `$is_reshuffled` and
+ * `$preshuffle_distinct_id` appeared on an event Mixpanel's ID merge rewrote (seeded project,
+ * 2026-12-12), and `$distinct_id_before_identity` is Mixpanel's documented internal ID merge key
+ * (#284). Mixpanel also fills `$user_id` on
  * exported events the client sent without one; that key is kept (spec `6.9.mixpanel`
  * `distinct_id_kind`).
  */
@@ -50,6 +53,9 @@ export const MIXPANEL_SERVER_ADDED_KEYS: ReadonlySet<string> = new Set([
   "mp_country_code",
   "$region",
   "$city",
+  "$distinct_id_before_identity",
+  "$is_reshuffled",
+  "$preshuffle_distinct_id",
 ]);
 
 /** Neither the event time nor a Mixpanel receive stamp is usable, so there is no partition. */
