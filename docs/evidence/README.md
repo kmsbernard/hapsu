@@ -24,4 +24,4 @@ Measurements made outside the PoCs that the code, specs and guides rely on.
 | [custom-domains-and-access.md](./custom-domains-and-access.md) | `hapsu init` domain and Cloudflare Access steps: DNS conflicts, propagation, and service-token answers |
 | [mcp-apps-managed-oauth.md](./mcp-apps-managed-oauth.md) | MCP Apps views in Claude Desktop behind Access Managed OAuth |
 | [mixpanel-import-rehearsal.md](./mixpanel-import-rehearsal.md) | `hapsu import mixpanel` over 363 closed days (the importable part of the 365-day window) of a real Mixpanel project on a temporary instance with live traffic: row counts, reruns, export repeats, time and cost (#244) |
-| [mixpanel-import-proof.md](./mixpanel-import-proof.md) | `hapsu import mixpanel` Check B and Check D on the closed seeded day 2026-12-12, and what Mixpanel's ID merge does to an anonymous event on export (#246) |
+| [mixpanel-import-proof.md](./mixpanel-import-proof.md) | `hapsu import mixpanel` Check B and Check D on the closed seeded day 2026-12-12 (rows, rerun, cost, teardown), and what Mixpanel's ID merge does to an anonymous event on export (#246) |

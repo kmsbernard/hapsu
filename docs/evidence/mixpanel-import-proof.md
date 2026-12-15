@@ -34,6 +34,41 @@ Both imported identity edges are `observed` from `$device:<device>` to the seed 
 
 `$is_reshuffled` and `$preshuffle_distinct_id` did not appear on scratch. Spec `6.9.mixpanel` keeps them in `properties` until they are confirmed as server-added, so the import keeps them as they are. That is what it does here. They are now seen on a merged row, which is evidence for that open item. The spec text is unchanged.
 
-## Check D (import level 3): pending
+## Check D (import level 3): PASS
 
-Not run yet. The dispatch of `import-verify.yml` with `service=mixpanel` on 2026-12-15 ([run](https://github.com/kmsbernard/hapsu/actions/runs/49426859111)) stopped at the secrets gate before any deploy, because the repository secret `HARNESS_SEED_LEDGER_MIXPANEL_JSON` is empty. It had no Cloudflare cost and nothing to tear down. Cost, teardown, idempotency, `--verify` and profile results are recorded here once the run passes.
+`import-verify.yml` with `service=mixpanel`, dispatched on 2026-12-15 on the PR branch at `0af2b64` ([run 49508287921](https://github.com/kmsbernard/hapsu/actions/runs/49508287921)). The run used one disposable instance, created by `hapsu init --disposable` inside the runner and torn down by it. The first dispatch ([run 49426859111](https://github.com/kmsbernard/hapsu/actions/runs/49426859111)) stopped at the secrets gate before any deploy, because `HARNESS_SEED_LEDGER_MIXPANEL_JSON` was empty. It had no cost.
+
+| Stage | Result |
+|---|---|
+| Provision disposable instance | pass, 116.5 s |
+| Wait for tables | pass, 2.7 s |
+| `hapsu import mixpanel --from 2026-12-12 --to 2026-12-12` | pass, 99.5 s |
+| Verify rows | pass: 5/5 seed events by `event_id` (0 missing, 0 extra), seed marker `v1/2026-12-12`, 0 time-column violations, 2 identity edges, call facts valid (event #1 in its merged form). Profile snapshot: 1 expected, 1 snapshot row on day `2026-12-12`, 0 other profiles |
+| `hapsu import mixpanel --verify` | pass, 17.9 s |
+| Rerun with `--no-watermark` | pass: events 8 → 8 and edges 2 → 2 physical rows, 0 objects left under `import/staging/` |
+| Teardown | pass, 55.3 s, `leftovers: []`; the fallback teardown step found no state file left |
+
+| Item | Value |
+|---|---|
+| Total runtime | 348.6 s (09:30:25Z to 09:36:14Z) |
+| Estimated cost | **0.095 USD** against the 1 USD ceiling. The runner's model: 2 `standard-2` containers for the whole runtime, plus 0.07 USD fixed for requests, R2, catalog and Basin operations, at Cloudflare list prices. This is not a billed amount |
+| Teardown | clean by the runner's own check. No independent Cloudflare API listing was made after the run: this session has no Cloudflare credential, and the token stays in the repository secret |
+
+### Open questions from Check D (not failures)
+
+- **Event count.** The verify query, with the window `2026-12-11..2026-12-13` and project `import`, found 6 event rows: 5 seed events plus 1 profile snapshot. The rerun's whole-project count (`__ingest_ts >= 2020-01-01`) found 8. The report does not say what the other 2 rows are, or which receive day they have. The rerun added none.
+- **Edge count.** Both edges come from the same pair, `$device:<device>` → seed user, per the Check B shape run. Spec `6.9.mixpanel` `identity_edges` says the stager keeps only the earliest `observed` edge per `(from_id, to_id)` per UTC day, which predicts 1 stored edge. Check D stored 2. Check D asserts only the edge count and schema, not edge contents, so it cannot tell whether the stager kept both or the two edges differ. The `identity_edges` row stays Proposed until this is explained.
+
+## What was promoted in spec 6.9
+
+Promoted only what Check D checked on live rows; the table headings name it.
+
+- `6.9.mixpanel`: `project_id`; `event_id` from the exported `$insert_id`; `__ingest_ts` equal to `received_at`; `sent_at` `NULL`; time columns that pass the §6.3 invariants.
+- `6.9.mixpanel-profiles`: `event_kind` / `event_name`; `distinct_id`; `traits` keeping `$set` values; `received_at` and `__ingest_ts` at `S` midnight UTC; `occurred_at` inside `[S - 30 days, S]`; the `--verify` profile check.
+
+Everything else stays Proposed, including the following:
+- `distinct_id_kind`: the merged form was measured by the Check B shape run, but Check D does not assert it.
+- `identity_edges`: see the edge count above.
+- `received_at = s`: only the invariants were checked, not the exact choice between `s` and `t`.
+- Server-key stripping, geo, the timezone guards, and discards.
+- Profile push-token removal, deduplication and the incremental marker.
