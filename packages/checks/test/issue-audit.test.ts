@@ -18,7 +18,7 @@ function makeIssue(number: number, overrides: Partial<LiveIssueSummary> = {}): L
   return {
     number,
     state: "OPEN",
-    labels: ["kind:task", "state:ready", "actor:implementer"],
+    labels: ["kind:task"],
     ...overrides,
   };
 }
@@ -73,8 +73,8 @@ describe("auditReferencedIssues", () => {
 
   const healthyIssues = [
     makeIssue(56),
-    makeIssue(65, { labels: ["kind:defect", "state:ready", "actor:implementer"] }),
-    makeIssue(110, { labels: ["kind:decision", "state:needs-human", "actor:human"] }),
+    makeIssue(65, { labels: ["kind:defect"] }),
+    makeIssue(110, { labels: ["kind:decision", "needs-owner"] }),
   ];
 
   it("passes when all referenced waivers and pins point to open issues", () => {
@@ -158,15 +158,13 @@ describe("auditReferencedIssues", () => {
       }),
     ).toEqual([expect.stringContaining("issue #65 is closed")]);
 
-    // An open kind:decision stays valid even under state:blocked or state:deferred
+    // An open kind:decision stays valid even under blocked or in the Post-v0 milestone
     expect(
       auditReferencedIssues({
         waivers: [],
         rowWaivers: [],
         pins: [sampleDecisionPin],
-        issues: issueMap([
-          makeIssue(110, { labels: ["kind:decision", "state:blocked", "actor:human"] }),
-        ]),
+        issues: issueMap([makeIssue(110, { labels: ["kind:decision", "blocked"] })]),
       }),
     ).toEqual([]);
 
@@ -175,9 +173,7 @@ describe("auditReferencedIssues", () => {
         waivers: [],
         rowWaivers: [],
         pins: [sampleDecisionPin],
-        issues: issueMap([
-          makeIssue(110, { labels: ["kind:task", "state:ready", "actor:implementer"] }),
-        ]),
+        issues: issueMap([makeIssue(110, { labels: ["kind:task"] })]),
       }),
     ).toEqual([expect.stringContaining("does not carry kind:decision")]);
   });

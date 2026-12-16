@@ -69,7 +69,7 @@ CI (`.github/workflows/ci.yml`) runs `pnpm check`, the analysis quality suite, P
 - [`docs/guides/`](docs/guides/): User-facing guides, starting with [Getting Started](docs/guides/getting-started.md).
 - [`docs/hapsu-project-brief.md`](docs/hapsu-project-brief.md) and [`docs/spec/`](docs/spec/): Product scope, decision history, and normative behavior contracts.
 - [`AGENTS.md`](AGENTS.md): Repository invariants, account/vendor safety rules, and review expectations (applies to both human and agent contributors).
-- [`docs/issue-tracking.md`](docs/issue-tracking.md): Maintainer issue labels, queues, and work-packet workflow.
+- [`docs/issue-tracking.md`](docs/issue-tracking.md): Maintainer issue labels and work-packet workflow.
 
 ## Reporting Bugs & Security Issues
 

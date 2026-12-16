@@ -11,6 +11,7 @@ import {
   type AlertAction,
   type AlertPlan,
   artifactDownloadOutcome,
+  CI_FAILURE_KIND_LABEL,
   CI_FAILURE_LABEL,
   DRILL_WORKFLOW_NAME,
   describeRun,
@@ -98,8 +99,8 @@ describe("ops alert issues", () => {
     expect(action.type).toBe("open");
     if (action.type !== "open") return;
     expect(action.title).toBe("CI failure: CI");
-    expect(action.labels).toEqual([CI_FAILURE_LABEL]);
-    expect(action.labels).toEqual(["ci-failure"]);
+    expect(action.labels).toEqual([CI_FAILURE_LABEL, CI_FAILURE_KIND_LABEL]);
+    expect(action.labels).toEqual(["ci-failure", "kind:defect"]);
     expect(action.body).toContain("<!-- ops-alert:CI -->");
     expect(action.body).toContain(RUN);
     expect(action.body).toContain(`\`${SHA}\``);

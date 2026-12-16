@@ -1,6 +1,6 @@
 name: Confirmed Defect
 description: A confirmed bug or spec contradiction (must be pinned in packages/checks/known-defects.json).
-labels: ["kind:defect", "state:ready", "actor:implementer"]
+labels: ["kind:defect"]
 body:
   - type: textarea
     id: problem

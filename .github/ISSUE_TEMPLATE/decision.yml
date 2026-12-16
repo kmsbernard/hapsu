@@ -1,6 +1,6 @@
 name: Product / Design Decision
 description: An open decision that must be resolved before implementation.
-labels: ["kind:decision", "state:needs-human", "actor:human"]
+labels: ["kind:decision", "needs-owner"]
 body:
   - type: textarea
     id: question

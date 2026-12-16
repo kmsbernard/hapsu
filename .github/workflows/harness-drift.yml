@@ -176,7 +176,7 @@ jobs:
                 repo: context.repo.repo,
                 title: `SDK Drift Detected: ${affected}`.slice(0, 120),
                 body,
-                labels: ["sdk-drift"],
+                labels: ["sdk-drift", "kind:task"],
               });
               core.info("Opened new sdk-drift issue.");
             }

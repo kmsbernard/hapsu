@@ -32,7 +32,7 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Reconcile blocked and ready issue states across the board
+      - name: Reconcile blocked and needs-owner labels across the board
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}

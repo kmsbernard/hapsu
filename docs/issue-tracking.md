@@ -1,6 +1,6 @@
 # Work tracking with GitHub issues
 
-> **Maintainer & contributor guide:** Documents Hapsu's internal issue labels, agent queues, and CI issue audit. External users reporting a bug only need the **Bug report** issue template (and [`SECURITY.md`](../SECURITY.md) for security vulnerabilities).
+> **Maintainer & contributor guide:** Documents Hapsu's internal issue labels, how to work an issue, and CI issue audit. External users reporting a bug only need the **Bug report** issue template (and [`SECURITY.md`](../SECURITY.md) for security vulnerabilities).
 
 [GitHub issues](https://github.com/kmsbernard/hapsu/issues) are the single source of truth for open work, product decisions, and confirmed defects. There is no committed issue snapshot or work-plan mirror in Git.
 
@@ -18,53 +18,56 @@ Expected packet headings by issue kind (templates live in `.github/ISSUE_TEMPLAT
 - **Task (`kind:task`)**: `Goal`, `Acceptance Criteria` (`- [ ]`), `Constraints`, `Verification`, `References`
 - **Decision (`kind:decision`)**: `Question` (or `Context`), `Options`, `Acceptance Criteria`, `References`
 - **Defect (`kind:defect`)**: `Problem`, `Acceptance Criteria`, `Verification`, `References` (and `Decision Needed` when a product ruling is required)
-- **Gate (`gate`)**: `Goal`, `Decisions Needed`, evidence summary, `References`
 
 ### Hierarchy and dependencies
 
 - **Milestones (3)**: `G2: Schema Freeze`, `v0 Release`, `Post-v0`.
 - **Epics (6)**: Top-level `kind:epic` issues group all leaf issues via native GitHub **Sub-issues**. Agents should read their assigned leaf issue plus its parent epic rather than scanning every open issue. Do not open a PR directly against an epic.
-- **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch using targeted add-first label mutations (add target state, verify via fresh read, then remove the obsolete state; partial dual-state transitions recover automatically on the next sweep while the required target is unchanged, and agents must exclude `state:blocked`, `state:needs-human`, `state:in-progress`, and `state:deferred` when querying ready queues):
-  - When all blockers close with `COMPLETED` (and `docs/gates.json` records `G2: "done"` for G2-blocked work), `state:blocked` moves to `state:ready` (or `state:needs-human` for `actor:human`, `kind:decision`, or `gate`).
-  - If a blocker closes as `NOT_PLANNED` or `DUPLICATE`, downstream `state:blocked` or `state:ready` issues move to `state:needs-human` for triage.
-  - If a blocker reopens, `state:ready` moves back to `state:blocked` (independent `state:needs-human`, `state:deferred`, and `state:in-progress` holds are preserved).
+- **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch. It adds a label before it removes one, one label at a time, so it never erases a label someone else added:
+  - An open blocker (or local G2 `#52` while `docs/gates.json` records G2 as open) adds `blocked`. A reopened blocker adds `blocked` again.
+  - When an issue labelled `blocked` has no open blocker left and every blocker closed as `COMPLETED`, `blocked` is removed. A `kind:decision` issue gets `needs-owner` instead; any other issue just loses `blocked`.
+  - When an issue labelled `blocked` has no open blocker left but a blocker closed as `NOT_PLANNED` or `DUPLICATE`, `blocked` is replaced by `needs-owner`.
+  - Only issues that carry `blocked` are unblocked, so once the owner removes `needs-owner` a later sweep never adds it back. Epics, `ci-failure` / `sdk-drift` alerts and untriaged `kind:bug-report` issues are never touched.
 
 ### Labels
 
-Work issues use three orthogonal label axes (automated `ci-failure` and `sdk-drift` alert issues are separate):
+Every open issue has exactly one kind label and a milestone. Any other label is added only when someone has to act on it. Automated `ci-failure` and `sdk-drift` alert issues carry their alert label plus a kind label and no milestone.
 
-1. **Execution state (`state:*`)**:
-   - `state:ready` — All blockers and decisions are resolved; ready for immediate pickup.
-   - `state:in-progress` — Actively worked on in a branch or PR.
-   - `state:blocked` — Blocked by one or more open native `Blocked by` issues.
-   - `state:needs-human` — Waiting on maintainer decision, cost approval, secrets, or gate sign-off.
-   - `state:deferred` — Intentionally deferred beyond v0 or gated on a future date.
-2. **Execution actor (`actor:*`)**:
-   - `actor:implementer` — Coding/testing PR agent.
-   - `actor:mac` — Mac simulator/emulator recording agent.
-   - `actor:pm` — Triage / spec-sync agent.
-   - `actor:human` — Human maintainer action (decision, approval, external credentials).
-3. **Kind (`kind:*`)**:
-   - `kind:epic` · `kind:task` · `kind:decision` · `kind:defect`
-   - `kind:bug-report` — External report from the **Bug report** template (`.github/ISSUE_TEMPLATE/bug-report.yml`). It carries no `state:*` or `actor:*` label, and `issue-unblock` never changes its state. A maintainer triages it and replaces `kind:bug-report` with `kind:defect` or `kind:task` plus state and actor labels before it enters any queue.
+- In progress is shown by the linked PR or the assignee, not a label.
+- Deferred work is in the `Post-v0` milestone, not labelled.
+- Who does the work is not labelled.
 
-Optional operational constraint flags:
-- `touches-contract` — Touches `packages/schema/`, `packages/core` public API, or `harness/core/` (maintainer reviews and merges).
-- `needs-live-cf` — Requires a temporary Cloudflare instance or cost-bearing run (single deployment at a time; check approval).
-- `gate` — Schema-freeze or release gate mirror.
+The full label set (11):
 
-### Agent queues
+| Label | Colour | Meaning |
+| --- | --- | --- |
+| `kind:task` | `0075ca` | Single-PR execution work packet |
+| `kind:defect` | `e11d48` | Confirmed defect (pinned in `packages/checks/known-defects.json`) |
+| `kind:decision` | `d876e3` | Product or design decision to resolve before implementation |
+| `kind:epic` | `3e4b9e` | Parent grouping sub-issues (do not open a PR directly for an epic) |
+| `kind:bug-report` | `d73a4a` | External bug report from the **Bug report** template; triage only |
+| `needs-owner` | `fbca04` | The owner must decide, approve spend or publishing, or supply credentials |
+| `blocked` | `d93f0b` | Blocked by one or more open GitHub issues (set automatically) |
+| `needs-live-cf` | `fef2c0` | Requires a temporary Cloudflare instance or cost-bearing run (one deployment at a time; check approval) |
+| `touches-contract` | `f9d0c4` | Touches `packages/schema/`, the `packages/core` public API, or `harness/core/` (a maintainer reviews and merges) |
+| `ci-failure` | `b60205` | A watched GitHub Actions workflow failed (opened by Ops Alert with `kind:defect`) |
+| `sdk-drift` | `c2e0c6` | SDK version drift alert from Weekly SDK Drift Check (opened with `kind:task`) |
 
-- Implementer queue: `is:open label:state:ready label:actor:implementer -label:state:blocked -label:state:needs-human -label:state:in-progress -label:state:deferred`
-- Mac recording queue: `is:open label:state:ready label:actor:mac -label:state:blocked -label:state:needs-human -label:state:in-progress -label:state:deferred`
-- Maintainer attention queue: `is:open label:state:needs-human`
+`needs-owner` means the owner has to act: decide, approve spend or publishing, or supply credentials. Remove it when the owner has answered. `blocked` follows the native `Blocked by` links; do not set or clear it by hand unless the links are wrong.
+
+`kind:bug-report` comes from the **Bug report** template (`.github/ISSUE_TEMPLATE/bug-report.yml`) and carries no other label; `issue-unblock` never changes it. A maintainer triages it and replaces `kind:bug-report` with `kind:defect` or `kind:task` and a milestone.
+
+### Finding work
+
+- Open work: `is:open -label:blocked -label:needs-owner -label:kind:epic -milestone:Post-v0 no:assignee`, then skip any issue that already has a linked open PR.
+- Owner attention: `is:open label:needs-owner`
 
 ## Working an issue
 
-1. Pick an issue from your role's `state:ready` queue. Confirm no agent has already claimed it, switch its label to `state:in-progress`, and comment with your agent identity and branch name (and assign if applicable).
+1. Pick an open issue that is not `blocked`, not `needs-owner`, has no assignee and no linked open PR. Assign yourself (or comment with your agent identity and branch name) so others see it is taken.
 2. Read the issue Work Packet and its parent epic. Respect `touches-contract` and `needs-live-cf` constraints.
-3. Reference the issue in the PR (`Closes #N` when the PR finishes all acceptance criteria, or `Refs #N` if partial).
-4. When the PR merges and closes `#N`, `.github/workflows/issue-unblock.yml` reconciles newly unblocked downstream issues automatically.
+3. Reference the issue in the PR (`Closes #N` when the PR finishes all acceptance criteria, or `Refs #N` if partial). Open the PR early (draft is fine): the linked PR is what shows the issue is in progress.
+4. When the PR merges and closes `#N`, `.github/workflows/issue-unblock.yml` removes `blocked` from downstream issues automatically.
 
 ## Live CI issue check
 
