@@ -21,7 +21,11 @@ import {
   PostHogExportError,
 } from "../src/import/posthog-client.ts";
 import { ImportStager } from "../src/import/stage.ts";
-import { queryHapsuEventCountsByDay, reconcileCounts } from "../src/import/verify.ts";
+import {
+  queryHapsuEventCountsByDay,
+  queryHapsuImportedCopies,
+  reconcileCounts,
+} from "../src/import/verify.ts";
 import { advanceWatermark, readWatermark, watermarkKey } from "../src/import/watermark.ts";
 import {
   allowedDayWindow,
@@ -1134,5 +1138,47 @@ describe("CloudflareApi workflow helpers", () => {
     const id = await api.triggerWorkflow("hapsu-x-jobs-import", "inst-1", { runId: "r1" });
     expect(id).toBe("inst-1");
     expect(capturedBody).toEqual({ instance_id: "inst-1", params: { runId: "r1" } });
+  });
+});
+
+describe("--verify imported copies (spec 6.9 Repeatable, #306, #310)", () => {
+  it("reports only days whose imported rows hold more rows than event_ids", async () => {
+    const queries: string[] = [];
+    const engine: QueryEngine = {
+      explain: async () => ({ ok: true, value: { estimatedBytes: 0, plan: {}, elapsedMs: 1 } }),
+      query: async (sql) => {
+        queries.push(sql);
+        return {
+          ok: true,
+          value: {
+            columns: ["day", "physical_rows", "distinct_ids"].map((name) => ({
+              name,
+              type: "int64",
+            })),
+            rows:
+              queries.length === 1
+                ? [
+                    ["2026-05-01", 3, 3],
+                    ["2026-05-02", 4, 2],
+                  ]
+                : [],
+            elapsedMs: 1,
+            metrics: { bytesScanned: 0, filesScanned: 1, storageRequests: 1, cacheHits: 0 },
+          },
+        };
+      },
+    };
+    const copies = await queryHapsuImportedCopies({
+      engine,
+      namespace: "hapsu",
+      projectId: "my-app",
+      fromDay: "2026-05-01",
+      toDay: "2026-06-05",
+    });
+    expect(copies).toEqual([{ day: "2026-05-02", physical: 4, distinct: 2 }]);
+    expect(queries).toHaveLength(2);
+    // Live rows (stamped later by Pipelines) stay out: at-least-once delivery may repeat them.
+    expect(queries[0]).toContain("AND __ingest_ts = received_at");
+    expect(queries[0]).toContain("WHERE project_id = 'my-app'");
   });
 });

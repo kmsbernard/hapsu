@@ -430,7 +430,7 @@ After run 2, 185,780 `event_id`s appear twice: those profiles did not change, an
 
 Compaction keeps row counts (spec 6.4). Retention runs weekly (Sundays 18:37 UTC) and drops whole days older than 365 days, so day `S`, originals and copies together, goes at the first run 366 to 372 days after `S`.
 
-Filed as the decision issue [#306](https://github.com/kmsbernard/hapsu/issues/306). **At this scale, the 185,780 unchanged profiles kept their `event_id`s, but the rerun was not idempotent in either sense: it added 185,891 physical rows and 111 distinct `event_id`s** (the changed or new profile versions). A criterion of "adds no distinct rows" would also fail here; one that holds would have to be scoped to unchanged profiles.
+Filed as the decision issue [#306](https://github.com/kmsbernard/hapsu/issues/306). **At this scale, the 185,780 unchanged profiles kept their `event_id`s, but the rerun was not idempotent in either sense: it added 185,891 physical rows and 111 distinct `event_id`s** (the changed or new profile versions). A criterion of "adds no distinct rows" would also fail here; one that holds would have to be scoped to unchanged profiles. Decided 2026-12-16: the load now drops staged rows whose `event_id` is already stored for the day, so unchanged profiles add 0 rows and changed ones add their new version (spec 6.9 Repeatable); not yet rerun live.
 
 Two complete runs of 38 fetch steps each (37 full five-page steps and 1 single-page step), 76 fetch steps in all, had one Workflow step retry and no failed run. In the second attempt, 25-page steps failed (#299).
 

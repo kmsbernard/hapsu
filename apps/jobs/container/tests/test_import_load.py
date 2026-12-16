@@ -939,3 +939,117 @@ class TestReviewFollowUps:
         r3 = json.loads(buf3.getvalue().strip())
         assert code3 == 0 and r3["ok"] is True and r3["deleted_staging_chunks"] == 0
         assert read_lease(lease_store).released is True
+
+
+def _load_run(ctx, import_store, run_id: str, day: date, payload, *, source: str = "posthog") -> dict[str, Any]:
+    _stage_run(import_store, run_id, {day: payload}, source=source)
+    import_load.plan(ctx, run_id, now=NOW)
+    out = import_load.load_day(ctx, run_id, day, now=NOW)
+    import_load.finalize(ctx, run_id)
+    return out
+
+
+def _physical_distinct(catalog, table_name: str) -> tuple[int, int]:
+    ids = catalog.load_table(("hapsu", table_name)).scan().to_arrow().column("event_id").to_pylist()
+    return len(ids), len(set(ids))
+
+
+class TestRepeatImportDropsStoredEventIds:
+    """Spec 6.9 "Repeatable": a chunk that loads drops rows whose event_id is already stored for
+    that day and table (#306, #310), after the whole-chunk skip."""
+
+    def test_posthog_rerun_with_changed_received_at_appends_only_new_ids(self, catalog, tmp_path: Path):
+        _setup_tables(catalog)
+        ctx, import_store, _, _ = _make_ctx(catalog, tmp_path)
+        first = [_event_row(CLOSED_DAY_1, f"e{i}", f"u{i}", hh=i) for i in range(6)]
+        edges = [_edge_row(CLOSED_DAY_1, "e0", "anon-0", "u0")]
+        out1 = _load_run(ctx, import_store, "ph-1", CLOSED_DAY_1, {
+            "events": [("ev-a", first, True)], "identity_edges": [("ed-a", edges, True)],
+        })
+        assert out1["rows"] == 7
+
+        # PostHog returns another copy of e1 and e2 (other received_at), plus two new events, so the
+        # day's chunk gets a new ID; an edge re-derived from the moved copy of e0 is also repeated.
+        second = [_event_row(CLOSED_DAY_1, f"e{i}", f"u{i}", hh=i) for i in (0, 3, 4, 5)]
+        second += [_event_row(CLOSED_DAY_1, "e1", "u1", hh=20), _event_row(CLOSED_DAY_1, "e2", "u2", hh=21)]
+        second += [_event_row(CLOSED_DAY_1, "n1", "u7", hh=22), _event_row(CLOSED_DAY_1, "n2", "u8", hh=23)]
+        moved_edge = [_edge_row(CLOSED_DAY_1, "e0", "anon-0", "u0", hh=19)]
+        out2 = _load_run(ctx, import_store, "ph-2", CLOSED_DAY_1, {
+            "events": [("ev-b", second, True)], "identity_edges": [("ed-b", moved_edge, True)],
+        })
+        by_table = {t["table"]: t for t in out2["tables"]}
+        assert out2["rows"] == 2 and out2["skipped_chunks"] == 0
+        assert (by_table["hapsu.events"]["status"], by_table["hapsu.events"]["dropped_rows"]) == ("committed", 6)
+        assert by_table["hapsu.identity_edges"]["status"] == "already_stored"
+        assert by_table["hapsu.identity_edges"]["dropped_rows"] == 1
+        assert _physical_distinct(catalog, "events") == (8, 8)
+        assert _physical_distinct(catalog, "identity_edges") == (1, 1)
+        stored = {r["event_id"]: r["received_at"].hour for r in catalog.load_table(("hapsu", "events")).scan().to_arrow().to_pylist()}
+        assert (stored["e1"], stored["e2"]) == (1, 2)  # the first stored copy is kept
+
+        # The ledger records the fully-dropped edge chunk, so a third run skips it before reading IDs.
+        _stage_run(import_store, "ph-3", {CLOSED_DAY_1: {"identity_edges": [("ed-b", moved_edge, True)]}})
+        assert import_load.plan(ctx, "ph-3", now=NOW)["status"] == "noop"
+
+    def test_filter_is_per_project_and_per_day(self, catalog, tmp_path: Path):
+        _setup_tables(catalog)
+        ctx, import_store, _, _ = _make_ctx(catalog, tmp_path)
+        _load_run(ctx, import_store, "pd-1", CLOSED_DAY_1, {"events": [("ev-a", [_event_row(CLOSED_DAY_1, "x1", "u1")], True)]})
+        # The same ID on another day is a different row and loads.
+        out = _load_run(ctx, import_store, "pd-2", CLOSED_DAY_2, {"events": [("ev-b", [_event_row(CLOSED_DAY_2, "x1", "u1")], True)]})
+        assert out["rows"] == 1
+        # Rows of another project on the day do not hide this project's rows.
+        assert import_load._stored_event_ids(
+            catalog.load_table(("hapsu", "events")),
+            import_load.live_files_by_day(catalog.load_table(("hapsu", "events")))[CLOSED_DAY_1],
+            "other-app",
+        ) == set()
+
+    def test_mixpanel_profile_rerun_appends_only_changed_versions(self, catalog, tmp_path: Path):
+        _setup_tables(catalog)
+        ctx, import_store, _, _ = _make_ctx(catalog, tmp_path)
+        snapshot_day = CLOSED_DAY_2
+
+        def profile(distinct_id: str, version: str) -> dict[str, Any]:
+            ts = f"{snapshot_day.isoformat()}T00:00:00.000000Z"
+            row = _event_row(snapshot_day, f"h1:{distinct_id}-{version}", distinct_id)
+            row.update({
+                "__ingest_ts": ts, "received_at": ts, "event_kind": "identify", "event_name": "$identify",
+                "properties": {}, "context": {}, "traits": {"$name": version}, "source_protocol": "mixpanel",
+                "platform": "unknown",
+            })
+            return row
+
+        run1 = [profile(f"p{i}", "v1") for i in range(5)]
+        assert _load_run(ctx, import_store, "mp-p1-b001", snapshot_day, {"events": [("pf-1", run1, True)]}, source="mixpanel")["rows"] == 5
+
+        # Same-day rerun, unchanged profiles, but in a differently-cut chunk: 0 rows appended.
+        out = _load_run(ctx, import_store, "mp-p2-b001", snapshot_day, {
+            "events": [("pf-2a", run1[:2], True), ("pf-2b", run1[2:], True)],
+        }, source="mixpanel")
+        assert (out["rows"], out["tables"][0]["status"], out["tables"][0]["dropped_rows"]) == (0, "already_stored", 5)
+        assert _physical_distinct(catalog, "events") == (5, 5)
+
+        # One profile changed: only its new version is appended (two versions of p3 are kept).
+        run3 = [profile(f"p{i}", "v2" if i == 3 else "v1") for i in range(5)]
+        out = _load_run(ctx, import_store, "mp-p3-b001", snapshot_day, {"events": [("pf-3", run3, True)]}, source="mixpanel")
+        assert (out["rows"], out["tables"][0]["dropped_rows"]) == (1, 4)
+        rows = catalog.load_table(("hapsu", "events")).scan().to_arrow().to_pylist()
+        assert sorted(r["event_id"] for r in rows if r["distinct_id"] == "p3") == ["h1:p3-v1", "h1:p3-v2"]
+        assert _physical_distinct(catalog, "events") == (6, 6)
+
+    def test_whole_chunk_skip_runs_before_the_row_filter(self, catalog, tmp_path: Path, monkeypatch):
+        _setup_tables(catalog)
+        ctx, import_store, _, _ = _make_ctx(catalog, tmp_path)
+        payload = {"events": [("ev-a", [_event_row(CLOSED_DAY_1, "e1", "u1")], True)]}
+        _load_run(ctx, import_store, "sk-1", CLOSED_DAY_1, payload)
+
+        def must_not_read(*_args, **_kwargs):
+            raise AssertionError("stored IDs read for a chunk the ledger already skips")
+
+        monkeypatch.setattr(import_load, "_stored_event_ids", must_not_read)
+        _stage_run(import_store, "sk-2", {CLOSED_DAY_1: payload})
+        ctx.acquire_lease("start")
+        ctx.stop_lease()
+        out = import_load.load_day(ctx, "sk-2", CLOSED_DAY_1, now=NOW)
+        assert (out["rows"], out["skipped_chunks"], out["tables"][0]["status"]) == (0, 1, "skipped")

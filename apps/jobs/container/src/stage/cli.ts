@@ -91,6 +91,7 @@ import {
 import { ImportStager } from "../../../../../packages/cli/src/import/stage.ts";
 import {
   queryHapsuEventCountsByDay,
+  queryHapsuImportedCopies,
   queryHapsuProfileCounts,
   reconcileCounts,
   reconcileProfiles,
@@ -1975,8 +1976,20 @@ export async function runStageCli(
           truncatedSlices: [...origin.truncatedSlices, ...basin.truncatedSlices],
         });
 
-        const report = profiles ? { ...events, ok: events.ok && profiles.ok, profiles } : events;
+        const copies = await queryHapsuImportedCopies({
+          engine,
+          namespace,
+          projectId,
+          fromDay,
+          toDay,
+        });
+        const withProfiles = profiles
+          ? { ...events, ok: events.ok && profiles.ok, profiles }
+          : events;
+        const report = { ...withProfiles, ok: withProfiles.ok && copies.length === 0, copies };
         const mismatchCount = events.mismatches.length + (profiles?.missing.length ?? 0);
+        const copiesNote =
+          copies.length > 0 ? `, ${copies.length} day(s) storing an imported event_id twice` : "";
 
         const reportKey = verifyReportKey(runId);
         await stores.root.put(reportKey, `${JSON.stringify(report, null, 2)}\n`, {
@@ -1991,7 +2004,7 @@ export async function runStageCli(
             ? {}
             : {
                 error_code: "verify_failed",
-                error: `${mismatchCount} mismatch(es) found`,
+                error: `${mismatchCount} mismatch(es) found${copiesNote}`,
               }),
           run_id: runId,
           report_key: reportKey,
@@ -2007,6 +2020,8 @@ export async function runStageCli(
           mismatch_count: mismatchCount,
           mismatches_sample: report.mismatches.slice(0, 20),
           surplus_count: report.surpluses.length,
+          copies_count: copies.length,
+          copies_sample: copies.slice(0, 20),
           truncated_slices: report.truncatedSlices,
           ...(profiles
             ? {

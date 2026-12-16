@@ -813,12 +813,17 @@ function engineWith(events: unknown[][], profiles: unknown[][]) {
     query: async (sql) => {
       queries.push(sql);
       const forProfiles = sql.includes("AS profiles");
-      const names = forProfiles ? ["day", "profiles"] : ["day", "event_name", "events"];
+      const forCopies = sql.includes("physical_rows");
+      const names = forCopies
+        ? ["day", "physical_rows", "distinct_ids"]
+        : forProfiles
+          ? ["day", "profiles"]
+          : ["day", "event_name", "events"];
       return {
         ok: true,
         value: {
           columns: names.map((name) => ({ name, type: "VARCHAR" })),
-          rows: forProfiles ? profiles : events,
+          rows: forCopies ? [] : forProfiles ? profiles : events,
           metrics: { bytesScanned: 0, filesScanned: 0, storageRequests: 0, cacheHits: 0 },
           elapsedMs: 1,
         },

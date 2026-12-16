@@ -507,14 +507,20 @@ describe("container stage CLI subcommands", () => {
     };
     const fakeEngine: QueryEngine = {
       explain: async () => ({ ok: true, value: { estimatedBytes: 0, plan: {}, elapsedMs: 1 } }),
-      query: async () => ({
+      query: async (sql) => ({
         ok: true,
         value: {
-          columns: [
-            { name: "day", type: "DATE" },
-            { name: "event_name", type: "VARCHAR" },
-            { name: "events", type: "BIGINT" },
-          ],
+          columns: sql.includes("physical_rows")
+            ? [
+                { name: "day", type: "DATE" },
+                { name: "physical_rows", type: "BIGINT" },
+                { name: "distinct_ids", type: "BIGINT" },
+              ]
+            : [
+                { name: "day", type: "DATE" },
+                { name: "event_name", type: "VARCHAR" },
+                { name: "events", type: "BIGINT" },
+              ],
           rows: [],
           metrics: { bytesScanned: 0, filesScanned: 0, storageRequests: 0, cacheHits: 0 },
           elapsedMs: 1,
@@ -1299,17 +1305,23 @@ describe("container stage CLI subcommands", () => {
     expect(wm.code).toBe(0);
     expect(wm.json.advanced).toBe(true);
 
-    const makeEngine = (rows: unknown[][]): QueryEngine => ({
+    const makeEngine = (rows: unknown[][], copies: unknown[][] = []): QueryEngine => ({
       explain: async () => ({ ok: true, value: { estimatedBytes: 0, plan: {}, elapsedMs: 1 } }),
-      query: async () => ({
+      query: async (sql) => ({
         ok: true,
         value: {
-          columns: [
-            { name: "day", type: "DATE" },
-            { name: "event_name", type: "VARCHAR" },
-            { name: "events", type: "BIGINT" },
-          ],
-          rows,
+          columns: sql.includes("physical_rows")
+            ? [
+                { name: "day", type: "DATE" },
+                { name: "physical_rows", type: "BIGINT" },
+                { name: "distinct_ids", type: "BIGINT" },
+              ]
+            : [
+                { name: "day", type: "DATE" },
+                { name: "event_name", type: "VARCHAR" },
+                { name: "events", type: "BIGINT" },
+              ],
+          rows: sql.includes("physical_rows") ? copies : rows,
           metrics: { bytesScanned: 100, filesScanned: 1, storageRequests: 1, cacheHits: 0 },
           elapsedMs: 1,
         },
@@ -1374,6 +1386,44 @@ describe("container stage CLI subcommands", () => {
     expect(mismatch.json.error_code).toBe("verify_failed");
     expect(mismatch.json.mismatch_count).toBe(1);
     expect(await rootStore.get(verifyReportKey("ver-bad"))).not.toBeNull();
+
+    // Spec 6.9 "Repeatable": an imported event_id stored twice on a day fails verify (#306, #310),
+    // even when every distinct count matches; equal physical and distinct counts pass.
+    const copiesEngine = makeEngine(
+      [
+        ["2026-06-10", "rc_initial_purchase_event", 1],
+        ["2026-06-12", "app_opened", 1],
+      ],
+      [
+        ["2026-06-10", 2, 1],
+        ["2026-06-12", 1, 1],
+      ],
+    );
+    const copied = await execStage(
+      [
+        "verify",
+        "--run-id",
+        "ver-copies",
+        "--posthog-host",
+        "https://us.posthog.com",
+        "--posthog-project",
+        "12345",
+        "--project",
+        "default",
+        "--now",
+        "2026-06-20T12:00:00Z",
+      ],
+      env,
+      { fetch: fakeFetch, createQueryEngine: () => copiesEngine },
+    );
+    expect(copied.code).toBe(1);
+    expect(copied.json).toMatchObject({
+      ok: false,
+      error_code: "verify_failed",
+      mismatch_count: 0,
+      copies_count: 1,
+      copies_sample: [{ day: "2026-06-10", physical: 2, distinct: 1 }],
+    });
 
     // Missing baseline day -> verify_baseline_missing
     const missing = await execStage(
