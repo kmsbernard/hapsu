@@ -212,7 +212,10 @@ GROUP BY project_id`,
       text:
         "Delivery is at-least-once: the same event can appear more than once, and copies may differ in " +
         "received_at, occurred_at and " +
-        `${INGEST_TS}. event_id (per project_id) is the only deduplication key; never deduplicate on ` +
+        `${INGEST_TS}. A repeat PostHog import of an explicit window can leave a second row of an event when ` +
+        "PostHog returns a copy of the same uuid with a different receive day: in the rehearsal that was 157 of " +
+        "883,988 events (0.018%). Counting distinct event IDs once across the full window counts each copied event once; daily distinct counts include it on both receive days. " +
+        "event_id (per project_id) is the only deduplication key; never deduplicate on " +
         "(event_id, occurred_at). Unique-user metrics (COUNT(DISTINCT distinct_id), funnels, retention) need no " +
         "deduplication (they do need topic identity_merge to follow a person across login). Event counts: COUNT(DISTINCT event_id), or approx_distinct(event_id) when approximate is " +
         "fine; never COUNT(*). Sums and amounts (revenue): first reduce to one row per event_id, with QUALIFY " +
