@@ -2733,6 +2733,16 @@ function formatVerifyText(
   if (truncatedSlices.length > 0) {
     lines.push(`  Truncated slices: ${truncatedSlices.join(", ")}`);
   }
+  const copies = Array.isArray(verify.copies_sample) ? verify.copies_sample : [];
+  if (Number(verify.copies_count ?? 0) > 0) {
+    const days = copies.map((c) => {
+      const d = (c ?? {}) as Record<string, unknown>;
+      return `${String(d.day)} (${String(d.physical)} rows, ${String(d.distinct)} event_ids)`;
+    });
+    lines.push(
+      `  Days storing an imported event_id more than once: ${String(verify.copies_count)}${days.length > 0 ? `: ${days.join(", ")}` : ""}`,
+    );
+  }
   if (reportKey) {
     const bucketPart = bucketName ?? "...";
     lines.push(`  Full report: r2://${bucketPart}/import/${reportKey}`);

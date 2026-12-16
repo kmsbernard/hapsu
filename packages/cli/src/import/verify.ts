@@ -171,6 +171,63 @@ export async function queryHapsuEventCountsByDay(
   return { counts, truncatedSlices };
 }
 
+/** A day whose imported rows hold more physical rows than distinct `event_id`s (#306, #310). */
+export interface ImportedCopiesDay {
+  readonly day: string;
+  readonly physical: number;
+  readonly distinct: number;
+}
+
+/**
+ * Days in `[fromDay, toDay]` where imported `events` rows (`__ingest_ts = received_at`, which
+ * live rows never have) of the project hold more physical rows than distinct `event_id`s. The
+ * load step drops IDs already stored, so any such day is a failure.
+ */
+export async function queryHapsuImportedCopies(
+  options: QueryHapsuCountsOptions,
+): Promise<ImportedCopiesDay[]> {
+  const copies: ImportedCopiesDay[] = [];
+  let cursor = options.fromDay;
+  while (cursor <= options.toDay) {
+    const sliceEnd = minUtcDay(addUtcDays(cursor, VERIFY_SLICE_DAYS - 1), options.toDay);
+    const exclusiveNext = addUtcDays(sliceEnd, 1);
+    const sql = [
+      "SELECT",
+      "  CAST(__ingest_ts AS DATE) AS day,",
+      "  COUNT(*) AS physical_rows,",
+      "  COUNT(DISTINCT event_id) AS distinct_ids",
+      `FROM ${qualifiedTable(options.namespace, "events")}`,
+      `WHERE project_id = ${sqlString(options.projectId)}`,
+      `  AND __ingest_ts >= TIMESTAMP '${cursor} 00:00:00'`,
+      `  AND __ingest_ts < TIMESTAMP '${exclusiveNext} 00:00:00'`,
+      "  AND __ingest_ts = received_at",
+      "GROUP BY 1",
+    ].join("\n");
+    const res = await options.engine.query(sql);
+    if (!res.ok) {
+      throw new VerifyQueryError(
+        `Basin SQL copies query failed (${cursor}..${sliceEnd}): ${res.error.message}`,
+        res.error.retryable,
+      );
+    }
+    const names = res.value.columns.map((c) => c.name.toLowerCase());
+    const [dayIdx, physIdx, distIdx] = ["day", "physical_rows", "distinct_ids"].map((n) =>
+      names.indexOf(n),
+    ) as [number, number, number];
+    if (dayIdx === -1 || physIdx === -1 || distIdx === -1) {
+      throw new Error(`Basin SQL copies query returned unexpected columns: ${names.join(", ")}`);
+    }
+    for (const row of res.value.rows) {
+      const day = normalizeSqlDate(row[dayIdx]);
+      const physical = Number(row[physIdx] ?? 0);
+      const distinct = Number(row[distIdx] ?? 0);
+      if (day && physical > distinct) copies.push({ day, physical, distinct });
+    }
+    cursor = exclusiveNext;
+  }
+  return copies;
+}
+
 /**
  * Imported Mixpanel profiles per snapshot day. The exact `__ingest_ts` separates them from live
  * `$identify` rows of the same day, which would otherwise hide missing ones.
