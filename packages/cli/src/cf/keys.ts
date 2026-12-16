@@ -188,7 +188,7 @@ function heldJson(map: WriteKeyMap) {
 async function readPastedMap(o: KeysOptions, rawIo: Io, ui: WizardUi | undefined) {
   const raw = ui
     ? await ui.password({
-        message: `Paste the ${WRITE_KEYS_BINDING} JSON you kept from hapsu init ({"<write key>":"<project>"}, hidden)`,
+        message: `Paste every write key as one JSON map {"<write key>":"<project>"} (hidden): the key and project hapsu init printed (credentials.write_key and project with --json), plus every key you added since`,
       })
     : await rawIo.readStdin();
   if (raw.trim() === "") {
@@ -448,8 +448,9 @@ async function runRemove(
   ui: WizardUi | undefined,
 ): Promise<number> {
   const worker = o.names.worker.ingest;
-  const target = (o.target ?? "").trim();
-  if (target === "")
+  // Compared exactly as given: a stored key may contain spaces (import keeps them verbatim).
+  const target = o.target ?? "";
+  if (target.trim() === "")
     throw new UsageError("usage: hapsu keys remove <key | key_id> --name <instance>");
   const loaded = await loadIngestKeys(o, rawIo);
   const current = editableMap(o, loaded, false);
@@ -457,7 +458,13 @@ async function runRemove(
   const key = matches[0];
   if (key === undefined) {
     throw new Error(
-      `no write key on ${worker} matches the given key or key_id (see hapsu keys list --name ${o.names.instance}); nothing was changed`,
+      `no write key on ${worker} matches the given key or key_id exactly (see hapsu keys list --name ${o.names.instance}); nothing was changed`,
+    );
+  }
+  if (matches.length > 1) {
+    // One key's value can equal another key's key_id; never guess which one is meant.
+    throw new Error(
+      `the given value matches ${matches.length} write keys on ${worker} (as a key or a key_id: ${matches.map((k) => `key_id ${writeKeyId(k)}, project ${current[k]}`).join("; ")}); nothing was changed. Pass the full key, or a key_id that matches only one key (see hapsu keys list --name ${o.names.instance}).`,
     );
   }
   redactor.add("write-key", key);
@@ -487,7 +494,7 @@ async function runRemove(
       rawIo.stdout(`Dry run (not written). Would remove ${what} from ${worker}; ${left} left.\n`);
     return EXIT_OK;
   }
-  const warning = `Apps that still send ${what} get 401 and drop those events.`;
+  const warning = `Apps that still send ${what} are refused and their events are dropped (401 for Segment and PostHog; Mixpanel answers 200 with status 0, "invalid token").`;
   if (ui) {
     ui.intro("hapsu keys remove");
     ui.warn(warning);

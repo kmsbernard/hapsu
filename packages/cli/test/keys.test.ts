@@ -117,7 +117,9 @@ describe("hapsu keys import: legacy secret to variable", () => {
     expect(fake.ingestEvents).toEqual([]);
     expect(res.stdout).toContain("Imported 2 keys");
     expect(res.stdout).toContain("(was: secret)");
-    expect(res.stdout).toContain(`key_id ${writeKeyId(MOBILE)}`);
+    expect(res.stdout).toContain(`${N.worker.ingest} now holds 2 keys:`);
+    expect(res.stdout).toMatch(new RegExp(`hk_mobi…\\s+app\\s+key_id ${writeKeyId(MOBILE)}`));
+    expect(res.stdout).toMatch(new RegExp(`hk_web_…\\s+web\\s+key_id ${writeKeyId(WEB)}`));
     expectNoKey(res.stdout + res.stderr);
     // Nothing was redeployed.
     expect(fake.calls).toEqual([]);
@@ -161,7 +163,7 @@ describe("hapsu keys import: legacy secret to variable", () => {
       answers: [JSON.stringify({ [MOBILE]: "app" }), "n"],
     });
     expect(res.code).toBe(1);
-    expect(res.prompts[0]).toContain("Paste the INGEST_WRITE_KEYS JSON");
+    expect(res.prompts[0]).toContain("Paste every write key as one JSON map");
     expect(fake.workers.get(N.worker.ingest)).toEqual(before);
     expectNoKey(res.stdout + res.stderr);
   });
@@ -225,6 +227,11 @@ describe("hapsu keys import: instance that already has the variable", () => {
       imported: 1,
       total: 3,
     });
+    expect(JSON.parse(res.stdout).keys).toEqual([
+      { key_id: writeKeyId(MOBILE), project: "app" },
+      { key_id: writeKeyId(WEB), project: "web" },
+      { key_id: writeKeyId(EXTRA), project: "web" },
+    ]);
     expectNoKey(res.stdout + res.stderr);
   });
 
@@ -537,25 +544,46 @@ describe("hapsu keys add", () => {
 
   it("adds a key named __proto__ as an ordinary entry, and refuses it the second time", async () => {
     const fake = await instance("variable", { [MOBILE]: "app" });
-    // `--key` must be 8+ characters; a map can still hold such a key from an import.
-    const res = await cf(fake, ["keys", "add", "web", "--key", "__proto__x", "--name", NAME]);
+    const res = await cf(fake, ["keys", "add", "web", "--key", "__proto__", "--name", NAME]);
     expect(res.code, res.stderr).toBe(0);
-    const imported = await cf(fake, ["keys", "import", "--name", NAME], {
-      stdin: '{"__proto__":"web"}',
-    });
-    expect(imported.code, imported.stderr).toBe(0);
-    const add = await cf(fake, ["keys", "add", "app", "--name", NAME, "--json"]);
-    expect(add.code, add.stderr).toBe(0);
-    const keys = Object.keys(JSON.parse(fake.writeKeysText(N.worker.ingest) ?? "{}"));
-    expect(keys).toContain("__proto__");
-    expect(keys).toHaveLength(4);
+    const held = () => JSON.parse(fake.writeKeysText(N.worker.ingest) ?? "{}") as object;
+    expect(Object.hasOwn(held(), "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(held(), "__proto__")?.value).toBe("web");
+    expect(Object.keys(held())).toEqual([MOBILE, "__proto__"]);
+    expect(fake.settingsPatches).toHaveLength(1);
+    const text = fake.writeKeysText(N.worker.ingest);
+    const again = await cf(fake, ["keys", "add", "app", "--key", "__proto__", "--name", NAME]);
+    expect(again.code).toBe(1);
+    expect(again.stderr).toContain(
+      `key ${writeKeyId("__proto__")} is already in INGEST_WRITE_KEYS`,
+    );
+    expect(fake.settingsPatches).toHaveLength(1);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(text);
     const rm = await cf(fake, ["keys", "remove", "__proto__", "--name", NAME, "--yes"]);
     expect(rm.code, rm.stderr).toBe(0);
-    expect(Object.keys(JSON.parse(fake.writeKeysText(N.worker.ingest) ?? "{}"))).not.toContain(
-      "__proto__",
-    );
-    expect(Object.keys(JSON.parse(fake.writeKeysText(N.worker.ingest) ?? "{}"))).toHaveLength(3);
+    expect(Object.hasOwn(held(), "__proto__")).toBe(false);
+    expect(Object.keys(held())).toEqual([MOBILE]);
   });
+
+  it("a key that starts with a dash: added with --key=, removed after --", async () => {
+    const fake = await instance("variable", { [MOBILE]: "app" });
+    const add = await cf(fake, ["keys", "add", "web", "--key=-example123", "--name", NAME]);
+    expect(add.code, add.stderr).toBe(0);
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ [MOBILE]: "app", "-example123": "web" });
+    const rm = await cf(fake, ["keys", "remove", "--name", NAME, "--yes", "--", "-example123"]);
+    expect(rm.code, rm.stderr).toBe(0);
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ [MOBILE]: "app" });
+  });
+
+  it.each(["short", "x".repeat(129), "has space1", "bad*char1"])(
+    "--key refuses %j (8 to 128 characters of A-Z a-z 0-9 . _ ~ + / = -)",
+    async (key) => {
+      const fake = await instance("variable", { [MOBILE]: "app" });
+      const res = await cf(fake, ["keys", "add", "web", `--key=${key}`, "--name", NAME]);
+      expect(res.code).not.toBe(0);
+      expect(fake.settingsPatches).toEqual([]);
+    },
+  );
 
   it("refuses a key that is already there, whatever its project", async () => {
     const fake = await instance("variable", { [MOBILE]: "app" });
@@ -633,6 +661,7 @@ describe("hapsu keys remove", () => {
       total: 1,
       dry_run: false,
     });
+    expect(JSON.parse(res.stdout).keys).toEqual([{ key_id: writeKeyId(WEB), project: "web" }]);
     expectNoKey(res.stdout + res.stderr);
   });
 
@@ -688,5 +717,75 @@ describe("rotation: add, then remove", () => {
     expect(rm.code, rm.stderr).toBe(0);
     expect(fake.writeKeys(N.worker.ingest)).toEqual({ [WEB]: "web", [fresh]: "app" });
     expect(fake.settingsPatches).toHaveLength(2);
+  });
+});
+
+describe("hapsu keys remove: exact, unambiguous matching (#323 review)", () => {
+  const A = MOBILE;
+  const B = writeKeyId(MOBILE); // a valid --key: 32 hex characters, equal to A's key_id
+  it.each([
+    ["A first", { [A]: "app", [B]: "backend", [WEB]: "web" }],
+    ["B first", { [B]: "backend", [A]: "app", [WEB]: "web" }],
+  ])(
+    "refuses a value that is one key and another key's key_id (%s): map unchanged, 0 PATCHes",
+    async (_order, map) => {
+      const fake = await instance("variable", map);
+      const text = fake.writeKeysText(N.worker.ingest);
+      const res = await cf(fake, ["keys", "remove", B, "--name", NAME, "--yes"]);
+      expect(res.code).toBe(1);
+      expect(res.stderr).toContain("matches 2 write keys");
+      expect(res.stderr).toContain(`key_id ${writeKeyId(A)}, project app`);
+      expect(res.stderr).toContain(`key_id ${writeKeyId(B)}, project backend`);
+      expect(res.stderr).toContain("a key_id that matches only one key");
+      expect(fake.settingsPatches).toEqual([]);
+      expect(fake.writeKeysText(N.worker.ingest)).toBe(text);
+      // The unambiguous identifiers each remove only their own key.
+      const byA = await cf(fake, ["keys", "remove", A, "--name", NAME, "--yes"]);
+      expect(byA.code, byA.stderr).toBe(0);
+      expect(fake.writeKeys(N.worker.ingest)).toEqual({ [B]: "backend", [WEB]: "web" });
+    },
+  );
+
+  it("refuses the ambiguous value before asking in a terminal", async () => {
+    const fake = await instance("variable", { [A]: "app", [WEB]: "web" });
+    expect((await cf(fake, ["keys", "add", "backend", "--key", B, "--name", NAME])).code).toBe(0);
+    fake.settingsPatches.length = 0;
+    const res = await cf(fake, ["keys", "remove", B, "--name", NAME], {
+      interactive: true,
+      stderrIsTty: true,
+      answers: ["y"],
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("matches 2 write keys");
+    expect(res.prompts).toEqual([]);
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ [A]: "app", [WEB]: "web", [B]: "backend" });
+  });
+
+  it("compares the exact value: a padded key removes only the padded entry", async () => {
+    const fake = await instance("variable", { base_key_1234: "app", " base_key_1234 ": "backend" });
+    const res = await cf(fake, ["keys", "remove", " base_key_1234 ", "--name", NAME, "--yes"]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ base_key_1234: "app" });
+  });
+
+  it("an unpadded value does not match a padded key", async () => {
+    const fake = await instance("variable", { " base_key_1234 ": "backend", [WEB]: "web" });
+    const text = fake.writeKeysText(N.worker.ingest);
+    const res = await cf(fake, ["keys", "remove", "base_key_1234", "--name", NAME, "--yes"]);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("no write key on");
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(text);
+  });
+
+  it("a padded key_id matches nothing: map unchanged, 0 PATCHes", async () => {
+    const fake = await instance("variable", { [MOBILE]: "app", [WEB]: "web" });
+    const text = fake.writeKeysText(N.worker.ingest);
+    const res = await cf(fake, ["keys", "remove", ` ${writeKeyId(WEB)} `, "--name", NAME, "--yes"]);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("no write key on");
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(text);
   });
 });

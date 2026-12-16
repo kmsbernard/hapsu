@@ -96,8 +96,8 @@ prompts and requires --label, --name, or --disposable (there is no default label
 
 Creates what is missing, deploys the three Workers with the real stream IDs and their
 secrets, and verifies them (health, one event through ingest with the new write key, an
-authenticated MCP tools/list). It prints the ingest and MCP URLs and, once, the new write
-key and MCP token with client snippets. Re-running with --name resumes a marked instance
+authenticated MCP tools/list). It prints the ingest and MCP URLs, the new write key (shown
+again any time by hapsu keys list) and, once only, the MCP token, with client snippets. Re-running with --name resumes a marked instance
 after a failure or attaches Custom Domains on an existing complete instance. One track
 event (hapsu_init_check) and one $identify event (initializing identity_edges) are written
 by verification.
@@ -237,14 +237,19 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
   list     Print every key in full, with its project and key_id.
   add      Issue a new key for <project> (or register --key, e.g. an SDK's existing key) and
            print it with the SDK snippets. The other keys are unchanged.
-  remove   Remove one key, given in full or by its key_id. Apps still sending it get 401.
-           The last key is never removed. Asks first (--yes without a terminal).
+  remove   Remove one key, given exactly, in full or by its key_id; a value that matches
+           more than one key is refused. Apps still sending it are refused (401 for Segment
+           and PostHog; Mixpanel answers 200 with status 0, "invalid token"). The last key is
+           never removed. Asks first (--yes without a terminal).
   import   One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
-           that cannot be read back. Paste the map you kept from hapsu init (hidden prompt, or
-           stdin without a terminal; never a flag). Each pasted key is checked against the
-           live Worker (refused when it has no public URL), then exactly the pasted map
-           replaces the secret: any key left out of the paste stops working, and passing
-           checks do not prove the paste is complete. You confirm (--yes without a terminal).
+           that cannot be read back. Build the map {"<write key>":"<project>"} from what
+           hapsu init printed (the write key and project; credentials.write_key and project
+           with --json) and add every other key the secret holds, then paste it (hidden
+           prompt, or stdin without a terminal; never a flag). Each pasted key is checked
+           against the live Worker (refused when it has no public URL), then exactly the
+           pasted map replaces the secret: any key left out of the paste stops working, and
+           passing checks do not prove the paste is complete. You confirm (--yes without a
+           terminal).
            On an instance that already has the variable, import only adds the pasted keys.
 
 Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
@@ -255,7 +260,9 @@ Rotate a key: hapsu keys add <project>, ship the new key in your apps, then haps
 
 Options:
   --name <instance>        Instance to change (hapsu-<label>; optional in TTY).
-  --key <write key>        add: register this key instead of generating one.
+  --key <write key>        add: register this key instead of generating one: 8 to 128
+                           characters of A-Z a-z 0-9 . _ ~ + / = - (use --key=-abc for a
+                           key that starts with a dash).
   -y, --yes                Do not prompt (required without a terminal for remove and import).
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
