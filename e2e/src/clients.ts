@@ -212,12 +212,12 @@ export const WORKFLOW_TERMINAL_STATUSES = new Set(["complete", "errored", "termi
 
 /** Error from {@link cfApiRequest}: the redacted message and whether a poll may retry it. */
 class CfRequestError extends Error {
-  constructor(
-    message: string,
-    /** HTTP 5xx, or a fetch failure the shared transport does not classify as fatal. */
-    readonly transient: boolean,
-  ) {
+  /** HTTP 5xx, or a fetch failure the shared transport does not classify as fatal. */
+  readonly transient: boolean;
+
+  constructor(message: string, transient: boolean) {
     super(message);
+    this.transient = transient;
   }
 }
 
