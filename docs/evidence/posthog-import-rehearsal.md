@@ -69,7 +69,7 @@ Peak import container memory: **1,113 MiB** (minute peak at 09:34Z, during the s
 | `identity_edges` | 2,635, all `identify` |
 | `--verify` (09:39:55Z to 09:40:29Z, 34 s) | **verified**: 798 (day, event name) pairs, 887,834 source events in PostHog, 883,945 exported = 883,945 in Hapsu, **0 mismatches**, 0 surplus, 3,889 export omissions (0.44%), 0 explained loss. The verifier counts omissions separately from discards and passes while they stay at or under 2% |
 
-The 3,889 omissions are events PostHog received in the window but did not put in the export (887,834 − 883,945, counted per (day, event name) as the verifier counts them). They were not broken down by cause. Separately, a HogQL count keyed differently (distinct `uuid` once over the window, 887,361) found 3,209 events received in the window with an event timestamp before 2026-11-04, outside the requested export range (see the look-back section). The two counts are not on the same keys, so the 3,209 are not a subset of the 3,889 by construction, and the remainder is not attributed to a specific cause.
+The 3,889 omissions are events PostHog received in the window but did not put in the export (887,834 − 883,945, summed by day and event name as the verifier counts them). They were not broken down by cause. Separately, a HogQL count keyed differently (distinct `uuid` once over the window, 887,361) found 3,209 events received in the window with an event timestamp before 2026-11-04, outside the requested export range (see the look-back section). The two counts are not on the same keys, so the 3,209 are not a subset of the 3,889 by construction, and the remainder is not attributed to a specific cause.
 
 ## Run 2: same window again
 
@@ -107,7 +107,7 @@ Counts stay correct, because queries deduplicate by `event_id`: `--verify` after
 
 Identity after run 2: 0 new edge event IDs, +1 distinct (from, to) link pair (2,444 to 2,445), and +1,111 physical edge rows; distinct users, distinct IDs and anonymous IDs in `events` are unchanged. The new pair belongs to an anonymous ID whose `$identify` copy changed between exports. These counts do not show that identity is unchanged after the rerun: the identity check below is from run 1.
 
-This growth applies to a rerun of an explicit window (the repair path, for example after a `--verify` mismatch). A watermark-driven weekly run starts at the day after the watermark and drops rows received outside its batch days, so it re-loads 0 already loaded days (`apps/jobs/container/src/stage/cli.ts`, `packages/cli/src/import/stage.ts`; #310 comment).
+The rehearsal repeated an explicit window. Weekly incremental runs skip every receive day through the watermark, even when the export look-back includes those days (the run starts at the day after the watermark and the stager drops rows received outside its batch days: `apps/jobs/container/src/stage/cli.ts`, `packages/cli/src/import/stage.ts`; #310 comment).
 
 ## Spec 6.9 checks (`6.9.checks`)
 
@@ -117,13 +117,13 @@ This growth applies to a rerun of an explicit window (the repair path, for examp
 | Identity | Run 1: 2,741 `$identify` rows in PostHog, all with a usable `$anon_distinct_id`; 2,635 were in the export, and each has exactly one `identify` edge (2,635 edges, matched by `event_id`, 0 extra). For all 2,444 anonymous IDs with an edge, the first link in Hapsu (earliest `received_at`) points to the same user as the earliest `$identify` PostHog received. For 14 anonymous IDs PostHog's earliest `$identify` was one of the export omissions | **yes** for run 1, within the window. After run 2: 0 new edge event IDs, +1 distinct link pair, +1,111 physical edge rows. Not shown: that the first link is the first across the project's whole history |
 | Time and pruning | 0 rows with `__ingest_ts <> received_at`; 0 rows outside `received_at - 30 days <= occurred_at <= received_at + 5 minutes`; `time_basis` 883,933 `client` and 12 `reset_future`. A count over `occurred_at` in [2026-11-06, 2026-11-08) bounded by the standard pruning rule returned 362,859 rows, the same as the count bounded only by the import window | **yes** |
 | Jobs (TTL plan, GDPR deletion, compaction) | Not run. The CLI has no command to start the TTL or GDPR Workflow on demand, and the weekly schedule did not fall inside the run | **no** |
-| Repeatability and coexistence | Repeatability: the second run added 856,277 physical event rows, 1,111 physical edge rows, +131 distinct event IDs, 0 new edge event IDs and +1 distinct link pair, from the export changing between runs — **fails** (#310). Explicit-window reruns only; a watermark-driven weekly run re-loads 0 already loaded days. Coexistence: 140 synthetic live events sent from 09:22:51Z to 10:00:16Z, all answered 200, all 140 in Hapsu | coexistence **yes**; repeatability **no** |
+| Repeatability and coexistence | Repeatability: the second run added 856,277 physical event rows, 1,111 physical edge rows, +131 distinct event IDs, 0 new edge event IDs and +1 distinct link pair, from the export changing between runs — **fails** (#310). The rehearsal repeated an explicit window. Weekly incremental runs skip every receive day through the watermark, even when the export look-back includes those days. Coexistence: 140 synthetic live events sent from 09:22:51Z to 10:00:16Z, all answered 200, all 140 in Hapsu | coexistence **yes**; repeatability **no** |
 
 ## Export look-back default
 
 The export of a batch covers event timestamps from `batchFrom - lookback` to `batchTo + 1 day`. An event received in the batch with an older timestamp is not requested. A PostHog export request spans at most 7 days, so `--batch-days 5` with one export per batch allows a look-back of 1 (5 + 1 + 1 = 7); a longer range is split into several export requests (`apps/jobs/container/src/stage/cli.ts`), which the model below does not cover.
 
-HogQL count for the window: 3,209 of 887,361 distinct events (0.36%) were received in the window with a timestamp before 2026-11-04, outside the requested range. Separately, the verifier observed 3,889 export omissions (0.44%, per (day, event name)); the two are on different keys and are not compared directly.
+HogQL count for the window: 3,209 of 887,361 distinct events (0.36%) were received in the window with a timestamp before 2026-11-04, outside the requested range. Separately, the verifier observed 3,889 export omissions (3,889 / 887,834 = 0.44%, summed by day and event name); the two are on different keys and are not compared directly.
 
 For the whole year, the receive lag (receive day minus timestamp day, UTC) of every event PostHog received from 2025-12-16 to 2026-12-13 (15,333,242 rows, a free HogQL aggregate) gives an **estimate** of the share each setting would leave outside the requested timestamps, assuming one export per batch (rows received on day position `k` of a batch fall outside when their lag exceeds `k + lookback`). These are estimates from HogQL, not measured export losses; actual omissions also include what PostHog's export leaves out on its own:
 
@@ -135,7 +135,7 @@ For the whole year, the receive lag (receive day minus timestamp day, UTC) of ev
 | 3 | 3 | 0.88% |
 | 5 | 1 | 0.80% |
 
-0.70% of the year's rows arrive more than 7 days late, which no setting modeled here can recover because of PostHog's export cutoff. **The result supports keeping the default `--export-lookback-days 1`** with `--batch-days 5` as a trade-off: the longest look-back modeled within one 7-day export is estimated to recover about 0.2 percentage points more while needing about 5 times as many batches. The estimates are not directly comparable to the verifier's 2% omission limit, which is computed per (day, event name) on what the export actually returned; in this window the observed omission share was 0.44%.
+0.70% of the year's rows arrive more than 7 days late, which no setting modeled here can recover because of PostHog's export cutoff. **The result supports keeping the default `--export-lookback-days 1`** with `--batch-days 5` as a trade-off: the longest look-back modeled within one 7-day export is estimated to recover about 0.2 percentage points more while needing about 5 times as many batches. The estimates are not directly comparable to the verifier's 2% omission limit, which is measured on what the export actually returned. The verifier sums omissions by day and event name, divides by the total source count across the window, and applies the 2% threshold once. Run 1 had 3,889 / 887,834 = 0.44%.
 
 ## Cost
 
