@@ -121,7 +121,7 @@ const SOURCES: Readonly<Record<ImportSource, AnySource>> = {
   mixpanel: mixpanelImport,
 };
 
-/** How long the CLI waits after storing the Mixpanel secret before it starts the Workflow (#279). */
+/** How long the CLI waits after storing a source secret before it starts the Workflow (#279, #316). */
 export const SECRET_PROPAGATION_WAIT_MS = 30_000;
 
 export const IMPORT_HELP = `Usage:
@@ -2398,21 +2398,19 @@ async function runImport(
           throw err;
         }
       }
-      if (source.id === "mixpanel") {
-        // Storing a secret creates a new hapsu-jobs version, and a Workflow instance keeps the
-        // version it was created on. Waiting once gives the new version time to propagate before
-        // the instance is created (#279). A mitigation, not a guarantee: nothing here can tell
-        // which version the instance will get.
-        const waitLine = `Waiting ${SECRET_PROPAGATION_WAIT_MS / 1000}s for ${source.secretName} to reach ${names.worker.jobs}...`;
-        const wait = () => io.sleep(SECRET_PROPAGATION_WAIT_MS);
-        if (ui) {
-          await withSpinner(ui, waitLine, wait, {
-            onSuccess: () => `${source.secretName} had time to reach ${names.worker.jobs}`,
-          });
-        } else {
-          io.stderr(`[import] ${waitLine}\n`);
-          await wait();
-        }
+      // Storing a secret creates a new hapsu-jobs version, and a Workflow instance keeps the
+      // version it was created on. Waiting once gives the new version time to propagate before
+      // the instance is created (#279 for Mixpanel, #316 for PostHog; every source). A
+      // mitigation, not a guarantee: nothing here can tell which version the instance will get.
+      const waitLine = `Waiting ${SECRET_PROPAGATION_WAIT_MS / 1000}s for ${source.secretName} to reach ${names.worker.jobs}...`;
+      const wait = () => io.sleep(SECRET_PROPAGATION_WAIT_MS);
+      if (ui) {
+        await withSpinner(ui, waitLine, wait, {
+          onSuccess: () => `${source.secretName} had time to reach ${names.worker.jobs}`,
+        });
+      } else {
+        io.stderr(`[import] ${waitLine}\n`);
+        await wait();
       }
     }
 

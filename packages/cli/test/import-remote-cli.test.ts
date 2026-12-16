@@ -20,7 +20,11 @@ import {
 } from "../../../apps/jobs/src/import-commands.ts";
 import type { SpinnerHandle, WaitForConditionOptions, WizardUi } from "../src/cf/ui.ts";
 import { runWaitController } from "../src/cf/wait-controller.ts";
-import { type ImportCommandDeps, importCommand } from "../src/commands/import.ts";
+import {
+  type ImportCommandDeps,
+  importCommand,
+  SECRET_PROPAGATION_WAIT_MS,
+} from "../src/commands/import.ts";
 import {
   parsePostHogProjectInput,
   validatePostHogKey,
@@ -598,6 +602,127 @@ describe("hapsu import posthog remote-only CLI", () => {
     });
     expect("keepChunks" in params).toBe(false);
     expect("dryRun" in params).toBe(false);
+  });
+
+  describe("waits once after storing POSTHOG_API_KEY, before the Workflow starts (#316)", () => {
+    const WAIT = `sleep ${SECRET_PROPAGATION_WAIT_MS}`;
+    const JOBS = `${INSTANCE}-jobs`;
+    /** Secret writes, sleeps and Workflow starts, in the order they happened. */
+    const tracked = (cf: FakeCloudflare) => {
+      const events: string[] = [];
+      const base = combinedFetch(cf, okPostHogHandler());
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const method = init?.method ?? "GET";
+        if (method === "PUT" && url.endsWith(`/workers/scripts/${JOBS}/secrets`)) {
+          events.push("put secret");
+        }
+        if (method === "POST" && url.endsWith(`/workflows/${JOBS}-import/instances`)) {
+          events.push("create instance");
+        }
+        return base(input, init);
+      };
+      const order = () =>
+        events.filter((e) => e === "put secret" || e === WAIT || e === "create instance");
+      return { events, fetchImpl, order };
+    };
+    const withKey = {
+      CLOUDFLARE_API_TOKEN: CF_TOKEN,
+      CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+      POSTHOG_API_KEY: PH_KEY,
+    };
+
+    it.each([[["--detach"]], [["--detach", "--json"]]])(
+      "stores, waits 30 s, then starts a detached run, %j",
+      async (flags) => {
+        const cf = new FakeCloudflare();
+        setupRemoteInstance(cf, { hasPostHogKey: false });
+        const t = tracked(cf);
+        const r = makeIo(t.fetchImpl, { env: withKey });
+        r.io.sleep = async (ms) => {
+          t.events.push(`sleep ${ms}`);
+        };
+        const code = await importCommand(
+          [
+            "posthog",
+            "--name",
+            INSTANCE,
+            "--posthog-project",
+            "123",
+            "--project",
+            "app",
+            "--yes",
+            ...flags,
+          ],
+          r.io,
+        );
+        expect(code, r.stderr()).toBe(EXIT_OK);
+        expect(SECRET_PROPAGATION_WAIT_MS).toBe(30_000);
+        expect(t.order()).toEqual(["put secret", WAIT, "create instance"]);
+        expect(r.stderr()).toContain(
+          `[import] Waiting 30s for POSTHOG_API_KEY to reach ${JOBS}...\n`,
+        );
+        expect(r.stdout() + r.stderr()).not.toContain(PH_KEY);
+      },
+    );
+
+    it("does not wait when the stored secret is reused", async () => {
+      const cf = new FakeCloudflare();
+      setupRemoteInstance(cf, { hasPostHogKey: true });
+      const t = tracked(cf);
+      const r = makeIo(t.fetchImpl);
+      r.io.sleep = async (ms) => {
+        t.events.push(`sleep ${ms}`);
+      };
+      const code = await importCommand(
+        [
+          "posthog",
+          "--name",
+          INSTANCE,
+          "--posthog-project",
+          "123",
+          "--project",
+          "app",
+          "--yes",
+          "--detach",
+        ],
+        r.io,
+      );
+      expect(code, r.stderr()).toBe(EXIT_OK);
+      expect(t.order()).toEqual(["create instance"]);
+      expect(r.stderr()).not.toContain("Waiting 30s");
+    });
+
+    it("shows the wait as a progress line in the guided flow", async () => {
+      const cf = new FakeCloudflare();
+      setupRemoteInstance(cf, { hasPostHogKey: false });
+      const t = tracked(cf);
+      const { ui } = createScriptedUi({
+        texts: ["12345", "default"],
+        confirms: [false, true], // 1: open browser = false; 2: confirm plan = true
+        passwords: [PH_KEY],
+        onWait: async () => ({ kind: "detached" }),
+      });
+      const spun: string[] = [];
+      const spinner = ui.spinner;
+      ui.spinner = (label) => {
+        spun.push(label);
+        return spinner(label);
+      };
+      const r = makeIo(t.fetchImpl, { interactive: true });
+      r.io.sleep = async (ms) => {
+        t.events.push(`sleep ${ms}`);
+      };
+      const code = await importCommand(["posthog", "--name", INSTANCE], r.io, {
+        ui,
+        openBrowser: async () => false,
+        workflowPollIntervalMs: 1,
+      });
+      expect(code, r.stderr()).toBe(EXIT_OK);
+      expect(t.order()).toEqual(["put secret", WAIT, "create instance"]);
+      expect(spun).toContain(`Waiting 30s for POSTHOG_API_KEY to reach ${JOBS}...`);
+    });
   });
 
   it("handles 0 and >1 instances cleanly in non-TTY and TTY", async () => {
