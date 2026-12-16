@@ -15,6 +15,7 @@ import {
   instanceNames,
   TABLES,
 } from "@hapsu/cli/src/cf/naming.ts";
+import { classifyFetchError, DEFAULT_MAX_ELAPSED_MS } from "@hapsu/cli/src/net.ts";
 
 export { CF_API } from "@hapsu/cli/src/cf/api.ts";
 export { buildIngestFixture, type ExpectedEvent, type IngestFixture } from "./fixture.ts";
@@ -209,6 +210,17 @@ export interface WorkflowInstance {
 
 export const WORKFLOW_TERMINAL_STATUSES = new Set(["complete", "errored", "terminated"]);
 
+/** Error from {@link cfApiRequest}: the redacted message and whether a poll may retry it. */
+class CfRequestError extends Error {
+  constructor(
+    message: string,
+    /** HTTP 5xx, or a fetch failure the shared transport does not classify as fatal. */
+    readonly transient: boolean,
+  ) {
+    super(message);
+  }
+}
+
 /** E2E redaction stays at the boundary; transport and retries belong to the CLI. */
 async function cfApiRequest<T>(
   fetchImpl: typeof fetch,
@@ -219,19 +231,35 @@ async function cfApiRequest<T>(
   body: unknown,
   sleep: (ms: number) => Promise<void>,
   redactor: Redactor,
+  budget?: { maxElapsedMs: number; now: () => number },
 ): Promise<T> {
+  // The transport folds every fetch failure into status 0; keep the original to classify it.
+  let fetchFailure: { err: unknown; aborted: boolean } | undefined;
+  const observed: typeof fetch = async (input, init) => {
+    try {
+      return await fetchImpl(input, init);
+    } catch (err) {
+      fetchFailure = { err, aborted: init?.signal?.aborted === true };
+      throw err;
+    }
+  };
   try {
-    return await new CloudflareApi(token, accountId, fetchImpl, { sleep }).request<T>(
+    return await new CloudflareApi(token, accountId, observed, { sleep, ...budget }).request<T>(
       method,
       path,
       body,
     );
   } catch (err) {
     const message = redactor.scrubText(err instanceof Error ? err.message : String(err));
-    // Keep the HTTP status (0 = network error) so pollers can tell transient from permanent.
-    throw err instanceof ApiError
-      ? new ApiError(message, err.status, err.codes)
-      : new Error(message);
+    const status = err instanceof ApiError ? err.status : undefined;
+    const transient =
+      status !== undefined &&
+      (status >= 500 ||
+        (status === 0 &&
+          fetchFailure !== undefined &&
+          !fetchFailure.aborted &&
+          classifyFetchError(fetchFailure.err) !== "fatal"));
+    throw new CfRequestError(message, transient);
   }
 }
 /**
@@ -266,17 +294,14 @@ export const WORKFLOW_POLL_ATTEMPTS = 3;
 /** Wait between those attempts. */
 export const WORKFLOW_POLL_RETRY_MS = 5_000;
 
-/** A 5xx response or a network error (status 0); a 4xx is not transient here. */
-function isTransientPollError(err: unknown): boolean {
-  return err instanceof ApiError && (err.status === 0 || err.status >= 500);
-}
-
 /**
  * Polls `GET /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}` until terminal.
  *
  * On top of the shared transport's own retries, a poll that still ends in a 5xx or a network error
- * is retried up to {@link WORKFLOW_POLL_ATTEMPTS} attempts, {@link WORKFLOW_POLL_RETRY_MS} apart,
- * but never past `timeoutMs`. A 4xx fails at once. A terminal status (including `errored` and
+ * the transport does not classify as fatal is retried up to {@link WORKFLOW_POLL_ATTEMPTS}
+ * attempts, {@link WORKFLOW_POLL_RETRY_MS} apart. A retry starts only before `timeoutMs` runs out,
+ * gets only the time left, and an answer that arrives after it counts as a timeout. A 4xx, an
+ * abort or a certificate error fails at once. A terminal status (including `errored` and
  * `terminated`) is returned at once for the caller to judge.
  */
 export async function waitWorkflowInstance(
@@ -297,9 +322,13 @@ export async function waitWorkflowInstance(
   const startedAt = options.now().getTime();
   let lastLine = "";
   const deadlineAt = startedAt + options.timeoutMs;
+  const timeoutNote = `${Math.round(options.timeoutMs / 1000)}s workflow timeout`;
+  const nowMs = () => options.now().getTime();
   for (;;) {
     let inst: WorkflowInstance;
     for (let attempt = 1; ; attempt++) {
+      const note = (extra = "") =>
+        ` (status poll failed ${attempt} of ${WORKFLOW_POLL_ATTEMPTS} attempts${extra})`;
       try {
         inst = await cfApiRequest<WorkflowInstance>(
           fetchImpl,
@@ -310,25 +339,42 @@ export async function waitWorkflowInstance(
           undefined,
           options.sleep,
           options.redactor,
+          // A retry only gets the time left before the deadline, at most the transport's budget.
+          attempt > 1
+            ? {
+                maxElapsedMs: Math.min(DEFAULT_MAX_ELAPSED_MS, deadlineAt - nowMs()),
+                now: nowMs,
+              }
+            : undefined,
         );
-        break;
       } catch (err) {
-        if (!isTransientPollError(err)) throw err;
-        const message = (err as Error).message;
-        if (attempt >= WORKFLOW_POLL_ATTEMPTS) {
-          throw new Error(`${message} (status poll failed ${attempt} of ${attempt} attempts)`);
+        const message = err instanceof Error ? err.message : String(err);
+        if (attempt > 1 && nowMs() >= deadlineAt) {
+          throw new Error(`${message}${note(`; retry ended past the ${timeoutNote}`)}`);
         }
-        if (options.now().getTime() + WORKFLOW_POLL_RETRY_MS >= deadlineAt) {
-          throw new Error(
-            `${message} (status poll failed ${attempt} of ${WORKFLOW_POLL_ATTEMPTS} attempts; ` +
-              `no retry past the ${Math.round(options.timeoutMs / 1000)}s workflow timeout)`,
-          );
+        if (!(err instanceof CfRequestError && err.transient)) {
+          throw attempt > 1 ? new Error(`${message}${note()}`) : err;
+        }
+        if (attempt >= WORKFLOW_POLL_ATTEMPTS) throw new Error(`${message}${note()}`);
+        if (nowMs() + WORKFLOW_POLL_RETRY_MS >= deadlineAt) {
+          throw new Error(`${message}${note(`; no retry past the ${timeoutNote}`)}`);
         }
         options.log?.(
           `${workflowName} ${instanceId}: status poll attempt ${attempt} of ${WORKFLOW_POLL_ATTEMPTS} failed, retrying in ${WORKFLOW_POLL_RETRY_MS / 1000}s: ${message}`,
         );
         await options.sleep(WORKFLOW_POLL_RETRY_MS);
+        if (nowMs() >= deadlineAt) {
+          throw new Error(`${message}${note(`; woke past the ${timeoutNote}, no retry`)}`);
+        }
+        continue;
       }
+      if (attempt > 1 && nowMs() > deadlineAt) {
+        throw new Error(
+          `${workflowName} ${instanceId}: status poll retry answered after the ${timeoutNote}` +
+            ` (attempt ${attempt} of ${WORKFLOW_POLL_ATTEMPTS})`,
+        );
+      }
+      break;
     }
     const status = inst?.status ?? "unknown";
     const steps = (inst?.steps ?? []).filter((s) => s.type === "step");
