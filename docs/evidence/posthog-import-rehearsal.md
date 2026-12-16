@@ -168,7 +168,8 @@ An independent read-only listing through the Cloudflare API afterwards showed no
 | Issue | Kind | What |
 |---|---|---|
 | [#309](https://github.com/kmsbernard/hapsu/issues/309) | defect, fixed in this PR | `hapsu init --source repo` under `umask 077` builds a jobs image whose stager the non-root container user cannot read. `build-stage.mjs` now sets the file mode to `0644` |
-| [#310](https://github.com/kmsbernard/hapsu/issues/310) | defect; decided 2026-12-16, fix in [PR #312](https://github.com/kmsbernard/hapsu/pull/312) (open), live rerun pending | A second run of the same window reloads most rows when the PostHog export returns another copy of a repeated `uuid`. The owner chose to drop staged rows whose `event_id` is already stored for the day (spec 6.9 Repeatable); the counts above were measured before that change |
+| [#310](https://github.com/kmsbernard/hapsu/issues/310) | defect; decided 2026-12-16, fix in [PR #312](https://github.com/kmsbernard/hapsu/pull/312) (merged), rerun live on 2026-12-16 (see the follow-up section) | A second run of the same window reloads most rows when the PostHog export returns another copy of a repeated `uuid`. The owner chose to drop staged rows whose `event_id` is already stored for the day (spec 6.9 Repeatable); the counts above were measured before that change |
+| [#316](https://github.com/kmsbernard/hapsu/issues/316) | defect, found in the #310 follow-up | The first PostHog import right after storing `POSTHOG_API_KEY` can fail the Workflow preflight; the #280 wait after storing the secret applies only to Mixpanel |
 
 ## Not covered
 
@@ -182,5 +183,102 @@ An independent read-only listing through the Cloudflare API afterwards showed no
 
 - PostHog HogQL compares and groups timestamps in the project's timezone unless the query says otherwise. A first pass of the window queries without explicit UTC bounds was shifted by 9 hours (`Asia/Seoul`); every number above uses UTC. The importer's verifier already uses UTC: its 887,834 source events equal the UTC per-day distinct counts.
 - The CLI's JSON output is preceded by progress lines on the same stream, so a script that reads it must start at the first `{` line.
+
+Independent review: pending
+
+## Follow-up: repeat import after the load filter (#310)
+
+Run on 2026-12-16 after [PR #312](https://github.com/kmsbernard/hapsu/pull/312) merged. That change makes the load drop staged rows whose `event_id` is already stored for that day and table, and `--verify` now fails when imported rows outnumber distinct `event_id`s on a day. Owner decision (relayed 2026-12-16): the same 5-day window imported twice on one temporary instance, about 0.05 USD, stop at 0.10 USD, and no Mixpanel run. Same source (`posthog/sample`), the same window and the same command as runs 1 and 2 above (`--from 2026-11-05 --to 2026-11-09 --no-watermark`, default batching and look-back), each followed by `--verify`. CLI, Workers and jobs image from `main` at `cde0185` (`hapsu init --disposable --teardown-on-failure --source repo`). No live traffic was sent, apart from the two `hapsu init` check events, which are on 2026-12-16, outside the window.
+
+### Preflight failure on the first instance
+
+On `hapsu-ph310e31npc` (created 13:37:48Z), the first import stopped at 13:40:20Z in the Workflow preflight with `[config_error] POSTHOG_API_KEY secret is not configured on hapsu-jobs`. 0 steps ran and no container started. The CLI had stored the key seconds earlier, and the key was listed on the Worker right after. The Workflow instance ran on the jobs version from before the key was stored. This is the race of #279, whose fix (#280) waits after storing the secret only for Mixpanel (`packages/cli/src/commands/import.ts:2400`). Filed as [#316](https://github.com/kmsbernard/hapsu/issues/316), not fixed here. The instance was torn down (`leftovers: []`), and run 2 was not started on it.
+
+Workaround, approved by the owner: one retry on a fresh instance, `hapsu-ph310txbfsm` (13:43:32Z to 13:45:13Z). The first import call there was meant to fail the same way in order to store the key, but it passed preflight and became run 1. It was started with `--detach` and then followed with `--attach --wait`; otherwise it was the same command.
+
+### Runs
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| CLI start / Workflow end | 13:45:18Z / 14:01:49Z (**16 min 31 s**) | 14:04:58Z / 14:21:17Z (**16 min 19 s**) |
+| Completed | yes, 1/1 batch, 5 days, 0 step retries | yes, 1/1 batch, 5 days, 0 step retries |
+| Waiting for the PostHog export | 5 min (7 polls) | 6 min (8 polls) |
+| `stage` | 517 s (13 parts) | 495 s |
+| Rows streamed / chunks | 1,217,607 / 71 | 1,217,607 / 71 |
+| Accepted events / edges (discarded, rejected) | 883,952 / 2,632 (0, 0) | 883,960 / 2,634 (0, 0) |
+| Chunks skipped by the ledger | 0 | 3 (one each on 11-05, 11-06, 11-07) |
+| Rows written (events + edges) | 886,584 | **195** (193 events, 2 edges) |
+| Rows dropped by the new filter | 0 (nothing stored yet) | 886,399 dropped or in ledger-skipped chunks, together (see below) |
+| `load` per day, 11-05..11-09 | 27.5, 27.8, 29.0, 28.2, 27.4 s | 16.4, 15.7, 17.1, 21.5, 18.3 s |
+| Peak import container memory | 1,275 MiB (13:58Z, `stage`); disk 893 MB | 1,272 MiB (14:17Z, `stage`); disk 894 MB |
+
+The Workflow keeps only `rows` and `skipped_chunks` from each day's load report (`summarizeDayReport`, `apps/jobs/src/import-workflow.ts`), so the per-table `dropped_rows` the loader returns was not visible, and it was not found in Workers logs either. Rows dropped by the filter and rows in the 3 ledger-skipped chunks are therefore given together: 883,960 + 2,634 accepted − 195 written = 886,399.
+
+Compared with the #73 runs: the stage step took 495 to 517 s against 422 to 433 s for the same 1.22 million rows. Run 1's loads took 27 to 29 s against 17 to 27 s. Run 2's filtered loads took 16 to 22 s, the fast end of the #73 range, while appending almost nothing. Peak memory is about 1.24 GiB in both runs, the same as #73 (1,113 and 1,258 MiB). Reading the stored IDs did not raise the peak, which comes from the stage step.
+
+### Counts after each run
+
+| | After run 1 | After run 2 | Added by run 2 |
+|---|---|---|---|
+| `events` physical / distinct `event_id`, window | 883,952 / 883,952 | 884,145 / 883,988 | +193 / +36 |
+| `events` per day, physical = distinct | 176,042, 177,237, 185,582, 184,389, 160,702 | 176,067, 177,338, 185,627, 184,396, 160,717 | +25, +101, +45, +7, +15 |
+| `identity_edges` physical / distinct `event_id` | 2,632 / 2,632 (per day 502, 543, 539, 609, 439) | 2,634 / 2,634 (502, 543, 539, 611, 439) | +2 / +2 |
+
+- **Already-stored IDs on the same day:** run 2 added **0** physical rows in both tables. Physical equals distinct on every day in both tables after each run.
+- **IDs moved to another receive day:** 157 `event_id`s now have exactly two rows each, on two different days. Run 1 had none (physical = distinct over the window), so run 2 added all 157 second copies. PostHog's second export put these events on another receive day (`created_at`), and the filter checks per receive day: that is the limit stated in spec 6.9 Repeatable. The new `--verify` copies check also works per day, so it does not count them. 0 edges moved.
+- **New IDs from run 2 (export differences, as in #310):** 36 events and 2 edges were only in run 2's export, and 28 events only in run 1's (883,952 + 883,960 − 883,988). The 193 event rows run 2 added are those 36 new IDs plus the 157 moved IDs. Before the filter, run 2 of #73 added 856,277 event rows and 1,111 edge rows.
+
+### `--verify`
+
+| | After run 1 (14:03:09Z, 49 s) | After run 2 (14:21:47Z, 49 s) |
+|---|---|---|
+| Result | **verified** | **verified** |
+| (day, event name) pairs / source events in PostHog | 798 / 887,834 | 798 / 887,834 |
+| Exported distinct / in Hapsu | 883,952 / 883,952 | 883,960 / 884,145 |
+| Mismatches / surplus / explained loss | 0 / 0 / 0 | 0 / 7 / 0 |
+| Copies (new check, days with more imported rows than IDs) | **0** | **0** |
+| Export omissions | 3,882 (0.44%) | 3,689 (0.42%) |
+
+This is the first live run of the new copies query against Basin SQL. It ran on both verifies and found 0 copies, matching the per-day counts above.
+
+### Result against the owner's pass criteria
+
+| Criterion | Result |
+|---|---|
+| Run 2 adds 0 physical `events` and 0 `identity_edges` rows for event IDs already stored | **Met per day and table**, the key the filter uses: 0 in both tables. Across days, 157 event rows were added whose ID was already stored on another receive day (the stated cross-day limit); 0 such edge rows |
+| Physical = distinct for both tables after each run | **Met per day** for both tables after both runs, and over the window for `identity_edges`. Over the window, `events` after run 2 has 884,145 rows for 883,988 IDs: the same 157 |
+| `--verify` passes on both runs | **Met**, with 0 copies on both |
+
+So the fix works as decided and specified: physical growth on an explicit-window rerun fell from 856,277 to 193 event rows and from 1,111 to 2 edge rows. Spec 6.9's literal repeatability check ("a second run adds 0 rows") is still not met while PostHog's export changes between runs. Of the 195 rows added, 38 are new IDs, and 157 are copies on another day that the per-day filter is specified not to catch. Whether that is acceptable is for the owner to decide on #310 and #73.
+
+### Cost
+
+Container prices as above. Run 1 includes verify 1 (13:44Z to 14:04:30Z), and run 2 includes verify 2 (14:04:30Z to 14:30Z).
+
+| Item | Usage | Cost |
+|---|---|---|
+| Failed first instance (`hapsu-ph310e31npc`) | no container started; 23 Class A and 18 Class B R2 operations | about 0 USD |
+| Run 1 + verify: import container | 5,940 GiB-s memory, 429 vCPU-s, 11,879 GB-s disk | 0.024 USD |
+| Run 2 + verify: import container | 5,940 GiB-s memory, 381 vCPU-s, 11,879 GB-s disk | 0.023 USD |
+| R2 operations (`hapsu-ph310txbfsm`) | 465 Class A, 1,121 Class B | about 0.002 USD at list price |
+| Workers, Pipelines, R2 SQL, storage | 2 init events, about 20 queries, under 300 MB for under 1 h | about 0 USD |
+| **Total** | | **about 0.05 USD** (0.047 USD containers). The #73 ceiling of 0.50 USD now has about 0.10 USD used |
+
+### Teardown
+
+| Instance | Created | Torn down |
+|---|---|---|
+| `hapsu-ph310e31npc` | 13:37:48Z | 13:41:26Z to 13:42:16Z (`leftovers: []`) |
+| `hapsu-ph310txbfsm` | 13:43:32Z | 14:23:47Z to 14:24:36Z (`leftovers: []`, 24 resources deleted) |
+
+`hapsu teardown --name <instance> --yes` removed, for each instance: 3 Workers with their secrets, 5 Durable Object namespaces, 3 Workflows, 3 container applications and their registry images, 2 pipelines, 2 sinks, 2 streams, and the bucket with its catalog. An independent read-only Cloudflare API listing afterwards showed:
+
+- **Workers:** `hapsu-docs-*` (3) and `hapsu-seg-rx-f62435`, with only their own secrets, plus one non-Hapsu Worker.
+- **R2 buckets:** `hapsu-docs` plus two non-Hapsu buckets.
+- **Workflows, container applications, pipelines, streams and sinks:** only `hapsu-docs`'s.
+- **Durable Object namespaces:** only those of `hapsu-docs` and `hapsu-seg-rx-f62435`.
+- **Queues, D1 databases and container images:** none.
+
+This is the same as before the run.
 
 Independent review: pending

@@ -1,7 +1,7 @@
 [
   {
     "id": "6.9.checks",
-    "reason": "short rehearsal 2026-12-16: completeness not met literally (3,889 export omissions, 0 discards), repeatability fails (#310) and the Jobs check has not run; identity (run 1), time and pruning and coexistence confirmed",
+    "reason": "short rehearsal 2026-12-16: completeness not met literally (3,889 export omissions, 0 discards), repeatability not met literally (after #312, a same-window rerun adds 0 rows for IDs already stored that day, but adds new IDs and 157 cross-day copies, #310) and the Jobs check has not run; identity (run 1), time and pruning and coexistence confirmed",
     "issue": 73,
     "expires_when": { "kind": "issue_closed", "issue": 73 }
   }
