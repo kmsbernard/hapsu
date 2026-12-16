@@ -1,7 +1,7 @@
 [
   {
     "id": "6.9.checks",
-    "reason": "short rehearsal 2026-12-16: completeness not met literally (3,889 export omissions, 0 discards) and the Jobs check has not run; repeatability on a changed export meets the rule after #312 (rerun 2026-12-16; unchanged-export case not tested; owner decision on 157 cross-day copies pending, #310); identity (run 1), time and pruning and coexistence confirmed",
+    "reason": "short rehearsal 2026-12-16: completeness not met literally (3,889 export omissions, 0 discards) and the Jobs check has not run; repeatability on a changed export meets the rule after #312 (rerun 2026-12-16; unchanged-export case not tested; 157 cross-day copies accepted by the owner as the documented v0 limit, #310); identity (run 1), time and pruning and coexistence confirmed",
     "issue": 73,
     "expires_when": { "kind": "issue_closed", "issue": 73 }
   }

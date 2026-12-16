@@ -251,7 +251,7 @@ This is the first live run of the new copies query against Basin SQL. It ran on 
 | Spec 6.9 Repeatable, changed export (after #312): only `event_id`s not yet stored for each day and table are added | **Met**: all 195 added rows are IDs not yet stored for their day and table, the 157 cross-day copies included |
 | Spec 6.9 Repeatable, unchanged export: a second run adds 0 rows | **Not tested**: PostHog's export changed between the two runs |
 
-So the fix works as decided and specified, and the changed-export run meets the current spec 6.9 rule: physical growth on an explicit-window rerun fell from 856,277 to 193 event rows and from 1,111 to 2 edge rows. The rows added are 36 new event IDs, 2 new edge rows, and 157 copies on another receive day, which the per-day rule allows. The unconditional target "a second run adds 0 rows", from #73 and from the owner's criteria for this run, is not met because of those 157 copies. The owner's decision on the cross-day copies (#310) is pending; this report does not decide it either way.
+So the fix works as decided and specified, and the changed-export run meets the current spec 6.9 rule: physical growth on an explicit-window rerun fell from 856,277 to 193 event rows and from 1,111 to 2 edge rows. The rows added are 36 new event IDs, 2 new edge rows, and 157 copies on another receive day, which the per-day rule allows. The unconditional target "a second run adds 0 rows", from #73 and from the owner's criteria for this run, is not met because of those 157 copies. The owner accepted the cross-day copies as the documented limit for v0 (2026-12-16, #310); no code change follows. A repeat import of an explicit window can leave a second row of an event when PostHog returns a copy of the same `uuid` with a different receive day: in the rehearsal that was 157 of 883,988 events (0.018%). Counting by distinct `event_id` is unaffected.
 
 ### PostHog-side copies (read-only HogQL, 2026-12-16)
 
@@ -260,7 +260,7 @@ After the run, three read-only HogQL queries on `posthog/sample` (no export) gro
 Measured:
 - 1,634 `uuid`s have more than one stored copy: 1,598 have 2 and 36 have 3.
 - Gap between the earliest and latest `created_at` of a `uuid`: never under 1 min. 191 are from 1 min to 1 h, 1,202 from 1 h to 1 day and 241 over 1 day.
-- By UTC receive day: 885 have all copies on the same day, and 749 have copies on different days (574 one day apart, 102 two, 40 three, 18 four, 12 five and 3 six). Gaps of several days may be undercounted at the scan bounds.
+- By UTC receive day: 885 have all copies on the same day, and 749 have copies on different days (574 one UTC calendar day apart, 102 two, 40 three, 18 four, 12 five and 3 six; counted in calendar days between receive dates, not elapsed time). Gaps of several days may be undercounted at the scan bounds.
 - Event name, `distinct_id` and ten standard PostHog SDK properties (session, library and version, URL, screen, insert and device IDs, app version, OS, anonymous ID) are identical across copies for all 1,634. HogQL refuses to compare the whole `properties` column, so other keys were not compared.
 - `timestamp` differs between copies for all 1,634. The gap is under 1 s for 454, 1 s to 1 min for 837, 1 min to 1 h for 152 and 1 h to 1 day for 191. The timestamps fall on the same UTC day for 1,590. For 1,467 the `timestamp` gap is smaller than the `created_at` gap. The later-received copy has the earlier `timestamp` for 690.
 
