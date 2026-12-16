@@ -216,6 +216,8 @@ describe("workflow fail-closed secrets and drift issues", () => {
     ]);
     expect(script).toContain("report.needsIssue");
     expect(script).toContain("ISSUE_VERDICTS.includes");
+    // One kind label plus the sdk-drift flag; no state or actor labels (docs/issue-tracking.md).
+    expect(script).toContain('labels: ["sdk-drift", "kind:task"]');
   });
 
   it.each([
