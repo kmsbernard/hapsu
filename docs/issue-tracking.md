@@ -28,10 +28,11 @@ Expected packet headings by issue kind (templates live in `.github/ISSUE_TEMPLAT
   - When an issue labelled `blocked` has no open blocker left and every blocker closed as `COMPLETED`, `blocked` is removed. A `kind:decision` issue gets `needs-owner` instead; any other issue just loses `blocked`.
   - When an issue labelled `blocked` has no open blocker left but a blocker closed as `NOT_PLANNED` or `DUPLICATE`, `blocked` is replaced by `needs-owner`.
   - Only issues that carry `blocked` are unblocked, so once the owner removes `needs-owner` a later sweep never adds it back. Epics, `ci-failure` / `sdk-drift` alerts and untriaged `kind:bug-report` issues are never touched.
+  - Known limitation, not fixed before v0: if a blocker is linked and then closed as `NOT_PLANNED` or `DUPLICATE` before a sweep has added `blocked`, the issue gets neither `blocked` nor `needs-owner`. This race is rare, and fixing it needs event-specific add-only logic. Check the issue by hand when you close a blocker that way.
 
 ### Labels
 
-Every open issue has exactly one kind label and a milestone. Any other label is added only when someone has to act on it. Automated `ci-failure` and `sdk-drift` alert issues carry their alert label plus a kind label and no milestone.
+Every open issue has exactly one kind label and a milestone. Any other label is added only when someone has to act on it. There are two exceptions to the milestone rule. Untriaged `kind:bug-report` issues and automated `ci-failure` / `sdk-drift` alert issues are opened without a milestone. They get one when someone triages them.
 
 - In progress is shown by the linked PR or the assignee, not a label.
 - Deferred work is in the `Post-v0` milestone, not labelled.
@@ -59,12 +60,12 @@ The full label set (11):
 
 ### Finding work
 
-- Open work: `is:open -label:blocked -label:needs-owner -label:kind:epic -milestone:Post-v0 no:assignee`, then skip any issue that already has a linked open PR.
+- Open work: `is:issue is:open -label:blocked -label:needs-owner -label:kind:epic -label:kind:bug-report -milestone:Post-v0 no:assignee`, then skip any issue that already has a linked open PR. Untriaged bug reports are not picked up; a maintainer triages them first.
 - Owner attention: `is:open label:needs-owner`
 
 ## Working an issue
 
-1. Pick an open issue that is not `blocked`, not `needs-owner`, has no assignee and no linked open PR. Assign yourself (or comment with your agent identity and branch name) so others see it is taken.
+1. Pick an open issue that is not `blocked`, not `needs-owner`, not an untriaged `kind:bug-report`, has no assignee and no linked open PR. Assign yourself (or comment with your agent identity and branch name) so others see it is taken.
 2. Read the issue Work Packet and its parent epic. Respect `touches-contract` and `needs-live-cf` constraints.
 3. Reference the issue in the PR (`Closes #N` when the PR finishes all acceptance criteria, or `Refs #N` if partial). Open the PR early (draft is fine): the linked PR is what shows the issue is in progress.
 4. When the PR merges and closes `#N`, `.github/workflows/issue-unblock.yml` removes `blocked` from downstream issues automatically.
