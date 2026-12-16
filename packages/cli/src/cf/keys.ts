@@ -58,6 +58,8 @@ interface IngestKeys {
   /** The current map when it is a readable variable, else null. */
   readonly current: WriteKeyMap | null;
   readonly exports: DurableObjectExports;
+  /** Every binding name of this first read (the write refuses a later list that lacks one). */
+  readonly priorNames: readonly string[];
   /** The ingest Worker's public URL, or null when it has none. */
   readonly ingestUrl: string | null;
 }
@@ -111,7 +113,7 @@ async function loadIngestKeys(o: KeysOptions, rawIo: Io): Promise<IngestKeys> {
     : workersDev === false
       ? null
       : workerUrl(subdomain, worker);
-  return { api, state, current, exports, ingestUrl };
+  return { api, state, current, exports, priorNames: bindings.map((b) => b.name), ingestUrl };
 }
 
 /**
@@ -126,15 +128,26 @@ async function liveAccepts(rawIo: Io, ingestUrl: string, key: string): Promise<b
       rawIo.fetch(`${ingestUrl}/v1/batch`, {
         method: "POST",
         signal,
+        // A redirect (to a sign-in page, say) is never followed: only the Worker itself counts.
+        redirect: "manual",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ batch: [], writeKey: key }),
       }),
     { idempotent: true, maxAttempts: 3, sleep: rawIo.sleep, now: () => rawIo.now().getTime() },
   );
-  await response.body?.cancel();
-  if (response.status === 200) return true;
-  if (response.status === 401) return false;
-  throw new Error(`${ingestUrl}/v1/batch answered HTTP ${response.status}`);
+  if (response.status === 401) {
+    await response.body?.cancel();
+    return false;
+  }
+  // Only the ingest Worker's own JSON acknowledgement counts, not any HTTP 200.
+  const body: unknown =
+    response.status === 200
+      ? await response.json().catch(() => null)
+      : await response.body?.cancel();
+  if ((body as { success?: unknown } | null)?.success === true) return true;
+  throw new Error(
+    `${ingestUrl}/v1/batch answered HTTP ${response.status}${response.status === 200 ? ' without the ingest Worker\'s {"success":true}' : ""}; nothing was changed`,
+  );
 }
 
 function keyRows(map: WriteKeyMap): { key_id: string; project: string; masked: string }[] {
@@ -272,6 +285,7 @@ async function runImport(
     names: o.names,
     exports: loaded.exports,
     expected: loaded.state,
+    priorNames: loaded.priorNames,
     next,
   });
   if (o.json) rawIo.stdout(`${JSON.stringify(report(true), null, 2)}\n`);

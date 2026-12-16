@@ -246,6 +246,7 @@ describe("writeWriteKeyMap", () => {
       names: N,
       exports: EXPORTS,
       expected: { kind: "variable", text: '{"hk_a":"app"}' },
+      priorNames: bindingNames(fake),
       next: { hk_a: "app", hk_b: "web" },
     });
   const isPatch = (input: string | URL | Request, init?: RequestInit) =>
@@ -375,6 +376,113 @@ describe("writeWriteKeyMap", () => {
         return res;
       }),
     ).rejects.toThrow("does not hold the map that was just written");
+  });
+});
+
+describe("writeWriteKeyMap: round-2 review fixes (#322)", () => {
+  const write = (fake: FakeCloudflare, fetch: typeof globalThis.fetch) =>
+    writeWriteKeyMap({
+      api: api(fake, fetch),
+      names: N,
+      exports: EXPORTS,
+      expected: { kind: "variable", text: '{"hk_a":"app"}' },
+      priorNames: bindingNames(fake),
+      next: { hk_a: "app", hk_b: "web" },
+    });
+  const method = (input: string | URL | Request, init?: RequestInit) =>
+    init?.method ?? (input instanceof Request ? input.method : "GET");
+  const isSettings = (input: string | URL | Request) =>
+    String(input instanceof Request ? input.url : input).endsWith("/settings");
+  /** Answers settings GETs with `drop` applied to their bindings. */
+  const dropping =
+    (fake: FakeCloudflare, drop: (b: { name: string }) => boolean): typeof globalThis.fetch =>
+    async (input, init) => {
+      const res = await fake.fetch(input, init);
+      if (!isSettings(input) || method(input, init) !== "GET") return res;
+      const env = (await res.json()) as { result: { bindings: { name: string }[] } };
+      env.result.bindings = env.result.bindings.filter((b) => !drop(b));
+      return Response.json(env);
+    };
+
+  it.each([
+    ["the webhook secret (the secrets endpoint still lists it)", "INGEST_WEBHOOK_REVENUECAT"],
+    ["the pipeline binding", "EVENTS"],
+  ])("refuses a settings list that lacks %s: no PATCH, nothing changes", async (_, name) => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    const before = structuredClone(fake.workers.get(N.worker.ingest));
+    await expect(
+      write(
+        fake,
+        dropping(fake, (b) => b.name === name),
+      ),
+    ).rejects.toThrow(`came back without ${name}; nothing was written`);
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.workers.get(N.worker.ingest)).toEqual(before);
+  });
+
+  it("does not report success when the map matches after a failure but a secret was dropped", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    await expect(
+      write(fake, async (input, init) => {
+        if (method(input, init) !== "PATCH") return fake.fetch(input, init);
+        await fake.fetch(input, init);
+        delete fake.workers.get(N.worker.ingest)?.secrets.INGEST_WEBHOOK_REVENUECAT;
+        return Response.json(
+          { success: false, errors: [{ code: 10013, message: "x" }] },
+          { status: 503 },
+        );
+      }),
+    ).rejects.toThrow("does not hold the new map");
+    expect(fake.settingsPatches).toHaveLength(1);
+  });
+
+  it("a 429 gives one PATCH, then a read-back, then failure while the old map remains", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    const seq: string[] = [];
+    await expect(
+      write(fake, async (input, init) => {
+        if (isSettings(input)) seq.push(method(input, init));
+        if (method(input, init) === "PATCH")
+          return Response.json(
+            { success: false, errors: [{ code: 971, message: "rate limited" }] },
+            { status: 429, headers: { "retry-after": "0" } },
+          );
+        return fake.fetch(input, init);
+      }),
+    ).rejects.toThrow(`hapsu keys list --name ${N.instance}`);
+    expect(seq).toEqual(["GET", "PATCH", "GET"]);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe('{"hk_a":"app"}');
+  });
+
+  it("a connection refused before the PATCH reaches a server is not retried either", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    let patches = 0;
+    await expect(
+      write(fake, async (input, init) => {
+        if (method(input, init) !== "PATCH") return fake.fetch(input, init);
+        patches++;
+        throw Object.assign(new TypeError("fetch failed"), {
+          cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+        });
+      }),
+    ).rejects.toThrow("does not hold the new map");
+    expect(patches).toBe(1);
+  });
+
+  it("a present INGEST_WRITE_KEYS binding without its text is unreadable, never absent", () => {
+    expect(writeKeysState([{ type: "plain_text", name: "INGEST_WRITE_KEYS" }], [])).toEqual({
+      kind: "unreadable",
+    });
+    expect(writeKeysState([{ type: "json", name: "INGEST_WRITE_KEYS" }], [])).toEqual({
+      kind: "unreadable",
+    });
+    expect(writeKeysState([{ type: "plain_text", name: "OTHER", text: "x" }], [])).toEqual({
+      kind: "absent",
+    });
   });
 });
 

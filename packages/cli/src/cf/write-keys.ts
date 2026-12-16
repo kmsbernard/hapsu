@@ -40,10 +40,12 @@ export function writeKeysState(
   if (secretNames.includes(WRITE_KEYS_BINDING)) return { kind: "secret" };
   if (bindings === null) return { kind: "unreadable" };
   const found = bindings.find((b) => b.name === WRITE_KEYS_BINDING);
-  if (found?.type === "secret_text") return { kind: "secret" };
-  if (found?.type === "plain_text" && typeof found.text === "string")
+  if (found === undefined) return { kind: "absent" };
+  if (found.type === "secret_text") return { kind: "secret" };
+  if (found.type === "plain_text" && typeof found.text === "string")
     return { kind: "variable", text: found.text };
-  return { kind: "absent" };
+  // Present but not readable (no text, another type): never "absent", so nothing replaces it.
+  return { kind: "unreadable" };
 }
 
 /** True when the Worker holds a map (or may: unreadable counts, so nothing overwrites it). */
@@ -168,6 +170,8 @@ export interface WriteMapOptions {
   readonly exports: DurableObjectExports;
   /** The state the new map was computed from; the write is refused if the Worker changed since. */
   readonly expected: WriteKeysState;
+  /** Every binding name of the command's first read: all must still be there before the write. */
+  readonly priorNames: readonly string[];
   readonly next: WriteKeyMap;
 }
 
@@ -195,6 +199,18 @@ export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
       `the settings of ${worker} came back ${bindings.length === 0 ? "without bindings" : `without the ${WORKER_MARKER_VAR}="${o.names.instance}" marker`}; nothing was written. Run the command again.`,
     );
   }
+  // A partial list would make the PATCH drop what it leaves out: every name of the first read,
+  // and every secret the secrets endpoint lists, must be in the list the PATCH is built from.
+  const have = new Set(bindings.map((b) => b.name));
+  const lacking = [...o.priorNames, ...secrets].filter(
+    (n) => n !== WRITE_KEYS_BINDING && !have.has(n),
+  );
+  if (lacking.length > 0) {
+    throw new Error(
+      `the settings of ${worker} came back without ${[...new Set(lacking)].join(", ")}; nothing was written. Run the command again.`,
+    );
+  }
+  const priorSecrets = secrets.filter((n) => n !== WRITE_KEYS_BINDING);
   if (!sameState(writeKeysState(bindings, secrets), o.expected)) {
     throw new Error(
       `${WRITE_KEYS_BINDING} on ${worker} changed while this command ran (another hapsu keys run?). Nothing was written; run the command again.`,
@@ -205,22 +221,27 @@ export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
       o.api.workerSettingsBindings(worker),
       o.api.workerSecretNames(worker),
     ]);
-    return writeKeysState(after, afterSecrets);
+    return {
+      state: writeKeysState(after, afterSecrets),
+      secretsKept: priorSecrets.every((n) => afterSecrets.includes(n)),
+    };
   };
   try {
+    // One attempt only: no resend after a 5xx, a 429 or a connection failure.
     await o.api.setWorkerPlainVar(worker, WRITE_KEYS_BINDING, text, {
       exports: o.exports,
       bindings,
       idempotent: false,
+      maxAttempts: 1,
     });
   } catch (err) {
     const now = await readBack().catch(() => null);
-    if (now?.kind === "variable" && now.text === text) return;
+    if (now?.secretsKept && now.state.kind === "variable" && now.state.text === text) return;
     throw new Error(
       `the settings write to ${worker} failed (${err instanceof Error ? err.message : String(err)}), and ${WRITE_KEYS_BINDING} does not hold the new map. Check it with hapsu keys list --name ${o.names.instance}, then run the command again.`,
     );
   }
-  const state = await readBack();
+  const { state } = await readBack();
   if (state.kind !== "variable" || state.text !== text) {
     throw new Error(
       `${WRITE_KEYS_BINDING} on ${worker} does not hold the map that was just written (read back: ${state.kind}). Check it with hapsu keys list --name ${o.names.instance}.`,

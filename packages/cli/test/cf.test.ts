@@ -2149,6 +2149,34 @@ describe("write keys survive every ingest deploy path (#320)", () => {
     expect((await cf(fake, ["status", "--name", NAME])).code).toBe(0);
   });
 
+  it("init with a map binding whose text is missing on settings GETs 1 and 3 keeps the map: no deploy, no PATCH", async () => {
+    const { fake } = await live("variable");
+    let gets = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--json"], {
+      fetch: async (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        const res = await fake.fetch(input, init);
+        if (
+          !u.endsWith(`/scripts/${N.worker.ingest}/settings`) ||
+          (init?.method ?? "GET") !== "GET"
+        )
+          return res;
+        gets++;
+        if (gets !== 1 && gets !== 3) return res;
+        const env = (await res.json()) as {
+          result: { bindings: { name: string; text?: string }[] };
+        };
+        for (const b of env.result.bindings) if (b.name === "INGEST_WRITE_KEYS") delete b.text;
+        return Response.json(env);
+      },
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout).credentials?.write_key).toBeUndefined();
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(OPERATOR);
+    expect(ingestDeploys(fake)).toEqual([]);
+    expect(fake.settingsPatches).toEqual([]);
+  });
+
   it("init repair keeps a map that appears after discovery (hapsu keys import ran meanwhile) and issues no key", async () => {
     const { fake } = await live("variable");
     dropMap(fake);

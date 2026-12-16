@@ -359,3 +359,61 @@ describe("hapsu keys import: review fixes (#322)", () => {
     expect(fake.calls).toEqual([]);
   });
 });
+
+describe("hapsu keys import: round-2 review fixes (#322)", () => {
+  it("an additive import refuses a map binding whose text is missing: no PATCH, map byte-identical", async () => {
+    const fake = await instance("variable", { [MOBILE]: "app", [WEB]: "web" });
+    const before = fake.writeKeysText(N.worker.ingest);
+    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+      stdin: JSON.stringify({ [EXTRA]: "app" }),
+      fetch: async (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        const r = await fake.fetch(input, init);
+        if (!u.endsWith("/settings") || (init?.method ?? "GET") !== "GET") return r;
+        const env = (await r.json()) as {
+          result: { bindings: { name: string; text?: string }[] };
+        };
+        for (const b of env.result.bindings) if (b.name === "INGEST_WRITE_KEYS") delete b.text;
+        return Response.json(env);
+      },
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("could not be read; nothing was changed");
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(before);
+  });
+
+  it.each([
+    [
+      "a 200 HTML page",
+      () =>
+        new Response("<html>Sign in</html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        }),
+    ],
+    [
+      "a redirect",
+      () =>
+        new Response(null, { status: 302, headers: { location: "https://login.example.com/" } }),
+    ],
+  ])("a probe answered with %s does not count as accepted: no PATCH", async (_, answer) => {
+    const fake = await instance("secret", { [MOBILE]: "app" });
+    const before = structuredClone(fake.workers.get(N.worker.ingest));
+    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+      stdin: JSON.stringify({ [MOBILE]: "app" }),
+      fetch: async (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        if (u.endsWith("/v1/batch")) {
+          expect(init?.redirect).toBe("manual");
+          return answer();
+        }
+        return fake.fetch(input, init);
+      },
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("nothing was changed");
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.workers.get(N.worker.ingest)).toEqual(before);
+  });
+});

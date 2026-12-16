@@ -39,6 +39,8 @@ export interface RequestOptions {
   readonly extraSecrets?: readonly string[];
   /** Optional caller abort signal (e.g. cancelling an in-flight polling probe). */
   readonly signal?: AbortSignal;
+  /** Caps the attempts of this one request (1: never resent, not even after a 429). */
+  readonly maxAttempts?: number;
 }
 
 export class ApiError extends Error {
@@ -321,6 +323,7 @@ export class CloudflareApi {
           secrets: callSecrets,
           ...(options.signal ? { signal: options.signal } : {}),
           ...this.retryOptions,
+          ...(options.maxAttempts !== undefined ? { maxAttempts: options.maxAttempts } : {}),
         },
       );
     } catch (err) {
@@ -930,6 +933,7 @@ export class CloudflareApi {
       readonly exports?: Readonly<Record<string, unknown>>;
       readonly bindings?: readonly WorkerBinding[];
       readonly idempotent?: boolean;
+      readonly maxAttempts?: number;
     } = {},
   ): Promise<void> {
     const existingBindings = options.bindings ?? (await this.workerSettingsBindings(script));
@@ -954,7 +958,10 @@ export class CloudflareApi {
         form.set("settings", new Blob([settingsPayload], { type: "application/json" }));
         return form;
       },
-      { idempotent: options.idempotent ?? true },
+      {
+        idempotent: options.idempotent ?? true,
+        ...(options.maxAttempts !== undefined ? { maxAttempts: options.maxAttempts } : {}),
+      },
     );
     if (status >= 300 || body?.success === false) {
       throw apiError("PATCH", path, status, body, {
