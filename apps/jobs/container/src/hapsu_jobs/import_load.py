@@ -13,7 +13,9 @@ Safety properties:
 - Durable idempotency: scoped chunk IDs (`<source>:<project_id>:<chunk_id>`) are recorded in both
   the Iceberg snapshot summary (`hapsu.jobs.import-chunks`) and a durable ledger
   (`import-ledger/<table>/<YYYY-MM-DD>.json` in the jobs store) so repeat runs add 0 rows even
-  after 1-day snapshot expiration.
+  after 1-day snapshot expiration. That whole-chunk skip is the fast path; a chunk that still has
+  to load drops every row whose `event_id` the project already stores on that day and table
+  (`_stored_event_ids`), so a re-export whose chunks changed appends only new IDs (#306, #310).
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from pyiceberg.catalog import Catalog
 from pyiceberg.exceptions import (
@@ -55,6 +58,7 @@ from hapsu_jobs.gdpr_iceberg import (
     WRITE_ROW_GROUP_MAX_BYTES,
     WRITE_ROW_GROUP_ROWS,
     eligible_through,
+    iter_file_batches,
     live_files_by_day,
 )
 from hapsu_jobs.gdpr_lease import Lease, LeaseError, LeaseHeld, LeaseLost, read_lease, validate_owner
@@ -409,6 +413,20 @@ def _live_paths_for_day(table: Table, day: date) -> set[str]:
     return {df.file_path for df in by_day.get(day, ())}
 
 
+def _stored_event_ids(table: Table, files: list[DataFile], project_id: str) -> set[str]:
+    """`event_id`s of `project_id` already stored in `files` (one day of `events` or `identity_edges`).
+
+    The import's row key on both tables: `deriveIdentityEdge` emits at most one edge per source
+    event, so an edge's `event_id` names it. Reads only the two key columns, one batch at a time.
+    """
+    ids: set[str] = set()
+    for data_file in files:
+        for batch in iter_file_batches(table, data_file, selected_fields=("project_id", "event_id")):
+            mask = pc.equal(batch.column("project_id"), project_id)
+            ids.update(batch.column("event_id").filter(mask).to_pylist())
+    return ids
+
+
 def _deterministic_data_path(table: Table, table_name: str, day: date, scoped_ids: tuple[str, ...]) -> str:
     digest = hashlib.sha256(f"{table_name}\0{day.isoformat()}\0{','.join(sorted(scoped_ids))}".encode()).hexdigest()[:24]
     return f"{table.location().rstrip('/')}/data/hapsu-import-{day.isoformat()}-{digest}.parquet"
@@ -449,6 +467,17 @@ def _iter_chunk_rows(data: bytes, chunk_id: str):
             if not isinstance(row, dict):
                 raise ImportLoadError(f"chunk {chunk_id} line {line_no}: expected JSON object")
             yield row, len(raw_line)
+
+
+def _check_row_day(row: dict[str, Any], day: date) -> None:
+    """The partition-day and `__ingest_ts = received_at` checks of `_records_to_arrow`, for a row
+    that is about to be dropped as already stored (so a misplaced row is refused, never dropped)."""
+    ingest = _parse_iso_timestamp(row.get(PARTITION_SOURCE), field_name=PARTITION_SOURCE, tz_aware=True)
+    received = _parse_iso_timestamp(row.get("received_at"), field_name="received_at", tz_aware=True)
+    if ingest.date() != day:
+        raise ImportLoadError(f"row {PARTITION_SOURCE} falls outside partition day {day.isoformat()}")
+    if ingest != received:
+        raise ImportLoadError(f"imported row violates brief 6.9 invariant: {PARTITION_SOURCE} must equal received_at")
 
 
 def _records_to_arrow(
@@ -541,17 +570,20 @@ def _write_day_parquet(
     path: str,
     *,
     expected_project_id: str | None = None,
-) -> tuple[DataFile, int]:
+    stored_ids: set[str] | frozenset[str] = frozenset(),
+) -> tuple[DataFile | None, int, int]:
     """Stream chunks into one Parquet file with Iceberg field IDs and verified column stats.
 
-    Any error during writing or post-write verification deletes `path` so no partial file is
-    left behind in `<table>/data/`.
+    Rows whose `event_id` is in `stored_ids` are dropped. Returns `(data_file, written, dropped)`;
+    `data_file` is None (and no file is left) when every row was dropped. Any error during writing
+    or post-write verification deletes `path` so no partial file is left behind in `<table>/data/`.
     """
     day_pos, ingest_field_id = _day_position(table)
     expected_ordinal = (day - EPOCH).days
     arrow_schema = schema_to_pyarrow(table.schema())
 
     written_rows = 0
+    dropped_rows = 0
     buf: list[dict[str, Any]] = []
     buf_bytes = 0
 
@@ -586,9 +618,14 @@ def _write_day_parquet(
                         )
                     chunk_rows = 0
                     for row, line_bytes in _iter_chunk_rows(obj.data, ref.chunk_id):
+                        chunk_rows += 1
+                        # A row of another project falls through to validation, which refuses it.
+                        if row.get("event_id") in stored_ids and row.get("project_id") == expected_project_id:
+                            _check_row_day(row, day)
+                            dropped_rows += 1
+                            continue
                         buf.append(row)
                         buf_bytes += line_bytes
-                        chunk_rows += 1
                         if len(buf) >= WRITE_ROW_GROUP_ROWS or buf_bytes >= WRITE_ROW_GROUP_MAX_BYTES:
                             flush(writer)
                     if ref.rows and chunk_rows != ref.rows:
@@ -597,6 +634,9 @@ def _write_day_parquet(
                         )
                 flush(writer)
 
+        if written_rows == 0 and dropped_rows > 0:
+            _safe_delete(table, path)
+            return None, 0, dropped_rows
         if written_rows == 0:
             raise ImportLoadError(f"chunks for {table.name()}/{day.isoformat()} contained 0 rows")
 
@@ -616,7 +656,7 @@ def _write_day_parquet(
             raise ImportLoadError(
                 f"written Parquet lacks required {PARTITION_SOURCE} column statistics (TTL would refuse it)"
             )
-        return data_file, written_rows
+        return data_file, written_rows, dropped_rows
     except Exception:
         _safe_delete(table, path)
         raise
@@ -949,7 +989,8 @@ def load_day(
 
             scoped_ids = tuple(r.scoped_id for r in todo)
             data_path = _deterministic_data_path(tbl, table_name, day, scoped_ids)
-            if data_path in _live_paths_for_day(tbl, day):
+            day_files = live_files_by_day(tbl).get(day, [])
+            if data_path in {df.file_path for df in day_files}:
                 # Deterministic path for this exact (table, day, scoped_ids) set is already live
                 # in the table (e.g. snapshot expired before ledger backfill): backfill and skip.
                 _record_ledger(ctx, table_name, day, scoped_ids)
@@ -968,14 +1009,33 @@ def load_day(
                     }
                 )
                 continue
-            data_file, written_rows = _write_day_parquet(
+            data_file, written_rows, dropped_rows = _write_day_parquet(
                 ctx,
                 tbl,
                 todo,
                 day,
                 data_path,
                 expected_project_id=manifest.project_id,
+                stored_ids=_stored_event_ids(tbl, day_files, manifest.project_id),
             )
+            if data_file is None:
+                # Every staged row is already stored: nothing to append, but the chunks are done.
+                _record_ledger(ctx, table_name, day, scoped_ids)
+                deleted_staging = (
+                    _delete_staging_keys(ctx.import_store, [r.key for r in refs]) if delete_chunks else 0
+                )
+                results.append(
+                    {
+                        "table": f"{ctx.settings.namespace}.{table_name}",
+                        "status": "already_stored",
+                        "rows": 0,
+                        "dropped_rows": dropped_rows,
+                        "committed_chunks": len(todo),
+                        "skipped_chunks": skipped,
+                        "deleted_staging_chunks": deleted_staging,
+                    }
+                )
+                continue
             try:
                 snap, attempts, already_landed, latest_tbl = _commit_fast_append(
                     ctx,
@@ -1016,6 +1076,7 @@ def load_day(
                     "table": f"{ctx.settings.namespace}.{table_name}",
                     "status": "already_committed" if already_landed else "committed",
                     "rows": 0 if already_landed else written_rows,
+                    "dropped_rows": dropped_rows,
                     "bytes": data_file.file_size_in_bytes,
                     "committed_chunks": len(todo),
                     "skipped_chunks": skipped,

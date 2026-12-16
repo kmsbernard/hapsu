@@ -168,7 +168,7 @@ An independent read-only listing through the Cloudflare API afterwards showed no
 | Issue | Kind | What |
 |---|---|---|
 | [#309](https://github.com/kmsbernard/hapsu/issues/309) | defect, fixed in this PR | `hapsu init --source repo` under `umask 077` builds a jobs image whose stager the non-root container user cannot read. `build-stage.mjs` now sets the file mode to `0644` |
-| [#310](https://github.com/kmsbernard/hapsu/issues/310) | defect, decision needed | A second run of the same window reloads most rows when the PostHog export returns another copy of a repeated `uuid` |
+| [#310](https://github.com/kmsbernard/hapsu/issues/310) | defect; decided 2026-12-16, fix in [PR #312](https://github.com/kmsbernard/hapsu/pull/312) (open), live rerun pending | A second run of the same window reloads most rows when the PostHog export returns another copy of a repeated `uuid`. The owner chose to drop staged rows whose `event_id` is already stored for the day (spec 6.9 Repeatable); the counts above were measured before that change |
 
 ## Not covered
 

@@ -141,15 +141,14 @@ const exporting = (events: readonly unknown[]) =>
 
 const engineWith = (rows: unknown[][]): QueryEngine => ({
   explain: async () => ({ ok: true, value: { estimatedBytes: 0, plan: {}, elapsedMs: 1 } }),
-  query: async () => ({
+  query: async (sql) => ({
     ok: true,
     value: {
-      columns: [
-        { name: "day", type: "DATE" },
-        { name: "event_name", type: "VARCHAR" },
-        { name: "events", type: "BIGINT" },
-      ],
-      rows,
+      columns: (sql.includes("physical_rows")
+        ? ["day", "physical_rows", "distinct_ids"]
+        : ["day", "event_name", "events"]
+      ).map((name) => ({ name, type: "VARCHAR" })),
+      rows: sql.includes("physical_rows") ? [] : rows,
       metrics: { bytesScanned: 0, filesScanned: 0, storageRequests: 0, cacheHits: 0 },
       elapsedMs: 1,
     },

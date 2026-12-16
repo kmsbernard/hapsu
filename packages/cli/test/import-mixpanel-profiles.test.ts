@@ -805,20 +805,32 @@ async function stagedRows(profiles: PreparedProfiles): Promise<Json[]> {
   return rows;
 }
 
-/** Answers the event count query and the profile count query, and records both. */
-function engineWith(events: unknown[][], profiles: unknown[][]) {
+/**
+ * Answers the event count, profile count and copies queries, and records them. A copies row
+ * `[day, physical, distinct]` is returned only when the query's `__ingest_ts` range covers its day.
+ */
+function engineWith(events: unknown[][], profiles: unknown[][], copies: unknown[][] = []) {
   const queries: string[] = [];
   const engine: QueryEngine = {
     explain: async () => ({ ok: true, value: { estimatedBytes: 0, plan: {}, elapsedMs: 1 } }),
     query: async (sql) => {
       queries.push(sql);
       const forProfiles = sql.includes("AS profiles");
-      const names = forProfiles ? ["day", "profiles"] : ["day", "event_name", "events"];
+      const forCopies = sql.includes("physical_rows");
+      const names = forCopies
+        ? ["day", "physical_rows", "distinct_ids"]
+        : forProfiles
+          ? ["day", "profiles"]
+          : ["day", "event_name", "events"];
       return {
         ok: true,
         value: {
           columns: names.map((name) => ({ name, type: "VARCHAR" })),
-          rows: forProfiles ? profiles : events,
+          rows: forCopies
+            ? copies.filter((row) => coversDay(sql, String(row[0])))
+            : forProfiles
+              ? profiles
+              : events,
           metrics: { bytesScanned: 0, filesScanned: 0, storageRequests: 0, cacheHits: 0 },
           elapsedMs: 1,
         },
@@ -826,6 +838,12 @@ function engineWith(events: unknown[][], profiles: unknown[][]) {
     },
   };
   return { createQueryEngine: () => engine, queries };
+}
+
+function coversDay(sql: string, day: string): boolean {
+  const from = sql.match(/__ingest_ts >= TIMESTAMP '(\d{4}-\d{2}-\d{2})/)?.[1];
+  const before = sql.match(/__ingest_ts < TIMESTAMP '(\d{4}-\d{2}-\d{2})/)?.[1];
+  return from !== undefined && before !== undefined && from <= day && day < before;
 }
 
 const ROW_TESTS: Record<(typeof COVERED_ROWS)[number], () => Promise<void>> = {
@@ -980,10 +998,14 @@ describe("Mixpanel profiles through the Workflow's own commands", () => {
     await eventsThrough(params, "2026-06-11");
     await fetchAndStage(params, profiles, fakeMixpanel(many(3)));
 
-    const verify = (extra: Partial<MixpanelImportParams>, loaded: number) =>
+    const verify = (
+      extra: Partial<MixpanelImportParams>,
+      loaded: number,
+      copies: unknown[][] = [],
+    ) =>
       run(
         stageVerifyCommand(validated({ action: "verify", ...extra }), OWNER),
-        engineWith([], [[S, loaded]]),
+        engineWith([], [[S, loaded]], copies),
       );
     const events = { from_day: "2026-06-10", to_day: "2026-06-11" };
     expect((await verify({}, 3)).json).toMatchObject({
@@ -996,6 +1018,20 @@ describe("Mixpanel profiles through the Workflow's own commands", () => {
     const asked = await verify({ toDay: "2026-06-11" }, 0);
     expect(asked.json).toMatchObject({ ok: true, ...events });
     expect(asked.json).not.toHaveProperty("profiles");
+    // An imported profile ID stored twice on the snapshot day fails the default run (#306), which
+    // checks that day for copies too; an explicit end before the snapshot leaves it out.
+    const twice = [[S, 4, 3]];
+    expect((await verify({}, 3, twice)).json).toMatchObject({
+      ok: false,
+      error_code: "verify_failed",
+      copies_count: 1,
+      copies_sample: [{ day: S, physical: 4, distinct: 3 }],
+      profiles: { ok: true, latest_day: S },
+    });
+    expect((await verify({ toDay: "2026-06-11" }, 0, twice)).json).toMatchObject({
+      ok: true,
+      copies_count: 0,
+    });
   });
 
   it("stores finished rows only, and continues with a session ID that starts with a dash", async () => {
