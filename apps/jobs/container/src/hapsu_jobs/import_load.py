@@ -469,6 +469,17 @@ def _iter_chunk_rows(data: bytes, chunk_id: str):
             yield row, len(raw_line)
 
 
+def _check_row_day(row: dict[str, Any], day: date) -> None:
+    """The partition-day and `__ingest_ts = received_at` checks of `_records_to_arrow`, for a row
+    that is about to be dropped as already stored (so a misplaced row is refused, never dropped)."""
+    ingest = _parse_iso_timestamp(row.get(PARTITION_SOURCE), field_name=PARTITION_SOURCE, tz_aware=True)
+    received = _parse_iso_timestamp(row.get("received_at"), field_name="received_at", tz_aware=True)
+    if ingest.date() != day:
+        raise ImportLoadError(f"row {PARTITION_SOURCE} falls outside partition day {day.isoformat()}")
+    if ingest != received:
+        raise ImportLoadError(f"imported row violates brief 6.9 invariant: {PARTITION_SOURCE} must equal received_at")
+
+
 def _records_to_arrow(
     rows: list[dict[str, Any]],
     arrow_schema: pa.Schema,
@@ -610,6 +621,7 @@ def _write_day_parquet(
                         chunk_rows += 1
                         # A row of another project falls through to validation, which refuses it.
                         if row.get("event_id") in stored_ids and row.get("project_id") == expected_project_id:
+                            _check_row_day(row, day)
                             dropped_rows += 1
                             continue
                         buf.append(row)

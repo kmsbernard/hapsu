@@ -1976,13 +1976,23 @@ export async function runStageCli(
           truncatedSlices: [...origin.truncatedSlices, ...basin.truncatedSlices],
         });
 
-        const copies = await queryHapsuImportedCopies({
-          engine,
-          namespace,
-          projectId,
-          fromDay,
-          toDay,
-        });
+        // The event window, plus each selected snapshot day after it (default Mixpanel run), one
+        // day at a time so the gap days in between are not read.
+        const copies = [];
+        for (const [from, to] of [
+          [fromDay, toDay],
+          ...profileDays.filter((day) => day > toDay).map((day) => [day, day]),
+        ] as const) {
+          copies.push(
+            ...(await queryHapsuImportedCopies({
+              engine,
+              namespace,
+              projectId,
+              fromDay: from,
+              toDay: to,
+            })),
+          );
+        }
         const withProfiles = profiles
           ? { ...events, ok: events.ok && profiles.ok, profiles }
           : events;

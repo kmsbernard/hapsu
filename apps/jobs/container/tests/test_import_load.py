@@ -354,6 +354,25 @@ class TestImportValidationAndSafety:
         import_load.plan(ctx, "run-straddle", now=NOW)
         with pytest.raises(import_load.ImportLoadError, match="outside partition day"):
             import_load.load_day(ctx, "run-straddle", CLOSED_DAY_1, now=NOW)
+        import_load.finalize(ctx, "run-straddle")
+
+        # The same wrong-day row is refused, not dropped, when its ID is already stored on the
+        # manifest day; so is a stored ID whose __ingest_ts differs from received_at. Neither chunk
+        # reaches the ledger.
+        _load_run(ctx, import_store, "run-seed", CLOSED_DAY_1, {"events": [("c0", [_event_row(CLOSED_DAY_1, "wrong-1", "u1")], False)]})
+        moved = {**_event_row(CLOSED_DAY_1, "wrong-1", "u1"), "received_at": f"{CLOSED_DAY_1.isoformat()}T11:00:00.000000Z"}
+        for run_id, chunk_id, row, message in (
+            ("run-straddle-2", "c2", wrong_day_row, "outside partition day"),
+            ("run-moved", "c3", moved, "must equal received_at"),
+        ):
+            _stage_run(import_store, run_id, {CLOSED_DAY_1: {"events": [(chunk_id, [row], False)]}})
+            import_load.plan(ctx, run_id, now=NOW)
+            with pytest.raises(import_load.ImportLoadError, match=message):
+                import_load.load_day(ctx, run_id, CLOSED_DAY_1, now=NOW)
+            import_load.finalize(ctx, run_id)
+            ledger, _ = import_load._read_ledger(ctx.lease_store, "events", CLOSED_DAY_1)
+            assert import_load.scoped_chunk_id("posthog", "my-app", chunk_id) not in ledger
+        assert _physical_distinct(catalog, "events") == (1, 1)
 
     def test_shared_lease_mutual_exclusion_with_gdpr_and_kind_check(self, catalog, tmp_path: Path):
         _setup_tables(catalog)

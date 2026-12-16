@@ -939,8 +939,9 @@ ORDER BY net_usd DESC`,
         "/groups rows, and note that selecting the latest received matching $set value is still sensitive to " +
         "delayed untimed web retries (a late retry of an older update gets a later received_at and sorts ahead " +
         "of a newer update). Imported /engage profile snapshots are $identify rows at one snapshot day's " +
-        `${INGEST_TS} 00:00 UTC; a repeat import stores no event_id twice, but a profile changed in Mixpanel ` +
-        "between imports gets a new event_id, so both versions can be stored: read them with QUALIFY " +
+        `${INGEST_TS} 00:00 UTC; a repeat import onto the same snapshot day stores no event_id twice there, but ` +
+        "an unchanged profile keeps its event_id on a later snapshot day, and a profile changed in Mixpanel " +
+        "between imports gets a new event_id, so several versions can be stored: read them with QUALIFY " +
         "ROW_NUMBER() like any other traits, never by counting rows.",
       sql: [
         `WITH ${firstEdge}
