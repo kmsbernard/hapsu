@@ -69,7 +69,7 @@ See [example prompts](./docs/guides/getting-started.md#see-charts-funnels--timel
 npx @hapsu/cli@next init
 ```
 
-Or install globally to use the `hapsu` command directly (`hapsu status`, `hapsu upgrade`, `hapsu webhook add`, `hapsu import`, `hapsu teardown`):
+Or install globally to use the `hapsu` command directly (`hapsu status`, `hapsu upgrade`, `hapsu keys`, `hapsu webhook add`, `hapsu import`, `hapsu teardown`):
 
 ```bash
 npm install -g @hapsu/cli@next
@@ -199,7 +199,7 @@ Four Cloudflare managed services run continuously, plus one private `hapsu-jobs`
     Remote MCP + Basin SQL                365-day TTL drop · GDPR batch delete · PostHog/Mixpanel import
 ```
 
-- **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-jobs` deploy as separate Workers with separate credentials. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS` and optional webhook secrets).
+- **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-jobs` deploy as separate Workers with separate credentials. The public ingest Worker holds **zero Cloudflare API tokens** (only its public write keys, the `INGEST_WRITE_KEYS` variable managed with `hapsu keys`, and optional webhook secrets).
 - **Two real tables, no hidden views.** Agents inspect and query `events` and `identity_edges` directly with explicit SQL guardrails.
 - **Open Iceberg format on R2.** Zero egress fees mean you can attach DuckDB or any Iceberg engine directly whenever you outgrow MCP queries.
 

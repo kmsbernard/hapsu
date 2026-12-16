@@ -434,8 +434,27 @@ describe("writeWriteKeyMap: round-2 review fixes (#322)", () => {
           { status: 503 },
         );
       }),
-    ).rejects.toThrow("does not hold the new map");
+    ).rejects.toThrow(
+      /holds the new map, but hapsu-[^ ]+-ingest no longer has the secret INGEST_WEBHOOK_REVENUECAT\. Set it again/,
+    );
     expect(fake.settingsPatches).toHaveLength(1);
+  });
+
+  it("says the map could not be read back when the read after a failed PATCH fails too", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    let patched = false;
+    await expect(
+      write(fake, async (input, init) => {
+        if (method(input, init) === "PATCH") {
+          patched = true;
+          throw new TypeError("fetch failed: other side closed");
+        }
+        if (patched) throw new TypeError("fetch failed: network down");
+        return fake.fetch(input, init);
+      }),
+    ).rejects.toThrow("INGEST_WRITE_KEYS could not be read back");
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ hk_a: "app" });
   });
 
   it("a 429 gives one PATCH, then a read-back, then failure while the old map remains", async () => {

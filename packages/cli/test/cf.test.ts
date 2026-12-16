@@ -352,6 +352,14 @@ describe("cf init", () => {
     expect(mcpToken).toMatch(/^[0-9a-f]{64}$/);
     expect(res.stdout).toContain(`Write key   ${writeKey}`);
     expect(res.stdout).toContain(`MCP token   ${mcpToken}`);
+    // The write key can be shown again; only the MCP token is shown once (#320).
+    expect(res.stdout).toContain(
+      `Write key   ${writeKey}\n              (shown again any time: hapsu keys list --name ${NAME})`,
+    );
+    expect(res.stdout).toContain(
+      `MCP token   ${mcpToken}\n              (shown once: Hapsu stores no copy`,
+    );
+    expect(res.stdout).not.toContain("Credentials, shown once");
     expect(res.stdout).toContain(`claude mcp add --transport http hapsu`);
     // Progress output never shows the credentials, and nothing shows a token or the account.
     expect(res.stderr).not.toContain(writeKey);
@@ -973,6 +981,7 @@ describe("cf init resume", () => {
       } else {
         expect(rerun.stderr).toContain("The existing write keys and MCP token were kept");
         expect(rerun.stderr).toContain(rotate);
+        expect(rerun.stderr).toContain(`hapsu keys list --name ${NAME} shows them`);
       }
     },
   );
@@ -2175,6 +2184,43 @@ describe("write keys survive every ingest deploy path (#320)", () => {
     expect(fake.writeKeysText(N.worker.ingest)).toBe(OPERATOR);
     expect(ingestDeploys(fake)).toEqual([]);
     expect(fake.settingsPatches).toEqual([]);
+  });
+
+  it("init repair with no map on settings GET 1 and an unreadable map on the pre-issue GET 3 issues no key", async () => {
+    const { fake } = await live("variable");
+    dropMap(fake);
+    let gets = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--json"], {
+      fetch: async (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        if (
+          !u.endsWith(`/scripts/${N.worker.ingest}/settings`) ||
+          (init?.method ?? "GET") !== "GET"
+        )
+          return fake.fetch(input, init);
+        // GET 3 is the re-read right before a key would be issued: the map is back, text unreadable.
+        if (++gets === 3) {
+          const v = fake.workers.get(N.worker.ingest)?.config.vars as Record<string, string>;
+          v.INGEST_WRITE_KEYS = OPERATOR;
+        }
+        const res = await fake.fetch(input, init);
+        if (gets !== 3) return res;
+        const env = (await res.json()) as {
+          result: { bindings: { name: string; text?: string }[] };
+        };
+        for (const b of env.result.bindings) if (b.name === "INGEST_WRITE_KEYS") delete b.text;
+        return Response.json(env);
+      },
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(gets).toBeGreaterThanOrEqual(3);
+    expect(JSON.parse(res.stdout).credentials?.write_key).toBeUndefined();
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(OPERATOR);
+    expect(ingestDeploys(fake).length).toBeGreaterThan(0);
+    for (const d of ingestDeploys(fake)) {
+      expect(d.args).toContain("--keep-vars");
+      expect(vars(d).INGEST_WRITE_KEYS).toBeUndefined();
+    }
   });
 
   it("init repair keeps a map that appears after discovery (hapsu keys import ran meanwhile) and issues no key", async () => {

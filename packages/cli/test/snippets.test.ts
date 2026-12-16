@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { instanceNames } from "../src/cf/naming.ts";
-import { snippets } from "../src/cf/snippets.ts";
+import { sdkSnippets, snippets } from "../src/cf/snippets.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 const WRITE_KEY = "hk_test_0123456789abcdef";
@@ -89,6 +89,28 @@ describe("hapsu init credential rotation note", () => {
     expect(out).not.toContain("secret put INGEST_WRITE_KEYS");
     expect(out).toContain(`INGEST_WRITE_KEYS\nvariable on ${names.worker.ingest}`);
     expect(out).toContain("anyone with Workers read access");
+  });
+
+  it("points to hapsu keys to show and rotate write keys (#320)", () => {
+    expect(out).toContain(`Show them again: hapsu keys list --name ${names.instance}`);
+    expect(out).toContain(
+      `Rotate: hapsu keys add <project> --name ${names.instance}, ship the new key, then hapsu keys remove <old key>`,
+    );
+  });
+
+  it("sdkSnippets is the write-key part of the init snippets, without the MCP part", () => {
+    const sdk = sdkSnippets({ ingest: "https://ingest.example.com", writeKey: "hk_test" });
+    expect(sdk).toContain('writeKey: "hk_test"');
+    expect(sdk).not.toContain("claude mcp add");
+    expect(
+      snippets({
+        ingest: "https://ingest.example.com",
+        mcp: "https://mcp.example.com/mcp",
+        writeKey: "hk_test",
+        mcpToken: "t",
+        names,
+      }).startsWith(sdk),
+    ).toBe(true);
   });
 
   it("links the operations rotation runbook", () => {
