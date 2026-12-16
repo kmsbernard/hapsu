@@ -41,7 +41,7 @@ Pin your SDKs to the tested major/minor ranges below. Wire format, normalization
 - **Mixpanel:** [React Native](#mixpanel--react-native-mixpanel-react-native-411) · [Web](#mixpanel--web-mixpanel-browser-2870) · [Python](#mixpanel--python-mixpanel-560)
 - **Webhooks:** [RevenueCat](#9-webhook-sources-revenuecat)
 
-Replace `<INGEST_URL>` with your `hapsu-ingest` origin (no trailing slash, e.g. `https://events.example.com` or `https://hapsu-demo-ingest.<subdomain>.workers.dev`) and `<WRITE_KEY>` with a key configured in `INGEST_WRITE_KEYS`.
+Replace `<INGEST_URL>` with your `hapsu-ingest` origin (no trailing slash, e.g. `https://events.example.com` or `https://hapsu-demo-ingest.<subdomain>.workers.dev`) and `<WRITE_KEY>` with a key configured in `INGEST_WRITE_KEYS` (`hapsu keys list --name <instance>` shows them).
 
 ### Segment — React Native (`@segment/analytics-react-native` 2.24.x)
 
@@ -368,7 +368,7 @@ curl -i -H "content-type: application/json" \
 
 ## 5. Write Keys & Multi-Project Routing
 
-`hapsu-ingest` authenticates SDK requests using the `INGEST_WRITE_KEYS` Worker secret, a JSON object mapping each write key to a `project_id`:
+`hapsu-ingest` authenticates SDK requests using `INGEST_WRITE_KEYS`, a plain-text Worker variable holding a JSON object that maps each write key to a `project_id`:
 
 ```json
 {
@@ -382,12 +382,16 @@ curl -i -H "content-type: application/json" \
 - **PostHog** accepts the write key via `Authorization: Bearer <write_key>` on Capture v1 routes (`/i/v1/analytics/events`, `/i/v1/ai/events`), and in the JSON body (`api_key`) on legacy routes (`/batch/`, `/i/v0/ai/batch/`, `/capture/`, `/e/`).
 - **Mixpanel** accepts the write key inside each record (`properties.token` on `/track`, top-level `$token` on `/engage` and `/groups`). The first record's token resolves the project; a missing or unknown first token returns `200 {"status": 0, "error": "invalid token"}` with zero rows stored (logged as `unknown_write_key`), and any subsequent record in a batch whose token is missing or differs is quarantined individually.
 - Multiple keys can map to the same `project_id` (for example, separate keys for mobile vs web vs backend, or during zero-downtime key rotation).
-- **Rotate or add write keys:**
+- **Write keys are not secret.** They ship inside your apps, and anyone with Workers read access on the Cloudflare account can read the variable, so a key used only by your backend is not private either. The per-key byte quota, not secrecy, bounds what a leaked key can cost.
+- **List, add, rotate or remove write keys** with `hapsu keys`. Each command changes only the key it names; the other keys keep working and nothing is redeployed:
 
   ```bash
-  npx wrangler secret put INGEST_WRITE_KEYS --name <instance>-ingest
-  # Paste the full updated JSON map (old + new keys during migration)
+  hapsu keys list --name <instance>                     # every key, its project and key_id
+  hapsu keys add app-prod --name <instance>             # issue a new key (prints it and the SDK snippets)
+  hapsu keys remove <key or key_id> --name <instance>   # apps still sending it get 401
   ```
+
+  Rotation is `add`, ship the new key, then `remove` the old one ([runbook](./operations.md#3-credential-rotation-runbook)). On an instance made before 0.1.0-rc.6 the map is a secret: run `hapsu keys import --name <instance>` once first. It replaces the secret with exactly the map you paste, so any key left out stops working. Run one `hapsu keys` command at a time per instance.
 
 - Write keys in request bodies are stripped before normalization and are never logged. Request logs record only a non-secret 32-hex SHA-256 prefix (`key_id`).
 - **Reminder:** `project_id` is an organizational label, **not** a multi-tenant security boundary. See [Privacy, Security & GDPR](./privacy-security-gdpr.md).

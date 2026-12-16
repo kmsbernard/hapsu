@@ -352,6 +352,14 @@ describe("cf init", () => {
     expect(mcpToken).toMatch(/^[0-9a-f]{64}$/);
     expect(res.stdout).toContain(`Write key   ${writeKey}`);
     expect(res.stdout).toContain(`MCP token   ${mcpToken}`);
+    // The write key can be shown again; only the MCP token is shown once (#320).
+    expect(res.stdout).toContain(
+      `Write key   ${writeKey}\n              (shown again any time: hapsu keys list --name ${NAME})`,
+    );
+    expect(res.stdout).toContain(
+      `MCP token   ${mcpToken}\n              (shown once: Hapsu stores no copy`,
+    );
+    expect(res.stdout).not.toContain("Credentials, shown once");
     expect(res.stdout).toContain(`claude mcp add --transport http hapsu`);
     // Progress output never shows the credentials, and nothing shows a token or the account.
     expect(res.stderr).not.toContain(writeKey);
@@ -973,6 +981,7 @@ describe("cf init resume", () => {
       } else {
         expect(rerun.stderr).toContain("The existing write keys and MCP token were kept");
         expect(rerun.stderr).toContain(rotate);
+        expect(rerun.stderr).toContain(`hapsu keys list --name ${NAME} shows them`);
       }
     },
   );

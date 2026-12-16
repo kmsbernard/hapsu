@@ -78,7 +78,7 @@ You do **not** need to pre-create tokens before running `hapsu init`. When `CLOU
 Manage saved credentials anytime with `hapsu auth status`, `hapsu auth login`, and `hapsu auth logout`. `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally.
 
 > [!NOTE]
-> **`hapsu-ingest` holds zero Cloudflare API tokens.** The public collector Worker only receives `INGEST_WRITE_KEYS` (plus optional webhook secrets) and Cloudflare Pipelines bindings. Even a full compromise of `hapsu-ingest` cannot read R2 or run Basin SQL.
+> **`hapsu-ingest` holds zero Cloudflare API tokens.** The public collector Worker only receives its write keys (the plain-text `INGEST_WRITE_KEYS` variable, plus optional webhook secrets) and Cloudflare Pipelines bindings. Even a full compromise of `hapsu-ingest` cannot read R2 or run Basin SQL.
 
 <details>
 <summary>Manual token permissions table, CI / non-interactive setup &amp; security details</summary>
@@ -153,11 +153,13 @@ npx @hapsu/cli@next init --label demo --project app-prod --yes
 
 > **Measured end-to-end timing:** From a local checkout (excluding one-time prerequisites), `hapsu init` completed in **71.2 s**, events became queryable in Basin SQL in **87.2 s**, and `hapsu teardown` removed all resources in **31.2 s** with **0** leftovers.
 
-`hapsu init` is idempotent and resilient: if a step fails in interactive mode (for example due to missing permissions, an unactivated service, or a DNS conflict), it opens an inline recovery menu so you can fix the blocker and retry without losing progress. If verification fails after Workers are deployed, Hapsu prints your Write key and MCP token once before opening the recovery menu so credentials are never lost. If you replace an environment-provided token mid-session, Hapsu reminds you to update your shell environment before running `status`, `upgrade`, or `teardown`. If a network error interrupts a run, re-run with `--name <instance>` to resume without recreating existing resources.
+`hapsu init` is idempotent and resilient: if a step fails in interactive mode (for example due to missing permissions, an unactivated service, or a DNS conflict), it opens an inline recovery menu so you can fix the blocker and retry without losing progress. If verification fails after Workers are deployed, Hapsu prints your Write key and MCP token before opening the recovery menu so credentials are never lost. If you replace an environment-provided token mid-session, Hapsu reminds you to update your shell environment before running `status`, `upgrade`, or `teardown`. If a network error interrupts a run, re-run with `--name <instance>` to resume without recreating existing resources.
 
 At the end of a successful `hapsu init`, Hapsu prints:
 - Your **Ingest URL** and **MCP URL** (`https://<instance>-mcp.<subdomain>.workers.dev/mcp` or your Custom Domain).
-- **Shown once only:** the initial **Write key** (`hk_...`) and **MCP token**, along with copy-paste snippets for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor. **Save both credentials in your secret manager immediately** — Hapsu stores no local copy. (If lost, replace them via `npx wrangler secret put`; see [Credential Rotation Runbook](./operations.md#3-credential-rotation-runbook).)
+- The initial **Write key** (`hk_...`) and **MCP token**, along with copy-paste snippets for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor.
+  - The **MCP token is shown once**: save it in your secret manager immediately. Hapsu stores no local copy, and the Worker keeps it as a secret that cannot be read back. If lost, replace it with `npx wrangler secret put MCP_AUTH_TOKENS` ([Credential Rotation Runbook](./operations.md#3-credential-rotation-runbook)).
+  - The **write key** can be shown again any time with `hapsu keys list --name <instance>`. Write keys ship inside your apps and are not secret: anyone with Workers read access on the account can see them. Add more keys (one per app or environment) with `hapsu keys add <project>`, and rotate with `add` then `remove` ([Connecting SDKs](./sdks.md#5-write-keys--multi-project-routing)).
 
 ### `hapsu init` Options Reference
 

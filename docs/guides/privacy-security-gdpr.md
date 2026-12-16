@@ -76,7 +76,7 @@ Hapsu isolates its three Workers by role, hostname, and credential scope:
 
 | Worker | Network exposure | Credentials held | Access control |
 |---|---|---|---|
-| `<instance>-ingest` | Public HTTPS | `INGEST_WRITE_KEYS` + optional per-source `INGEST_WEBHOOK_<SOURCE>` secrets (**zero Cloudflare API tokens**) | Write keys and webhook tokens are strictly separated (write keys never work on `/webhooks/*`; webhook tokens are scoped to one source + optional HMAC), `WriteKeyQuota` DO spend bound, Rate Limiting (IP limit on failed webhook tokens only), streaming gzip & size caps |
+| `<instance>-ingest` | Public HTTPS | `INGEST_WRITE_KEYS` plain-text variable (write keys are public: they ship in apps, and anyone with Workers read access on the account can read them) + optional per-source `INGEST_WEBHOOK_<SOURCE>` secrets (**zero Cloudflare API tokens**) | Write keys and webhook tokens are strictly separated (write keys never work on `/webhooks/*`; webhook tokens are scoped to one source + optional HMAC), `WriteKeyQuota` DO spend bound, Rate Limiting (IP limit on failed webhook tokens only), streaming gzip & size caps |
 | `<instance>-mcp` | Private / restricted HTTPS (separate host) | `BASIN_SQL_TOKEN` (read-only Basin SQL + Catalog), `MCP_AUTH_TOKENS` | Bearer tokens (`>= 32` chars, fail-closed) and/or Cloudflare Access (`ACCESS_AUD` via runtime `ctx.access.aud`); read-only SQL static guard + `EXPLAIN` ceiling |
 | `<instance>-jobs` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write Secret) | Triggered only by the weekly Workflow schedule (`37 18 * * SUN`), `hapsu import posthog`, `hapsu import mixpanel`, or authenticated `npx wrangler workflows trigger` |
 

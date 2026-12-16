@@ -223,13 +223,22 @@ ${EXIT_STATUS_HELP}
 `;
 
 export const KEYS_HELP = `Usage:
+  hapsu keys list [--name <instance>] [--json] [--account-id <id>]
+  hapsu keys add <project> [--name <instance>] [--key <write key>] [--dry-run] [--json]
+  hapsu keys remove <key | key_id> [--name <instance>] [--yes] [--dry-run] [--json]
   hapsu keys import [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
 
 Manages the write keys of <instance>-ingest: the plain-text Worker variable INGEST_WRITE_KEYS,
 a JSON map {"<write key>": "<project id>"}. A write key ships inside client apps, so it is not
-a secret: anyone with Workers read access on the account can see it. Every change is one
-Workers settings call that keeps every other key and binding; nothing is redeployed.
+a secret: anyone with Workers read access on the account can see it, and a backend-only key is
+not private either. Every change is one Workers settings call that keeps every other key and
+binding; nothing is redeployed, and new isolates use the new map within seconds.
 
+  list     Print every key in full, with its project and key_id.
+  add      Issue a new key for <project> (or register --key, e.g. an SDK's existing key) and
+           print it with the SDK snippets. The other keys are unchanged.
+  remove   Remove one key, given in full or by its key_id. Apps still sending it get 401.
+           The last key is never removed. Asks first (--yes without a terminal).
   import   One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
            that cannot be read back. Paste the map you kept from hapsu init (hidden prompt, or
            stdin without a terminal; never a flag). Each pasted key is checked against the
@@ -241,9 +250,13 @@ Workers settings call that keeps every other key and binding; nothing is redeplo
 Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
 concurrent changes to the map are not detected (pre-v0 limit).
 
+Rotate a key: hapsu keys add <project>, ship the new key in your apps, then hapsu keys remove
+<old key> once the old app versions are gone.
+
 Options:
   --name <instance>        Instance to change (hapsu-<label>; optional in TTY).
-  -y, --yes                Do not prompt (required without a terminal to replace a secret).
+  --key <write key>        add: register this key instead of generating one.
+  -y, --yes                Do not prompt (required without a terminal for remove and import).
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
@@ -295,6 +308,7 @@ const OPTIONS = {
   disposable: { type: "boolean" },
   "allow-non-disposable": { type: "boolean" },
   project: { type: "string" },
+  key: { type: "string" },
   "single-token": { type: "boolean" },
   "teardown-on-failure": { type: "boolean" },
   "verify-timeout": { type: "string" },
@@ -355,7 +369,7 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   ],
   status: ["name", "hours", "json", "account-id"],
   webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
-  keys: ["name", "yes", "dry-run", "json", "repo", "source", "account-id"],
+  keys: ["name", "key", "yes", "dry-run", "json", "repo", "source", "account-id"],
   teardown: ["name", "yes", "allow-non-disposable", "dry-run", "json", "repo", "account-id"],
 };
 
@@ -403,6 +417,7 @@ async function runDeployCommand(
   const allowed = ALLOWED[sub];
   let webhookSource: WebhookSource | undefined;
   let keysAction: KeysAction | undefined;
+  let keysTarget: string | undefined;
   if (sub === "webhook") {
     if (positionals.length === 0) {
       io.stderr(helpText);
@@ -431,7 +446,20 @@ async function runDeployCommand(
     if (!(KEYS_ACTIONS as readonly string[]).includes(action))
       throw new UsageError(`unknown hapsu keys action "${action}" (${KEYS_ACTIONS.join(", ")})`);
     keysAction = action as KeysAction;
-    if (positionals.length > 1) throw new UsageError(`unexpected argument "${positionals[1]}"`);
+    const takesTarget = keysAction === "add" || keysAction === "remove";
+    if (takesTarget) {
+      keysTarget = positionals[1];
+      if (keysTarget === undefined)
+        throw new UsageError(
+          keysAction === "add"
+            ? "usage: hapsu keys add <project> --name <instance>"
+            : "usage: hapsu keys remove <key | key_id> --name <instance>",
+        );
+    }
+    const extra = positionals[takesTarget ? 2 : 1];
+    if (extra !== undefined) throw new UsageError(`unexpected argument "${extra}"`);
+    if (flags.key !== undefined && keysAction !== "add")
+      throw new UsageError(`--key does not apply to hapsu keys ${keysAction}`);
   } else if (positionals.length > 0) {
     throw new UsageError(`unexpected argument "${positionals[0]}"`);
   }
@@ -605,7 +633,10 @@ async function runDeployCommand(
 
   // Non-interactive mutating commands always require an explicit --name before touching the API.
   if (
-    (sub === "teardown" || sub === "upgrade" || sub === "webhook" || sub === "keys") &&
+    (sub === "teardown" ||
+      sub === "upgrade" ||
+      sub === "webhook" ||
+      (sub === "keys" && keysAction !== "list")) &&
     nonInteractive &&
     !isDryRun &&
     explicitName === undefined
@@ -655,7 +686,8 @@ async function runDeployCommand(
         : sub === "webhook" || sub === "keys"
           ? { kind: "workers", required: ["ingest"] }
           : { kind: "any" };
-    const allowNonInteractiveAutoSelect = sub === "status" || isDryRun;
+    const allowNonInteractiveAutoSelect =
+      sub === "status" || (sub === "keys" && keysAction === "list") || isDryRun;
     const allowDefaultPreselect = sub !== "teardown";
     try {
       const resolvedInst = await resolveInstance({
@@ -719,6 +751,8 @@ async function runDeployCommand(
     return runKeys(
       {
         action: keysAction,
+        ...(keysTarget !== undefined ? { target: keysTarget } : {}),
+        ...(flags.key !== undefined ? { key: flags.key } : {}),
         names,
         tokens,
         accountId,

@@ -232,10 +232,24 @@ function keptCredentials(issued: IssuedCredentials | undefined): CredentialName[
   return CREDENTIAL_NAMES.filter((name) => issued?.[name] === undefined);
 }
 
-function credentialLines(issued: IssuedCredentials, names = CREDENTIAL_NAMES): string {
+/**
+ * The credential lines of an init summary. The write key stays readable in the ingest Worker's
+ * variable, so `hapsu keys list` shows it again; the MCP token is a secret and is shown once.
+ */
+function credentialLines(
+  issued: IssuedCredentials,
+  names: readonly CredentialName[],
+  instanceNames: InstanceNames,
+): string {
   return names
     .filter((name) => issued[name] !== undefined)
-    .map((name) => `  ${CREDENTIAL[name].label}   ${issued[name]}\n`)
+    .map(
+      (name) =>
+        `  ${CREDENTIAL[name].label}   ${issued[name]}\n` +
+        (name === "write_key"
+          ? `              (shown again any time: hapsu keys list --name ${instanceNames.instance})\n`
+          : "              (shown once: Hapsu stores no copy; keep it in a secret manager)\n"),
+    )
     .join("");
 }
 
@@ -248,7 +262,7 @@ function keptCredentialsNote(names: InstanceNames, kept: readonly CredentialName
   const commands = kept.map((name) => {
     const { app, binding } = CREDENTIAL[name];
     return name === "write_key"
-      ? `  write keys: the ${binding} variable on ${names.worker[app]} (a secret on instances made before 0.1.0-rc.6: run hapsu keys import --name ${names.instance} once)\n`
+      ? `  write keys: hapsu keys list --name ${names.instance} shows them (the ${binding} variable on ${names.worker[app]}; instances made before 0.1.0-rc.6 hold a secret: run hapsu keys import --name ${names.instance} once)\n`
       : `  npx wrangler secret put ${binding} --name ${names.worker[app]}\n`;
   });
   return (
@@ -1600,8 +1614,8 @@ async function applyInit(
         // recovery menu, wait or teardown so a crash/SIGKILL/laptop sleep can never lose it.
         hooks.emitCredentials(
           step.kind === "verify"
-            ? "Deployment completed; verification failed. Save these credentials (shown once):"
-            : "Setup stopped after a Worker was deployed. Save these credentials (shown once; a re-run keeps them and cannot show them again):",
+            ? "Deployment completed; verification failed. Save these credentials:"
+            : "Setup stopped after a Worker was deployed. Save these credentials (a re-run keeps them and does not print them again):",
         );
 
         if (o.ui && !o.nonInteractive && !o.json) {
@@ -1787,8 +1801,7 @@ function renderAppliedTextSummary(
     const keptNote = keptCredentialsNote(o.names, keptCredentials(credentials));
     const credBlock =
       (unprinted.length > 0
-        ? "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
-          `${credentialLines(credentials, unprinted)}\n`
+        ? "Credentials:\n" + `${credentialLines(credentials, unprinted, o.names)}\n`
         : "") +
       (anyPrinted
         ? `${unprinted.length > 0 ? "Other new credentials" : "Credentials"} were already printed above (keep them in a secret manager).\n\n`
@@ -2410,7 +2423,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     const issued = issuedCredentials(ctx);
     const unprinted = [...ctx.uploaded].filter((name) => !printedCredentials.has(name));
     if (!issued || unprinted.length === 0 || o.json) return;
-    session.outIo.stdout(`${banner}\n${credentialLines(issued, unprinted)}`);
+    session.outIo.stdout(`${banner}\n${credentialLines(issued, unprinted, o.names)}`);
     markPrinted();
   };
   const onSignal = (code: number) => () => {
@@ -2432,7 +2445,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         )}\n`,
       );
     } else {
-      emitCredentials("Interrupted after deploy. Save these credentials (shown once):");
+      emitCredentials("Interrupted after deploy. Save these credentials:");
     }
     reporter.interrupted(o.names.instance, resumeCmd, teardownCmd);
     process.exit(code);
@@ -2520,7 +2533,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         `${JSON.stringify({ ok: false, instance: o.names.instance, error, credentials: issued }, null, 2)}\n`,
       );
     } else {
-      emitCredentials("Setup stopped unexpectedly. Save these credentials (shown once):");
+      emitCredentials("Setup stopped unexpectedly. Save these credentials:");
     }
     throw err;
   } finally {

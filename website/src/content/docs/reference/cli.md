@@ -21,7 +21,7 @@ Commands:
   upgrade            Redeploy Workers of an existing Hapsu deployment
   status             Inspect health, domains, Access, webhooks, and drop metrics
   webhook            Connect a third-party webhook source (e.g. webhook add revenuecat)
-  keys               Manage the ingest Worker's write keys (import)
+  keys               Manage the ingest Worker's write keys (list, add, remove, import)
   teardown           Permanently remove all Cloudflare resources for an instance
   import             Import stored history from PostHog or Mixpanel into an existing Hapsu instance
   queue-delete-user  Queue, list or cancel a GDPR user deletion for the weekly cleanup
@@ -299,13 +299,22 @@ Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or confi
 
 ```text
 Usage:
+  hapsu keys list [--name <instance>] [--json] [--account-id <id>]
+  hapsu keys add <project> [--name <instance>] [--key <write key>] [--dry-run] [--json]
+  hapsu keys remove <key | key_id> [--name <instance>] [--yes] [--dry-run] [--json]
   hapsu keys import [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
 
 Manages the write keys of <instance>-ingest: the plain-text Worker variable INGEST_WRITE_KEYS,
 a JSON map {"<write key>": "<project id>"}. A write key ships inside client apps, so it is not
-a secret: anyone with Workers read access on the account can see it. Every change is one
-Workers settings call that keeps every other key and binding; nothing is redeployed.
+a secret: anyone with Workers read access on the account can see it, and a backend-only key is
+not private either. Every change is one Workers settings call that keeps every other key and
+binding; nothing is redeployed, and new isolates use the new map within seconds.
 
+  list     Print every key in full, with its project and key_id.
+  add      Issue a new key for <project> (or register --key, e.g. an SDK's existing key) and
+           print it with the SDK snippets. The other keys are unchanged.
+  remove   Remove one key, given in full or by its key_id. Apps still sending it get 401.
+           The last key is never removed. Asks first (--yes without a terminal).
   import   One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
            that cannot be read back. Paste the map you kept from hapsu init (hidden prompt, or
            stdin without a terminal; never a flag). Each pasted key is checked against the
@@ -317,9 +326,13 @@ Workers settings call that keeps every other key and binding; nothing is redeplo
 Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
 concurrent changes to the map are not detected (pre-v0 limit).
 
+Rotate a key: hapsu keys add <project>, ship the new key in your apps, then hapsu keys remove
+<old key> once the old app versions are gone.
+
 Options:
   --name <instance>        Instance to change (hapsu-<label>; optional in TTY).
-  -y, --yes                Do not prompt (required without a terminal to replace a secret).
+  --key <write key>        add: register this key instead of generating one.
+  -y, --yes                Do not prompt (required without a terminal for remove and import).
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
