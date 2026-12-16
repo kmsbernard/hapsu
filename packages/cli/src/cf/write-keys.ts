@@ -223,7 +223,7 @@ export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
     ]);
     return {
       state: writeKeysState(after, afterSecrets),
-      secretsKept: priorSecrets.every((n) => afterSecrets.includes(n)),
+      lostSecrets: priorSecrets.filter((n) => !afterSecrets.includes(n)),
     };
   };
   try {
@@ -236,9 +236,16 @@ export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
     });
   } catch (err) {
     const now = await readBack().catch(() => null);
-    if (now?.secretsKept && now.state.kind === "variable" && now.state.text === text) return;
+    const mapHeld = now?.state.kind === "variable" && now.state.text === text;
+    if (now && mapHeld && now.lostSecrets.length === 0) return;
+    const reason = err instanceof Error ? err.message : String(err);
+    if (now && mapHeld) {
+      throw new Error(
+        `the settings write to ${worker} failed (${reason}). ${WRITE_KEYS_BINDING} holds the new map, but ${worker} no longer has the secret${now.lostSecrets.length === 1 ? "" : "s"} ${now.lostSecrets.join(", ")}. Set ${now.lostSecrets.length === 1 ? "it" : "each"} again from your secret manager with npx wrangler secret put <NAME> --name ${worker}; the write keys need no change.`,
+      );
+    }
     throw new Error(
-      `the settings write to ${worker} failed (${err instanceof Error ? err.message : String(err)}), and ${WRITE_KEYS_BINDING} does not hold the new map. Check it with hapsu keys list --name ${o.names.instance}, then run the command again.`,
+      `the settings write to ${worker} failed (${reason}), and ${WRITE_KEYS_BINDING} ${now ? "does not hold the new map" : "could not be read back"}. Check it with hapsu keys list --name ${o.names.instance}, then run the command again.`,
     );
   }
   const { state } = await readBack();
