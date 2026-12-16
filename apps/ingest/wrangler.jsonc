@@ -77,7 +77,7 @@
   // plain-text variable set by `hapsu init` and changed with `hapsu keys`, never listed here:
   // a deploy of an existing Worker must pass --keep-vars or it deletes every write key.
   // Locally from .dev.vars (not committed).
-  // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
+  // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging --keep-vars`.
   // Bindings and vars are not inherited, so each environment lists its own.
   "env": {
     "staging": {

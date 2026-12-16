@@ -25,7 +25,7 @@ import {
   TABLES,
   type Table,
 } from "./naming.ts";
-import { hasWriteKeys, type WriteKeysState, writeKeysState } from "./write-keys.ts";
+import { type WriteKeysState, writeKeysProblem, writeKeysState } from "./write-keys.ts";
 
 /** Secret names each Worker needs before it can serve (values are never read back). */
 export const REQUIRED_SECRETS: Readonly<Record<App, readonly string[]>> = {
@@ -297,7 +297,7 @@ export function isComplete(snapshot: Snapshot, expectedInstance?: string): boole
       return (
         w !== undefined &&
         missingSecrets(snapshot, a).length === 0 &&
-        (a !== "ingest" || hasWriteKeys(snapshot.writeKeys)) &&
+        (a !== "ingest" || writeKeysProblem(snapshot.writeKeys) === null) &&
         w.markerReadable === true &&
         w.marker !== null &&
         (expectedInstance === undefined || w.marker === expectedInstance)

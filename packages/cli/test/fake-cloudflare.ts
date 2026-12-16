@@ -34,6 +34,8 @@ interface Worker {
   secrets: Record<string, string>;
   config: Record<string, unknown>;
   workersDev: boolean;
+  /** Bindings other than vars and secrets (pipelines, rate limiters, DO namespaces), by name. */
+  others?: { type: string; name: string }[];
 }
 
 export interface WranglerCall {
@@ -611,6 +613,7 @@ export class FakeCloudflare {
         const bindings = [
           ...Object.entries(vars).map(([name, text]) => ({ type: "plain_text", name, text })),
           ...Object.keys(w.secrets).map((name) => ({ type: "secret_text", name })),
+          ...(w.others ?? []),
         ];
         const limits = w.config.limits as { cpu_ms?: number; subrequests?: number } | undefined;
         return this.json({ bindings, ...(limits ? { limits } : {}) });
@@ -690,6 +693,9 @@ export class FakeCloudflare {
               if (b.name in prevSecrets) nextSecrets[b.name] = prevSecrets[b.name] as string;
             }
           }
+          // A binding the PATCH does not name (or inherit) is removed, as on Cloudflare.
+          const named = new Set(parsed.bindings.map((b) => b.name));
+          if (w.others) w.others = w.others.filter((b) => named.has(b.name));
           w.config.vars = nextVars;
           w.secrets = nextSecrets;
         }
@@ -968,11 +974,15 @@ export class FakeCloudflare {
       const text = this.writeKeysText(name);
       if (text === undefined) return Response.json({ error: "config_error" }, { status: 503 });
       const keys = JSON.parse(text) as Record<string, string>;
-      const key = Buffer.from(auth.replace(/^Basic /, ""), "base64")
-        .toString()
-        .replace(/:$/, "");
-      if (!keys[key]) return Response.json({ error: "unknown_write_key" }, { status: 401 });
-      const body = (await request.json()) as { batch?: unknown[] };
+      const body = (await request.json()) as { batch?: unknown[]; writeKey?: string };
+      // Like the Worker: Basic auth (user name up to the first colon), else the body writeKey.
+      const key = auth
+        ? Buffer.from(auth.replace(/^Basic /, ""), "base64")
+            .toString()
+            .split(":")[0]
+        : body.writeKey;
+      if (key === undefined || !Object.hasOwn(keys, key))
+        return Response.json({ error: "unknown_write_key" }, { status: 401 });
       this.ingestEvents.push(...(body.batch ?? []));
       return Response.json({ success: true });
     }

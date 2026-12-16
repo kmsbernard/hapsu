@@ -20,7 +20,6 @@
  * A run against a complete instance changes nothing.
  */
 
-import { createHash } from "node:crypto";
 import { EXIT_FAILED, EXIT_OK, type Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
 import {
@@ -98,7 +97,14 @@ import {
 import { runTeardown } from "./teardown.ts";
 import { CancelledError, type SpinnerHandle, type WizardUi } from "./ui.ts";
 import { runWranglerWithRetry, tail } from "./wrangler.ts";
-import { hasWriteKeys, serializeWriteKeyMap, WRITE_KEYS_BINDING } from "./write-keys.ts";
+import {
+  hasWriteKeys,
+  serializeWriteKeyMap,
+  WRITE_KEYS_BINDING,
+  writeKeyId,
+  writeKeysProblem,
+  writeKeysState,
+} from "./write-keys.ts";
 
 export { formatBytes, quotaSummary };
 
@@ -161,7 +167,7 @@ export interface InitOptions {
  * the key's SHA-256, apps/ingest/src/shell/keys.ts) and logs as `key_id`. Not secret.
  */
 export function quotaObjectName(writeKey: string): string {
-  return createHash("sha256").update(writeKey).digest("hex").slice(0, 32);
+  return writeKeyId(writeKey);
 }
 
 export interface Credentials {
@@ -267,6 +273,20 @@ export function workerComplete(s: Snapshot, names: InstanceNames, app: App): boo
   if (app === "ingest") return hasWriteKeys(s.writeKeys) && quotaNamespace(s, names) !== undefined;
   if (app === "jobs") return s.workflow && s.containerApps.length > 0;
   return true;
+}
+
+/** True when the ingest Worker exists now and holds a map (or its settings cannot be read). */
+async function ingestMapAppeared(api: CloudflareApi, worker: string): Promise<boolean> {
+  try {
+    const [bindings, secrets] = await Promise.all([
+      api.workerSettingsBindings(worker),
+      api.workerSecretNames(worker),
+    ]);
+    return hasWriteKeys(writeKeysState(bindings, secrets));
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return false;
+    throw err;
+  }
 }
 
 /** True when a deploy of the ingest Worker would issue a new write key. */
@@ -612,7 +632,13 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
   // A Worker without a write-key map gets one, as a plain-text variable. A Worker that has one
   // (variable, legacy secret, or unreadable) is never given another: --keep-vars keeps the
   // variable and Wrangler keeps every secret, so live keys are never replaced.
-  const issueWriteKey = app === "ingest" && issuesWriteKey(ctx.snapshot);
+  // The snapshot can be minutes old: read the map again right before issuing, and if one has
+  // appeared since (another run, hapsu keys import), keep it and issue nothing. A 404 means the
+  // Worker does not exist yet.
+  const issueWriteKey =
+    app === "ingest" &&
+    issuesWriteKey(ctx.snapshot) &&
+    !(await ingestMapAppeared(ctx.session.api, worker));
   if (issueWriteKey) {
     config.vars = {
       ...((config.vars ?? {}) as Record<string, unknown>),
@@ -856,8 +882,10 @@ async function verify(ctx: Ctx): Promise<string> {
     if (!s.workers[app]) gaps.push(`Worker ${o.names.worker[app]} missing`);
     else if (missingSecrets(s, app).length)
       gaps.push(`${o.names.worker[app]} lacks ${missingSecrets(s, app).join(", ")}`);
-    else if (app === "ingest" && !hasWriteKeys(s.writeKeys))
-      gaps.push(`${o.names.worker[app]} lacks ${WRITE_KEYS_BINDING}`);
+    else if (app === "ingest" && writeKeysProblem(s.writeKeys) !== null)
+      gaps.push(
+        `${o.names.worker[app]} ${writeKeysProblem(s.writeKeys) === "missing" ? "lacks" : "has an invalid"} ${WRITE_KEYS_BINDING}`,
+      );
   }
   if (!s.workflow) gaps.push(`Workflows ${o.names.workflows.join(", ")} not all present`);
   if (s.containerApps.length === 0) gaps.push("no container application for the jobs Worker");

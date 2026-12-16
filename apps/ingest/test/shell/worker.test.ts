@@ -140,6 +140,17 @@ describe("error response policy (brief 6.2 rule 2)", () => {
     expect(streams.edges).toEqual([]);
   });
 
+  it("an empty batch with the body writeKey matches the key exactly (hapsu keys import probe)", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const exact = await post("/v1/batch", json({ batch: [], writeKey: SEGMENT_KEY }));
+    expect(exact.status).toBe(200);
+    // Basic auth would stop at the colon and accept this; the body key does not.
+    const longer = await post("/v1/batch", json({ batch: [], writeKey: `${SEGMENT_KEY}:extra` }));
+    await expectError(longer, "unknown_write_key");
+    expect(streams.events).toEqual([]);
+  });
+
   it("per-event validation failure: the bad event is quarantined, the batch answers 200", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();

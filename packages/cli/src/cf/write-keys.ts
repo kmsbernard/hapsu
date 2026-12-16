@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import type { CloudflareApi, DurableObjectNamespaceInfo, WorkerBinding } from "./api.ts";
+import { extractWorkerMarker, WORKER_MARKER_VAR } from "./marker.ts";
 import type { InstanceNames } from "./naming.ts";
 import type { DeploySource } from "./source.ts";
 
@@ -51,6 +52,22 @@ export function hasWriteKeys(state: WriteKeysState): boolean {
 }
 
 /**
+ * Why the Worker cannot serve with this map: "missing", or "invalid: <reason>" for a variable
+ * that does not parse. Null when it can (a legacy secret, or settings not readable, count as
+ * set: neither can be checked, and neither is ever replaced automatically).
+ */
+export function writeKeysProblem(state: WriteKeysState): string | null {
+  if (state.kind === "absent") return "missing";
+  if (state.kind !== "variable") return null;
+  try {
+    parseWriteKeyMap(state.text);
+    return null;
+  } catch (err) {
+    return `invalid: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+/**
  * Parses and validates a map the way the Worker does (apps/ingest/src/shell/keys.ts): a JSON
  * object of non-empty keys to non-empty project IDs, at least one entry. Errors name the
  * position of a bad entry, never a key.
@@ -64,16 +81,16 @@ export function parseWriteKeyMap(raw: string, what = WRITE_KEYS_BINDING): WriteK
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     throw new Error(`${what} must be a JSON object {"<write key>": "<project id>"}`);
-  const out: Record<string, string> = {};
-  let pos = 0;
+  // Own entries only, copied with Object.fromEntries: an assignment would turn a key named
+  // `__proto__` into a prototype change and lose it.
+  const entries: [string, string][] = [];
   for (const [key, project] of Object.entries(parsed)) {
-    pos++;
     if (key.trim() === "" || typeof project !== "string" || project.trim() === "")
-      throw new Error(`${what} entry ${pos} needs a non-empty key and project ID`);
-    out[key] = project;
+      throw new Error(`${what} entry ${entries.length + 1} needs a non-empty key and project ID`);
+    entries.push([key, project]);
   }
-  if (pos === 0) throw new Error(`${what} has no keys`);
-  return out;
+  if (entries.length === 0) throw new Error(`${what} has no keys`);
+  return Object.fromEntries(entries);
 }
 
 /** The variable's text for a map: compact JSON, refused past Cloudflare's 5 KB limit. */
@@ -158,6 +175,11 @@ export interface WriteMapOptions {
  * Writes the map as the plain-text variable in one settings PATCH (every other binding kept,
  * a legacy secret of the same name replaced), then reads it back: the variable must hold
  * exactly `next` and no secret of that name may remain. Throws without echoing any key.
+ *
+ * The PATCH is built from the same GET whose map was compared with `expected`, and is never
+ * resent: after a failed or ambiguous PATCH the map is read again, and the command succeeds
+ * only if it already holds `next`. Two hapsu commands changing one instance's keys at the same
+ * time are not supported (pre-v0 limit, operations guide).
  */
 export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
   const worker = o.names.worker.ingest;
@@ -166,20 +188,42 @@ export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
     o.api.workerSettingsBindings(worker),
     o.api.workerSecretNames(worker),
   ]);
+  // A partial settings answer would make the PATCH drop every binding it does not name.
+  const marker = extractWorkerMarker(bindings);
+  if (bindings.length === 0 || marker !== o.names.instance) {
+    throw new Error(
+      `the settings of ${worker} came back ${bindings.length === 0 ? "without bindings" : `without the ${WORKER_MARKER_VAR}="${o.names.instance}" marker`}; nothing was written. Run the command again.`,
+    );
+  }
   if (!sameState(writeKeysState(bindings, secrets), o.expected)) {
     throw new Error(
       `${WRITE_KEYS_BINDING} on ${worker} changed while this command ran (another hapsu keys run?). Nothing was written; run the command again.`,
     );
   }
-  await o.api.setWorkerPlainVar(worker, WRITE_KEYS_BINDING, text, { exports: o.exports });
-  const [after, afterSecrets] = await Promise.all([
-    o.api.workerSettingsBindings(worker),
-    o.api.workerSecretNames(worker),
-  ]);
-  const state = writeKeysState(after, afterSecrets);
+  const readBack = async () => {
+    const [after, afterSecrets] = await Promise.all([
+      o.api.workerSettingsBindings(worker),
+      o.api.workerSecretNames(worker),
+    ]);
+    return writeKeysState(after, afterSecrets);
+  };
+  try {
+    await o.api.setWorkerPlainVar(worker, WRITE_KEYS_BINDING, text, {
+      exports: o.exports,
+      bindings,
+      idempotent: false,
+    });
+  } catch (err) {
+    const now = await readBack().catch(() => null);
+    if (now?.kind === "variable" && now.text === text) return;
+    throw new Error(
+      `the settings write to ${worker} failed (${err instanceof Error ? err.message : String(err)}), and ${WRITE_KEYS_BINDING} does not hold the new map. Check it with hapsu keys list --name ${o.names.instance}, then run the command again.`,
+    );
+  }
+  const state = await readBack();
   if (state.kind !== "variable" || state.text !== text) {
     throw new Error(
-      `${WRITE_KEYS_BINDING} on ${worker} does not hold the map that was just written (read back: ${state.kind}). Check it with hapsu status --name ${o.names.instance}.`,
+      `${WRITE_KEYS_BINDING} on ${worker} does not hold the map that was just written (read back: ${state.kind}). Check it with hapsu keys list --name ${o.names.instance}.`,
     );
   }
 }

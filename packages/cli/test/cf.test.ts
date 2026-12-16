@@ -2143,8 +2143,43 @@ describe("write keys survive every ingest deploy path (#320)", () => {
     expect(d?.args).toContain("--keep-vars");
     const issued = JSON.parse(res.stdout).credentials.write_key as string;
     expect(fake.writeKeys(N.worker.ingest)).toEqual({ [issued]: "default" });
-    expect(v.QUOTA_DAILY_BYTES).toBe("5000000");
+    // The deploy replaced the Worker record, so read it again.
+    const after = fake.workers.get(N.worker.ingest)?.config.vars as Record<string, string>;
+    expect(after.QUOTA_DAILY_BYTES).toBe("5000000");
     expect((await cf(fake, ["status", "--name", NAME])).code).toBe(0);
+  });
+
+  it("init repair keeps a map that appears after discovery (hapsu keys import ran meanwhile) and issues no key", async () => {
+    const { fake } = await live("variable");
+    dropMap(fake);
+    let settingsGets = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--json"], {
+      fetch: async (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        if (
+          u.endsWith(`/scripts/${N.worker.ingest}/settings`) &&
+          (init?.method ?? "GET") === "GET"
+        ) {
+          // The 2nd read is the repair's, after discovery found no map: the map is back now.
+          if (++settingsGets === 2) {
+            const v = fake.workers.get(N.worker.ingest)?.config.vars as Record<string, string>;
+            v.INGEST_WRITE_KEYS = OPERATOR;
+          }
+        }
+        return fake.fetch(input, init);
+      },
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(settingsGets).toBeGreaterThanOrEqual(2);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(OPERATOR);
+    expect(JSON.parse(res.stdout).credentials?.write_key).toBeUndefined();
+    for (const d of ingestDeploys(fake)) {
+      expect(d.args).toContain("--keep-vars");
+      expect(
+        (d.config?.vars as Record<string, string> | undefined)?.INGEST_WRITE_KEYS,
+      ).toBeUndefined();
+      expect(d.config?.vars).toBeDefined();
+    }
   });
 
   it.each([

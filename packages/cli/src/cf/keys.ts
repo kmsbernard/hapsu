@@ -116,7 +116,9 @@ async function loadIngestKeys(o: KeysOptions, rawIo: Io): Promise<IngestKeys> {
 
 /**
  * Asks the live Worker whether it accepts a key: an empty Segment batch is authenticated and
- * stores nothing (apps/ingest/test/shell/worker.test.ts). True on 200, false on 401.
+ * stores nothing (apps/ingest/test/shell/worker.test.ts). The key goes in the body's
+ * `writeKey`, which the Worker matches exactly (Basic auth would end it at a colon). True on
+ * 200, false on 401.
  */
 async function liveAccepts(rawIo: Io, ingestUrl: string, key: string): Promise<boolean> {
   const { response } = await fetchWithRetry(
@@ -124,11 +126,8 @@ async function liveAccepts(rawIo: Io, ingestUrl: string, key: string): Promise<b
       rawIo.fetch(`${ingestUrl}/v1/batch`, {
         method: "POST",
         signal,
-        headers: {
-          "content-type": "application/json",
-          authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}`,
-        },
-        body: JSON.stringify({ batch: [] }),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ batch: [], writeKey: key }),
       }),
     { idempotent: true, maxAttempts: 3, sleep: rawIo.sleep, now: () => rawIo.now().getTime() },
   );
@@ -175,16 +174,16 @@ async function runImport(
   for (const key of Object.keys(pasted)) redactor.add("write-key", key);
 
   const previous = loaded.state.kind;
-  let next: Record<string, string>;
+  let next: WriteKeyMap;
   let added: string[];
   if (loaded.current) {
     // Already a variable: only add. A key that maps to another project is refused.
-    next = { ...loaded.current };
+    const merged = new Map(Object.entries(loaded.current));
     added = [];
     for (const [key, project] of Object.entries(pasted)) {
-      const had = loaded.current[key];
+      const had = merged.get(key);
       if (had === undefined) {
-        next[key] = project;
+        merged.set(key, project);
         added.push(key);
       } else if (had !== project) {
         throw new Error(
@@ -192,8 +191,9 @@ async function runImport(
         );
       }
     }
+    next = Object.fromEntries(merged);
   } else {
-    next = { ...pasted };
+    next = pasted;
     added = Object.keys(pasted);
   }
 
@@ -205,7 +205,7 @@ async function runImport(
     previous,
     imported: added.length,
     total: Object.keys(next).length,
-    keys: keyRows(next).map(({ key_id, project }) => ({ key_id, project })),
+    keys: Object.entries(next).map(([key, project]) => ({ key_id: writeKeyId(key), project })),
     dry_run: !written,
   });
   const summary = (written: boolean) =>
@@ -233,8 +233,14 @@ async function runImport(
 
   if (previous === "secret") {
     // Each pasted key must be one the Worker accepts now, so a typo or a wrong file is caught
-    // before the secret, which cannot be read back, is replaced.
-    if (loaded.ingestUrl) {
+    // before the secret, which cannot be read back, is replaced. Without a URL to check
+    // against, nothing is replaced, even with --yes.
+    if (!loaded.ingestUrl) {
+      throw new Error(
+        `${worker} has no public URL (workers.dev off and no Custom Domain), so the pasted keys cannot be checked against it; nothing was changed. Turn workers.dev on or attach the Custom Domain, then run the command again.`,
+      );
+    }
+    {
       let pos = 0;
       for (const key of Object.keys(pasted)) {
         pos++;
@@ -245,9 +251,9 @@ async function runImport(
         }
       }
     }
-    const warning = `${worker} holds its write keys in a secret, which cannot be read back. After the import only the ${added.length} pasted key${added.length === 1 ? "" : "s"} work; any other key in the secret stops working.${loaded.ingestUrl ? "" : " (No public ingest URL: the pasted keys could not be checked against the live Worker.)"}`;
+    const warning = `${worker} holds its write keys in a secret, which cannot be read back. The import replaces it with exactly the pasted map: only the ${added.length} pasted key${added.length === 1 ? "" : "s"} work afterwards, and any key left out of the paste stops working. Every pasted key was accepted by the Worker, but that does not prove the paste holds every key the secret had.`;
+    rawIo.stderr(`${warning}\n`);
     if (ui) {
-      ui.warn(warning);
       const confirmed = await ui.confirm({
         message: `Replace the secret with these ${added.length} keys?`,
         initialValue: false,
@@ -257,7 +263,7 @@ async function runImport(
         return EXIT_FAILED;
       }
     } else if (!o.yes) {
-      throw new Error(`${warning} Re-run with --yes to import.`);
+      throw new Error("Re-run with --yes to import.");
     }
   }
 

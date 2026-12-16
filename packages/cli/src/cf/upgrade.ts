@@ -15,7 +15,7 @@ import { WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
 import { type DeploySource, RELEASE_VERSION_VAR, workerConfig } from "./source.ts";
 import { requireMatchingStreamSchemas } from "./stream-schema.ts";
-import { hasWriteKeys, WRITE_KEYS_BINDING } from "./write-keys.ts";
+import { WRITE_KEYS_BINDING, writeKeysProblem } from "./write-keys.ts";
 
 interface UpgradeOptions {
   names: InstanceNames;
@@ -43,8 +43,9 @@ function requireExisting(snapshot: Snapshot, names: InstanceNames, apps: readonl
     if (!snapshot.workers[app]) missing.push(`Worker ${names.worker[app]}`);
     else {
       for (const key of missingSecrets(snapshot, app)) missing.push(`${app} secret ${key}`);
-      if (app === "ingest" && !hasWriteKeys(snapshot.writeKeys))
-        missing.push(`ingest variable ${WRITE_KEYS_BINDING}`);
+      const problem = app === "ingest" ? writeKeysProblem(snapshot.writeKeys) : null;
+      if (problem === "missing") missing.push(`ingest variable ${WRITE_KEYS_BINDING}`);
+      else if (problem) missing.push(`a valid ingest ${WRITE_KEYS_BINDING} (${problem})`);
     }
   }
   if (missing.length)

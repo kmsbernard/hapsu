@@ -233,9 +233,13 @@ Workers settings call that keeps every other key and binding; nothing is redeplo
   import   One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
            that cannot be read back. Paste the map you kept from hapsu init (hidden prompt, or
            stdin without a terminal; never a flag). Each pasted key is checked against the
-           live Worker, then the map replaces the secret: keys left out of the paste stop
-           working, so you confirm the count (--yes without a terminal). On an instance that
-           already has the variable, import only adds the pasted keys.
+           live Worker (refused when it has no public URL), then exactly the pasted map
+           replaces the secret: any key left out of the paste stops working, and passing
+           checks do not prove the paste is complete. You confirm (--yes without a terminal).
+           On an instance that already has the variable, import only adds the pasted keys.
+
+Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
+concurrent changes to the map are not detected (pre-v0 limit).
 
 Options:
   --name <instance>        Instance to change (hapsu-<label>; optional in TTY).

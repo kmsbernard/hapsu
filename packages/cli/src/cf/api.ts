@@ -917,14 +917,22 @@ export class CloudflareApi {
    * A Worker that implements Durable Objects must pass its `exports` (the DO classes as in its
    * wrangler config): without them Cloudflare refuses the PATCH with 100402 "Durable Object
    * exports reconciliation failed" (live 2026-12-16).
+   *
+   * `bindings`: build the PATCH from these (the caller's own validated read) instead of a fresh
+   * GET. `idempotent: false`: never resend the PATCH after a 5xx or a dropped connection; the
+   * caller reconciles instead (write-keys.ts).
    */
   async setWorkerPlainVar(
     script: string,
     name: string,
     value: string,
-    options: { readonly exports?: Readonly<Record<string, unknown>> } = {},
+    options: {
+      readonly exports?: Readonly<Record<string, unknown>>;
+      readonly bindings?: readonly WorkerBinding[];
+      readonly idempotent?: boolean;
+    } = {},
   ): Promise<void> {
-    const existingBindings = await this.workerSettingsBindings(script);
+    const existingBindings = options.bindings ?? (await this.workerSettingsBindings(script));
     const priorSecrets = existingBindings
       .filter((b) => (b.type === "secret_text" || b.type === "secret_key") && b.name !== name)
       .map((b) => b.name);
@@ -946,7 +954,7 @@ export class CloudflareApi {
         form.set("settings", new Blob([settingsPayload], { type: "application/json" }));
         return form;
       },
-      { idempotent: true },
+      { idempotent: options.idempotent ?? true },
     );
     if (status >= 300 || body?.success === false) {
       throw apiError("PATCH", path, status, body, {

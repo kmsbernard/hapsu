@@ -272,3 +272,90 @@ describe("hapsu keys: guards", () => {
     expect(res.stderr).toContain(message);
   });
 });
+
+describe("hapsu keys import: review fixes (#322)", () => {
+  it("says the import replaces the secret with exactly the pasted map, also with --yes", async () => {
+    const fake = await instance("secret", { [MOBILE]: "app" });
+    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+      stdin: JSON.stringify({ [MOBILE]: "app" }),
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.stderr).toContain("replaces it with exactly the pasted map");
+    expect(res.stderr).toContain("any key left out of the paste stops working");
+    expect(res.stderr).toContain("does not prove the paste holds every key");
+  });
+
+  it("fails closed without a URL to check the keys against, even with --yes", async () => {
+    const fake = await instance("secret", { [MOBILE]: "app" });
+    const w = fake.workers.get(N.worker.ingest);
+    if (!w) throw new Error("no ingest Worker");
+    w.workersDev = false;
+    const before = structuredClone(w);
+    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+      stdin: JSON.stringify({ [MOBILE]: "app" }),
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("cannot be checked against it; nothing was changed");
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.workers.get(N.worker.ingest)).toEqual(before);
+  });
+
+  it("probes each key exactly: a pasted key that only extends a live key past a colon is refused", async () => {
+    const fake = await instance("secret", { [MOBILE]: "app" });
+    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+      stdin: JSON.stringify({ [`${MOBILE}:extra`]: "app" }),
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("pasted key 1");
+    expect(fake.settingsPatches).toEqual([]);
+    const probes = fake.workerRequests.filter((r) => r.url.endsWith("/v1/batch"));
+    expect(probes).toHaveLength(1);
+    expect(probes[0]?.headers.get("authorization")).toBeNull();
+  });
+
+  it("keeps a key named __proto__ when replacing a legacy secret", async () => {
+    const legacy = JSON.parse(`{"__proto__":"app",${JSON.stringify(WEB)}:"web"}`) as Record<
+      string,
+      string
+    >;
+    const fake = await instance("secret", legacy);
+    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes", "--json"], {
+      stdin: `{"__proto__":"app",${JSON.stringify(WEB)}:"web"}`,
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toMatchObject({ imported: 2, total: 2 });
+    expect(Object.keys(JSON.parse(fake.writeKeysText(N.worker.ingest) ?? "{}"))).toEqual([
+      "__proto__",
+      WEB,
+    ]);
+  });
+
+  it("keeps and adds keys named like inherited properties in an additive import", async () => {
+    const fake = await instance("variable", { [MOBILE]: "app" });
+    const res = await cf(fake, ["keys", "import", "--name", NAME, "--json"], {
+      stdin: '{"__proto__":"web","constructor":"web"}',
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toMatchObject({ imported: 2, total: 3 });
+    expect(Object.keys(JSON.parse(fake.writeKeysText(N.worker.ingest) ?? "{}"))).toEqual([
+      MOBILE,
+      "__proto__",
+      "constructor",
+    ]);
+  });
+
+  it.each([
+    ["no keys", "{}"],
+    ["not JSON", "{oops"],
+  ])("hapsu status is not complete with a map that has %s", async (_, text) => {
+    const fake = await instance("variable", { [MOBILE]: "app" });
+    (fake.workers.get(N.worker.ingest)?.config.vars as Record<string, string>).INGEST_WRITE_KEYS =
+      text;
+    const res = await cf(fake, ["status", "--name", NAME, "--json"]);
+    expect(JSON.parse(res.stdout).complete).toBe(false);
+    const up = await cf(fake, ["upgrade", "--name", NAME]);
+    expect(up.code).not.toBe(0);
+    expect(up.stderr).toContain("a valid ingest INGEST_WRITE_KEYS");
+    expect(fake.calls).toEqual([]);
+  });
+});

@@ -1,6 +1,6 @@
 // The ingest write-key map as a plain-text Worker variable (issue #320): parsing, location,
 // the settings PATCH and its Durable Object exports, and the deploy guard.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,8 +31,34 @@ const EXPORTS = {
   QuarantineCounters: { type: "durable-object", storage: "sqlite" },
 } as const;
 
-function api(fake: FakeCloudflare) {
-  return new CloudflareApi(DEPLOY_TOKEN, CF_ACCOUNT, fake.fetch, {
+/** Representative non-var, non-secret bindings of the ingest Worker. */
+const OTHER_BINDINGS = [
+  { type: "pipelines", name: "EVENTS" },
+  { type: "ratelimit", name: "KEY_LIMITER" },
+  { type: "durable_object_namespace", name: "WRITE_KEY_QUOTA" },
+] as const;
+
+/** Every binding name the Worker has, sorted. */
+function bindingNames(fake: FakeCloudflare): string[] {
+  const w = fake.workers.get(N.worker.ingest);
+  if (!w) throw new Error("no ingest Worker");
+  return [
+    ...Object.keys(w.config.vars as Record<string, string>),
+    ...Object.keys(w.secrets),
+    ...(w.others ?? []).map((b) => b.name),
+  ].sort();
+}
+
+/** The PATCH payload's bindings, by name. */
+function patchedBindings(fake: FakeCloudflare): { type: string; name: string }[] {
+  const payload = fake.settingsPatches.at(-1)?.payload as
+    | { bindings: { type: string; name: string }[] }
+    | undefined;
+  return payload?.bindings ?? [];
+}
+
+function api(fake: FakeCloudflare, fetch: typeof globalThis.fetch = fake.fetch) {
+  return new CloudflareApi(DEPLOY_TOKEN, CF_ACCOUNT, fetch, {
     sleep: async () => {},
     now: () => 0,
   });
@@ -58,6 +84,7 @@ function seedIngest(
       },
     },
     workersDev: true,
+    others: OTHER_BINDINGS.map((b) => ({ ...b })),
   });
   for (const cls of Object.keys(EXPORTS)) {
     fake.namespaces.push({
@@ -171,7 +198,14 @@ describe("setWorkerPlainVar on a Worker with Durable Objects (live 2026-12-16)",
       INGEST_WRITE_KEYS: '{"hk_new":"app"}',
     });
     expect(w?.secrets).toEqual({ INGEST_WEBHOOK_REVENUECAT: "[]" });
+    expect(w?.others).toEqual(OTHER_BINDINGS);
     expect(fake.settingsPatches.at(-1)?.payload).toMatchObject({ exports: EXPORTS });
+    // Every binding but the target is inherited by name, pipelines, limiters and DOs included.
+    const others = patchedBindings(fake).filter((b) => b.name !== "INGEST_WRITE_KEYS");
+    expect(others.every((b) => b.type === "inherit")).toBe(true);
+    expect(others.map((b) => b.name).sort()).toEqual(
+      bindingNames(fake).filter((n) => n !== "INGEST_WRITE_KEYS"),
+    );
   });
 
   it("replaces a legacy secret of the same name with the variable", async () => {
@@ -206,34 +240,152 @@ describe("ingestDurableObjectExports", () => {
 });
 
 describe("writeWriteKeyMap", () => {
-  it("writes, reads back, and keeps every other binding", async () => {
-    const fake = new FakeCloudflare();
-    seedIngest(fake, "variable");
-    await writeWriteKeyMap({
-      api: api(fake),
+  const write = (fake: FakeCloudflare, fetch?: typeof globalThis.fetch) =>
+    writeWriteKeyMap({
+      api: api(fake, fetch),
       names: N,
       exports: EXPORTS,
       expected: { kind: "variable", text: '{"hk_a":"app"}' },
       next: { hk_a: "app", hk_b: "web" },
     });
+  const isPatch = (input: string | URL | Request, init?: RequestInit) =>
+    (init?.method ?? (input instanceof Request ? input.method : "GET")) === "PATCH";
+  const isSettingsGet = (input: string | URL | Request, init?: RequestInit) =>
+    String(input instanceof Request ? input.url : input).endsWith("/settings") &&
+    (init?.method ?? "GET") === "GET";
+
+  it("writes, reads back, and keeps every other binding", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    const before = bindingNames(fake);
+    await write(fake);
     expect(fake.writeKeys(N.worker.ingest)).toEqual({ hk_a: "app", hk_b: "web" });
     expect(fake.workers.get(N.worker.ingest)?.secrets).toEqual({ INGEST_WEBHOOK_REVENUECAT: "[]" });
+    expect(bindingNames(fake)).toEqual(before);
   });
 
   it("refuses when the map changed since it was read (two runs at once), writing nothing", async () => {
     const fake = new FakeCloudflare();
     seedIngest(fake, "variable", '{"hk_a":"app","hk_other_run":"app"}');
-    await expect(
-      writeWriteKeyMap({
-        api: api(fake),
-        names: N,
-        exports: EXPORTS,
-        expected: { kind: "variable", text: '{"hk_a":"app"}' },
-        next: { hk_a: "app", hk_b: "web" },
-      }),
-    ).rejects.toThrow("changed while this command ran");
+    await expect(write(fake)).rejects.toThrow("changed while this command ran");
     expect(fake.settingsPatches).toEqual([]);
     expect(fake.writeKeys(N.worker.ingest)).toEqual({ hk_a: "app", hk_other_run: "app" });
+  });
+
+  it("builds the PATCH from the GET it compared: a single settings GET before the write", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    let getsBeforePatch = 0;
+    let patched = false;
+    await write(fake, async (input, init) => {
+      if (isPatch(input, init)) patched = true;
+      else if (!patched && isSettingsGet(input, init)) getsBeforePatch++;
+      return fake.fetch(input, init);
+    });
+    expect(getsBeforePatch).toBe(1);
+  });
+
+  it.each([
+    ["no bindings field", {}],
+    ["empty bindings", { bindings: [] }],
+    [
+      "bindings without the HAPSU_INSTANCE marker",
+      { bindings: [{ type: "plain_text", name: "INGEST_WRITE_KEYS", text: '{"hk_a":"app"}' }] },
+    ],
+  ])("refuses a partial settings answer (%s): no PATCH is sent", async (_, result) => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    const before = structuredClone(fake.workers.get(N.worker.ingest));
+    await expect(
+      write(fake, async (input, init) =>
+        isSettingsGet(input, init)
+          ? Response.json({ success: true, errors: [], messages: [], result })
+          : fake.fetch(input, init),
+      ),
+    ).rejects.toThrow("nothing was written");
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.workers.get(N.worker.ingest)).toEqual(before);
+  });
+
+  it("a PATCH that landed but answered 503 is not resent; the re-read shows the new map: success", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    let patches = 0;
+    await write(fake, async (input, init) => {
+      if (!isPatch(input, init)) return fake.fetch(input, init);
+      patches++;
+      await fake.fetch(input, init);
+      return Response.json(
+        { success: false, errors: [{ code: 10013, message: "x" }] },
+        { status: 503 },
+      );
+    });
+    expect(patches).toBe(1);
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ hk_a: "app", hk_b: "web" });
+  });
+
+  it("a PATCH that failed with 503 is not resent; the map is unchanged: fails and points to hapsu keys list", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    let patches = 0;
+    await expect(
+      write(fake, async (input, init) => {
+        if (!isPatch(input, init)) return fake.fetch(input, init);
+        patches++;
+        return Response.json(
+          { success: false, errors: [{ code: 10013, message: "x" }] },
+          { status: 503 },
+        );
+      }),
+    ).rejects.toThrow(`hapsu keys list --name ${N.instance}`);
+    expect(patches).toBe(1);
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ hk_a: "app" });
+  });
+
+  it("a dropped connection after the PATCH is sent is not resent either", async () => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    let patches = 0;
+    await expect(
+      write(fake, async (input, init) => {
+        if (!isPatch(input, init)) return fake.fetch(input, init);
+        patches++;
+        throw new TypeError("fetch failed: other side closed");
+      }),
+    ).rejects.toThrow("does not hold the new map");
+    expect(patches).toBe(1);
+  });
+
+  it.each([
+    ["the variable holds another map", { kind: "variable", text: '{"hk_x":"app"}' }],
+    ["a secret of the same name survived", { kind: "secret" }],
+  ] as const)("fails when the read-back does not match (%s)", async (_, after) => {
+    const fake = new FakeCloudflare();
+    seedIngest(fake, "variable");
+    await expect(
+      write(fake, async (input, init) => {
+        const res = await fake.fetch(input, init);
+        if (isPatch(input, init)) {
+          const w = fake.workers.get(N.worker.ingest);
+          if (!w) throw new Error("no Worker");
+          const vars = w.config.vars as Record<string, string>;
+          if (after.kind === "variable") vars.INGEST_WRITE_KEYS = after.text;
+          else w.secrets.INGEST_WRITE_KEYS = '{"hk_a":"app"}';
+        }
+        return res;
+      }),
+    ).rejects.toThrow("does not hold the map that was just written");
+  });
+});
+
+describe("parseWriteKeyMap keeps own entries only", () => {
+  it("keeps a key named __proto__ (and constructor) as an ordinary entry", () => {
+    const map = parseWriteKeyMap('{"__proto__":"app","constructor":"web","hk_a":"app"}');
+    expect(Object.keys(map)).toEqual(["__proto__", "constructor", "hk_a"]);
+    expect(Object.hasOwn(map, "__proto__")).toBe(true);
+    expect(JSON.parse(serializeWriteKeyMap(map))).toEqual(
+      JSON.parse('{"__proto__":"app","constructor":"web","hk_a":"app"}'),
+    );
   });
 });
 
@@ -245,7 +397,7 @@ describe("deploy guard: an ingest deploy never drops the write keys", () => {
     [
       "ingest, no --keep-vars, map in config (new Worker)",
       "ingest",
-      { INGEST_WRITE_KEYS: "{}" },
+      { INGEST_WRITE_KEYS: '{"hk_a":"app"}' },
       false,
       false,
     ],
@@ -255,6 +407,51 @@ describe("deploy guard: an ingest deploy never drops the write keys", () => {
     const check = () => assertIngestKeysKept(app, config(vars), keepVars);
     if (refused) expect(check).toThrow("would delete INGEST_WRITE_KEYS");
     else expect(check).not.toThrow();
+  });
+
+  it.each([
+    ["empty string", ""],
+    ["not JSON", "{hk_a"],
+    ["an array", '["hk_a"]'],
+    ["no keys", "{}"],
+    ["an empty project", '{"hk_a":""}'],
+    ["a non-string project", '{"hk_a":1}'],
+  ])(
+    "deployWorker refuses a map in the config that is %s, with or without --keep-vars, before Wrangler runs",
+    async (_, map) => {
+      for (const keepVars of [false, true]) {
+        const fake = new FakeCloudflare();
+        const { io } = fakeIo();
+        await expect(
+          deployWorker(
+            fake.wrangler(),
+            source,
+            "ingest",
+            config({ INGEST_WRITE_KEYS: map }),
+            io,
+            undefined,
+            {
+              keepVars,
+            },
+          ),
+        ).rejects.toThrow("refusing to deploy");
+        expect(fake.calls).toEqual([]);
+      }
+    },
+  );
+
+  it("the repo's own ingest deploy commands pass --keep-vars", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO, "apps/ingest/package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    const deploys = Object.values(pkg.scripts).filter((c) => c.includes("wrangler deploy"));
+    expect(deploys.length).toBeGreaterThan(0);
+    for (const c of deploys) expect(c).toContain("--keep-vars");
+    const comments = readFileSync(join(REPO, "apps/ingest/wrangler.jsonc"), "utf8")
+      .split("\n")
+      .filter((l) => l.includes("`wrangler deploy"));
+    expect(comments.length).toBeGreaterThan(0);
+    for (const l of comments) expect(l).toContain("--keep-vars");
   });
 
   it("deployWorker refuses before Wrangler runs", async () => {

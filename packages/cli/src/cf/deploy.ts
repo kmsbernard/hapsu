@@ -6,7 +6,7 @@ import type { Snapshot } from "./instance.ts";
 import { type App, type InstanceNames, TABLES, type Table } from "./naming.ts";
 import type { DeploySource } from "./source.ts";
 import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
-import { WRITE_KEYS_BINDING } from "./write-keys.ts";
+import { parseWriteKeyMap, WRITE_KEYS_BINDING } from "./write-keys.ts";
 
 export function existingStreamIds(snapshot: Snapshot, names: InstanceNames): Record<Table, string> {
   const streamIds = {} as Record<Table, string>;
@@ -48,9 +48,25 @@ export class DeployWorkerError extends Error {
  * either keeps the remote vars or carries the map itself (a brand-new Worker).
  */
 export function assertIngestKeysKept(app: App, config: Record<string, unknown>, keepVars: boolean) {
-  if (app !== "ingest" || keepVars) return;
+  if (app !== "ingest") return;
   const vars = (config.vars ?? {}) as Record<string, unknown>;
-  if (typeof vars[WRITE_KEYS_BINDING] !== "string") {
+  const map = vars[WRITE_KEYS_BINDING];
+  if (map !== undefined) {
+    // A map in the config replaces the remote one even with --keep-vars: it must be servable.
+    if (typeof map !== "string")
+      throw new Error(
+        `internal: refusing to deploy ${String(config.name)}: ${WRITE_KEYS_BINDING} is not a string`,
+      );
+    try {
+      parseWriteKeyMap(map);
+    } catch (err) {
+      throw new Error(
+        `internal: refusing to deploy ${String(config.name)}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return;
+  }
+  if (!keepVars) {
     throw new Error(
       `internal: refusing to deploy ${String(config.name)} without --keep-vars: it would delete ${WRITE_KEYS_BINDING} (every write key)`,
     );
