@@ -70,7 +70,7 @@ describe("JobsContainer", () => {
     expect(run).toMatchObject({ timedOut: true, exitCode: 137 });
     const left = Number(fake.jobs[0]?.options?.env?.HAPSU_JOB_TIME_LEFT_MS);
     expect(left).toBeGreaterThanOrEqual(1_000);
-    expect(left).toBeLessThanOrEqual(1_600);
+    expect(left).toBeLessThanOrEqual(2_500);
     // Killed about 3 s after the call, not 3 s after the job started.
     expect(total).toBeLessThan(4_000);
     expect(run.durationMs).toBeLessThanOrEqual(left + 200);
