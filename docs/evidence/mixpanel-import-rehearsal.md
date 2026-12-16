@@ -383,3 +383,55 @@ Run 2 was not started. Two complete runs after the failed one would have needed 
 `hapsu teardown --name hapsu-mx244pc17ml4 --yes` (from the same checkout) finished in 48 s at 21:38Z and reported `leftovers: []`. It deleted 3 Workers with their secrets, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams, 3 registry images and the bucket. An independent read-only listing through the Cloudflare API afterwards showed no Worker, bucket, container application, Workflow, pipeline, stream, sink, Durable Object namespace or registry image of the instance, and no D1 database or queue. The account held only what it held before (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu). The deploy token cannot list KV, and the instance creates no KV namespace.
 
 Independent review: pending
+
+## Profile rerun check (2026-12-16, third attempt)
+
+The third try at the profile part of the #244 rerun box, after 5-page fetch steps (#299) and the failed-step naming (#300) merged. One disposable instance, `hapsu-mx244qr9aej0`, was created at 02:03Z with `hapsu init --disposable --teardown-on-failure --source repo` from `main` at `56687d9`, so the Workers, the jobs image and the import CLI all carry both changes. No live traffic. Source: the read-only `mixpanel/sample` project, US region, `UTC` (the probe matched 697 and 703 recent events). The owner approved 0.45 USD measured for two complete runs, all inclusive.
+
+Both runs used the same command as the second attempt: `--from 2026-03-01 --to 2026-03-01 --batch-days 1 --no-watermark` with profiles on, so the snapshot day `S` was 2026-03-01 both times. The sample project is live, so it changed a little between the runs.
+
+### Runs
+
+| Measure | Run 1 | Run 2 |
+|---|---|---|
+| CLI start to end | 02:05:22Z to 05:21:41Z (3 h 16 min), **complete** | 05:23:24Z to 08:46:32Z (3 h 23 min), **complete** |
+| Profiles fetched (`accepted_events`, 0 rejected, 0 `duplicate_profiles`) | 185,871 | 185,891 |
+| `fetch-profiles` steps | 38 (37 of 5 pages, 1 of 1 page) | 38 |
+| Fetch time, all steps | 3 h 13 min | 3 h 19 min |
+| Longest single fetch attempt | 316 s | 325 s (the retried step took 633 s over 2 attempts) |
+| Step retries | none | 1: `fetch-profiles` p125, attempt 1 `WorkflowInternalError: Attempt failed due to internal workflows error` after 5 min 12 s; attempt 2 started with no wait and succeeded in 5 min 21 s |
+| Page retries | none seen | none seen |
+| Profile chunks staged / loaded / skipped | 10 / 10 / 0 | 10 / 10 / **0** |
+| Profile rows loaded | 185,871 | **185,891** |
+| Event day 2026-03-01 | 35,657 rows loaded | 0 rows, all chunks skipped |
+| Measured cost (import container, from `init` to `teardown`) | 0.188 USD | 0.196 USD |
+
+- Page retries are not in the step output. Every step that was not retried read its 5 pages in 251 to 325 s; a page retry adds a wait of at least 1 minute, so none happened.
+- No 401, 403 or 429.
+
+### Rows at `S` after each run
+
+| | After run 1 | After run 2 |
+|---|---|---|
+| Physical profile rows (`$identify`, `__ingest_ts = S`) | 185,871 | **371,762** (185,891 added) |
+| Distinct `event_id` | 185,871 | 185,982 |
+| Distinct `distinct_id` | 185,871 | 185,896 |
+| Event day, physical = distinct | 35,657 = 35,657 | 35,657 = 35,657 |
+
+After run 2, 185,780 `event_id`s appear twice: those profiles did not change, and both runs gave them the same `event_id`, as `6.9.mixpanel-profiles` requires. 202 appear once (91 only from run 1, 111 only from run 2): profiles that changed, appeared or went away between the runs. 86 `distinct_id`s have two rows with different `event_id`s.
+
+**The second run added 185,891 physical rows, not 0.** Load skips a chunk only when its content-hashed ID is already in the ledger. The about 110 changed profiles were spread over all 10 profile chunks, so every chunk's contents changed and the whole snapshot was loaded again. This follows the spec's chunk rule (a chunk whose sorted contents change gets a new ID, and queries collapse overlaps by `event_id`), so the distinct counts are right. But on a live project a full profile rerun on the same `S` roughly doubles the stored profile rows. Filed as the decision issue [#306](https://github.com/kmsbernard/hapsu/issues/306). **Profile rerun idempotency is verified for distinct rows at this scale, not for physical rows.**
+
+Two complete runs of 38 five-page steps, 76 fetch steps in all, had one step retry and no failed run. In the second attempt, 25-page steps failed (#299).
+
+### Cost and teardown
+
+| Item | Usage | Cost (no free allowance) |
+|---|---|---|
+| Import container, run 1 (with `init`) | 70,256 GiB-s memory, 122 vCPU-s, 140,513 GB-s disk | 0.188 USD |
+| Import container, run 2 (with `teardown`) | 72,836 GiB-s memory, 203 vCPU-s, 145,673 GB-s disk | 0.196 USD |
+| R2 operations | about 315 Class A, about 370 Class B | about 0.002 USD at list price |
+| Workers, R2 SQL, storage | a few queries, under 100 MB stored for under 7 h | about 0 USD |
+| **Total** | | **about 0.39 USD** of the 0.45 USD approved |
+
+`hapsu teardown --name hapsu-mx244qr9aej0 --yes` (from the same checkout) finished at 08:49Z and reported `leftovers: []`. It deleted 3 Workers with their secrets, 3 Workflows, 3 container applications, 5 Durable Object namespaces, 2 pipelines, 2 sinks, 2 streams, 3 registry images and the bucket. An independent read-only listing through the Cloudflare API afterwards showed no Worker, bucket, container application, Workflow, pipeline, stream, sink, Durable Object namespace or registry image of the instance, and no D1 database or queue. The account held only what it held before (`hapsu-docs`, `hapsu-seg-rx-f62435` and resources outside Hapsu). The deploy token cannot list KV or the Secrets Store, and the instance creates neither.
