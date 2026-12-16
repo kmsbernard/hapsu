@@ -406,7 +406,7 @@ Both runs used the same command as the second attempt: `--from 2026-03-01 --to 2
 | Event day 2026-03-01 | 35,657 rows loaded | 0 rows, all chunks skipped |
 | Measured cost (import container, from `init` to `teardown`) | 0.188 USD | 0.196 USD |
 
-- Page retries are not in the step output, so "none seen" means none was visible. The step times cannot prove there were none: page 0 of a step starts without a pacing wait, so four 61-second waits plus one page retry can fit in 325 s, and the single-page final step is outside that range too. The one Workflow step retry above was observed in the Workflow's step attempts.
+- Page retries are not in the step output, so "none seen" means none was visible. The step times cannot prove there were none: page 0 of the first fetch step starts without a pacing wait, so four 61-second waits plus one page retry can fit in 325 s, and the single-page final step is outside that range too. The one Workflow step retry above was observed in the Workflow's step attempts.
 - No 401, 403 or 429.
 
 ### Rows at `S` after each run
@@ -420,9 +420,9 @@ Both runs used the same command as the second attempt: `--from 2026-03-01 --to 2
 
 After run 2, 185,780 `event_id`s appear twice: those profiles did not change, and both runs gave them the same `event_id`, as `6.9.mixpanel-profiles` requires. 202 appear once (91 only from run 1, 111 only from run 2): profiles that changed, appeared or went away between the runs. 86 `distinct_id`s have two rows with different `event_id`s.
 
-**The second run added 185,891 physical rows, not 0.** Load skips chunk IDs already recorded as committed, from both the Iceberg snapshot summaries and the durable import ledger (spec 6.9). The about 110 changed profiles were spread over all 10 profile chunks, so every chunk's contents changed and the whole snapshot was loaded again. This follows the spec's chunk rule: a chunk whose sorted contents change gets a new ID. In this full same-day rerun, all ten chunks changed and another snapshot was appended. Other reruns can append all, some or none of the chunks: a change confined to one chunk leaves the others skippable, and default incremental runs can fetch a subset of profiles or none. The changed or new versions added 111 distinct `event_id`s. How reads see the copies, from the code on `main`:
+**The second run added 185,891 physical rows, not 0.** Load skips chunk IDs already recorded as committed, from both the Iceberg snapshot summaries and the durable import ledger (spec 6.9). The about 110 changed profiles were spread over all 10 profile chunks, so every chunk's contents changed and the whole snapshot was loaded again. This follows the spec's chunk rule: a chunk whose sorted contents change gets a new ID. In this full same-day rerun, all ten chunks changed and another snapshot was appended. Other reruns can append all, some or none of the chunks: a change confined to one chunk leaves the others skippable, and default incremental runs can fetch a subset of profiles or none. The changed or new versions added 111 distinct `event_id`s. These numbers describe the stored rows, not a result from any MCP tool. How reads would see such copies, from the code on `main`:
 
-- `list_events` and `metric_timeseries` count distinct `event_id`s, and `funnel` counts once per person, so the 185,780 unchanged profiles count once.
+- For rows within each tool's time window and filters, repeated copies do not raise the approximate distinct event counts in `list_events` or `metric_timeseries` (events). A funnel counts each qualifying person once per project. The March snapshot was outside the lookback windows for the time series, funnel, timeline and property sample during this rehearsal.
 - `get_user_timeline` removes repeats only within its page, and both versions of a changed profile can appear.
 - The `get_schema` `user_traits` recipe cannot guarantee that the newer of two same-time versions wins.
 - `get_status` `approx_rows`, `list_property_keys`, and raw `COUNT(*)`, `SUM` or joins through `run_sql` or `render_chart` include the copies.
@@ -430,7 +430,7 @@ After run 2, 185,780 `event_id`s appear twice: those profiles did not change, an
 
 Compaction keeps row counts (spec 6.4). Retention runs weekly (Sundays 18:37 UTC) and drops whole days older than 365 days, so day `S`, originals and copies together, goes at the first run 366 to 372 days after `S`.
 
-Filed as the decision issue [#306](https://github.com/kmsbernard/hapsu/issues/306). **Profile rerun idempotency is verified for distinct rows at this scale, not for physical rows.**
+Filed as the decision issue [#306](https://github.com/kmsbernard/hapsu/issues/306). **At this scale, the 185,780 unchanged profiles kept their `event_id`s, but the rerun was not idempotent in either sense: it added 185,891 physical rows and 111 distinct `event_id`s** (the changed or new profile versions). A criterion of "adds no distinct rows" would also fail here; one that holds would have to be scoped to unchanged profiles.
 
 Two complete runs of 38 fetch steps each (37 full five-page steps and 1 single-page step), 76 fetch steps in all, had one Workflow step retry and no failed run. In the second attempt, 25-page steps failed (#299).
 
