@@ -73,8 +73,8 @@ describe("G-13 autonomous-operation safety", () => {
     );
     expect(r2TokenBindings(withBucket).length).toBeGreaterThan(0);
     const withToken = wrangler.replace(
-      '"INGEST_WRITE_KEYS"',
-      '"INGEST_WRITE_KEYS", "HAPSU_CATALOG_TOKEN"',
+      '"vars": {',
+      '"secrets": { "required": ["HAPSU_CATALOG_TOKEN"] },\n  "vars": {',
     );
     expect(r2TokenBindings(withToken).join("\n")).toContain("HAPSU_CATALOG_TOKEN");
   });

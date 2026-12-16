@@ -66,10 +66,10 @@ curl:
 
 ${mcpSnippets}
 
-Lost a credential? Replace it (this redeploys the Worker; npx runs Wrangler without a global install):
-  npx wrangler secret put INGEST_WRITE_KEYS --name ${v.names.worker.ingest}   # {"<new key>":"<project>"}
+Write keys are not secret (they ship in your apps): they stay readable in the INGEST_WRITE_KEYS
+variable on ${v.names.worker.ingest}, visible to anyone with Workers read access on the account.
+Lost the MCP token? Replace it (this redeploys the Worker; npx runs Wrangler without a global install):
   npx wrangler secret put MCP_AUTH_TOKENS --name ${v.names.worker.mcp}
-  INGEST_WRITE_KEYS replaces the whole map: paste every key you still use, not only the new one.
   Zero-downtime rotation: https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md#3-credential-rotation-runbook
 Remove this instance and all its data: hapsu teardown --name ${v.names.instance}
 `;

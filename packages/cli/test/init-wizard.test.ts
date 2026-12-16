@@ -508,10 +508,7 @@ describe("guided cf init (interactive terminal)", () => {
     const vars = (ingestDeploy?.config?.vars ?? {}) as Record<string, string>;
     expect(vars.QUOTA_DAILY_BYTES).toBe(String(50e9));
     expect(vars.QUOTA_HOURLY_BYTES).toBe(String(6e9));
-    const keys = JSON.parse(ingestDeploy?.secrets?.INGEST_WRITE_KEYS ?? "{}") as Record<
-      string,
-      string
-    >;
+    const keys = JSON.parse(vars.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
     expect(Object.values(keys)).toEqual(["analytics-v1"]);
     expect(res.stdout).toContain(
       "hapsu init --label prod --project analytics-v1 --quota-daily 50GB --quota-hourly 6GB --yes",
@@ -809,7 +806,7 @@ describe("non-interactive & agent parity for cf init", () => {
     const ingestVars = (ingest?.config?.vars ?? {}) as Record<string, string>;
     expect(ingestVars.QUOTA_DAILY_BYTES).toBe(String(10e9));
     expect(ingestVars.QUOTA_HOURLY_BYTES).toBe(String(2e9));
-    const keys = JSON.parse(ingest?.secrets?.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
+    const keys = JSON.parse(ingestVars.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
     expect(Object.values(keys)).toEqual(["billing"]);
   });
 });

@@ -58,10 +58,14 @@ function setupRemoteInstance(
   const inst = opts.instance ?? INSTANCE;
   const subrequests = opts.subrequests ?? 50_000;
   cf.workers.set(`${inst}-ingest`, {
-    secrets: { INGEST_WRITE_KEYS: '{"wk":"default"}' },
+    secrets: {},
     config: {
       name: `${inst}-ingest`,
-      vars: { HAPSU_INSTANCE: inst, ...(opts.ingestVars ?? {}) },
+      vars: {
+        HAPSU_INSTANCE: inst,
+        INGEST_WRITE_KEYS: '{"wk":"default"}',
+        ...(opts.ingestVars ?? {}),
+      },
     },
     workersDev: !opts.customIngestDomain,
   });

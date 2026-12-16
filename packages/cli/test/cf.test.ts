@@ -341,9 +341,12 @@ describe("cf init", () => {
       `MCP URL     https://${N.worker.mcp}.${SUBDOMAIN}.workers.dev/mcp`,
     );
     const ingest = fake.workers.get(N.worker.ingest);
-    const writeKey = Object.keys(
-      JSON.parse(ingest?.secrets.INGEST_WRITE_KEYS as string),
-    )[0] as string;
+    const writeKey = Object.keys(fake.writeKeys(N.worker.ingest))[0] as string;
+    // The map is the plain-text variable, not a secret (issue #320).
+    expect(ingest?.secrets).toEqual({});
+    expect(
+      typeof (ingest?.config.vars as Record<string, unknown> | undefined)?.INGEST_WRITE_KEYS,
+    ).toBe("string");
     const mcpToken = fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS as string;
     expect(writeKey).toMatch(/^hk_[0-9a-f]{40}$/);
     expect(mcpToken).toMatch(/^[0-9a-f]{64}$/);
@@ -382,13 +385,11 @@ describe("cf init", () => {
     const fake = new FakeCloudflare();
     await cf(fake, ["init", "--name", NAME]);
     const secrets = (w: string) => fake.workers.get(w)?.secrets ?? {};
-    expect(Object.keys(secrets(N.worker.ingest))).toEqual(["INGEST_WRITE_KEYS"]);
-    const ingestValues = JSON.stringify(secrets(N.worker.ingest));
+    expect(secrets(N.worker.ingest)).toEqual({});
+    const ingestValues = JSON.stringify(fake.workers.get(N.worker.ingest)?.config);
     for (const t of [DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, CF_ACCOUNT])
       expect(ingestValues).not.toContain(t);
-    expect(Object.values(JSON.parse(secrets(N.worker.ingest).INGEST_WRITE_KEYS as string))).toEqual(
-      ["default"],
-    );
+    expect(Object.values(fake.writeKeys(N.worker.ingest))).toEqual(["default"]);
     expect(secrets(N.worker.mcp)).toMatchObject({
       BASIN_ACCOUNT_ID: CF_ACCOUNT,
       BASIN_BUCKET: N.bucket,
@@ -414,7 +415,9 @@ describe("cf init", () => {
     const deploys = fake.calls.filter((c) => c.args[0] === "deploy");
     expect(deploys).toHaveLength(3);
     for (const d of deploys) {
-      for (const p of [d.configPath, d.secretsPath] as string[]) {
+      // The ingest Worker gets no secrets file: its write keys are a variable (#320).
+      expect(d.secretsPath === undefined).toBe(String(d.config?.name).endsWith("-ingest"));
+      for (const p of [d.configPath, d.secretsPath].filter((x) => x !== undefined)) {
         expect(p.startsWith(tmpdir())).toBe(true);
         expect(p.startsWith(REPO)).toBe(false);
         expect(existsSync(p)).toBe(false);
@@ -465,9 +468,7 @@ describe("cf init", () => {
         },
       );
       expect(res.code).toBe(1);
-      const writeKeys = JSON.parse(
-        fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS ?? "{}",
-      );
+      const writeKeys = JSON.parse(fake.writeKeysText(N.worker.ingest) ?? "{}");
       const writeKey = Object.keys(writeKeys)[0];
       const mcpToken = fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS;
       expect(writeKey).toBeTruthy();
@@ -596,9 +597,7 @@ describe("cf init", () => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, ["init", "--name", NAME]);
     expect(res.code).toBe(0);
-    const writeKey = Object.keys(
-      JSON.parse(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS as string),
-    )[0] as string;
+    const writeKey = Object.keys(fake.writeKeys(N.worker.ingest))[0] as string;
     expect(res.stdout).toContain(
       "Spend bound: 100 GB/day and 12 GB/hour per write key (~$6.00/day per key at most)",
     );
@@ -737,9 +736,7 @@ describe("cf init preflight", () => {
     expect(res.code).toBe(0);
     expect(res.stderr).toContain("warning: --single-token");
     expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_CATALOG_TOKEN).toBe(DEPLOY_TOKEN);
-    expect(Object.keys(fake.workers.get(N.worker.ingest)?.secrets ?? {})).toEqual([
-      "INGEST_WRITE_KEYS",
-    ]);
+    expect(fake.workers.get(N.worker.ingest)?.secrets).toEqual({});
     expect(res.stderr).not.toContain(DEPLOY_TOKEN);
   });
 
@@ -767,7 +764,7 @@ describe("cf init resume", () => {
       expect(first.stderr).not.toContain(DATA_TOKEN);
       expect(first.stderr).toContain("<data>");
       const live = () => ({
-        writeKeys: fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS,
+        writeKeys: fake.writeKeysText(N.worker.ingest),
         mcpToken: fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS,
       });
       const shown = (stdout: string) => ({
@@ -816,9 +813,7 @@ describe("cf init resume", () => {
     );
     expect(res.stdout).not.toMatch(/Write key {3}/);
     expect(res.stdout).toContain("The existing write keys were kept");
-    expect(res.stdout).toContain(
-      `npx wrangler secret put INGEST_WRITE_KEYS --name ${N.worker.ingest}`,
-    );
+    expect(res.stdout).toContain(`the INGEST_WRITE_KEYS variable on ${N.worker.ingest}`);
   });
 
   /** A live instance whose operator added write keys, an MCP token and variables by hand. */
@@ -829,13 +824,10 @@ describe("cf init resume", () => {
     const mcp = fake.workers.get(N.worker.mcp);
     const jobs = fake.workers.get(N.worker.jobs);
     if (!ingest || !mcp || !jobs) throw new Error("missing Worker");
-    ingest.secrets.INGEST_WRITE_KEYS = JSON.stringify({
-      hk_prod_mobile: "app",
-      hk_prod_web: "web",
-    });
     ingest.secrets.INGEST_WEBHOOK_REVENUECAT = "[]";
     ingest.config.vars = {
       ...(ingest.config.vars as object),
+      INGEST_WRITE_KEYS: JSON.stringify({ hk_prod_mobile: "app", hk_prod_web: "web" }),
       PRIVACY_STRIP_URL_QUERY: "true",
       QUOTA_DAILY_BYTES: "5000000",
     };
@@ -949,9 +941,7 @@ describe("cf init resume", () => {
         },
       });
       expect(res.code).toBe(1);
-      const key = Object.keys(
-        JSON.parse(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS as string),
-      )[0] as string;
+      const key = Object.keys(fake.writeKeys(N.worker.ingest))[0] as string;
       const token = fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS as string;
       expect(res.stderr).not.toContain(key);
       expect(res.stderr).not.toContain(token);
@@ -971,7 +961,7 @@ describe("cf init resume", () => {
       const rerun = await cf(fake, argv);
       expect(rerun.code).toBe(0);
       expect(rerun.stdout + rerun.stderr).not.toContain(key);
-      const rotate = `npx wrangler secret put INGEST_WRITE_KEYS --name ${N.worker.ingest}`;
+      const rotate = `the INGEST_WRITE_KEYS variable on ${N.worker.ingest}`;
       if (json) {
         const out = JSON.parse(rerun.stdout);
         expect(out).toMatchObject({
@@ -988,7 +978,7 @@ describe("cf init resume", () => {
   );
 
   const ROTATE = {
-    write_key: `npx wrangler secret put INGEST_WRITE_KEYS --name ${N.worker.ingest}`,
+    write_key: `the INGEST_WRITE_KEYS variable on ${N.worker.ingest}`,
     mcp_token: `npx wrangler secret put MCP_AUTH_TOKENS --name ${N.worker.mcp}`,
   };
   const failDeployOf = (fake: FakeCloudflare, worker: string) => {
@@ -1087,7 +1077,7 @@ describe("cf init resume", () => {
       expect(res.code).toBe(1);
       const out = JSON.parse(res.stdout);
       expect(out.failed_step).toBe("deploy_ingest");
-      const keys = fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS;
+      const keys = fake.writeKeysText(N.worker.ingest);
       if (landed) {
         expect(out.credentials).toEqual({ write_key: Object.keys(JSON.parse(keys as string))[0] });
       } else {
@@ -1129,7 +1119,7 @@ describe("cf init resume", () => {
           },
         });
         expect(exitCodes).toEqual([130]);
-        const keys = fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS as string;
+        const keys = fake.writeKeysText(N.worker.ingest) as string;
         const key = Object.keys(JSON.parse(keys))[0] as string;
         expect(out.stdout).toContain(
           json ? `"interrupted": true` : "Interrupted after deploy. Save these credentials",
@@ -1541,7 +1531,7 @@ describe("cf status", () => {
     const ingestWorker = fake.workers.get(N.worker.ingest);
     const mcpWorker = fake.workers.get(N.worker.mcp);
     if (!ingestWorker || !mcpWorker) throw new Error("missing workers");
-    const originalWriteKeys = ingestWorker.secrets.INGEST_WRITE_KEYS as string;
+    const originalWriteKeys = fake.writeKeysText(N.worker.ingest) as string;
     const originalWriteKey = Object.keys(JSON.parse(originalWriteKeys))[0] as string;
     const originalMcpToken = mcpWorker.secrets.MCP_AUTH_TOKENS as string;
     mcpWorker.config.vars = { ...(mcpWorker.config.vars as object), ACCESS_AUD: "aud-tag" };
@@ -1567,7 +1557,7 @@ describe("cf status", () => {
       `basin catalog snapshot-expiration enable ${N.bucket}`,
     ]);
     expect(fake.catalogs.get(NAME)?.minSnapshotsToKeep).toBe(5);
-    expect(ingestWorker.secrets.INGEST_WRITE_KEYS).toBe(originalWriteKeys);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(originalWriteKeys);
     expect(mcpWorker.secrets.MCP_AUTH_TOKENS).toBe(originalMcpToken);
     expect((mcpWorker.config.vars as Record<string, string>).ACCESS_AUD).toBe("aud-tag");
     expect(mcpWorker.workersDev).toBe(false);
@@ -2051,4 +2041,235 @@ describe("cf upgrade", () => {
       expect(fake.calls).toEqual([]);
     },
   );
+});
+
+// Issue #320: the write keys are the plain-text variable INGEST_WRITE_KEYS, which a
+// `wrangler deploy` without --keep-vars deletes (live 2026-12-16: 503 config_error within
+// seconds). One test per ingest deploy path; each fails if the keys would be dropped.
+describe("write keys survive every ingest deploy path (#320)", () => {
+  const ingestDeploys = (fake: FakeCloudflare) =>
+    fake.calls.filter((c) => c.args[0] === "deploy" && c.config?.name === N.worker.ingest);
+  const vars = (c: { config?: Record<string, unknown> } | undefined) =>
+    (c?.config?.vars ?? {}) as Record<string, string>;
+  const OPERATOR = JSON.stringify({ hk_prod_mobile: "app", hk_prod_web: "web" });
+
+  /** A complete instance whose ingest map is `where`, set by the operator. */
+  async function live(where: "variable" | "secret") {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME])).code).toBe(0);
+    const w = fake.workers.get(N.worker.ingest);
+    if (!w) throw new Error("no ingest Worker");
+    const v = w.config.vars as Record<string, string>;
+    delete v.INGEST_WRITE_KEYS;
+    if (where === "variable") v.INGEST_WRITE_KEYS = OPERATOR;
+    else w.secrets.INGEST_WRITE_KEYS = OPERATOR;
+    v.QUOTA_DAILY_BYTES = "5000000";
+    fake.calls.length = 0;
+    return { fake, ingest: () => structuredClone(fake.workers.get(N.worker.ingest)) };
+  }
+  const dropMap = (fake: FakeCloudflare) => {
+    const v = (fake.workers.get(N.worker.ingest)?.config.vars ?? {}) as Record<string, string>;
+    delete v.INGEST_WRITE_KEYS;
+  };
+  const dropQuota = (fake: FakeCloudflare) =>
+    fake.namespaces.splice(
+      fake.namespaces.findIndex((n) => n.class === "WriteKeyQuota"),
+      1,
+    );
+
+  it("init, new Worker: the map is a var in the config, no secrets file, key never in progress output", async () => {
+    const fake = new FakeCloudflare();
+    let leaked = "";
+    fake.failWrangler = (args) => {
+      // Real Wrangler prints every var the config names; show it in a failed deploy's output.
+      if (args[0] !== "deploy") return undefined;
+      const config = readFileSync(args[args.indexOf("-c") + 1] as string, "utf8");
+      if (!config.includes("INGEST_WRITE_KEYS") || leaked) return undefined;
+      leaked = config;
+      const map = JSON.parse(config).vars.INGEST_WRITE_KEYS as string;
+      return `env.INGEST_WRITE_KEYS (${JSON.stringify(map)})   Environment Variable\nboom`;
+    };
+    const first = await cf(fake, ["init", "--name", NAME]);
+    expect(first.code).toBe(1);
+    const key = Object.keys(JSON.parse(JSON.parse(leaked).vars.INGEST_WRITE_KEYS))[0] as string;
+    expect(first.stderr).toContain("boom");
+    expect(first.stderr).not.toContain(key);
+    fake.failWrangler = undefined;
+    const res = await cf(fake, ["init", "--name", NAME]);
+    expect(res.code, res.stderr).toBe(0);
+    const [d] = ingestDeploys(fake).slice(-1);
+    expect(d?.args).not.toContain("--keep-vars");
+    expect(d?.args).not.toContain("--secrets-file");
+    expect(Object.values(JSON.parse(vars(d).INGEST_WRITE_KEYS as string))).toEqual(["default"]);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(vars(d).INGEST_WRITE_KEYS);
+    expect(res.stderr).not.toContain(Object.keys(fake.writeKeys(N.worker.ingest))[0] as string);
+    // No other Worker ever gets the map.
+    for (const c of fake.calls.filter((x) => x.config?.name !== N.worker.ingest))
+      expect(JSON.stringify(c.config ?? {})).not.toContain("INGEST_WRITE_KEYS");
+  });
+
+  it.each(["variable", "secret"] as const)(
+    "init repair (resume) of an existing ingest Worker with a %s map: --keep-vars, map never in the config, kept byte-identical",
+    async (where) => {
+      const { fake, ingest } = await live(where);
+      dropQuota(fake);
+      const before = ingest();
+      const res = await cf(fake, ["init", "--name", NAME, "--json"]);
+      expect(res.code, res.stderr).toBe(0);
+      const [d] = ingestDeploys(fake);
+      expect(ingestDeploys(fake)).toHaveLength(1);
+      expect(d?.args).toContain("--keep-vars");
+      expect(d?.args).not.toContain("--secrets-file");
+      expect(vars(d).INGEST_WRITE_KEYS).toBeUndefined();
+      expect(ingest()?.secrets).toEqual(before?.secrets);
+      expect(ingest()?.config.vars).toEqual(before?.config.vars);
+      expect(fake.writeKeysText(N.worker.ingest)).toBe(OPERATOR);
+      const out = JSON.parse(res.stdout);
+      expect(out.credentials?.write_key).toBeUndefined();
+      expect(out.credentials_preserved).toContain("write_key");
+    },
+  );
+
+  it("init repair of an ingest Worker that lost its map: issues one as a var, with --keep-vars, other vars kept", async () => {
+    const { fake } = await live("variable");
+    const v = fake.workers.get(N.worker.ingest)?.config.vars as Record<string, string>;
+    delete v.INGEST_WRITE_KEYS;
+    const dry = await cf(fake, ["init", "--name", NAME, "--dry-run"]);
+    expect(dry.stdout).toContain("sets missing INGEST_WRITE_KEYS");
+    fake.calls.length = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--json"]);
+    expect(res.code, res.stderr).toBe(0);
+    const [d] = ingestDeploys(fake);
+    expect(d?.args).toContain("--keep-vars");
+    const issued = JSON.parse(res.stdout).credentials.write_key as string;
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ [issued]: "default" });
+    // The deploy replaced the Worker record, so read it again.
+    const after = fake.workers.get(N.worker.ingest)?.config.vars as Record<string, string>;
+    expect(after.QUOTA_DAILY_BYTES).toBe("5000000");
+    expect((await cf(fake, ["status", "--name", NAME])).code).toBe(0);
+  });
+
+  it("init with a map binding whose text is missing on settings GETs 1 and 3 keeps the map: no deploy, no PATCH", async () => {
+    const { fake } = await live("variable");
+    let gets = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--json"], {
+      fetch: async (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        const res = await fake.fetch(input, init);
+        if (
+          !u.endsWith(`/scripts/${N.worker.ingest}/settings`) ||
+          (init?.method ?? "GET") !== "GET"
+        )
+          return res;
+        gets++;
+        if (gets !== 1 && gets !== 3) return res;
+        const env = (await res.json()) as {
+          result: { bindings: { name: string; text?: string }[] };
+        };
+        for (const b of env.result.bindings) if (b.name === "INGEST_WRITE_KEYS") delete b.text;
+        return Response.json(env);
+      },
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout).credentials?.write_key).toBeUndefined();
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(OPERATOR);
+    expect(ingestDeploys(fake)).toEqual([]);
+    expect(fake.settingsPatches).toEqual([]);
+  });
+
+  it("init repair keeps a map that appears after discovery (hapsu keys import ran meanwhile) and issues no key", async () => {
+    const { fake } = await live("variable");
+    dropMap(fake);
+    let settingsGets = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--json"], {
+      fetch: async (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        if (
+          u.endsWith(`/scripts/${N.worker.ingest}/settings`) &&
+          (init?.method ?? "GET") === "GET"
+        ) {
+          // The 2nd read is the repair's, after discovery found no map: the map is back now.
+          if (++settingsGets === 2) {
+            const v = fake.workers.get(N.worker.ingest)?.config.vars as Record<string, string>;
+            v.INGEST_WRITE_KEYS = OPERATOR;
+          }
+        }
+        return fake.fetch(input, init);
+      },
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(settingsGets).toBeGreaterThanOrEqual(2);
+    expect(fake.writeKeysText(N.worker.ingest)).toBe(OPERATOR);
+    expect(JSON.parse(res.stdout).credentials?.write_key).toBeUndefined();
+    for (const d of ingestDeploys(fake)) {
+      expect(d.args).toContain("--keep-vars");
+      expect(
+        (d.config?.vars as Record<string, string> | undefined)?.INGEST_WRITE_KEYS,
+      ).toBeUndefined();
+      expect(d.config?.vars).toBeDefined();
+    }
+  });
+
+  it.each([
+    ["variable", []],
+    ["variable", ["--only", "ingest"]],
+    ["secret", []],
+    ["secret", ["--only", "ingest"]],
+  ] as const)(
+    "upgrade (%s map, %j): --keep-vars, only marker and version vars sent, map byte-identical",
+    async (where, extra) => {
+      const { fake, ingest } = await live(where);
+      const before = ingest();
+      const res = await cf(fake, [
+        "upgrade",
+        "--name",
+        NAME,
+        "--json",
+        "--verify-timeout",
+        "0",
+        ...extra,
+      ]);
+      expect(res.code, res.stderr).toBe(0);
+      const [d] = ingestDeploys(fake);
+      expect(ingestDeploys(fake)).toHaveLength(1);
+      expect(d?.args).toContain("--keep-vars");
+      expect(Object.keys(vars(d)).sort()).toEqual(
+        Object.keys(vars(d))
+          .filter((k) => k === "HAPSU_INSTANCE" || k === "HAPSU_RELEASE_VERSION")
+          .sort(),
+      );
+      expect(fake.writeKeysText(N.worker.ingest)).toBe(OPERATOR);
+      expect(ingest()?.secrets).toEqual(before?.secrets);
+    },
+  );
+
+  it("upgrade refuses an ingest Worker without a map instead of deploying it", async () => {
+    const { fake } = await live("variable");
+    dropMap(fake);
+    const res = await cf(fake, ["upgrade", "--name", NAME, "--json", "--verify-timeout", "0"]);
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.stdout).error).toContain("ingest variable INGEST_WRITE_KEYS");
+    expect(fake.calls).toEqual([]);
+  });
+
+  it.each([
+    ["variable", "2 keys (app: 1, web: 1)", { location: "variable", count: 2 }],
+    ["secret", "stored as a secret (not readable; run hapsu keys import", { location: "secret" }],
+  ] as const)("status shows the %s map as a count, never a key", async (where, text, json) => {
+    const { fake } = await live(where);
+    const plain = await cf(fake, ["status", "--name", NAME]);
+    expect(plain.code, plain.stderr).toBe(0);
+    expect(plain.stdout).toContain(text);
+    const out = await cf(fake, ["status", "--name", NAME, "--json"]);
+    expect(JSON.parse(out.stdout).write_keys).toMatchObject(json);
+    for (const r of [plain, out]) expect(r.stdout).not.toContain("hk_prod_");
+  });
+
+  it("status reports a missing map and the instance as incomplete", async () => {
+    const { fake } = await live("variable");
+    dropMap(fake);
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain("MISSING (ingest answers 503)");
+  });
 });

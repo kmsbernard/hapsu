@@ -13,6 +13,7 @@ describe("hapsu (top level)", () => {
     expect(res.stdout).toContain("upgrade ");
     expect(res.stdout).toContain("status ");
     expect(res.stdout).toContain("webhook ");
+    expect(res.stdout).toContain("keys ");
     expect(res.stdout).toContain("teardown ");
     expect(res.stdout).toContain("queue-delete-user");
     expect(res.stdout).toContain("tool ");
@@ -36,6 +37,8 @@ describe("hapsu (top level)", () => {
     [["init", "--help"], "The ingest Worker never receives a token"],
     [["help", "upgrade"], "hapsu upgrade [--name <instance>]"],
     [["upgrade", "--help"], "--only <app>"],
+    [["help", "keys"], "hapsu keys import [--name <instance>]"],
+    [["keys", "--help"], "anyone with Workers read access"],
     [["help", "status"], "hapsu status [--name <instance>]"],
     [["status", "--help"], "--hours <n>"],
     [["help", "webhook"], "hapsu webhook add <source>"],
@@ -73,7 +76,7 @@ describe("hapsu (top level)", () => {
     expect(res.stderr).toContain('unknown command "cf"');
   });
 
-  it.each(["init", "upgrade", "status", "webhook", "teardown"] as const)(
+  it.each(["init", "upgrade", "status", "webhook", "keys", "teardown"] as const)(
     "%s help prints usage on stdout and exits 0",
     async (cmd) => {
       const res = await run([cmd, "help"]);

@@ -23,6 +23,48 @@ import { BUCKET_MARKER_KEY, workerMarkerProblem } from "./marker.ts";
 import { fetchPipelineDrops, formatPipelineDrops, pipelineDropsJson } from "./metrics.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
 import { webhookSourcesFromSecrets } from "./webhook.ts";
+import { keysPerProject, parseWriteKeyMap, type WriteKeysState } from "./write-keys.ts";
+
+/**
+ * The write-key row of `hapsu status` (issue #320): a count per project, never a key, since
+ * status output (and `--json`) often lands in CI logs. `hapsu keys list` shows the keys.
+ */
+export function writeKeysSummary(
+  state: WriteKeysState,
+  instance: string,
+): { readonly text: string; readonly json: Record<string, unknown> } {
+  switch (state.kind) {
+    case "absent":
+      return { text: "MISSING (ingest answers 503)", json: { location: "absent", count: 0 } };
+    case "unreadable":
+      return {
+        text: "unknown (Worker settings not readable)",
+        json: { location: "unreadable", count: null },
+      };
+    case "secret":
+      return {
+        text: `stored as a secret (not readable; run hapsu keys import --name ${instance})`,
+        json: { location: "secret", count: null },
+      };
+    case "variable": {
+      let projects: [string, number][];
+      try {
+        projects = keysPerProject(parseWriteKeyMap(state.text));
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        return {
+          text: `INVALID: ${why} (ingest answers 503)`,
+          json: { location: "variable", count: null, error: why },
+        };
+      }
+      const count = projects.reduce((n, [, c]) => n + c, 0);
+      return {
+        text: `${count} key${count === 1 ? "" : "s"} (${projects.map(([p, c]) => `${p}: ${c}`).join(", ")})`,
+        json: { location: "variable", count, projects: Object.fromEntries(projects) },
+      };
+    }
+  }
+}
 
 async function health(
   io: Io,
@@ -358,6 +400,8 @@ export async function runStatus(
     quota?.name || `${n.worker.ingest} ${QUOTA_CLASS}`,
     quota ? "yes (Durable Object, per write key)" : "MISSING",
   ]);
+  const writeKeys = writeKeysSummary(s.writeKeys, n.instance);
+  if (s.workers.ingest) rows.push(["write keys", n.worker.ingest, writeKeys.text]);
   const webhookSources = webhookSourcesFromSecrets(s.workers.ingest?.secrets ?? []);
   rows.push([
     "webhooks",
@@ -448,7 +492,7 @@ export async function runStatus(
   };
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, ownership: ownershipJson, urls, domains: domainsJson, access: accessJson, workers, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, ownership: ownershipJson, urls, domains: domainsJson, access: accessJson, workers, write_keys: writeKeys.json, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
     const displayRows = [...rows, importRow];

@@ -53,8 +53,8 @@ async function initInstance(fake: FakeCloudflare) {
 }
 
 describe("hapsu webhook add revenuecat (D11)", () => {
-  it("keeps REQUIRED_SECRETS unchanged so webhook secrets remain optional", () => {
-    expect(REQUIRED_SECRETS.ingest).toEqual(["INGEST_WRITE_KEYS"]);
+  it("requires no ingest secret, so webhook secrets remain optional (write keys are a variable, #320)", () => {
+    expect(REQUIRED_SECRETS.ingest).toEqual([]);
   });
 
   it("generates a token, prompts for hidden signing secret, writes INGEST_WEBHOOK_REVENUECAT in one call, and never echoes the signing secret", async () => {

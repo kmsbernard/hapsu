@@ -186,7 +186,11 @@ describe("D8 browser-guided token creation in cf init", () => {
     );
     expect(mcpDeploy?.secrets?.BASIN_SQL_TOKEN).toBe(SQL_TOKEN);
     expect(jobsDeploy?.secrets?.HAPSU_CATALOG_TOKEN).toBe(DATA_TOKEN);
-    expect(Object.keys(ingestDeploy?.secrets ?? {})).toEqual(["INGEST_WRITE_KEYS"]);
+    // The public Worker gets no secret: its write keys are a plain-text variable (#320).
+    expect(ingestDeploy?.secrets).toBeUndefined();
+    expect(
+      typeof (ingestDeploy?.config?.vars as Record<string, unknown> | undefined)?.INGEST_WRITE_KEYS,
+    ).toBe("string");
 
     // Reproduce note reminds about env vars without ever leaking any token or account ID.
     expect(res.stdout).toContain("CLOUDFLARE_API_TOKEN");

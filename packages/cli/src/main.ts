@@ -2,6 +2,8 @@ import { AUTH_HELP, authCommand } from "./commands/auth.ts";
 import {
   INIT_HELP,
   initCommand,
+  KEYS_HELP,
+  keysCommand,
   STATUS_HELP,
   statusCommand,
   TEARDOWN_HELP,
@@ -57,6 +59,11 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     summary: "Connect a third-party webhook source (e.g. webhook add revenuecat)",
     help: WEBHOOK_HELP,
     run: webhookCommand,
+  },
+  keys: {
+    summary: "Manage the ingest Worker's write keys (import)",
+    help: KEYS_HELP,
+    run: keysCommand,
   },
   teardown: {
     summary: "Permanently remove all Cloudflare resources for an instance",

@@ -6,6 +6,7 @@ import type { Snapshot } from "./instance.ts";
 import { type App, type InstanceNames, TABLES, type Table } from "./naming.ts";
 import type { DeploySource } from "./source.ts";
 import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
+import { parseWriteKeyMap, WRITE_KEYS_BINDING } from "./write-keys.ts";
 
 export function existingStreamIds(snapshot: Snapshot, names: InstanceNames): Record<Table, string> {
   const streamIds = {} as Record<Table, string>;
@@ -40,6 +41,38 @@ export class DeployWorkerError extends Error {
   }
 }
 
+/**
+ * The ingest Worker's write keys are a plain-text variable, and `wrangler deploy` without
+ * `--keep-vars` deletes every remote variable the config does not name: all SDK traffic then
+ * gets 503 config_error within seconds (live 2026-12-16, issue #320). So an ingest deploy
+ * either keeps the remote vars or carries the map itself (a brand-new Worker).
+ */
+export function assertIngestKeysKept(app: App, config: Record<string, unknown>, keepVars: boolean) {
+  if (app !== "ingest") return;
+  const vars = (config.vars ?? {}) as Record<string, unknown>;
+  const map = vars[WRITE_KEYS_BINDING];
+  if (map !== undefined) {
+    // A map in the config replaces the remote one even with --keep-vars: it must be servable.
+    if (typeof map !== "string")
+      throw new Error(
+        `internal: refusing to deploy ${String(config.name)}: ${WRITE_KEYS_BINDING} is not a string`,
+      );
+    try {
+      parseWriteKeyMap(map);
+    } catch (err) {
+      throw new Error(
+        `internal: refusing to deploy ${String(config.name)}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return;
+  }
+  if (!keepVars) {
+    throw new Error(
+      `internal: refusing to deploy ${String(config.name)} without --keep-vars: it would delete ${WRITE_KEYS_BINDING} (every write key)`,
+    );
+  }
+}
+
 export async function deployWorker(
   wrangler: WranglerRunner,
   source: DeploySource,
@@ -50,6 +83,8 @@ export async function deployWorker(
   /** `keepVars` (default: when no secrets are given) keeps remote vars the config does not name. */
   options: { readonly keepVars?: boolean } = {},
 ): Promise<void> {
+  const keepVars = options.keepVars ?? !secrets;
+  assertIngestKeysKept(app, config, keepVars);
   source.prepareApp?.(app);
   const dir = mkdtempSync(join(tmpdir(), "hapsu-deploy-"));
   // `init` ends with process.exit() on Ctrl+C, SIGTERM and SIGHUP, which skips `finally`. The
@@ -68,7 +103,7 @@ export async function deployWorker(
         "-c",
         configPath,
         ...(secrets ? ["--secrets-file", secretsPath] : []),
-        ...((options.keepVars ?? !secrets) ? ["--keep-vars"] : []),
+        ...(keepVars ? ["--keep-vars"] : []),
         ...(app === "jobs" ? ["--containers-rollout", "immediate"] : []),
       ],
       { cwd: source.appDir(app), timeoutMs: 900_000, sleep: io.sleep },

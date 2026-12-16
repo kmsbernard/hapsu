@@ -337,6 +337,7 @@ describe("Stage 2: InitSession verify-before-commit & P0-2 Option A swap guard",
         domains: [],
         accessApps: [],
         accessReadable: true,
+        writeKeys: { kind: "absent" },
         mcpAccessAud: null,
       },
     });
