@@ -188,7 +188,7 @@ Independent review: pending
 
 ## Follow-up: repeat import after the load filter (#310)
 
-Run on 2026-12-16 after [PR #312](https://github.com/kmsbernard/hapsu/pull/312) merged. That change makes the load drop staged rows whose `event_id` is already stored for that day and table, and `--verify` now fails when imported rows outnumber distinct `event_id`s on a day. Owner decision (relayed 2026-12-16): the same 5-day window imported twice on one temporary instance, about 0.05 USD, stop at 0.10 USD, and no Mixpanel run. Same source (`posthog/sample`), the same window and the same command as runs 1 and 2 above (`--from 2026-11-05 --to 2026-11-09 --no-watermark`, default batching and look-back), each followed by `--verify`. CLI, Workers and jobs image from `main` at `cde0185` (`hapsu init --disposable --teardown-on-failure --source repo`). No live traffic was sent, apart from the two `hapsu init` check events, which are on 2026-12-16, outside the window.
+Run on 2026-12-16 after [PR #312](https://github.com/kmsbernard/hapsu/pull/312) merged. That change makes the load drop staged rows whose `event_id` is already stored for that day and table, and `--verify` now fails when imported `events` rows outnumber distinct `event_id`s on a day (the copies check reads the `events` table only). Owner decision (relayed 2026-12-16): the same 5-day window imported twice on one temporary instance, about 0.05 USD, stop at 0.10 USD, and no Mixpanel run. Same source (`posthog/sample`), the same window and the same command as runs 1 and 2 above (`--from 2026-11-05 --to 2026-11-09 --no-watermark`, default batching and look-back), each followed by `--verify`. CLI, Workers and jobs image from `main` at `cde0185` (`hapsu init --disposable --teardown-on-failure --source repo`). No live traffic was sent, apart from the two `hapsu init` check events, which are on 2026-12-16, outside the window.
 
 ### Preflight failure on the first instance
 
@@ -225,8 +225,8 @@ Compared with the #73 runs: the stage step took 495 to 517 s against 422 to 433 
 | `identity_edges` physical / distinct `event_id` | 2,632 / 2,632 (per day 502, 543, 539, 609, 439) | 2,634 / 2,634 (502, 543, 539, 611, 439) | +2 / +2 |
 
 - **Already-stored IDs on the same day:** run 2 added **0** physical rows in both tables. Physical equals distinct on every day in both tables after each run.
-- **IDs moved to another receive day:** 157 `event_id`s now have exactly two rows each, on two different days. Run 1 had none (physical = distinct over the window), so run 2 added all 157 second copies. PostHog's second export put these events on another receive day (`created_at`), and the filter checks per receive day: that is the limit stated in spec 6.9 Repeatable. The new `--verify` copies check also works per day, so it does not count them. 0 edges moved.
-- **New IDs from run 2 (export differences, as in #310):** 36 events and 2 edges were only in run 2's export, and 28 events only in run 1's (883,952 + 883,960 − 883,988). The 193 event rows run 2 added are those 36 new IDs plus the 157 moved IDs. Before the filter, run 2 of #73 added 856,277 event rows and 1,111 edge rows.
+- **IDs moved to another receive day:** 157 `event_id`s now have exactly two rows each, on two different days. Run 1 had none (physical = distinct over the window), so run 2 added all 157 second copies. PostHog's second export put these events on another receive day (`created_at`), and the filter checks per receive day: that is the limit stated in spec 6.9 Repeatable. The new `--verify` copies check also works per day and reads imported `events` only, so it does not count them. 0 edges moved (from the per-table counts above).
+- **New IDs from run 2 (export differences, as in #310):** 36 new event IDs (883,988 − 883,952) and 2 new edge rows (2,634 − 2,632) came only from run 2's export. 28 event IDs were only in run 1's export (883,988 − 883,960), and 883,924 were in both (883,952 + 883,960 − 883,988). 883,988 is Hapsu's `COUNT(DISTINCT event_id)` over the whole window after run 2. 883,952 and 883,960 are the events each run accepted, which equal the verifier's exported-distinct totals; the verifier sums distinct counts by day and event name, so these two are window-wide distinct only if an export holds each `uuid` once, which is inferred from PostHog returning one copy per `uuid`, not measured. The 193 event rows run 2 added are those 36 new IDs plus the 157 moved IDs. Before the filter, run 2 of #73 added 856,277 event rows and 1,111 edge rows.
 
 ### `--verify`
 
@@ -236,20 +236,35 @@ Compared with the #73 runs: the stage step took 495 to 517 s against 422 to 433 
 | (day, event name) pairs / source events in PostHog | 798 / 887,834 | 798 / 887,834 |
 | Exported distinct / in Hapsu | 883,952 / 883,952 | 883,960 / 884,145 |
 | Mismatches / surplus / explained loss | 0 / 0 / 0 | 0 / 7 / 0 |
-| Copies (new check, days with more imported rows than IDs) | **0** | **0** |
+| Copies (new check: days whose imported `events` rows outnumber their IDs) | **0** | **0** |
 | Export omissions | 3,882 (0.44%) | 3,689 (0.42%) |
 
-This is the first live run of the new copies query against Basin SQL. It ran on both verifies and found 0 copies, matching the per-day counts above.
+This is the first live run of the new copies query against Basin SQL. It ran on both verifies and found 0 days with copies in imported `events`, matching the per-day counts above. It does not read `identity_edges`; the edge result comes from the per-table counts.
 
-### Result against the owner's pass criteria
+### Result against spec 6.9 and the owner's criteria
 
 | Criterion | Result |
 |---|---|
 | Run 2 adds 0 physical `events` and 0 `identity_edges` rows for event IDs already stored | **Met per day and table**, the key the filter uses: 0 in both tables. Across days, 157 event rows were added whose ID was already stored on another receive day (the stated cross-day limit); 0 such edge rows |
 | Physical = distinct for both tables after each run | **Met per day** for both tables after both runs, and over the window for `identity_edges`. Over the window, `events` after run 2 has 884,145 rows for 883,988 IDs: the same 157 |
-| `--verify` passes on both runs | **Met**, with 0 copies on both |
+| `--verify` passes on both runs | **Met**, with 0 copies in imported `events` on both |
+| Spec 6.9 Repeatable, changed export (after #312): only `event_id`s not yet stored for each day and table are added | **Met**: all 195 added rows are IDs not yet stored for their day and table, the 157 cross-day copies included |
+| Spec 6.9 Repeatable, unchanged export: a second run adds 0 rows | **Not tested**: PostHog's export changed between the two runs |
 
-So the fix works as decided and specified: physical growth on an explicit-window rerun fell from 856,277 to 193 event rows and from 1,111 to 2 edge rows. Spec 6.9's literal repeatability check ("a second run adds 0 rows") is still not met while PostHog's export changes between runs. Of the 195 rows added, 38 are new IDs, and 157 are copies on another day that the per-day filter is specified not to catch. Whether that is acceptable is for the owner to decide on #310 and #73.
+So the fix works as decided and specified, and the changed-export run meets the current spec 6.9 rule: physical growth on an explicit-window rerun fell from 856,277 to 193 event rows and from 1,111 to 2 edge rows. The rows added are 36 new event IDs, 2 new edge rows, and 157 copies on another receive day, which the per-day rule allows. The unconditional target "a second run adds 0 rows", from #73 and from the owner's criteria for this run, is not met because of those 157 copies. The owner's decision on the cross-day copies (#310) is pending; this report does not decide it either way.
+
+### PostHog-side copies (read-only HogQL, 2026-12-16)
+
+After the run, three read-only HogQL queries on `posthog/sample` (no export) grouped events received from 2026-11-03 to 2026-11-11 by `uuid`, keeping each `uuid` with more than one copy and at least one copy received in the window (UTC).
+
+Measured:
+- 1,634 `uuid`s have more than one stored copy: 1,598 have 2 and 36 have 3.
+- Gap between the earliest and latest `created_at` of a `uuid`: never under 1 min. 191 are from 1 min to 1 h, 1,202 from 1 h to 1 day and 241 over 1 day.
+- By UTC receive day: 885 have all copies on the same day, and 749 have copies on different days (574 one day apart, 102 two, 40 three, 18 four, 12 five and 3 six). Gaps of several days may be undercounted at the scan bounds.
+- Event name, `distinct_id` and ten standard PostHog SDK properties (session, library and version, URL, screen, insert and device IDs, app version, OS, anonymous ID) are identical across copies for all 1,634. HogQL refuses to compare the whole `properties` column, so other keys were not compared.
+- `timestamp` differs between copies for all 1,634. The gap is under 1 s for 454, 1 s to 1 min for 837, 1 min to 1 h for 152 and 1 h to 1 day for 191. The timestamps fall on the same UTC day for 1,590. For 1,467 the `timestamp` gap is smaller than the `created_at` gap. The later-received copy has the earlier `timestamp` for 690.
+
+Inferred, not measured: the copies are the same client event received again hours or days later, with PostHog computing `timestamp` anew at each receive. PostHog keeps them as separate rows, and the file export returns one copy per `uuid`. The 157 cross-day IDs of this rerun fit as a subset of the 749, and the 153 same-day pairs of #73 as a subset of the 885. IDs were not matched, because the instance was torn down.
 
 ### Cost
 
