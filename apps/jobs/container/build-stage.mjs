@@ -6,7 +6,7 @@
 // (`@hapsu/core`, `@hapsu/schema`, `@hapsu/ingest` stored PostHog normalizer, `@hapsu/mcp` Basin SQL
 // client, and shared import helpers) are bundled into one ~1 MB file.
 
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,3 +30,8 @@ await build({
   legalComments: "none",
   logLevel: "warning",
 });
+
+// The image runs as a non-root user, and the file mode is copied into the image as it is on disk.
+// Under a strict umask (077) esbuild writes the file as 0600 and the stager fails with EACCES (#73
+// rehearsal), so the mode is set explicitly.
+chmodSync(outFile, 0o644);

@@ -320,7 +320,7 @@ Explicit prerequisites before building the new import CLI (all small, clean gene
 3. **`hapsu-jobs` Worker & `ImportWorkflow`:** Add `node-stage` exec runner, least-privilege `POSTHOG_API_KEY` env + redaction, remote `ImportWorkflow` (`import` & `verify`), Step 0 rollback, run lock, orphan sweep, empty-batch handling, `lease_busy` backoff + unit tests.
 4. **Shared DX primitive extensions (§5.5):** Update `wait-controller`, `ui`, `tokens-guide`, `context`, `blockers`, `api`, `upgrade`, `status` + unit tests.
 5. **Thin, resilient Import CLI (§5):** Implement Phases A–E, auto-read `PRIVACY_*`, region auto-detection, `--attach`/`--verify`/`--cancel`/`--dry-run`/`--cleanup-secret`, `RemediationJson` + unit tests.
-6. **Live remote rehearsal (PoC 6 / X5):** Run full 365-day remote import + live ingest coexistence + `--verify` + `--cleanup-secret`, verify all 5 §6.9 acceptance criteria, update `docs/guides/migrating-from-posthog.md`.
+6. **Live remote rehearsal (X5, #73):** Replaced by a short run on the busiest days of a real project (owner, 2026-12-16; PoC 6 was removed in #219). Run on 2026-12-16: remote import + live ingest coexistence + `--verify` + a second run; results per §6.9 check in `docs/evidence/posthog-import-rehearsal.md`.
 7. **Follow-up PR:** Add `GdprWorkflow` bounded wait when `lease.kind === "import"` (`1m × 30`).
 
 ---

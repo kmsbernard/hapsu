@@ -125,7 +125,7 @@ Files inside the state directory:
 
 - Write probes **only** to `scratch`. Never send probes to `seeded` or `sample`.
 - `seeded` is written exclusively by `pnpm harness seed <service>`.
-- `sample` is strictly read-only. Raw exports never leave `samples/` and must never be committed or logged; only the audited allowlisted shape inventory (`harness/services/<service>/sample-inventory.json`) may be committed.
+- `sample` is read-only for data (`posthog/sample` may receive the batch-export runs of an import rehearsal; owner, 2026-12-16, see `AGENTS.md`). Raw exports never leave `samples/` and must never be committed or logged; only the audited allowlisted shape inventory (`harness/services/<service>/sample-inventory.json`) may be committed.
 - Never copy vendor credentials or account IDs into the repo, logs, reports, or PR descriptions.
 
 ---
