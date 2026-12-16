@@ -7,7 +7,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { CloudflareApi } from "@hapsu/cli/src/cf/api.ts";
+import { ApiError, CloudflareApi } from "@hapsu/cli/src/cf/api.ts";
 import {
   APPS,
   belongsTo as belongsToInstance,
@@ -227,7 +227,11 @@ async function cfApiRequest<T>(
       body,
     );
   } catch (err) {
-    throw new Error(redactor.scrubText(err instanceof Error ? err.message : String(err)));
+    const message = redactor.scrubText(err instanceof Error ? err.message : String(err));
+    // Keep the HTTP status (0 = network error) so pollers can tell transient from permanent.
+    throw err instanceof ApiError
+      ? new ApiError(message, err.status, err.codes)
+      : new Error(message);
   }
 }
 /**
@@ -257,7 +261,24 @@ export async function triggerWorkflow(
   return typeof result?.id === "string" && result.id.length > 0 ? result.id : instanceId;
 }
 
-/** Polls `GET /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}` until terminal. */
+/** Status-poll attempts per poll when Cloudflare answers 5xx or the request fails on the network. */
+export const WORKFLOW_POLL_ATTEMPTS = 3;
+/** Wait between those attempts. */
+export const WORKFLOW_POLL_RETRY_MS = 5_000;
+
+/** A 5xx response or a network error (status 0); a 4xx is not transient here. */
+function isTransientPollError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 0 || err.status >= 500);
+}
+
+/**
+ * Polls `GET /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}` until terminal.
+ *
+ * On top of the shared transport's own retries, a poll that still ends in a 5xx or a network error
+ * is retried up to {@link WORKFLOW_POLL_ATTEMPTS} attempts, {@link WORKFLOW_POLL_RETRY_MS} apart,
+ * but never past `timeoutMs`. A 4xx fails at once. A terminal status (including `errored` and
+ * `terminated`) is returned at once for the caller to judge.
+ */
 export async function waitWorkflowInstance(
   fetchImpl: typeof fetch,
   accountId: string,
@@ -275,17 +296,40 @@ export async function waitWorkflowInstance(
 ): Promise<WorkflowInstance> {
   const startedAt = options.now().getTime();
   let lastLine = "";
+  const deadlineAt = startedAt + options.timeoutMs;
   for (;;) {
-    const inst = await cfApiRequest<WorkflowInstance>(
-      fetchImpl,
-      accountId,
-      token,
-      "GET",
-      `/workflows/${workflowName}/instances/${instanceId}`,
-      undefined,
-      options.sleep,
-      options.redactor,
-    );
+    let inst: WorkflowInstance;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        inst = await cfApiRequest<WorkflowInstance>(
+          fetchImpl,
+          accountId,
+          token,
+          "GET",
+          `/workflows/${workflowName}/instances/${instanceId}`,
+          undefined,
+          options.sleep,
+          options.redactor,
+        );
+        break;
+      } catch (err) {
+        if (!isTransientPollError(err)) throw err;
+        const message = (err as Error).message;
+        if (attempt >= WORKFLOW_POLL_ATTEMPTS) {
+          throw new Error(`${message} (status poll failed ${attempt} of ${attempt} attempts)`);
+        }
+        if (options.now().getTime() + WORKFLOW_POLL_RETRY_MS >= deadlineAt) {
+          throw new Error(
+            `${message} (status poll failed ${attempt} of ${WORKFLOW_POLL_ATTEMPTS} attempts; ` +
+              `no retry past the ${Math.round(options.timeoutMs / 1000)}s workflow timeout)`,
+          );
+        }
+        options.log?.(
+          `${workflowName} ${instanceId}: status poll attempt ${attempt} of ${WORKFLOW_POLL_ATTEMPTS} failed, retrying in ${WORKFLOW_POLL_RETRY_MS / 1000}s: ${message}`,
+        );
+        await options.sleep(WORKFLOW_POLL_RETRY_MS);
+      }
+    }
     const status = inst?.status ?? "unknown";
     const steps = (inst?.steps ?? []).filter((s) => s.type === "step");
     const done = steps.filter((s) => s.success !== null && s.success !== undefined).length;

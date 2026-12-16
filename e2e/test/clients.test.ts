@@ -4,6 +4,8 @@ import {
   buildIngestFixture,
   listInstanceResources,
   triggerWorkflow,
+  WORKFLOW_POLL_ATTEMPTS,
+  WORKFLOW_POLL_RETRY_MS,
   waitWorkflowInstance,
 } from "../src/clients.ts";
 import { Redactor } from "../src/redact.ts";
@@ -93,6 +95,126 @@ describe("shared Cloudflare transport", () => {
     expect(delays).toHaveLength(1);
     expect(delays[0]).toBeGreaterThanOrEqual(250);
     expect(delays[0]).toBeLessThanOrEqual(500);
+  });
+});
+
+describe("Workflow status poll retry (#308)", () => {
+  const internalError = () =>
+    Response.json(
+      {
+        success: false,
+        errors: [{ code: 10001, message: "workflows.api.error.internal_server" }],
+      },
+      { status: 500 },
+    );
+  const instance = (status: string) => Response.json({ success: true, result: { status } });
+
+  /** The shared transport retries each request itself; a single-attempt `fetch` sequence is
+   * driven per poll here by answering every transport attempt the same way. */
+  function harness(answer: (poll: number) => Response | Error, timeoutMs = 600_000) {
+    let clock = 0;
+    let poll = 0;
+    const pollSleeps: number[] = [];
+    const lines: string[] = [];
+    let current: Response | Error | undefined;
+    const fetchImpl: typeof fetch = async () => {
+      current ??= answer(++poll);
+      if (current instanceof Error) throw current;
+      // A fresh Response per transport attempt; clones of one body can stall each other.
+      return new Response(await current.clone().text(), {
+        status: current.status,
+        headers: current.headers,
+      });
+    };
+    const run = () =>
+      waitWorkflowInstance(fetchImpl, ACCOUNT, TOKEN, "cleanup", "run", {
+        timeoutMs,
+        pollMs: 10_000,
+        now: () => new Date(clock),
+        sleep: async (ms) => {
+          // Only the poll loop's own waits move the clock and start the next poll; the
+          // transport's jittered backoff (< 5s) stays out so the deadline maths is exact.
+          if (ms === WORKFLOW_POLL_RETRY_MS || ms === 10_000) {
+            clock += ms;
+            pollSleeps.push(ms);
+            current = undefined;
+          }
+        },
+        redactor,
+        log: (line) => lines.push(line),
+      });
+    return { run, pollSleeps, lines, polls: () => poll };
+  }
+
+  it("passes when a 500 is followed by success", async () => {
+    const h = harness((n) => (n === 1 ? internalError() : instance("complete")));
+    const result = await h.run();
+    expect(result.status).toBe("complete");
+    expect(h.polls()).toBe(2);
+    expect(h.pollSleeps).toEqual([WORKFLOW_POLL_RETRY_MS]);
+    expect(h.lines.some((l) => /status poll attempt 1 of 3 failed/.test(l))).toBe(true);
+  });
+
+  it("fails with the last error and the attempt count after repeated 5xx", async () => {
+    const h = harness(() => internalError());
+    await expect(h.run()).rejects.toThrow(
+      /HTTP 500 \(10001 workflows\.api\.error\.internal_server\).*status poll failed 3 of 3 attempts/,
+    );
+    expect(h.polls()).toBe(WORKFLOW_POLL_ATTEMPTS);
+  });
+
+  it("retries a network error", async () => {
+    const h = harness((n) =>
+      n === 1
+        ? new TypeError("fetch failed", {
+            cause: Object.assign(new Error("socket closed"), { code: "ECONNRESET" }),
+          })
+        : instance("complete"),
+    );
+    const result = await h.run();
+    expect(result.status).toBe("complete");
+    expect(h.polls()).toBe(2);
+  });
+
+  it("fails a 4xx at once without retry", async () => {
+    const h = harness(() =>
+      Response.json(
+        { success: false, errors: [{ code: 10007, message: "instance not found" }] },
+        { status: 404 },
+      ),
+    );
+    await expect(h.run()).rejects.toThrow(/HTTP 404/);
+    expect(h.polls()).toBe(1);
+    expect(h.pollSleeps).toEqual([]);
+  });
+
+  it.each(["errored", "terminated"])("returns a %s Workflow at once", async (status) => {
+    const h = harness(() => instance(status));
+    const result = await h.run();
+    expect(result.status).toBe(status);
+    expect(h.polls()).toBe(1);
+    expect(h.pollSleeps).toEqual([]);
+  });
+
+  it("resets the attempt count after a good poll", async () => {
+    const answers = ["500", "running", "500", "500", "complete"];
+    const h = harness((n) => {
+      const a = answers[n - 1] ?? "complete";
+      return a === "500" ? internalError() : instance(a);
+    });
+    const result = await h.run();
+    expect(result.status).toBe("complete");
+    expect(h.polls()).toBe(5);
+  });
+
+  it("never retries past the workflow timeout", async () => {
+    // 7s budget: the first retry wait (5s) fits, a second would end at 10s+ and does not.
+    const h = harness(() => internalError(), 7_000);
+    await expect(h.run()).rejects.toThrow(
+      /HTTP 500.*status poll failed 2 of 3 attempts; no retry past the 7s workflow timeout/,
+    );
+    expect(h.polls()).toBe(2);
+    expect(h.pollSleeps).toEqual([WORKFLOW_POLL_RETRY_MS]);
   });
 });
 
