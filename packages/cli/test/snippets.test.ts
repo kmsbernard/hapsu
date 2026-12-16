@@ -81,16 +81,14 @@ describe("hapsu init credential rotation note", () => {
   const out = render();
 
   it("uses npx wrangler so no global install is needed", () => {
-    expect(out).toContain(
-      `npx wrangler secret put INGEST_WRITE_KEYS --name ${names.worker.ingest}`,
-    );
     expect(out).toContain(`npx wrangler secret put MCP_AUTH_TOKENS --name ${names.worker.mcp}`);
     expect(out).not.toMatch(/^\s+wrangler secret put/m);
   });
 
-  it("warns that INGEST_WRITE_KEYS replaces the whole map", () => {
-    expect(out).toContain("INGEST_WRITE_KEYS replaces the whole map");
-    expect(out).toContain("paste every key you still use");
+  it("never tells the operator to put the write keys in a secret (#320)", () => {
+    expect(out).not.toContain("secret put INGEST_WRITE_KEYS");
+    expect(out).toContain(`INGEST_WRITE_KEYS\nvariable on ${names.worker.ingest}`);
+    expect(out).toContain("anyone with Workers read access");
   });
 
   it("links the operations rotation runbook", () => {

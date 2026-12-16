@@ -98,6 +98,7 @@ import {
 import { runTeardown } from "./teardown.ts";
 import { CancelledError, type SpinnerHandle, type WizardUi } from "./ui.ts";
 import { runWranglerWithRetry, tail } from "./wrangler.ts";
+import { hasWriteKeys, serializeWriteKeyMap, WRITE_KEYS_BINDING } from "./write-keys.ts";
 
 export { formatBytes, quotaSummary };
 
@@ -176,12 +177,21 @@ export interface IssuedCredentials {
 
 type CredentialName = keyof IssuedCredentials;
 
-/** Where each credential lives, for upload, preservation and rotation hints. */
+/**
+ * Where each credential lives, for upload, preservation and rotation hints. The write keys are
+ * the plain-text variable INGEST_WRITE_KEYS (issue #320); the MCP token is a Worker secret.
+ */
 const CREDENTIAL = {
-  write_key: { app: "ingest", secret: "INGEST_WRITE_KEYS", label: "Write key" },
-  mcp_token: { app: "mcp", secret: "MCP_AUTH_TOKENS", label: "MCP token" },
-} as const satisfies Record<CredentialName, { app: App; secret: string; label: string }>;
+  write_key: { app: "ingest", binding: WRITE_KEYS_BINDING, label: "Write key" },
+  mcp_token: { app: "mcp", binding: "MCP_AUTH_TOKENS", label: "MCP token" },
+} as const satisfies Record<CredentialName, { app: App; binding: string; label: string }>;
 const CREDENTIAL_NAMES = Object.keys(CREDENTIAL) as readonly CredentialName[];
+
+/** True when a deploy of the credential's Worker would issue that credential. */
+function credentialMissing(s: Snapshot, name: CredentialName): boolean {
+  if (name === "write_key") return !hasWriteKeys(s.writeKeys);
+  return missingSecrets(s, CREDENTIAL[name].app).includes(CREDENTIAL[name].binding);
+}
 
 interface Ctx {
   readonly o: InitOptions;
@@ -206,11 +216,9 @@ function issuedCredentials(ctx: Ctx): IssuedCredentials | undefined {
   };
 }
 
-/** The credentials whose Worker exists in `s` and has the secret set. */
+/** The credentials whose Worker exists in `s` and holds them. */
 function credentialsIn(s: Snapshot): CredentialName[] {
-  return CREDENTIAL_NAMES.filter(
-    (name) => !missingSecrets(s, CREDENTIAL[name].app).includes(CREDENTIAL[name].secret),
-  );
+  return CREDENTIAL_NAMES.filter((name) => !credentialMissing(s, name));
 }
 
 /** What a finished init kept. Only valid once every Worker exists; a failed run uses `found`. */
@@ -232,12 +240,13 @@ function keptCredentialsNote(names: InstanceNames, kept: readonly CredentialName
     .map((name) => (name === "write_key" ? "write keys" : "MCP token"))
     .join(" and ");
   const commands = kept.map((name) => {
-    const { app, secret } = CREDENTIAL[name];
-    const hint = name === "write_key" ? '   # replaces every key: {"<key>":"<project>"}' : "";
-    return `  npx wrangler secret put ${secret} --name ${names.worker[app]}${hint}\n`;
+    const { app, binding } = CREDENTIAL[name];
+    return name === "write_key"
+      ? `  write keys: the ${binding} variable on ${names.worker[app]} (a secret on instances made before 0.1.0-rc.6: run hapsu keys import --name ${names.instance} once)\n`
+      : `  npx wrangler secret put ${binding} --name ${names.worker[app]}\n`;
   });
   return (
-    `The existing ${what} ${kept.includes("write_key") ? "were" : "was"} kept and cannot be shown again. If one is lost, replace it:\n` +
+    `The existing ${what} ${kept.includes("write_key") ? "were" : "was"} kept. If one is lost:\n` +
     commands.join("")
   );
 }
@@ -255,14 +264,14 @@ function keptCredentialsJson(names: InstanceNames, kept: readonly CredentialName
  */
 export function workerComplete(s: Snapshot, names: InstanceNames, app: App): boolean {
   if (s.workers[app] === undefined || missingSecrets(s, app).length > 0) return false;
-  if (app === "ingest") return quotaNamespace(s, names) !== undefined;
+  if (app === "ingest") return hasWriteKeys(s.writeKeys) && quotaNamespace(s, names) !== undefined;
   if (app === "jobs") return s.workflow && s.containerApps.length > 0;
   return true;
 }
 
 /** True when a deploy of the ingest Worker would issue a new write key. */
 export function issuesWriteKey(s: Snapshot): boolean {
-  return missingSecrets(s, "ingest").includes(CREDENTIAL.write_key.secret);
+  return credentialMissing(s, "write_key");
 }
 
 type StepKind = "create" | "deploy" | "verify";
@@ -424,7 +433,10 @@ function deployStep(app: App, names: InstanceNames): Step {
     done: (s) => workerComplete(s, names, app),
     planned: (s) => {
       if (s.workers[app] === undefined) return "deploy";
-      const missing = missingSecrets(s, app);
+      const missing = [
+        ...missingSecrets(s, app),
+        ...(app === "ingest" && issuesWriteKey(s) ? [WRITE_KEYS_BINDING] : []),
+      ];
       return `redeploy in place (${missing.length > 0 ? `sets missing ${missing.join(", ")}; ` : ""}other secrets and vars kept)`;
     },
     args: ({ snapshot }) => [
@@ -532,7 +544,8 @@ function secretsFor(ctx: Ctx, app: App): Record<string, string> {
   const { o, session, creds, snapshot } = ctx;
   switch (app) {
     case "ingest":
-      return { INGEST_WRITE_KEYS: JSON.stringify({ [creds.writeKey]: o.project }) };
+      // The write keys are a variable, not a secret (deploy() below, issue #320).
+      return {};
     case "mcp":
       return {
         BASIN_ACCOUNT_ID: o.accountId,
@@ -596,6 +609,16 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
       ),
     );
   }
+  // A Worker without a write-key map gets one, as a plain-text variable. A Worker that has one
+  // (variable, legacy secret, or unreadable) is never given another: --keep-vars keeps the
+  // variable and Wrangler keeps every secret, so live keys are never replaced.
+  const issueWriteKey = app === "ingest" && issuesWriteKey(ctx.snapshot);
+  if (issueWriteKey) {
+    config.vars = {
+      ...((config.vars ?? {}) as Record<string, unknown>),
+      [WRITE_KEYS_BINDING]: serializeWriteKeyMap({ [ctx.creds.writeKey]: o.project }),
+    };
+  }
   const required = secretsFor(ctx, app);
   // Sanity: what we upload is exactly what the Worker needs, and the public Worker gets no token.
   if (Object.keys(required).sort().join() !== [...REQUIRED_SECRETS[app]].sort().join()) {
@@ -604,7 +627,9 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
   // Wrangler keeps the secrets a deploy does not name, so upload only the missing ones.
   const missing = missingSecrets(ctx.snapshot, app);
   const secrets = Object.fromEntries(Object.entries(required).filter(([k]) => missing.includes(k)));
-  const issued = CREDENTIAL_NAMES.find((name) => CREDENTIAL[name].secret in secrets);
+  const issued = issueWriteKey
+    ? "write_key"
+    : CREDENTIAL_NAMES.find((name) => CREDENTIAL[name].binding in secrets);
   // Marked before the deploy so that an interrupt during it still shows the credential.
   if (issued) ctx.uploaded.add(issued);
   try {
@@ -618,13 +643,15 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
       { keepVars: redeploy },
     );
   } catch (err) {
-    // A failed or timed-out deploy may still have landed. The Worker lacked this secret before,
-    // so finding it now means the credential is live; if that cannot be read, assume it is.
+    // A failed or timed-out deploy may still have landed. The Worker lacked this credential
+    // before, so finding it now means it is live; if that cannot be read, assume it is.
     if (issued) {
+      const binding = CREDENTIAL[issued].binding;
       const landed = await ctx.session.api
-        .workerSecretNames(worker)
-        .then((found) => found.includes(CREDENTIAL[issued].secret))
-        .catch(() => true);
+        .workerSettingsBindings(worker)
+        .then((found) => found.some((b) => b.name === binding))
+        // 404: the Worker was never created, so nothing landed.
+        .catch((e: unknown) => !(e instanceof ApiError && e.status === 404));
       if (!landed) ctx.uploaded.delete(issued);
     }
     throw err;
@@ -829,6 +856,8 @@ async function verify(ctx: Ctx): Promise<string> {
     if (!s.workers[app]) gaps.push(`Worker ${o.names.worker[app]} missing`);
     else if (missingSecrets(s, app).length)
       gaps.push(`${o.names.worker[app]} lacks ${missingSecrets(s, app).join(", ")}`);
+    else if (app === "ingest" && !hasWriteKeys(s.writeKeys))
+      gaps.push(`${o.names.worker[app]} lacks ${WRITE_KEYS_BINDING}`);
   }
   if (!s.workflow) gaps.push(`Workflows ${o.names.workflows.join(", ")} not all present`);
   if (s.containerApps.length === 0) gaps.push("no container application for the jobs Worker");
@@ -1445,9 +1474,7 @@ async function applyInit(
       lines,
       quota: plan.quota,
       quotaKept: plan.quotaKept,
-      issues: CREDENTIAL_NAMES.filter((name) =>
-        missingSecrets(ctx.snapshot, CREDENTIAL[name].app).includes(CREDENTIAL[name].secret),
-      ),
+      issues: CREDENTIAL_NAMES.filter((name) => credentialMissing(ctx.snapshot, name)),
     };
   }
 
@@ -2104,7 +2131,7 @@ function renderInitResult(
         out.stdout(
           `Plan for ${o.names.instance} (nothing is created in a dry run):\n${result.lines.join("\n")}\n\n` +
             `Workers: ${APPS.map((a) => o.names.worker[a]).join(", ")}; Workflows ${o.names.workflows.join(", ")}.\n` +
-            "Secrets: ingest gets INGEST_WRITE_KEYS only; mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
+            "Secrets: ingest gets none (its write keys are the plain-text variable INGEST_WRITE_KEYS); mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
             "MCP_AUTH_TOKENS; jobs gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
             (keeps.length > 0
               ? "A Worker marked `exists, skip` is not changed; one redeployed in place gets only its missing secrets.\n"

@@ -25,11 +25,13 @@ import {
   TABLES,
   type Table,
 } from "./naming.ts";
+import { hasWriteKeys, type WriteKeysState, writeKeysState } from "./write-keys.ts";
 
 /** Secret names each Worker needs before it can serve (values are never read back). */
 export const REQUIRED_SECRETS: Readonly<Record<App, readonly string[]>> = {
-  // The public Worker gets its write keys and nothing else: no R2 or catalog token (brief 6.7).
-  ingest: ["INGEST_WRITE_KEYS"],
+  // The public Worker holds no secret it needs: no R2 or catalog token (brief 6.7). Its write
+  // keys are the plain-text variable INGEST_WRITE_KEYS (`Snapshot.writeKeys`, issue #320).
+  ingest: [],
   mcp: ["BASIN_ACCOUNT_ID", "BASIN_BUCKET", "BASIN_SQL_TOKEN", "MCP_AUTH_TOKENS"],
   jobs: ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"],
 };
@@ -78,6 +80,11 @@ export interface Snapshot {
   readonly accessReadError?: string;
   /** True when the reason is that Zero Trust is not set up, so there are no applications. */
   readonly zeroTrustOff?: boolean;
+  /**
+   * Where the ingest Worker's write-key map lives (absent when the Worker does not exist):
+   * the plain-text variable, a legacy secret, or nowhere.
+   */
+  readonly writeKeys: WriteKeysState;
   /** Value of the MCP Worker's `ACCESS_AUD` plain variable if configured, else null. */
   readonly mcpAccessAud: string | null;
   readonly subdomain: string | null;
@@ -157,6 +164,7 @@ export async function discover(
   ]);
   const workerStates: Partial<Record<App, WorkerState>> = {};
   let mcpAccessAud: string | null = null;
+  let writeKeys: WriteKeysState = { kind: "absent" };
   for (const app of APPS) {
     if (workers.includes(names.worker[app])) {
       const [secrets, bindingsResult] = await Promise.all([
@@ -171,6 +179,7 @@ export async function discover(
         marker: extractWorkerMarker(bindingsResult.bindings),
         markerReadable: bindingsResult.ok,
       };
+      if (app === "ingest") writeKeys = writeKeysState(bindingsResult.bindings, secrets);
       if (app === "mcp" && bindingsResult.bindings) {
         const audBinding = bindingsResult.bindings.find(
           (b) => b.type === "plain_text" && b.name === "ACCESS_AUD" && typeof b.text === "string",
@@ -216,6 +225,7 @@ export async function discover(
     accessReadable,
     ...(accessReadError ? { accessReadError } : {}),
     ...(zeroTrustOff ? { zeroTrustOff } : {}),
+    writeKeys,
     mcpAccessAud,
     subdomain,
   };
@@ -287,6 +297,7 @@ export function isComplete(snapshot: Snapshot, expectedInstance?: string): boole
       return (
         w !== undefined &&
         missingSecrets(snapshot, a).length === 0 &&
+        (a !== "ingest" || hasWriteKeys(snapshot.writeKeys)) &&
         w.markerReadable === true &&
         w.marker !== null &&
         (expectedInstance === undefined || w.marker === expectedInstance)

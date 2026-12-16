@@ -153,12 +153,31 @@ export class FakeCloudflare {
     | undefined;
   readonly graphqlCalls: { token: string; variables: Record<string, unknown> }[] = [];
   readonly calls: WranglerCall[] = [];
+  /** Every settings PATCH body received, in order. */
+  readonly settingsPatches: { readonly worker: string; readonly payload: unknown }[] = [];
   readonly api: ApiCall[] = [];
   /** Returns a failure for a matching Wrangler call (once each time it matches). */
   failWrangler?: ((args: readonly string[]) => string | undefined) | undefined;
   /** Every text any request or Wrangler call carried, to look for leaked secrets. */
   readonly ingestEvents: unknown[] = [];
   readonly workerRequests: Request[] = [];
+
+  /**
+   * The ingest Worker's write-key map text, from the plain-text variable or (instances made
+   * before 0.1.0-rc.6) the legacy secret, as the Worker reads `env.INGEST_WRITE_KEYS`.
+   */
+  writeKeysText(worker: string): string | undefined {
+    const w = this.workers.get(worker);
+    if (!w) return undefined;
+    const vars = (w.config.vars ?? {}) as Record<string, unknown>;
+    const v = vars.INGEST_WRITE_KEYS;
+    return typeof v === "string" ? v : w.secrets.INGEST_WRITE_KEYS;
+  }
+
+  /** The ingest Worker's write-key map, parsed ({} when absent). */
+  writeKeys(worker: string): Record<string, string> {
+    return JSON.parse(this.writeKeysText(worker) ?? "{}") as Record<string, string>;
+  }
 
   seedForeign(): void {
     this.buckets.set("hapsu-p2-abc123", new Set(["data/1.parquet"]));
@@ -324,7 +343,11 @@ export class FakeCloudflare {
         }
         this.images.set(appName, ["deadbeef"]);
       }
-      return ok(`Deployed ${name}`);
+      // Real Wrangler prints every var the config names, value included, in its bindings table.
+      const varLines = Object.entries((record.config.vars ?? {}) as Record<string, unknown>).map(
+        ([k, v]) => `env.${k} (${JSON.stringify(v)})      Environment Variable`,
+      );
+      return ok([...varLines, `Deployed ${name}`].join("\n"));
     }
     if (a === "containers" && b === "images" && c === "list") {
       const filter = flag("--filter") ?? "";
@@ -627,7 +650,31 @@ export class FakeCloudflare {
         // all bindings unless existing secrets/vars are explicitly carried via `{type:"inherit",name}`.
         const parsed = JSON.parse(raw) as {
           bindings?: { type: string; name: string; text?: string }[];
+          exports?: Record<string, { type?: string; storage?: string }>;
         };
+        this.settingsPatches.push({ worker: seg[2] as string, payload: parsed });
+        // Live 2026-12-16 (issue #320): a Worker that implements Durable Objects must declare
+        // every provisioned class in `exports`, or the PATCH is refused and nothing changes.
+        const provisioned = this.namespaces.filter((n) => n.script === seg[2]).map((n) => n.class);
+        const missing = provisioned.filter(
+          (cls) =>
+            parsed.exports?.[cls]?.type !== "durable-object" || !parsed.exports[cls]?.storage,
+        );
+        if (missing.length > 0) {
+          return Response.json(
+            {
+              success: false,
+              result: null,
+              errors: [
+                {
+                  code: 100402,
+                  message: `Durable Object exports reconciliation failed: ${missing.map((c) => `[provisioned_class_missing_from_config] class '${c}'`).join("; ")}`,
+                },
+              ],
+            },
+            { status: 400 },
+          );
+        }
         if (Array.isArray(parsed.bindings)) {
           const prevVars = (w.config.vars ?? {}) as Record<string, string>;
           const prevSecrets = w.secrets;
@@ -917,8 +964,22 @@ export class FakeCloudflare {
       }
     }
     if (url.pathname === "/healthz") return Response.json({ ok: true });
+    if (name.endsWith("-ingest") && url.pathname === "/v1/batch") {
+      const text = this.writeKeysText(name);
+      if (text === undefined) return Response.json({ error: "config_error" }, { status: 503 });
+      const keys = JSON.parse(text) as Record<string, string>;
+      const key = Buffer.from(auth.replace(/^Basic /, ""), "base64")
+        .toString()
+        .replace(/:$/, "");
+      if (!keys[key]) return Response.json({ error: "unknown_write_key" }, { status: 401 });
+      const body = (await request.json()) as { batch?: unknown[] };
+      this.ingestEvents.push(...(body.batch ?? []));
+      return Response.json({ success: true });
+    }
     if (name.endsWith("-ingest") && url.pathname === "/v1/track") {
-      const keys = JSON.parse(w.secrets.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
+      const text = this.writeKeysText(name);
+      if (text === undefined) return Response.json({ error: "config_error" }, { status: 503 });
+      const keys = JSON.parse(text) as Record<string, string>;
       const key = Buffer.from(auth.replace(/^Basic /, ""), "base64")
         .toString()
         .replace(/:$/, "");
@@ -927,7 +988,9 @@ export class FakeCloudflare {
       return Response.json({ success: true });
     }
     if (name.endsWith("-ingest") && url.pathname === "/capture/") {
-      const keys = JSON.parse(w.secrets.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
+      const text = this.writeKeysText(name);
+      if (text === undefined) return Response.json({ error: "config_error" }, { status: 503 });
+      const keys = JSON.parse(text) as Record<string, string>;
       const body = (await request.json()) as Record<string, unknown>;
       const key = typeof body.api_key === "string" ? body.api_key : "";
       if (!keys[key]) return Response.json({ error: "unauthorized" }, { status: 401 });

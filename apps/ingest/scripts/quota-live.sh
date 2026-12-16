@@ -4,7 +4,7 @@
 #   bash apps/ingest/scripts/quota-live.sh            # from the repository root
 #
 # 1. `hapsu init --name hapsu-quota-<6 chars>` with a 100 MB daily / 1 GB hourly budget per key;
-# 2. a second write key added to the Worker's INGEST_WRITE_KEYS;
+# 2. a second write key added to the Worker's INGEST_WRITE_KEYS variable (hapsu keys import);
 # 3. `wrangler tail` captured while scripts/quota-check.ts measures latency, floods key 1
 #    past the budget, checks the refusal and that key 2 is unaffected;
 # 4. Durable Object request counts for the run from the GraphQL Analytics API (best effort;
@@ -229,8 +229,9 @@ export HAPSU_WRITE_KEY HAPSU_WRITE_KEY_2
 echo "instance $NAME, ingest $URL, quota $(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const {object_name,...q}=j.quota;console.log(JSON.stringify(q))' "$WORK/init.json")"
 
 echo "== second write key"
+# `hapsu keys import` adds to the INGEST_WRITE_KEYS variable (one settings call, no redeploy).
 node -e 'console.log(JSON.stringify({[process.env.HAPSU_WRITE_KEY]:"default",[process.env.HAPSU_WRITE_KEY_2]:"second"}))' |
-  (cd "$WORK" && exec "$WRANGLER" secret put INGEST_WRITE_KEYS --name "$NAME-ingest" >/dev/null)
+  "${HAPSU[@]}" keys import --name "$NAME" --yes >/dev/null
 wait_seconds 20
 
 echo "== wrangler tail $NAME-ingest"

@@ -73,11 +73,12 @@
     "PRIVACY_COLLECT_USER_AGENT": "true",
     "PRIVACY_STRIP_URL_QUERY": "false"
   },
-  // INGEST_WRITE_KEYS: JSON object {"<write key>": "<project id>"} (src/shell/keys.ts).
-  // Set with `wrangler secret put INGEST_WRITE_KEYS`; locally from .dev.vars (not committed).
-  "secrets": { "required": ["INGEST_WRITE_KEYS"] },
+  // INGEST_WRITE_KEYS: JSON object {"<write key>": "<project id>"} (src/shell/keys.ts). A
+  // plain-text variable set by `hapsu init` and changed with `hapsu keys`, never listed here:
+  // a deploy of an existing Worker must pass --keep-vars or it deletes every write key.
+  // Locally from .dev.vars (not committed).
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
-  // Bindings, vars and secrets are not inherited, so each environment lists its own.
+  // Bindings and vars are not inherited, so each environment lists its own.
   "env": {
     "staging": {
       "pipelines": [
@@ -125,8 +126,7 @@
         "PRIVACY_COLLECT_IP": "false",
         "PRIVACY_COLLECT_USER_AGENT": "true",
         "PRIVACY_STRIP_URL_QUERY": "false"
-      },
-      "secrets": { "required": ["INGEST_WRITE_KEYS"] }
+      }
     }
   }
 }

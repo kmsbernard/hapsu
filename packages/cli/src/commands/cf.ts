@@ -14,6 +14,7 @@ import {
   parseSize,
 } from "../cf/init-args.ts";
 import { runGuidedInit } from "../cf/init-wizard.ts";
+import { KEYS_ACTIONS, type KeysAction, runKeys } from "../cf/keys.ts";
 import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
 import {
   assertInstanceOperationAllowed,
@@ -221,6 +222,34 @@ Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth l
 ${EXIT_STATUS_HELP}
 `;
 
+export const KEYS_HELP = `Usage:
+  hapsu keys import [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
+
+Manages the write keys of <instance>-ingest: the plain-text Worker variable INGEST_WRITE_KEYS,
+a JSON map {"<write key>": "<project id>"}. A write key ships inside client apps, so it is not
+a secret: anyone with Workers read access on the account can see it. Every change is one
+Workers settings call that keeps every other key and binding; nothing is redeployed.
+
+  import   One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
+           that cannot be read back. Paste the map you kept from hapsu init (hidden prompt, or
+           stdin without a terminal; never a flag). Each pasted key is checked against the
+           live Worker, then the map replaces the secret: keys left out of the paste stop
+           working, so you confirm the count (--yes without a terminal). On an instance that
+           already has the variable, import only adds the pasted keys.
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; optional in TTY).
+  -y, --yes                Do not prompt (required without a terminal to replace a secret).
+  --dry-run                Show what would change; write nothing.
+  --json                   Print one JSON object on stdout; never prompts.
+  --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
 export const TEARDOWN_HELP = `Usage:
   hapsu teardown [--name <instance>] [--yes] [--allow-non-disposable] [--dry-run] [--json] [--account-id <id>]
 
@@ -284,7 +313,7 @@ const OPTIONS = {
   help: { type: "boolean", short: "h" },
 } as const;
 
-type DeployCommand = "init" | "upgrade" | "status" | "webhook" | "teardown";
+type DeployCommand = "init" | "upgrade" | "status" | "webhook" | "keys" | "teardown";
 
 const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   init: [
@@ -322,6 +351,7 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   ],
   status: ["name", "hours", "json", "account-id"],
   webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
+  keys: ["name", "yes", "dry-run", "json", "repo", "source", "account-id"],
   teardown: ["name", "yes", "allow-non-disposable", "dry-run", "json", "repo", "account-id"],
 };
 
@@ -330,6 +360,7 @@ const COMMAND_HELP: Readonly<Record<DeployCommand, string>> = {
   upgrade: UPGRADE_HELP,
   status: STATUS_HELP,
   webhook: WEBHOOK_HELP,
+  keys: KEYS_HELP,
   teardown: TEARDOWN_HELP,
 };
 
@@ -341,6 +372,8 @@ export const statusCommand = (args: readonly string[], io: Io): Promise<number> 
   runDeployCommand("status", args, io);
 export const webhookCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("webhook", args, io);
+export const keysCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("keys", args, io);
 export const teardownCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("teardown", args, io);
 
@@ -365,6 +398,7 @@ async function runDeployCommand(
   }
   const allowed = ALLOWED[sub];
   let webhookSource: WebhookSource | undefined;
+  let keysAction: KeysAction | undefined;
   if (sub === "webhook") {
     if (positionals.length === 0) {
       io.stderr(helpText);
@@ -384,6 +418,16 @@ async function runDeployCommand(
       );
     }
     webhookSource = sourceArg;
+  } else if (sub === "keys") {
+    const action = positionals[0];
+    if (action === undefined) {
+      io.stderr(helpText);
+      return EXIT_USAGE;
+    }
+    if (!(KEYS_ACTIONS as readonly string[]).includes(action))
+      throw new UsageError(`unknown hapsu keys action "${action}" (${KEYS_ACTIONS.join(", ")})`);
+    keysAction = action as KeysAction;
+    if (positionals.length > 1) throw new UsageError(`unexpected argument "${positionals[1]}"`);
   } else if (positionals.length > 0) {
     throw new UsageError(`unexpected argument "${positionals[0]}"`);
   }
@@ -544,7 +588,12 @@ async function runDeployCommand(
     );
   }
 
-  const commandLabel = sub === "webhook" ? "hapsu webhook add" : `hapsu ${sub}`;
+  const commandLabel =
+    sub === "webhook"
+      ? "hapsu webhook add"
+      : sub === "keys"
+        ? `hapsu keys ${keysAction}`
+        : `hapsu ${sub}`;
   const isDryRun = flags["dry-run"] === true;
   const ui = !nonInteractive
     ? deps(io).ui(io, { scrub: (t) => io.redactor?.scrub(t) ?? t })
@@ -552,7 +601,7 @@ async function runDeployCommand(
 
   // Non-interactive mutating commands always require an explicit --name before touching the API.
   if (
-    (sub === "teardown" || sub === "upgrade" || sub === "webhook") &&
+    (sub === "teardown" || sub === "upgrade" || sub === "webhook" || sub === "keys") &&
     nonInteractive &&
     !isDryRun &&
     explicitName === undefined
@@ -599,7 +648,7 @@ async function runDeployCommand(
     const eligibility: InstanceEligibility =
       sub === "upgrade"
         ? { kind: "workers", required: only ? [only] : ["ingest", "mcp", "jobs"] }
-        : sub === "webhook"
+        : sub === "webhook" || sub === "keys"
           ? { kind: "workers", required: ["ingest"] }
           : { kind: "any" };
     const allowNonInteractiveAutoSelect = sub === "status" || isDryRun;
@@ -657,6 +706,22 @@ async function runDeployCommand(
         dryRun: isDryRun,
         json: flags.json === true,
         yes: flags.yes === true,
+        nonInteractive,
+        authSource,
+      },
+      io,
+    );
+  if (sub === "keys" && keysAction !== undefined)
+    return runKeys(
+      {
+        action: keysAction,
+        names,
+        tokens,
+        accountId,
+        source: resolveSource(flags.repo, io.env, cwd, sourceKind),
+        json: flags.json === true,
+        yes: flags.yes === true,
+        dryRun: isDryRun,
         nonInteractive,
         authSource,
       },

@@ -31,8 +31,9 @@ export interface Env {
   /** The largest chunk an isolate reserves; lowered budgets use a smaller one. */
   QUOTA_CHUNK_BYTES?: string | number | undefined;
   /**
-   * Worker secret: JSON object mapping each write key to its project ID (src/shell/keys.ts).
-   * Optional in the type so a missing secret is handled (503) instead of crashing.
+   * Plain-text Worker variable (a secret on instances made before 0.1.0-rc.6): JSON object
+   * mapping each write key to its project ID (src/shell/keys.ts). Optional in the type so a
+   * missing map is handled (503) instead of crashing.
    */
   INGEST_WRITE_KEYS?: string | undefined;
   /**

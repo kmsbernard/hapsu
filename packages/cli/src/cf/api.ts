@@ -911,9 +911,19 @@ export class CloudflareApi {
    * Upserts a single `plain_text` variable on a Worker via `PATCH /workers/scripts/{script}/settings`
    * (multipart/form-data `settings` JSON Blob). Preserves every other binding—including secrets—using
    * Cloudflare's documented `{"type":"inherit","name":...}` bindings (live-verified 2026-12-04),
-   * then re-reads `workerSecretNames` as a fail-closed safeguard that no secret was lost.
+   * then re-reads `workerSecretNames` as a fail-closed safeguard that no secret was lost. A
+   * secret of the same name is replaced by the variable (live-verified 2026-12-16, issue #320).
+   *
+   * A Worker that implements Durable Objects must pass its `exports` (the DO classes as in its
+   * wrangler config): without them Cloudflare refuses the PATCH with 100402 "Durable Object
+   * exports reconciliation failed" (live 2026-12-16).
    */
-  async setWorkerPlainVar(script: string, name: string, value: string): Promise<void> {
+  async setWorkerPlainVar(
+    script: string,
+    name: string,
+    value: string,
+    options: { readonly exports?: Readonly<Record<string, unknown>> } = {},
+  ): Promise<void> {
     const existingBindings = await this.workerSettingsBindings(script);
     const priorSecrets = existingBindings
       .filter((b) => (b.type === "secret_text" || b.type === "secret_key") && b.name !== name)
@@ -923,6 +933,9 @@ export class CloudflareApi {
       .map((b) => ({ type: "inherit", name: b.name }));
     const settingsPayload = JSON.stringify({
       bindings: [...inherited, { type: "plain_text", name, text: value }],
+      ...(options.exports && Object.keys(options.exports).length > 0
+        ? { exports: options.exports }
+        : {}),
     });
     const path = `/workers/scripts/${script}/settings`;
     const { status, body, attempts, retryAfterExceededSec } = await this.raw(

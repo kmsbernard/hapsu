@@ -121,6 +121,25 @@ describe("error response policy (brief 6.2 rule 2)", () => {
     expect(logs.text()).not.toContain("phc_unknown_key_456");
   });
 
+  // `hapsu keys import` checks each pasted key this way before it replaces the legacy secret
+  // (packages/cli/src/cf/keys.ts, issue #320): the answer tells a live key from an unknown one,
+  // and nothing reaches a stream.
+  it("an empty Segment batch checks the key and sends nothing: 200 known, 401 unknown", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const known = await post("/v1/batch", json({ batch: [] }), {
+      headers: { authorization: basic(SEGMENT_KEY) },
+    });
+    expect(known.status).toBe(200);
+    expect(await known.json()).toEqual({ success: true });
+    const unknown = await post("/v1/batch", json({ batch: [] }), {
+      headers: { authorization: basic("not-a-key-789") },
+    });
+    await expectError(unknown, "unknown_write_key");
+    expect(streams.events).toEqual([]);
+    expect(streams.edges).toEqual([]);
+  });
+
   it("per-event validation failure: the bad event is quarantined, the batch answers 200", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
