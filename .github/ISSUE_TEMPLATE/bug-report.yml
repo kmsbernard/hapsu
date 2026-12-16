@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a problem with the hapsu CLI, ingest, MCP, jobs, or the guides. A maintainer triages it before it enters the work queue.
+description: Report a problem with the hapsu CLI, ingest, MCP, jobs, or the guides. A maintainer triages it into a task or defect.
 labels: ["kind:bug-report"]
 body:
   - type: markdown

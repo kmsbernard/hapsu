@@ -1,23 +1,18 @@
 /**
- * Full-board idempotent queue reconciler for GitHub native `blockedBy` edges.
+ * Full-board idempotent reconciler for GitHub native `blockedBy` edges.
  *
  * Triggered by `.github/workflows/issue-unblock.yml` on `issues: [closed, reopened]`,
  * a 6-hourly safety-net schedule, and `workflow_dispatch`.
  *
- * Design guarantees:
- * - Always reconciles the full open board (never only one triggering issue), so
- *   GitHub concurrency coalescing during close bursts never drops a transition.
- * - Handles unblocking (`state:blocked` -> `state:ready` / `state:needs-human`),
- *   re-blocking (`state:ready` -> `state:blocked` on reopen), and abandoned blockers
- *   (`NOT_PLANNED` / `DUPLICATE` on either `state:blocked` or `state:ready` -> `state:needs-human`).
- * - Checks protected states (`state:in-progress`, `state:deferred`, `state:needs-human`)
- *   by presence in both planning and writing so even multi-state edge cases never touch a claim/hold.
- * - Respects `docs/gates.json` for same-repo G2 (`#52`) only.
- * - Uses targeted add-first label mutations (`POST /labels` then `DELETE /labels/{old}`)
- *   with pre- and post-add fresh `GET` checks: never replaces the full label array, never
- *   erases unrelated labels added concurrently, rolls back an added automation label if a
- *   concurrent claim/hold appears between `GET` and `POST`, never strands an issue with
- *   zero `state:*` labels, and isolates comment failures from label transitions.
+ * Rules (docs/issue-tracking.md):
+ * - An open blocker (or local G2 `#52` while `docs/gates.json` records G2 as open) adds `blocked`.
+ * - When an issue labelled `blocked` has no open blocker left and every blocker closed as
+ *   `COMPLETED`, `blocked` is removed. A `kind:decision` issue gets `needs-owner` instead.
+ * - When an issue labelled `blocked` has no open blocker left but a blocker closed as
+ *   `NOT_PLANNED` / `DUPLICATE`, `blocked` is replaced by `needs-owner`.
+ * - Transitions are keyed on `blocked` only, so removing `needs-owner` after the owner answers is
+ *   never undone by a later sweep. Labels are added before they are removed, one at a time, so
+ *   unrelated labels added concurrently are never erased.
  */
 
 import { readFileSync } from "node:fs";
@@ -34,26 +29,13 @@ import {
 } from "./issue-audit.ts";
 
 export const G2_ISSUE_NUMBER = 52;
-export const STATE_LABELS = [
-  "state:ready",
-  "state:in-progress",
-  "state:blocked",
-  "state:needs-human",
-  "state:deferred",
-] as const;
-
-const STATE_LABEL_SET = new Set<string>(STATE_LABELS);
-export const HARD_PROTECTED_STATES = new Set<string>(["state:in-progress", "state:deferred"]);
-export const PROTECTED_STATES = new Set<string>([
-  "state:in-progress",
-  "state:deferred",
-  "state:needs-human",
-]);
+export const BLOCKED_LABEL = "blocked";
+export const NEEDS_OWNER_LABEL = "needs-owner";
 const AUTOMATED_ALERT_LABELS = new Set(["ci-failure", "sdk-drift"]);
 /**
  * External intake labels (`.github/ISSUE_TEMPLATE/bug-report.yml`). A maintainer triages these
- * issues by hand and relabels them as `kind:defect` / `kind:task`; the reconciler never moves an
- * untriaged report into an agent queue, even when it has native `Blocked by` links.
+ * issues by hand and relabels them as `kind:defect` / `kind:task`; the reconciler never touches an
+ * untriaged report, even when it has native `Blocked by` links.
  */
 export const TRIAGE_ONLY_LABELS = new Set<string>(["kind:bug-report"]);
 
@@ -77,42 +59,25 @@ export type ReconcileReason = "completed" | "abandoned" | "reblocked";
 export interface ReconcileAction {
   readonly issue: number;
   readonly reason: ReconcileReason;
-  readonly expectedStates: readonly string[];
-  readonly targetState: "state:ready" | "state:needs-human" | "state:blocked";
+  /** Labels to add (before any removal). */
+  readonly add: readonly string[];
+  /** Labels to remove (after the additions). */
+  readonly remove: readonly string[];
   readonly comment: string;
 }
 
-export function targetStateAfterUnblock(
-  labels: readonly string[],
-): "state:ready" | "state:needs-human" {
-  if (
-    labels.includes("actor:human") ||
-    labels.includes("kind:decision") ||
-    labels.includes("gate")
-  ) {
-    return "state:needs-human";
-  }
-  return "state:ready";
+/** Labels to add when every blocker of a `blocked` issue closed as completed. */
+export function labelsAfterUnblock(labels: readonly string[]): string[] {
+  return labels.includes("kind:decision") ? [NEEDS_OWNER_LABEL] : [];
 }
 
 function hasTriageOnlyLabel(labels: readonly string[]): boolean {
   return labels.some((l) => TRIAGE_ONLY_LABELS.has(l));
 }
 
-function hasHardProtectedState(labels: readonly string[]): boolean {
-  return labels.some((l) => HARD_PROTECTED_STATES.has(l));
-}
-
-function hasProtectedState(labels: readonly string[]): boolean {
-  return labels.some((l) => PROTECTED_STATES.has(l));
-}
-
-function sortedStatesOf(labels: readonly string[]): string[] {
-  return labels.filter((l) => STATE_LABEL_SET.has(l)).sort();
-}
-
-function sameStringList(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
+function describeLabels(add: readonly string[], remove: readonly string[]): string {
+  const parts = [...add.map((l) => `added \`${l}\``), ...remove.map((l) => `removed \`${l}\``)];
+  return `${parts.join(" and ")}.`.replace(/^./, (c) => c.toUpperCase());
 }
 
 export function computeReconcileActions(
@@ -136,25 +101,16 @@ export function computeReconcileActions(
     if (issue.labels.includes("kind:epic")) continue;
     if (hasTriageOnlyLabel(issue.labels)) continue;
 
-    // Never overwrite active claims or explicit deferrals (checked by presence)
-    if (hasHardProtectedState(issue.labels)) continue;
-
-    const currentStates = sortedStatesOf(issue.labels);
-    const hasNeedsHuman = currentStates.includes("state:needs-human");
-    // Preserve any standalone state:needs-human hold; allow partial-transition recovery
-    // ONLY when state:needs-human coexists with an obsolete state:ready / state:blocked
-    // AND state:needs-human is still the required target outcome.
-    if (hasNeedsHuman && sameStringList(currentStates, ["state:needs-human"])) continue;
-
+    const isBlocked = issue.labels.includes(BLOCKED_LABEL);
+    const hasNeedsOwner = issue.labels.includes(NEEDS_OWNER_LABEL);
     const openBlockers = issue.blockedBy
       .filter((b) => b.state === "OPEN" || (isLocalG2(b) && options.gates.G2 !== "done"))
       .map((b) => b.number)
       .sort((a, b) => a - b);
 
-    // Case 1: open blocker(s) (or local G2 still open in docs/gates.json) -> state:blocked
+    // Case 1: open blocker(s) (or local G2 still open in docs/gates.json) -> blocked
     if (openBlockers.length > 0) {
-      if (hasNeedsHuman) continue;
-      if (sameStringList(currentStates, ["state:blocked"])) continue;
+      if (isBlocked) continue;
       const blockerText = openBlockers.map((n) => `#${n}`).join(", ");
       const g2Note =
         openBlockers.includes(G2_ISSUE_NUMBER) &&
@@ -164,39 +120,33 @@ export function computeReconcileActions(
       actions.push({
         issue: issue.number,
         reason: "reblocked",
-        expectedStates: currentStates,
-        targetState: "state:blocked",
-        comment: `Blocked by open prerequisite(s) ${blockerText}${g2Note}. Moved to \`state:blocked\`.`,
+        add: [BLOCKED_LABEL],
+        remove: [],
+        comment: `Blocked by open prerequisite(s) ${blockerText}${g2Note}. Added \`${BLOCKED_LABEL}\`.`,
       });
       continue;
     }
 
-    // Case 2: 0 open blockers, but a prerequisite closed without COMPLETED (NOT_PLANNED / DUPLICATE)
+    // Every other transition starts from `blocked`, so a sweep never re-adds a removed needs-owner.
+    if (!isBlocked) continue;
+
+    // Case 2: no open blockers, but a prerequisite closed without COMPLETED (NOT_PLANNED / DUPLICATE)
     const nonCompleted = issue.blockedBy
       .filter((b) => b.state === "CLOSED" && b.stateReason !== "COMPLETED")
       .map((b) => `#${b.number} (${b.stateReason ?? "unknown"})`);
-
     if (nonCompleted.length > 0) {
+      const add = hasNeedsOwner ? [] : [NEEDS_OWNER_LABEL];
       actions.push({
         issue: issue.number,
         reason: "abandoned",
-        expectedStates: currentStates,
-        targetState: "state:needs-human",
-        comment: `Prerequisite(s) closed without completion: ${nonCompleted.join(", ")}. Moved to \`state:needs-human\` for triage instead of \`state:ready\`.`,
+        add,
+        remove: [BLOCKED_LABEL],
+        comment: `Prerequisite(s) closed without completion: ${nonCompleted.join(", ")}. ${describeLabels(add, [BLOCKED_LABEL])} The owner decides what happens next.`,
       });
       continue;
     }
 
-    // Case 3: 0 open blockers, all closed blockers COMPLETED -> promote blocked, partial-dual, or missing-state issue
-    const targetState = targetStateAfterUnblock(issue.labels);
-    if (hasNeedsHuman && targetState !== "state:needs-human") continue;
-
-    const hasObsoleteState =
-      currentStates.includes("state:blocked") ||
-      (hasNeedsHuman && currentStates.includes("state:ready"));
-    const shouldPromote =
-      hasObsoleteState || (currentStates.length === 0 && issue.blockedBy.length > 0);
-    if (!shouldPromote) continue;
+    // Case 3: no open blockers, all closed blockers COMPLETED -> drop blocked (decisions -> needs-owner)
     const triggerMention =
       options.triggerIssue !== undefined &&
       issue.blockedBy.some(
@@ -204,12 +154,13 @@ export function computeReconcileActions(
       )
         ? `Blocker #${options.triggerIssue} closed and no open blockers remain.`
         : "All blockers are completed.";
+    const add = labelsAfterUnblock(issue.labels).filter((l) => !issue.labels.includes(l));
     actions.push({
       issue: issue.number,
       reason: "completed",
-      expectedStates: currentStates,
-      targetState,
-      comment: `${triggerMention} Automatically moved to \`${targetState}\`.`,
+      add,
+      remove: [BLOCKED_LABEL],
+      comment: `${triggerMention} ${describeLabels(add, [BLOCKED_LABEL])}`,
     });
   }
 
@@ -306,95 +257,24 @@ export async function applyReconcileActions(
     }
     try {
       const live = await client.getIssue(action.issue);
-      const recoveringNeedsHuman =
-        action.targetState === "state:needs-human" &&
-        action.expectedStates.includes("state:needs-human");
+      // The plan holds only while `blocked` is where the board read left it.
+      const expectBlocked = action.reason !== "reblocked";
       if (
         live.state !== "open" ||
         hasTriageOnlyLabel(live.labels) ||
-        hasHardProtectedState(live.labels) ||
-        (!recoveringNeedsHuman && hasProtectedState(live.labels))
+        live.labels.includes(BLOCKED_LABEL) !== expectBlocked
       ) {
         skipped.push(action.issue);
         continue;
       }
-      // CAS check on planned state labels
-      const liveStates = sortedStatesOf(live.labels);
-      if (!sameStringList(liveStates, action.expectedStates)) {
-        skipped.push(action.issue);
-        continue;
+      const toAdd = action.add.filter((l) => !live.labels.includes(l));
+      if (toAdd.length > 0) await client.addLabels(action.issue, toAdd);
+      for (const label of action.remove) {
+        if (live.labels.includes(label)) await client.removeLabel(action.issue, label);
       }
-      // Recompute destination in BOTH directions for completed-prerequisite promotions
-      const effectiveTarget =
-        action.reason === "completed" ? targetStateAfterUnblock(live.labels) : action.targetState;
-      if (recoveringNeedsHuman && effectiveTarget !== "state:needs-human") {
-        skipped.push(action.issue);
-        continue;
-      }
-
-      if (sameStringList(liveStates, [effectiveTarget])) {
-        skipped.push(action.issue);
-        continue;
-      }
-
-      // Targeted add-first write: never replaces unrelated labels or concurrent claims
-      const addedTarget = !live.labels.includes(effectiveTarget);
-      if (addedTarget) {
-        await client.addLabels(action.issue, [effectiveTarget]);
-      }
-
-      // Post-add verification:
-      // 1. If a concurrent claim/hold or close arrived, roll back only what we added and skip.
-      // 2. If the intended target disappeared before the second GET, preserve source labels and skip.
-      // 3. If actor/kind/gate changed a completed promotion's destination, roll back and skip.
-      // 4. If a triage-only label (kind:bug-report) arrived concurrently, roll back and skip.
-      const afterAdd = await client.getIssue(action.issue);
-      const afterStates = sortedStatesOf(afterAdd.labels);
-      const concurrentProtected = afterAdd.labels.some(
-        (l) => PROTECTED_STATES.has(l) && l !== effectiveTarget,
-      );
-      const destinationChanged =
-        action.reason === "completed" &&
-        targetStateAfterUnblock(afterAdd.labels) !== effectiveTarget;
-      // If the second GET shows a standalone protected state (whether the issue started blocked
-      // or had no initial state), preserve that hold instead of rolling it back. Role-only edits
-      // starting from state:blocked still retain state:blocked in afterStates and roll back cleanly.
-      const standaloneProtected =
-        sameStringList(afterStates, [effectiveTarget]) && PROTECTED_STATES.has(effectiveTarget);
-      // A concurrent triage label always undoes the state this run added (addedTarget means the
-      // first GET did not carry it), even a standalone state:needs-human; a hold that already
-      // existed on the first GET is never added by us, so it is never removed here.
-      const triageArrived = hasTriageOnlyLabel(afterAdd.labels);
-      if (afterAdd.state !== "open" || concurrentProtected || destinationChanged || triageArrived) {
-        if (
-          addedTarget &&
-          afterAdd.labels.includes(effectiveTarget) &&
-          (triageArrived || !standaloneProtected)
-        ) {
-          await client.removeLabel(action.issue, effectiveTarget);
-        }
-        skipped.push(action.issue);
-        continue;
-      }
-      if (!afterAdd.labels.includes(effectiveTarget)) {
-        skipped.push(action.issue);
-        continue;
-      }
-
-      // Remove only the old non-protected state label(s) from our planned transition
-      const toRemove = liveStates.filter((l) => l !== effectiveTarget && !PROTECTED_STATES.has(l));
-      for (const oldLabel of toRemove) {
-        await client.removeLabel(action.issue, oldLabel);
-      }
-
       applied.push(action.issue);
-
-      const comment =
-        effectiveTarget === action.targetState
-          ? action.comment
-          : `All blockers are completed. Automatically moved to \`${effectiveTarget}\`.`;
       try {
-        await client.postComment(action.issue, comment);
+        await client.postComment(action.issue, action.comment);
       } catch (commentErr) {
         commentWarnings.push(
           `#${action.issue} comment failed after label update: ${
@@ -524,14 +404,14 @@ async function run(): Promise<void> {
   });
 
   if (actions.length === 0) {
-    console.log("Queue reconciled: no state transitions needed.");
+    console.log("Board reconciled: no label changes needed.");
     return;
   }
 
   if (dryRun) {
     for (const a of actions) {
       console.log(
-        `[dry-run] #${a.issue}: ${a.expectedStates.join(",") || "(none)"} -> ${a.targetState}`,
+        `[dry-run] #${a.issue} (${a.reason}): +[${a.add.join(",")}] -[${a.remove.join(",")}]`,
       );
     }
     return;
@@ -543,7 +423,7 @@ async function run(): Promise<void> {
   for (const num of result.skipped) console.log(`Skipped #${num} (changed concurrently)`);
   for (const warn of result.commentWarnings) console.warn(`Warning: ${warn}`);
   if (result.errors.length > 0) {
-    console.error("Queue reconciliation failed on one or more issues:");
+    console.error("Board reconciliation failed on one or more issues:");
     for (const err of result.errors) console.error(`  - ${err}`);
     process.exit(1);
   }

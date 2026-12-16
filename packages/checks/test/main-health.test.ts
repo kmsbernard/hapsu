@@ -21,6 +21,7 @@ import {
   planOpsAlertHealth,
 } from "../src/main-health.ts";
 import {
+  CI_FAILURE_KIND_LABEL,
   CI_FAILURE_LABEL,
   type ExistingIssue,
   opsAlertMarker,
@@ -320,7 +321,7 @@ describe("ops alert health", () => {
     if (action?.type !== "open") return;
     expect(action.title).toBe("CI failure: Ops Alert");
     expect(action.title).toBe(opsAlertTitle(OPS_ALERT_WORKFLOW_NAME));
-    expect(action.labels).toEqual([CI_FAILURE_LABEL]);
+    expect(action.labels).toEqual([CI_FAILURE_LABEL, CI_FAILURE_KIND_LABEL]);
     expect(action.body).toContain(opsAlertMarker(OPS_ALERT_WORKFLOW_NAME));
     expect(action.body).toContain("<!-- ops-alert:Ops Alert -->");
     expect(action.body).toContain(RUN);

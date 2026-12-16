@@ -23,7 +23,7 @@ Approval is about the proposed decision or action. Routine edits to a formerly g
 
 ## CI and ownership
 
-The CI workflow, skip guard, specification and row-coverage checks, live waiver/pin staleness check (`issue-audit.ts`), queue reconciliation (`issue-unblock.yml`), Main Health, and Ops Alert remain in place. CODEOWNERS still identifies component and state-file owners. Where repository settings support required checks, require `check`; until then a maintainer verifies its successful result before merging. Independent review is an operating requirement; no replacement approval-bot workflow is introduced.
+The CI workflow, skip guard, specification and row-coverage checks, live waiver/pin staleness check (`issue-audit.ts`), blocked-label reconciliation (`issue-unblock.yml`), Main Health, and Ops Alert remain in place. CODEOWNERS still identifies component and state-file owners. Where repository settings support required checks, require `check`; until then a maintainer verifies its successful result before merging. Independent review is an operating requirement; no replacement approval-bot workflow is introduced.
 
 ## Retired gate
 

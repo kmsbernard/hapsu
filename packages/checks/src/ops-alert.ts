@@ -36,6 +36,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const CI_FAILURE_LABEL = "ci-failure";
+/** Every open issue carries one kind label (docs/issue-tracking.md); a failed run is a defect. */
+export const CI_FAILURE_KIND_LABEL = "kind:defect";
 export const DRILL_WORKFLOW_NAME = "Ops Alert Drill";
 export const MAIN_BRANCH = "main";
 export const RELEASE_WORKFLOW_NAME = "Release";
@@ -356,7 +358,7 @@ export function planOpsAlert(input: PlanInput): AlertPlan {
           type: "open",
           title: opsAlertTitle(workflowName),
           body,
-          labels: [CI_FAILURE_LABEL],
+          labels: [CI_FAILURE_LABEL, CI_FAILURE_KIND_LABEL],
         },
       ],
     };
