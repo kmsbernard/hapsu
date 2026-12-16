@@ -911,6 +911,7 @@ describe("verify reconciliation", () => {
     expect(truncReport.ok).toBe(false);
   });
 
+  // spec: 6.9.checks
   it("reports small PostHog export omissions (<=2%) without failing when Hapsu loss is 0, and fails hard on >2% or any Hapsu loss", () => {
     // 0.3% PostHog export omission (3 out of 1000), 0 Hapsu loss -> PASS with exportOmissions reported.
     const smallGap = reconcileCounts({
