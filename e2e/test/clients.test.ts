@@ -4,6 +4,8 @@ import {
   buildIngestFixture,
   listInstanceResources,
   triggerWorkflow,
+  WORKFLOW_POLL_ATTEMPTS,
+  WORKFLOW_POLL_RETRY_MS,
   waitWorkflowInstance,
 } from "../src/clients.ts";
 import { Redactor } from "../src/redact.ts";
@@ -93,6 +95,214 @@ describe("shared Cloudflare transport", () => {
     expect(delays).toHaveLength(1);
     expect(delays[0]).toBeGreaterThanOrEqual(250);
     expect(delays[0]).toBeLessThanOrEqual(500);
+  });
+});
+
+describe("Workflow status poll retry (#308)", () => {
+  const internalError = () =>
+    Response.json(
+      {
+        success: false,
+        errors: [{ code: 10001, message: "workflows.api.error.internal_server" }],
+      },
+      { status: 500 },
+    );
+  const instance = (status: string) => Response.json({ success: true, result: { status } });
+
+  /** The shared transport retries each request itself; every transport attempt within one poll
+   * gets the same answer, so `answer(poll)` is called once per logical poll. */
+  function harness(
+    answer: (poll: number) => Response | Error,
+    timeoutMs = 600_000,
+    timing: { fetchMs?: (poll: number) => number; oversleepMs?: number } = {},
+  ) {
+    let clock = 0;
+    let poll = 0;
+    const pollSleeps: number[] = [];
+    const lines: string[] = [];
+    let current: Response | Error | undefined;
+    const fetchImpl: typeof fetch = async () => {
+      if (current === undefined) {
+        current = answer(++poll);
+        clock += timing.fetchMs?.(poll) ?? 0;
+      }
+      if (current instanceof Error) throw current;
+      // A fresh Response per transport attempt; clones of one body can stall each other.
+      return new Response(await current.clone().text(), {
+        status: current.status,
+        headers: current.headers,
+      });
+    };
+    const run = () =>
+      waitWorkflowInstance(fetchImpl, ACCOUNT, TOKEN, "cleanup", "run", {
+        timeoutMs,
+        pollMs: 10_000,
+        now: () => new Date(clock),
+        sleep: async (ms) => {
+          // Only the poll loop's own waits move the clock and start the next poll; the
+          // transport's jittered backoff (< 5s) stays out so the deadline maths is exact.
+          if (ms === WORKFLOW_POLL_RETRY_MS || ms === 10_000) {
+            clock += ms + (timing.oversleepMs ?? 0);
+            pollSleeps.push(ms);
+            current = undefined;
+          }
+        },
+        redactor,
+        log: (line) => lines.push(line),
+      });
+    return { run, pollSleeps, lines, polls: () => poll };
+  }
+  const cfError = (status: number, code: number, message: string) => () =>
+    Response.json({ success: false, errors: [{ code, message }] }, { status });
+
+  it("passes when a 500 is followed by success", async () => {
+    const h = harness((n) => (n === 1 ? internalError() : instance("complete")));
+    const result = await h.run();
+    expect(result.status).toBe("complete");
+    expect(h.polls()).toBe(2);
+    expect(h.pollSleeps).toEqual([WORKFLOW_POLL_RETRY_MS]);
+    expect(h.lines.some((l) => /status poll attempt 1 of 3 failed/.test(l))).toBe(true);
+  });
+
+  it("fails with the last error and the attempt count after repeated 5xx", async () => {
+    const answers = [
+      cfError(500, 10001, "first_error"),
+      cfError(502, 10002, "second_error"),
+      cfError(503, 10003, "last_error"),
+    ];
+    const h = harness((n) => (answers[n - 1] ?? cfError(503, 10003, "last_error"))());
+    const err = await h.run().then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    expect(err?.message).toMatch(
+      /HTTP 503 \(10003 last_error\).*status poll failed 3 of 3 attempts/,
+    );
+    expect(err?.message).not.toMatch(/first_error|second_error/);
+    expect(h.polls()).toBe(WORKFLOW_POLL_ATTEMPTS);
+  });
+
+  it("retries a network error", async () => {
+    const h = harness((n) =>
+      n === 1
+        ? new TypeError("fetch failed", {
+            cause: Object.assign(new Error("socket closed"), { code: "ECONNRESET" }),
+          })
+        : instance("complete"),
+    );
+    const result = await h.run();
+    expect(result.status).toBe("complete");
+    expect(h.polls()).toBe(2);
+  });
+
+  it.each([
+    ["an abort", Object.assign(new Error("This operation was aborted"), { name: "AbortError" })],
+    [
+      "a certificate error",
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("certificate has expired"), { code: "CERT_HAS_EXPIRED" }),
+      }),
+    ],
+  ])("fails %s at once without retry", async (_label, error) => {
+    const h = harness((n) => (n === 1 ? error : instance("complete")));
+    await expect(h.run()).rejects.toThrow();
+    expect(h.polls()).toBe(1);
+    expect(h.pollSleeps).toEqual([]);
+  });
+
+  it("fails a 4xx at once without retry", async () => {
+    const h = harness(() =>
+      Response.json(
+        { success: false, errors: [{ code: 10007, message: "instance not found" }] },
+        { status: 404 },
+      ),
+    );
+    await expect(h.run()).rejects.toThrow(/HTTP 404/);
+    expect(h.polls()).toBe(1);
+    expect(h.pollSleeps).toEqual([]);
+  });
+
+  it.each(["errored", "terminated"])("returns a %s Workflow at once", async (status) => {
+    const h = harness(() => instance(status));
+    const result = await h.run();
+    expect(result.status).toBe(status);
+    expect(h.polls()).toBe(1);
+    expect(h.pollSleeps).toEqual([]);
+  });
+
+  it("resets the attempt count after a good poll", async () => {
+    const answers = ["500", "running", "500", "500", "complete"];
+    const h = harness((n) => {
+      const a = answers[n - 1] ?? "complete";
+      return a === "500" ? internalError() : instance(a);
+    });
+    const result = await h.run();
+    expect(result.status).toBe("complete");
+    expect(h.polls()).toBe(5);
+  });
+
+  it("does not retry after a wait that wakes past the deadline", async () => {
+    // 6s budget: a 5s wait fits on paper, but the process wakes at 6.001s.
+    const h = harness((n) => (n === 1 ? internalError() : instance("complete")), 6_000, {
+      oversleepMs: 1_001,
+    });
+    await expect(h.run()).rejects.toThrow(
+      /HTTP 500.*status poll failed 1 of 3 attempts; woke past the 6s workflow timeout, no retry/,
+    );
+    expect(h.polls()).toBe(1);
+  });
+
+  it("treats a retry answered after the deadline as a timeout, not a pass", async () => {
+    // The retry starts at 5s inside a 6s budget, but its answer arrives at 7s.
+    const h = harness((n) => (n === 1 ? internalError() : instance("complete")), 6_000, {
+      fetchMs: (n) => (n === 2 ? 2_000 : 0),
+    });
+    await expect(h.run()).rejects.toThrow(
+      /status poll retry answered after the 6s workflow timeout \(attempt 2 of 3\)/,
+    );
+    expect(h.polls()).toBe(2);
+  });
+
+  it("gives a retry only the time left before the deadline", async () => {
+    const budgets: number[] = [];
+    let clock = 0;
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      // The first poll (and its transport retries) runs at 0s; the retry poll at 5s.
+      if (clock >= WORKFLOW_POLL_RETRY_MS) {
+        // The transport's deadline signal fires within the remaining budget (~1s of 6s).
+        budgets.push(clock);
+        const signal = init?.signal as AbortSignal;
+        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        clock = 6_500;
+        throw signal.reason;
+      }
+      return internalError();
+    };
+    const started = Date.now();
+    await expect(
+      waitWorkflowInstance(fetchImpl, ACCOUNT, TOKEN, "cleanup", "run", {
+        timeoutMs: 6_000,
+        pollMs: 10_000,
+        now: () => new Date(clock),
+        sleep: async (ms) => {
+          if (ms === WORKFLOW_POLL_RETRY_MS) clock += ms;
+        },
+        redactor,
+      }),
+    ).rejects.toThrow(/retry ended past the 6s workflow timeout/);
+    expect(budgets).toEqual([5_000]);
+    // Aborted by the ~1s remaining budget, not the transport's default 30s.
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("never retries past the workflow timeout", async () => {
+    // 7s budget: the first retry wait (5s) fits, a second would end at 10s+ and does not.
+    const h = harness(() => internalError(), 7_000);
+    await expect(h.run()).rejects.toThrow(
+      /HTTP 500.*status poll failed 2 of 3 attempts; no retry past the 7s workflow timeout/,
+    );
+    expect(h.polls()).toBe(2);
+    expect(h.pollSleeps).toEqual([WORKFLOW_POLL_RETRY_MS]);
   });
 });
 
