@@ -246,7 +246,7 @@ Used uniformly by `init`, `status`, `upgrade`, `webhook add`, `teardown`, and `i
 - When confirmed revoked/expired in an interactive TTY:
   - Check `config.accounts[accountId]?.singleTokenInstances`:
     - **Default (separate-token) mode:** Reassure the user that replacing the deploy token does **not** interrupt live Workers or data ingestion.
-    - **`--single-token` instance recorded:** Replace reassurance with an explicit warning that sinks, `hapsu-mcp`, and `hapsu-jobs` hold the same token and are already failing; rolling a new token requires `hapsu init --name <instance>`.
+    - **`--single-token` instance recorded:** Replace reassurance with an explicit warning that, if the instance was created with this saved token, its sinks, catalog maintenance and `hapsu-jobs` hold it (and `hapsu-mcp`, unless a separate SQL token was used) and are already failing. `config.json` records only the instance name, not which token init used (an env `CLOUDFLARE_API_TOKEN` takes precedence over the saved one, and `HAPSU_SQL_TOKEN` replaces the SQL token), so the warning is qualified. `hapsu init` does not replace the token, so the warning links the manual runbook (operations guide, credential rotation §4).
   - Offer `[Paste replacement deploy token (Recommended) / Open dashboard to create new deploy token / Remove stored token (logout) / Cancel]`.
 
 ### 4.3 Eligibility-Aware Instance Discovery (B6)
