@@ -18,7 +18,7 @@ No repository clone or local Docker is required.
 
 ## Quickstart
 
-> **v0 Public Prerelease (`@next`):** Hapsu v0 is currently available on npm as a public prerelease under the `@next` dist-tag (`npx @hapsu/cli@next init`). Use `@next` for now so npm installs the current release candidate (with its matching public `docker.io/kmsbernard/hapsu-jobs` container image) instead of the `0.1.0-rc.0` bootstrap stub on `latest`; once `0.1.0` GA ships, plain `npx @hapsu/cli init` will become the default.
+> **v0 Public Prerelease (`@next`):** Hapsu v0 is currently available on npm as a public prerelease under the `@next` dist-tag (`npx @hapsu/cli@next init`), with its matching public `docker.io/kmsbernard/hapsu-jobs` container image. Until stable `0.1.0` GA ships, `latest` follows each prerelease, so plain `npx @hapsu/cli init` installs the same current release candidate; once GA ships, `latest` will track stable releases.
 
 ```bash
 # Guided setup: walks through Cloudflare token creation, offers to save your
