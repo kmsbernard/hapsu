@@ -7,7 +7,8 @@
  * shape of one registered route pattern, that pattern's fixed segments are shown in place:
  * `/<6 chars>/v1/batch` shows an extra prefix. A parameter slot is masked even when it spells
  * a route word, because a write key or webhook token can (custom keys are 8 to 128 characters
- * and may hold slashes). When the longest matching patterns tie, nothing is shown. The template
+ * and may hold slashes). Anything after a webhook endpoint (`/webhooks/<provider>`) is masked
+ * the same way. When the longest matching patterns tie, nothing is shown. The template
  * is capped at `MAX_PATH_CHARS` and the method at `MAX_METHOD_CHARS`, so a flood of odd
  * requests cannot make one line large.
  */
@@ -54,7 +55,18 @@ export function notFoundLogRecord(
   // `pathname` holds neither the query string nor the fragment; it stays percent-encoded, so
   // an encoded segment never equals a literal. A trailing slash is matched as absent.
   const segments = new URL(url).pathname.split("/").slice(1);
-  const end = segments.at(-1) === "" ? segments.length - 1 : segments.length;
+  let end = segments.at(-1) === "" ? segments.length - 1 : segments.length;
+  // Anything after a webhook endpoint (`/webhooks/<provider>`) is treated as a misplaced
+  // token: it is never matched against a route, so it is masked even when it spells one.
+  for (let i = 0; i < end; i++) {
+    const hook = templates.find(
+      (t) => t[0] === "webhooks" && t.every((lit, k) => lit !== null && segments[i + k] === lit),
+    );
+    if (hook && i + hook.length < end) {
+      end = i + hook.length;
+      break;
+    }
+  }
   const fits = (t: RouteTemplate): boolean =>
     t.length <= end &&
     t.every((lit, i) => {

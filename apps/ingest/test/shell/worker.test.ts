@@ -9,7 +9,12 @@ import { normalizePostHog } from "../../src/adapters/posthog/normalize.ts";
 import { SEGMENT_SETTINGS_RESPONSE } from "../../src/adapters/segment/index.ts";
 import app, { ADAPTERS, ROUTE_TEMPLATES } from "../../src/index.ts";
 import { DEFAULT_SHELL_LIMITS } from "../../src/shell/config.ts";
-import { MAX_METHOD_CHARS, MAX_PATH_CHARS, notFoundLogRecord } from "../../src/shell/not-found.ts";
+import {
+  MAX_METHOD_CHARS,
+  MAX_PATH_CHARS,
+  notFoundLogRecord,
+  routeTemplates,
+} from "../../src/shell/not-found.ts";
 import { ERROR_STATUS, type ErrorCode } from "../../src/shell/responses.ts";
 import {
   basic,
@@ -1359,7 +1364,7 @@ describe("routing", () => {
       "/<6 chars>/array/<10 chars>/config",
       ["demo%4Bey8", "demoKey8", "prefix"],
     ],
-    ["/webhooks/revenuecat/demoToken8", "/<8 chars>/<10 chars>/<10 chars>", ["demoToken8"]],
+    ["/webhooks/revenuecat/demoToken8", "/webhooks/revenuecat/<10 chars>", ["demoToken8"]],
     // A key or token that spells a route word is still masked in its slot.
     [
       "/wrong/v1/projects/webhooks/settings",
@@ -1367,7 +1372,14 @@ describe("routing", () => {
       ["webhooks"],
     ],
     ["/array/webhooks/config", "/array/<8 chars>/config", ["webhooks"]],
-    ["/webhooks/revenuecat/identify", "/<8 chars>/<10 chars>/<8 chars>", ["identify", "webhooks"]],
+    ["/webhooks/revenuecat/identify", "/webhooks/revenuecat/<8 chars>", ["identify"]],
+    // A token after a webhook endpoint is masked even when it spells a route.
+    ["/webhooks/revenuecat/settings", "/webhooks/revenuecat/<8 chars>", ["settings"]],
+    [
+      "/x/webhooks/revenuecat/i/v1/analytics/events/",
+      "/<1 chars>/webhooks/revenuecat/<1 chars>/<2 chars>/<9 chars>/<6 chars>/",
+      ["analytics", "events"],
+    ],
     [
       "/wrong/v1/projects/projects/settings/settings",
       "/<5 chars>/<2 chars>/<8 chars>/<8 chars>/<8 chars>/settings",
@@ -1443,6 +1455,17 @@ describe("routing", () => {
     expect(notFoundLines(logs)).toEqual([
       { msg: "ingest.not_found", v: 1, method: "GET", path: "/v1/batch", path_truncated: false },
     ]);
+  });
+
+  it("two equally long matching patterns: lengths only (spec 6.7 tie rule)", () => {
+    const tie = routeTemplates(["/a/:x", "/:y/b"]);
+    expect(notFoundLogRecord("GET", `${ORIGIN}/p/a/b`, tie).path).toBe(
+      "/<1 chars>/<1 chars>/<1 chars>",
+    );
+    // Without the tie the longest pattern shows.
+    expect(notFoundLogRecord("GET", `${ORIGIN}/p/a/b`, routeTemplates(["/a/:x"])).path).toBe(
+      "/<1 chars>/a/<1 chars>",
+    );
   });
 
   it("every registered route shows its fixed segments and masks its slots, whatever fills them", () => {
