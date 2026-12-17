@@ -1247,7 +1247,7 @@ describe("cf teardown", () => {
     const sink = at((p) => p.startsWith("/pipelines/v1/sinks/"));
     const stream = at((p) => p.startsWith("/pipelines/v1/streams/"));
     const disable = at((p) => p.endsWith("/disable"));
-    const catalogDelete = at((p) => p === `/r2-catalog/${N.bucket}/delete`);
+    const catalogDelete = at((p) => p === `/basin-catalog/${N.bucket}/delete?force=true`);
     const bucket = at((p) => p.startsWith(`/r2/buckets/${N.bucket}`));
     expect(
       [container, ingest, cleanup, pipeline, sink, stream, disable, catalogDelete, bucket].every(
@@ -1280,9 +1280,9 @@ describe("cf teardown", () => {
 
   describe("R2 Data Catalog record (#351)", () => {
     const catalogDeletes = (fake: FakeCloudflare) =>
-      fake.api.filter((c) => c.path.endsWith(`/r2-catalog/${N.bucket}/delete`));
+      fake.api.filter((c) => c.path.includes(`/basin-catalog/${N.bucket}/delete`));
 
-    it("drops the tables, disables, deletes the record without force, then empties and deletes the bucket", async () => {
+    it("drops the tables, disables, deletes the record with force, then empties and deletes the bucket", async () => {
       const { fake } = await initialized();
       const seen: { tables: number; status?: string; keysDeleted: number; bucket: boolean }[] = [];
       fake.catalogDelete = (bucket) => {
@@ -1300,13 +1300,27 @@ describe("cf teardown", () => {
       // Tables dropped and catalog disabled before; nothing emptied and the bucket still there.
       expect(seen).toEqual([{ tables: 0, status: "inactive", keysDeleted: 0, bucket: true }]);
       expect(catalogDeletes(fake).map((c) => c.method)).toEqual(["POST"]);
-      expect(catalogDeletes(fake)[0]?.path).not.toContain("force");
+      expect(catalogDeletes(fake)[0]?.path).toBe(
+        `/accounts/${CF_ACCOUNT}/basin-catalog/${N.bucket}/delete?force=true`,
+      );
       expect(fake.catalogs.has(N.bucket)).toBe(false);
       expect(fake.deletedBucketKeys.length).toBeGreaterThan(0);
       expect(fake.buckets.has(N.bucket)).toBe(false);
       const out = JSON.parse(res.stdout);
       expect(out.warnings).toEqual([]);
       expect(out.deleted).toContain(`catalog     ${N.bucket} (R2 Data Catalog record)`);
+    });
+
+    it("force removes a record whose tables were not dropped", async () => {
+      const { fake } = await initialized();
+      const cat = fake.catalogs.get(N.bucket);
+      expect(cat?.tables.size).toBeGreaterThan(0);
+      // An inactive catalog skips the table drop, so the tables are still registered.
+      if (cat) cat.status = "inactive";
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+      expect(res.code, res.stderr).toBe(0);
+      expect(JSON.parse(res.stdout).warnings).toEqual([]);
+      expect(fake.catalogs.has(N.bucket)).toBe(false);
     });
 
     it("a 404 counts as gone", async () => {

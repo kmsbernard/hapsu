@@ -13,7 +13,7 @@
  * 4. the Workflow, and the instance's images in Cloudflare's container registry;
  * 5. pipelines, then sinks, then streams;
  * 6. the bucket: drop the Iceberg tables and the `hapsu` namespace, disable the catalog, delete
- *    its R2 Data Catalog record (without force: a 404 counts as gone, any other answer stays a
+ *    its R2 Data Catalog record (with force: a 404 counts as gone, any other answer stays a
  *    warning), delete every object (deleting `_hapsu/instance.json` last so an interrupted
  *    teardown stays resumable) and abort incomplete multipart uploads, then delete the bucket
  *    (retried while R2 says not empty).
@@ -617,17 +617,19 @@ async function deleteBucket(
 }
 
 /**
- * Deletes the bucket's R2 Data Catalog record (issue #351), without `force`: the tables and the
- * `hapsu` namespace were dropped first. A 404 counts as gone; a 409 (still holds namespaces,
- * busy, protected) or any other error stays a warning and never stops the teardown. A fresh
- * read afterwards reports a record that is still there.
+ * Deletes the bucket's R2 Data Catalog record (issue #351) with `force=true`. Without force,
+ * Cloudflare answers 409 WarehouseNotEmpty while any namespace or table is still registered
+ * (seen live, 2026-12-18), which happens when the earlier drop failed (only a warning). The
+ * bucket is deleted right after, so force removes nothing a user keeps. A 404 counts as gone;
+ * a 409 (busy, protected, over the force limit) or any other error stays a warning and never
+ * stops the teardown. A fresh read afterwards reports a record that is still there.
  */
 async function deleteCatalogRecord(
   api: CloudflareApi,
   bucket: string,
   warnings: string[],
 ): Promise<void> {
-  const path = `/r2-catalog/${bucket}/delete`;
+  const path = `/basin-catalog/${bucket}/delete?force=true`;
   try {
     const res = await api.raw("POST", path, undefined, { idempotent: true });
     if (res.status >= 300 && res.status !== 404) {
