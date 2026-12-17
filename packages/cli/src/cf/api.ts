@@ -494,14 +494,22 @@ export class CloudflareApi {
   async catalogRecord(
     bucket: string,
   ): Promise<
-    { kind: "absent" } | { kind: "present"; status: string } | { kind: "unknown"; detail: string }
+    | { kind: "absent" }
+    | { kind: "present"; status: string; catalogUri: string; warehouse: string }
+    | { kind: "unknown"; detail: string }
   > {
     try {
       const { status, body } = await this.raw("GET", `/r2-catalog/${bucket}`);
       if (status === 404) return { kind: "absent" };
       if (status === 200 && body?.success !== false && body?.result) {
-        const s = (body.result as { status?: unknown }).status;
-        return { kind: "present", status: typeof s === "string" ? s : "unknown" };
+        const r = body.result as { status?: unknown; catalog_uri?: unknown; name?: unknown };
+        const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
+        return {
+          kind: "present",
+          status: str(r.status, "unknown"),
+          catalogUri: str(r.catalog_uri, ""),
+          warehouse: str(r.name, ""),
+        };
       }
       const errs = (body?.errors ?? []).map((e) => e.message).join("; ");
       return { kind: "unknown", detail: `HTTP ${status}${errs ? ` ${errs}` : ""}` };

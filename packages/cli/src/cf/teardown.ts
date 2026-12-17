@@ -258,6 +258,8 @@ export async function runTeardown(
   const catalogResult = {
     removed: false,
     unsure: catalogProbe !== undefined && catalogProbe.kind !== "absent",
+    // A recovered strict read keeps its URI and warehouse so the usual table drop runs.
+    recovered: catalogProbe?.kind === "present" ? catalogProbe : undefined,
   };
   const catalogLines =
     before.bucket && (before.catalog || catalogResult.unsure)
@@ -552,25 +554,28 @@ async function deleteBucket(
   warnings: string[],
   s3Endpoint: string | undefined,
   retry: RetryDeps,
-  catalogResult: { removed: boolean; unsure: boolean },
+  catalogResult: {
+    removed: boolean;
+    unsure: boolean;
+    recovered: { status: string; catalogUri: string; warehouse: string } | undefined;
+  },
 ): Promise<void> {
   const n = o.names;
-  if (before.catalog?.catalogUri && before.catalog.status === "active") {
+  const catalog = before.catalog ?? catalogResult.recovered;
+  if (catalog?.catalogUri && catalog.status === "active") {
     const r = await dropTables(
-      before.catalog.catalogUri,
-      before.catalog.warehouse,
+      catalog.catalogUri,
+      catalog.warehouse,
       o.tokens.data,
       io.fetch,
       retry,
     );
     warnings.push(...r.warnings);
   }
-  if (before.catalog) {
+  if (before.catalog || catalogResult.unsure) {
     await api.post(`/r2-catalog/${n.bucket}/disable`).catch((err: unknown) => {
       warnings.push(`catalog disable: ${err instanceof Error ? err.message : String(err)}`);
     });
-  }
-  if (before.catalog || catalogResult.unsure) {
     catalogResult.removed = await deleteCatalogRecord(api, n.bucket, warnings);
   }
   const validMarker =
