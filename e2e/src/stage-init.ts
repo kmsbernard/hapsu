@@ -113,7 +113,7 @@ export async function stageInit(ctx: E2eContext): Promise<boolean> {
   });
 
   if (!ok || !ctx.info) {
-    skipFrom(ctx, "ingest", "skipped because cf_init failed");
+    skipFrom(ctx, "mcp_token_rotate", "skipped because cf_init failed");
     return false;
   }
   return true;

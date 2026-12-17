@@ -24,6 +24,7 @@ const SECRETS = {
   apiToken: "cf_secret_token_9999999999999999",
   writeKey: "hk_00112233445566778899aabbccddeeff00112233",
   mcpToken: "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa",
+  rotatedMcpToken: "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
 };
 
 const INSTANCE = "hapsu-e2eabc123";
@@ -55,6 +56,9 @@ interface HarnessOverrides {
   images?: string[];
   leakSecretInError?: boolean;
   sseMcpResponse?: boolean;
+  rotateExitCode?: number;
+  /** The old token keeps working after the rotation (the cutover did not happen). */
+  oldTokenStillAccepted?: boolean;
 }
 
 function makeHarness(overrides: HarnessOverrides = {}) {
@@ -66,6 +70,9 @@ function makeHarness(overrides: HarnessOverrides = {}) {
   let writtenReport: E2eReport | null = null;
   let workflowPolls = 0;
   let teardownCalls = 0;
+  /** The MCP Worker's accepted tokens, as MCP_AUTH_TOKENS holds them. */
+  let liveMcpTokens = [SECRETS.mcpToken];
+  const mcpTokensSeen: string[] = [];
 
   const jsonRes = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -234,6 +241,40 @@ function makeHarness(overrides: HarnessOverrides = {}) {
           stderr: `[  42.5s] verify: verified\n`,
         };
       }
+      if (args[0] === "mcp-token") {
+        expect(args).toEqual([
+          "mcp-token",
+          "rotate",
+          "--name",
+          INSTANCE,
+          "--account-id",
+          SECRETS.accountId,
+          "--yes",
+          "--json",
+        ]);
+        if ((overrides.rotateExitCode ?? 0) !== 0) {
+          return {
+            code: overrides.rotateExitCode ?? 1,
+            stdout: JSON.stringify({ ok: false, instance: INSTANCE, error: "boom" }),
+            stderr: `hapsu mcp-token rotate failed: boom ${SECRETS.apiToken}\n`,
+          };
+        }
+        liveMcpTokens = overrides.oldTokenStillAccepted
+          ? [SECRETS.rotatedMcpToken, SECRETS.mcpToken]
+          : [SECRETS.rotatedMcpToken];
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            instance: INSTANCE,
+            mcp_token: SECRETS.rotatedMcpToken,
+            mcp_url: `https://${INSTANCE}-mcp.example.workers.dev/mcp`,
+            verified: true,
+            replaced: true,
+          }),
+          stderr: "",
+        };
+      }
       if (args[0] === "teardown") {
         teardownCalls++;
         if (overrides.teardownTransientOnce && teardownCalls === 1) {
@@ -372,9 +413,17 @@ function makeHarness(overrides: HarnessOverrides = {}) {
 
       // MCP endpoint
       if (url.endsWith("/mcp")) {
+        const headers = new Headers(init?.headers);
+        const bearer = (headers.get("authorization") ?? "").replace(/^Bearer /, "");
         const body = JSON.parse(String(init?.body ?? "{}")) as {
+          method?: string;
           params?: { name?: string; arguments?: Record<string, unknown> };
         };
+        if (body.method === "tools/call") mcpTokensSeen.push(bearer);
+        if (!liveMcpTokens.includes(bearer)) return new Response("unauthorized", { status: 401 });
+        if (body.method === "tools/list") {
+          return jsonRes({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "run_sql" }] } });
+        }
         const tool = body.params?.name;
         const args = body.params?.arguments ?? {};
         if (tool === "get_schema") {
@@ -639,6 +688,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
     cliCalls,
     quotaEvents,
     stateWrites,
+    mcpTokensSeen,
     getStateRemoved: () => stateRemoved,
     getWrittenReport: () => writtenReport,
   };
@@ -652,6 +702,7 @@ function assertNoSecrets(report: E2eReport): void {
     SECRETS.apiToken,
     SECRETS.writeKey,
     SECRETS.mcpToken,
+    SECRETS.rotatedMcpToken,
     basic,
   ]) {
     expect(serialized).not.toContain(secret);
@@ -659,7 +710,7 @@ function assertNoSecrets(report: E2eReport): void {
 }
 
 describe("runE2e", () => {
-  it("runs all 8 stages to PASS, removes state file, and scrubs all secrets from the report", async () => {
+  it("runs all 9 stages to PASS, removes state file, and scrubs all secrets from the report", async () => {
     const h = makeHarness({ sseMcpResponse: true });
     const report = await runE2e(h.config, h.deps);
 
@@ -712,6 +763,48 @@ describe("runE2e", () => {
     expect(md).toContain(INSTANCE);
   });
 
+  it("rotates the MCP token on its own instance, then every MCP tool call uses the new token", async () => {
+    const h = makeHarness();
+    const report = await runE2e(h.config, h.deps);
+    expect(report.verdict).toBe("PASS");
+    const rotateCall = h.cliCalls.findIndex((c) => c[0] === "mcp-token");
+    expect(rotateCall).toBe(1);
+    expect(h.cliCalls[rotateCall]).toContain(INSTANCE);
+    const stage = report.stages.find((s) => s.id === "mcp_token_rotate");
+    expect(stage?.checks.map((c) => [c.name, c.ok])).toEqual([
+      ["rotate_exit_zero", true],
+      ["rotate_verified", true],
+      ["new_token_returned", true],
+      ["new_token_200", true],
+      ["old_token_401", true],
+    ]);
+    expect(h.mcpTokensSeen.length).toBeGreaterThan(0);
+    expect(new Set(h.mcpTokensSeen)).toEqual(new Set([SECRETS.rotatedMcpToken]));
+    assertNoSecrets(report);
+  });
+
+  it("fails mcp_token_rotate when the old token still answers, and still tears down", async () => {
+    const h = makeHarness({ oldTokenStillAccepted: true });
+    const report = await runE2e(h.config, h.deps);
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["mcp_token_rotate"]);
+    const stage = report.stages.find((s) => s.id === "mcp_token_rotate");
+    expect(stage?.checks.find((c) => c.name === "old_token_401")).toMatchObject({
+      ok: false,
+      detail: "HTTP 200",
+    });
+    expect(report.skipped_stages).toEqual([
+      "ingest",
+      "wait_visibility",
+      "mcp_checks",
+      "quota_keys",
+      "cleanup_ttl",
+      "cleanup_gdpr",
+    ]);
+    expect(report.teardown_ok).toBe(true);
+    assertNoSecrets(report);
+  });
+
   it.each([
     [{ quotaSetFail: true }, "quota_set_raised_hourly"],
     [{ keysListWithoutKey: true }, "keys_list_still_has_key"],
@@ -725,6 +818,15 @@ describe("runE2e", () => {
     expect(stage?.checks.find((c) => !c.ok)?.name).toBe(check);
     expect(report.stages.find((s) => s.id === "cleanup_gdpr")?.status).toBe("pass");
     expect(report.teardown_ok).toBe(true);
+    assertNoSecrets(report);
+  });
+
+  it("a failed rotate skips the later stages, still tears down, and redacts the error", async () => {
+    const h = makeHarness({ rotateExitCode: 1 });
+    const report = await runE2e(h.config, h.deps);
+    expect(report.failed_stages).toEqual(["mcp_token_rotate"]);
+    expect(h.cliCalls.some((c) => c[0] === "teardown" && c.includes(INSTANCE))).toBe(true);
+    expect(h.mcpTokensSeen).toEqual([]);
     assertNoSecrets(report);
   });
 

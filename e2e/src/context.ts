@@ -183,6 +183,7 @@ export function skippedStage(id: StageId, label: string, reason: string): StageR
 }
 
 const STAGE_LABELS = {
+  mcp_token_rotate: "Rotate the MCP token with the CLI",
   ingest: "Send Segment and PostHog events",
   wait_visibility: "Wait for Pipelines flush to Iceberg",
   mcp_checks: "Verify MCP tools and SQL guard",

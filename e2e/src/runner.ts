@@ -3,6 +3,9 @@
  *
  * Lifecycle:
  *   1. cf_init         — `hapsu init --label e2e --single-token --json`
+ *   1b. mcp_token_rotate — `hapsu mcp-token rotate --name <instance> --yes`; the new token
+ *                        gets 200 on tools/list, the old one 401, and every later stage uses
+ *                        the new token
  *   2. ingest          — Segment `/v1/batch` + PostHog `/batch/` (tracks + identify)
  *   3. wait_visibility — Poll `run_sql` via deployed MCP Worker until rows land (~2 min)
  *   4. mcp_checks      — `get_schema`, `get_status`, `list_projects`, `run_sql` data check, `resolve_identity`,
@@ -22,6 +25,7 @@ import { stageGdpr, stageTtl } from "./stage-cleanup.ts";
 import { stageIngest } from "./stage-ingest.ts";
 import { stageInit } from "./stage-init.ts";
 import { stageMcp } from "./stage-mcp.ts";
+import { stageMcpTokenRotate } from "./stage-mcp-token.ts";
 import { stageQuota } from "./stage-quota.ts";
 import { stageTeardown } from "./stage-teardown.ts";
 import { type E2eReport, evaluateVerdict } from "./types.ts";
@@ -37,7 +41,12 @@ export {
 export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eReport> {
   const ctx = createContext(config, deps);
   try {
-    if ((await stageInit(ctx)) && (await stageIngest(ctx)) && (await stageMcp(ctx))) {
+    if (
+      (await stageInit(ctx)) &&
+      (await stageMcpTokenRotate(ctx)) &&
+      (await stageIngest(ctx)) &&
+      (await stageMcp(ctx))
+    ) {
       await stageQuota(ctx);
       await stageTtl(ctx);
       await stageGdpr(ctx);

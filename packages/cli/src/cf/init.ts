@@ -263,7 +263,7 @@ function keptCredentialsNote(names: InstanceNames, kept: readonly CredentialName
     const { app, binding } = CREDENTIAL[name];
     return name === "write_key"
       ? `  write keys: hapsu keys list --name ${names.instance} shows them (the ${binding} variable on ${names.worker[app]}; instances made before 0.1.0-rc.6 hold a secret: run hapsu keys migrate --name ${names.instance} once)\n`
-      : `  npx wrangler secret put ${binding} --name ${names.worker[app]}\n`;
+      : `  MCP token: hapsu mcp-token rotate --name ${names.instance} issues a new one (every client using the old one gets 401 until updated)\n`;
   });
   return (
     `The existing ${what} ${kept.includes("write_key") ? "were" : "was"} kept. If one is lost:\n` +
@@ -704,8 +704,16 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
 
 // --- Verification ----------------------------------------------------------------------------
 
-async function rpc(io: Io, url: string, token: string | undefined, body: unknown) {
+/** One MCP JSON-RPC call (JSON or SSE answer); `request` adds e.g. a timeout signal. */
+export async function rpc(
+  io: Io,
+  url: string,
+  token: string | undefined,
+  body: unknown,
+  request: Pick<RequestInit, "signal" | "redirect"> = {},
+) {
   const res = await io.fetch(url, {
+    ...request,
     method: "POST",
     headers: {
       "content-type": "application/json",
