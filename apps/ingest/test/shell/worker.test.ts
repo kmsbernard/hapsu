@@ -661,18 +661,23 @@ describe("rate limits", () => {
     captureLogs();
     // Miniflare emulates `simple` limiters; the limit is 3,000 per 10 s (wrangler.jsonc).
     const key = `test:${crypto.randomUUID()}`;
-    const results = await inOneLimiterWindow(async () => {
+    // The other key's call is in the same window too: after a rollover any key is allowed, so
+    // outside it a counter shared by every key would pass.
+    const { results, other } = await inOneLimiterWindow(async () => {
       const successes: boolean[] = [];
       for (let i = 0; i < 3001; i++) {
         successes.push((await env.KEY_RATE_LIMITER.limit({ key })).success);
       }
-      return successes;
+      return {
+        results: successes,
+        other: await env.KEY_RATE_LIMITER.limit({ key: `${key}:other` }),
+      };
     });
     // Exactly the first 3,000 are allowed: one more, or one fewer, fails here.
     expect(results.indexOf(false)).toBe(3000);
     expect(results.filter(Boolean)).toHaveLength(3000);
     // Another key has its own count.
-    expect((await env.KEY_RATE_LIMITER.limit({ key: `${key}:other` })).success).toBe(true);
+    expect(other.success).toBe(true);
   }, 30_000);
 
   it.each([
