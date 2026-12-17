@@ -46,7 +46,7 @@ export function writeKeysSummary(
       };
     case "secret":
       return {
-        text: `stored as a secret (not readable; run hapsu keys import --name ${instance})`,
+        text: `stored as a secret (not readable; run hapsu keys migrate --name ${instance})`,
         json: { location: "secret", count: null },
       };
     case "variable": {
