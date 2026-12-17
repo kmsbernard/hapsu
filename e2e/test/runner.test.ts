@@ -52,6 +52,8 @@ interface HarnessOverrides {
   teardownTransientOnce?: boolean;
   postListingBuckets?: string[];
   postListingFail?: boolean;
+  /** The R2 Data Catalog record left after teardown (status), or a failing read. */
+  catalogRecord?: string | "fail" | "envelope409" | "envelope200";
   imageListFail?: boolean;
   images?: string[];
   leakSecretInError?: boolean;
@@ -648,6 +650,17 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             500,
           );
         }
+        if (url.includes(`/r2-catalog/${INSTANCE}`)) {
+          if (overrides.catalogRecord === "fail")
+            return jsonRes({ success: false, errors: [{ code: 10000, message: "denied" }] }, 403);
+          if (overrides.catalogRecord === "envelope409")
+            return jsonRes({ success: false, errors: [{ code: 1, message: "busy" }] }, 409);
+          if (overrides.catalogRecord === "envelope200")
+            return jsonRes({ success: false, errors: [{ code: 1, message: "busy" }] }, 200);
+          return overrides.catalogRecord
+            ? jsonRes({ success: true, result: { status: overrides.catalogRecord } })
+            : jsonRes({ success: false, errors: [{ code: 404, message: "not found" }] }, 404);
+        }
         if (url.includes("/r2/buckets")) {
           const buckets = (overrides.postListingBuckets ?? ["hapsu-staging"]).map((name) => ({
             name,
@@ -1029,6 +1042,40 @@ describe("runE2e", () => {
       else expect(report.leftovers).toEqual([`image       ${INSTANCE}-jobs-jobscontainer:latest`]);
     },
   );
+
+  it("checks that the run's own R2 Data Catalog record is gone after teardown (#351)", async () => {
+    const h = makeHarness();
+    const report = await runE2e(h.config, h.deps);
+    const check = report.stages
+      .find((s) => s.id === "cf_teardown")
+      ?.checks.find((c) => c.name === "catalog_record_removed");
+    expect(check).toEqual({
+      name: "catalog_record_removed",
+      ok: true,
+      detail: "GET r2-catalog/<bucket>: no record",
+    });
+    expect(report.verdict).toBe("PASS");
+  });
+
+  it.each([
+    ["inactive", "record still there (status inactive)"],
+    ["fail", "unverified"],
+    ["envelope409", "unverified (HTTP 409 busy)"],
+    ["envelope200", "unverified (HTTP 200 busy)"],
+  ] as const)("fails cf_teardown when the catalog record is %s", async (catalogRecord, detail) => {
+    const h = makeHarness({ catalogRecord });
+    const report = await runE2e(h.config, h.deps);
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["cf_teardown"]);
+    const check = report.stages
+      .find((s) => s.id === "cf_teardown")
+      ?.checks.find((c) => c.name === "catalog_record_removed");
+    expect(check?.ok).toBe(false);
+    expect(check?.detail).toContain(detail);
+    // Resources are gone, so no fallback teardown state is kept for the record alone.
+    expect(h.getStateRemoved()).toBe(true);
+    assertNoSecrets(report);
+  });
 
   it("retries cf_teardown once on transient empty-stdout failure and passes directly when retry succeeds", async () => {
     const h = makeHarness({ teardownTransientOnce: true });
