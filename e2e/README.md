@@ -56,6 +56,7 @@ Because the runner invokes `hapsu init --disposable --label e2e --single-token` 
 | `ingest` | Send Segment `/v1/batch` (2 tracks + 1 identify) and PostHog `/batch/` (2 tracks + 1 `$identify`) | Segment `200 {"success":true}`, PostHog `200 {"status":1}` |
 | `wait_visibility` | Poll via uncached MCP `run_sql` (default max 240 s) | All 6 `event_id`s and 2 `identity_edges` rows become visible in Basin SQL |
 | `mcp_checks` | Call deployed `hapsu-mcp` Worker over Bearer-authenticated Streamable HTTP | (1) `get_schema` succeeds (includes `__ingest_ts`, `partition_pruning`); (2) `get_status` returns valid row counts & freshness for both tables; (3) `run_sql` verifies all 6 mapped rows + `json_get_str`/`json_get_int` + `result.metrics.bytes_scanned`; (4) `resolve_identity` returns linked anonymous/account IDs for both Segment and PostHog; (5) an `events` query without `__ingest_ts` is blocked with `guard_rejected` / `missing_ingest_ts_range` (stage `guard`) |
+| `quota_keys` | On this run's own instance only: `hapsu quota show`, then `hapsu quota set --quota-hourly <current + 1 GB>`, `hapsu keys list`, and one Segment track event | `quota set` exits 0 with `after.hourly_bytes` = the new value; `keys list` still lists the run's write key; the event gets `200 {"success":true}` (issue #332: the settings PATCH keeps the write keys) |
 | `cleanup_ttl` | Trigger and poll `${instance}-jobs-ttl` via REST API | Status `complete`, `exitCode: 0`, `report.ok: true`, both `hapsu.events` and `hapsu.identity_edges` report `noop` |
 | `cleanup_gdpr` | Enqueue 1 Segment user via `queue-delete-user`, then trigger and poll `${instance}-jobs-gdpr` | Enqueue succeeds → workflow `complete` → `plan` claims 1 request (`requests: 1`) → 0 closed partitions (`units: 0`, `status: finalized`) → compaction restored on both tables (`restored: true`) → `queue-delete-user --list` shows 0 queued requests and no open batch |
 | `cf_teardown` | Always run `hapsu teardown --name <instance> --yes --json` in `finally` regardless of pass/fail | Exit code 0, `ok: true`, 0 `leftovers` |
@@ -81,13 +82,14 @@ Live staging account verification (2026-11-29): **PASS**, total **523 s (~8.7 mi
 | `ingest` | 4 s | A few seconds | 1 call each to Segment `/v1/batch` and PostHog `/batch/` |
 | `wait_visibility` | 138 s | ~2 – 2.5 min | 60 s roll + ~60 s commit propagation (Day 0 measured 110–135 s) |
 | `mcp_checks` | 14 s | ~10 – 20 s | Small-table Basin SQL queries & guardrail checks |
+| `quota_keys` | not yet measured | A few seconds | 3 CLI calls (Workers settings API) + 1 ingest request |
 | `cleanup_ttl` | 13 s | ~15 – 60 s | `basic` container startup + metadata `noop` check |
 | `cleanup_gdpr` | 49 s | ~1 – 2 min | `queue-delete-user` + `standard-1` container startup + `plan`/`pause`/`commit(0)`/`finalize` + empty-queue verification |
 | `cf_teardown` | 61 s | ~1 – 1.5 min | Delete container apps, Workers, registry images, Pipelines, R2 bucket + post-delete listing |
 | **Total** | **523 s (~8.7 min)** | **~9 min (8 – 13 min w/ margin)** | Workflow step timeout 24 min, job timeout 30 min |
 
 - **Estimated Cloudflare cost**: On an existing Workers Paid ($5/mo) staging account, **effectively `$0.00` per run (< `$0.05`/mo for 30 runs)**.
-  - Pipelines: 7 events (~10 KB) — `$0` within 50 GB/mo free tier.
+  - Pipelines: 8 events (~10 KB) — `$0` within 50 GB/mo free tier.
   - Basin SQL: ~10 queries × 10 MB minimum = ~100 MB — `$0` within 10 GB/mo free tier (`$0.000025`/query beyond).
   - R2 Storage & Basin Catalog: a few KB deleted immediately — `$0` within free tier.
   - Containers: 1 `basic` + 1 `standard-1` run for ~1–2 min — `$0` within monthly free allowance (25 GiB-hr · 375 vCPU-min).

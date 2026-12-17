@@ -188,6 +188,72 @@ export interface WriteMapOptions {
 export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
   const worker = o.names.worker.ingest;
   const text = serializeWriteKeyMap(o.next);
+  const check = `hapsu keys list --name ${o.names.instance}`;
+  await writeIngestVars({
+    api: o.api,
+    names: o.names,
+    exports: o.exports,
+    priorNames: o.priorNames,
+    vars: { [WRITE_KEYS_BINDING]: text },
+    stale: (bindings, secrets) =>
+      sameState(writeKeysState(bindings, secrets), o.expected)
+        ? null
+        : `${WRITE_KEYS_BINDING} on ${worker} changed while this command ran (another hapsu keys run?). Nothing was written; run the command again.`,
+    holds: (bindings, secrets) => {
+      const state = writeKeysState(bindings, secrets);
+      return state.kind === "variable" && state.text === text;
+    },
+    text: {
+      held: `${WRITE_KEYS_BINDING} holds the new map`,
+      unchanged: "the write keys need no change",
+      notHeld: `${WRITE_KEYS_BINDING} does not hold the new map`,
+      unreadable: `${WRITE_KEYS_BINDING} could not be read back`,
+      check,
+      mismatch: (bindings, secrets) =>
+        `${WRITE_KEYS_BINDING} on ${worker} does not hold the map that was just written (read back: ${writeKeysState(bindings, secrets).kind}). Check it with ${check}.`,
+    },
+  });
+}
+
+export interface IngestVarsWrite {
+  readonly api: CloudflareApi;
+  readonly names: InstanceNames;
+  readonly exports: DurableObjectExports;
+  /** Every binding name of the command's first read: all must still be there before the write. */
+  readonly priorNames: readonly string[];
+  /** The plain-text variables to set; every other binding is inherited. */
+  readonly vars: Readonly<Record<string, string>>;
+  /** Null while the fresh read still holds what the command computed from, else the error. */
+  readonly stale: (bindings: readonly WorkerBinding[], secrets: readonly string[]) => string | null;
+  /** True when a read-back holds every value written. */
+  readonly holds: (bindings: readonly WorkerBinding[], secrets: readonly string[]) => boolean;
+  /** The command's own wording for the failure messages. */
+  readonly text: {
+    /** "<what> holds the new value(s)". */
+    readonly held: string;
+    /** What the operator need not redo when only a secret was lost. */
+    readonly unchanged: string;
+    /** "<what> does not hold the new value(s)". */
+    readonly notHeld: string;
+    /** "<what> could not be read back". */
+    readonly unreadable: string;
+    /** The command that shows the current values. */
+    readonly check: string;
+    /** The error when a read-back after a successful PATCH does not hold the values. */
+    readonly mismatch: (bindings: readonly WorkerBinding[], secrets: readonly string[]) => string;
+  };
+}
+
+/**
+ * The guarded settings write of the ingest Worker (#320), shared by `hapsu keys` and `hapsu
+ * quota set` (#332): a fresh read whose marker must be this instance's, no partial binding list,
+ * the command's own staleness check, one PATCH that inherits every other binding and declares
+ * the Durable Object exports, never resent, then a read-back (and, after a failed PATCH, a
+ * check that no secret was lost).
+ */
+export async function writeIngestVars(o: IngestVarsWrite): Promise<void> {
+  const worker = o.names.worker.ingest;
+  const written = (n: string) => Object.hasOwn(o.vars, n);
   const [bindings, secrets] = await Promise.all([
     o.api.workerSettingsBindings(worker),
     o.api.workerSecretNames(worker),
@@ -202,33 +268,30 @@ export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
   // A partial list would make the PATCH drop what it leaves out: every name of the first read,
   // and every secret the secrets endpoint lists, must be in the list the PATCH is built from.
   const have = new Set(bindings.map((b) => b.name));
-  const lacking = [...o.priorNames, ...secrets].filter(
-    (n) => n !== WRITE_KEYS_BINDING && !have.has(n),
-  );
+  const lacking = [...o.priorNames, ...secrets].filter((n) => !written(n) && !have.has(n));
   if (lacking.length > 0) {
     throw new Error(
       `the settings of ${worker} came back without ${[...new Set(lacking)].join(", ")}; nothing was written. Run the command again.`,
     );
   }
-  const priorSecrets = secrets.filter((n) => n !== WRITE_KEYS_BINDING);
-  if (!sameState(writeKeysState(bindings, secrets), o.expected)) {
-    throw new Error(
-      `${WRITE_KEYS_BINDING} on ${worker} changed while this command ran (another hapsu keys run?). Nothing was written; run the command again.`,
-    );
-  }
+  const priorSecrets = secrets.filter((n) => !written(n));
+  const stale = o.stale(bindings, secrets);
+  if (stale !== null) throw new Error(stale);
   const readBack = async () => {
     const [after, afterSecrets] = await Promise.all([
       o.api.workerSettingsBindings(worker),
       o.api.workerSecretNames(worker),
     ]);
     return {
-      state: writeKeysState(after, afterSecrets),
+      held: o.holds(after, afterSecrets),
+      after,
+      afterSecrets,
       lostSecrets: priorSecrets.filter((n) => !afterSecrets.includes(n)),
     };
   };
   try {
     // One attempt only: no resend after a 5xx, a 429 or a connection failure.
-    await o.api.setWorkerPlainVar(worker, WRITE_KEYS_BINDING, text, {
+    await o.api.setWorkerPlainVars(worker, o.vars, {
       exports: o.exports,
       bindings,
       idempotent: false,
@@ -236,24 +299,19 @@ export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
     });
   } catch (err) {
     const now = await readBack().catch(() => null);
-    const mapHeld = now?.state.kind === "variable" && now.state.text === text;
-    if (now && mapHeld && now.lostSecrets.length === 0) return;
+    if (now?.held && now.lostSecrets.length === 0) return;
     const reason = err instanceof Error ? err.message : String(err);
-    if (now && mapHeld) {
+    if (now?.held) {
       throw new Error(
-        `the settings write to ${worker} failed (${reason}). ${WRITE_KEYS_BINDING} holds the new map, but ${worker} no longer has the secret${now.lostSecrets.length === 1 ? "" : "s"} ${now.lostSecrets.join(", ")}. Set ${now.lostSecrets.length === 1 ? "it" : "each"} again from your secret manager with npx wrangler secret put <NAME> --name ${worker}; the write keys need no change.`,
+        `the settings write to ${worker} failed (${reason}). ${o.text.held}, but ${worker} no longer has the secret${now.lostSecrets.length === 1 ? "" : "s"} ${now.lostSecrets.join(", ")}. Set ${now.lostSecrets.length === 1 ? "it" : "each"} again from your secret manager with npx wrangler secret put <NAME> --name ${worker}; ${o.text.unchanged}.`,
       );
     }
     throw new Error(
-      `the settings write to ${worker} failed (${reason}), and ${WRITE_KEYS_BINDING} ${now ? "does not hold the new map" : "could not be read back"}. Check it with hapsu keys list --name ${o.names.instance}, then run the command again.`,
+      `the settings write to ${worker} failed (${reason}), and ${now ? o.text.notHeld : o.text.unreadable}. Check it with ${o.text.check}, then run the command again.`,
     );
   }
-  const { state } = await readBack();
-  if (state.kind !== "variable" || state.text !== text) {
-    throw new Error(
-      `${WRITE_KEYS_BINDING} on ${worker} does not hold the map that was just written (read back: ${state.kind}). Check it with hapsu keys list --name ${o.names.instance}.`,
-    );
-  }
+  const now = await readBack();
+  if (!now.held) throw new Error(o.text.mismatch(now.after, now.afterSecrets));
 }
 
 function sameState(a: WriteKeysState, b: WriteKeysState): boolean {

@@ -57,11 +57,25 @@ Set smaller budgets when you create the instance:
 hapsu init --label prod --quota-daily 20GB --quota-hourly 3GB
 ```
 
-To change them later for all keys, edit `QUOTA_DAILY_BYTES` and `QUOTA_HOURLY_BYTES` (in bytes) on `<instance>-ingest` in the Cloudflare Dashboard. `hapsu upgrade` keeps your values.
+To see or change them later for all keys, use `hapsu quota`:
 
-To change one key, or block a leaked key, without redeploying: open **Cloudflare Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio**, pick the key's `key_id` (printed by `hapsu init`), and run:
+```bash
+# Print the daily and hourly budget per write key, and where per-key usage lives
+hapsu quota show --name hapsu-prod
+
+# Change one or both (same sizes as hapsu init); --dry-run shows the change first
+hapsu quota set --quota-daily 50GB --name hapsu-prod
+```
+
+`hapsu quota set` sets the plain-text variables `QUOTA_DAILY_BYTES` and `QUOTA_HOURLY_BYTES` on `<instance>-ingest` in one Workers settings call. That call keeps every other binding, including the write keys, the secrets and the `HAPSU_INSTANCE` marker. It then reads the values back. Nothing is redeployed, and new Worker isolates use the new budget within seconds. Lowering it asks no confirmation: traffic over the new budget gets `429`, and setting a higher value undoes it. `hapsu init --name <instance>` does not change the budgets of an existing ingest Worker; it points you to `hapsu quota set`. `hapsu upgrade` keeps your values. Do not run `hapsu quota set`, `hapsu keys` or `hapsu init` against one instance from two places at once.
+
+Per-key overrides and per-key usage stay in the quota Durable Object, which `hapsu quota` does not change. To see one key's usage, or to change or block one key without redeploying, open **Cloudflare Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio**. Pick the object named after the key's `key_id` (from `hapsu keys list`), and run:
 
 ```sql
+-- This key's usage in the current UTC day and hour (bytes)
+SELECT period, bytes FROM usage
+WHERE period IN ('day:' || strftime('%Y-%m-%d', 'now'), 'hour:' || strftime('%Y-%m-%dT%H', 'now'));
+
 -- See recent usage
 SELECT * FROM usage ORDER BY period DESC;
 
