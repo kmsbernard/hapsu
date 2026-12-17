@@ -7,14 +7,9 @@ import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizePostHog } from "../../src/adapters/posthog/normalize.ts";
 import { SEGMENT_SETTINGS_RESPONSE } from "../../src/adapters/segment/index.ts";
-import app from "../../src/index.ts";
+import app, { ADAPTERS, ROUTE_LITERALS } from "../../src/index.ts";
 import { DEFAULT_SHELL_LIMITS } from "../../src/shell/config.ts";
-import {
-  MAX_METHOD_CHARS,
-  MAX_PATH_CHARS,
-  MAX_SEGMENT_CHARS,
-  notFoundLogRecord,
-} from "../../src/shell/not-found.ts";
+import { MAX_METHOD_CHARS, MAX_PATH_CHARS, notFoundLogRecord } from "../../src/shell/not-found.ts";
 import { ERROR_STATUS, type ErrorCode } from "../../src/shell/responses.ts";
 import {
   basic,
@@ -45,6 +40,10 @@ const BYTE_LIMIT_KEY = "FAKE_BYTE_LIMIT_KEY";
 async function freshWindow(periodMs = 10_000): Promise<void> {
   const left = periodMs - (Date.now() % periodMs);
   if (left < 5_000) await new Promise((resolve) => setTimeout(resolve, left + 50));
+}
+
+function notFoundLines(logs: ReturnType<typeof captureLogs>): unknown[] {
+  return logs.calls.flat().filter((a) => (a as { msg?: string }).msg === "ingest.not_found");
 }
 
 async function expectError(res: Response, code: ErrorCode): Promise<void> {
@@ -1307,8 +1306,10 @@ describe("routing", () => {
     expect(streams.events).toEqual([]);
   });
 
-  it("unknown path: the same 404, and one capped ingest.not_found line with no secrets", async () => {
+  it("unknown path: the same 404, and one warn ingest.not_found line with no secrets", async () => {
     const logs = captureLogs();
+    // A warning, not info: the capture helper merges levels, so read the warn spy itself.
+    const warn = vi.spyOn(console, "warn");
     // Built at run time so the secret scan does not see a token-shaped literal.
     const key = ["phc", "k".repeat(43)].join("_");
     const auth = basic(SEGMENT_KEY);
@@ -1319,18 +1320,15 @@ describe("routing", () => {
     });
     expect(res.status).toBe(404);
     expect(await res.text()).toBe('{"error":"not_found"}');
-    const lines = logs.calls
-      .flat()
-      .filter((a) => (a as { msg?: string }).msg === "ingest.not_found");
-    expect(lines).toEqual([
-      {
-        msg: "ingest.not_found",
-        v: 1,
-        method: "POST",
-        path: `/v1/wrong/<${String(key.length)} chars>/x`,
-        path_truncated: false,
-      },
-    ]);
+    const line = {
+      msg: "ingest.not_found",
+      v: 1,
+      method: "POST",
+      path: `/v1/<5 chars>/<${String(key.length)} chars>/<1 chars>`,
+      path_truncated: false,
+    };
+    expect(notFoundLines(logs)).toEqual([line]);
+    expect(warn.mock.calls).toEqual([[line]]);
     const text = logs.text();
     for (const secret of [
       key,
@@ -1345,37 +1343,98 @@ describe("routing", () => {
     }
   });
 
+  it.each([
+    [
+      "/wrong/v1/projects/demoKey8/settings",
+      "/<5 chars>/v1/projects/<8 chars>/settings",
+      ["demoKey8", "wrong"],
+    ],
+    [
+      "/wrong/v1/projects/aaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbb/settings",
+      "/<5 chars>/v1/projects/<16 chars>/<16 chars>/settings",
+      ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"],
+    ],
+    [
+      "/prefix/array/demo%4Bey8/config",
+      "/<6 chars>/array/<10 chars>/config",
+      ["demo%4Bey8", "demoKey8", "prefix"],
+    ],
+    ["/webhooks/revenuecat/demoToken8", "/webhooks/revenuecat/<10 chars>", ["demoToken8"]],
+    [
+      "/users/a%40example.org/192.0.2.1",
+      "/<5 chars>/<15 chars>/<9 chars>",
+      ["example.org", "a%40", "a@", "192.0.2.1", "users"],
+    ],
+  ])("ingest.not_found masks every non-literal segment: %s", async (path, template, hidden) => {
+    const logs = captureLogs();
+    const res = await SELF.fetch(`${ORIGIN}${path}`, { method: "POST", body: "{}" });
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('{"error":"not_found"}');
+    expect(notFoundLines(logs)).toEqual([
+      { msg: "ingest.not_found", v: 1, method: "POST", path: template, path_truncated: false },
+    ]);
+    const text = logs.text();
+    for (const value of hidden) expect(text).not.toContain(value);
+  });
+
+  it("matched routes, refusals and preflights write no ingest.not_found line", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    expect((await SELF.fetch(`${ORIGIN}/healthz`)).status).toBe(200);
+    expect((await post("/v1/batch", json(segmentBatch(1)))).status).toBe(401);
+    const preflight = await SELF.fetch(`${ORIGIN}/v1/batch`, {
+      method: "OPTIONS",
+      headers: { origin: "https://app.example", "access-control-request-method": "POST" },
+    });
+    expect(preflight.status).toBeLessThan(300);
+    expect((await SELF.fetch(`${ORIGIN}/array/phc_x/config`)).status).toBe(200);
+    expect(notFoundLines(logs)).toEqual([]);
+  });
+
   it("ingest.not_found caps a long path", async () => {
     const logs = captureLogs();
-    const path = `/${"a/".repeat(500)}`;
+    const path = `/${"v1/".repeat(500)}`;
     const res = await SELF.fetch(`${ORIGIN}${path}`, { method: "PUT" });
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "not_found" });
-    const line = logs.calls.flat().find((a) => (a as { msg?: string }).msg === "ingest.not_found");
-    expect(line).toEqual({
-      msg: "ingest.not_found",
-      v: 1,
-      method: "PUT",
-      path: path.slice(0, MAX_PATH_CHARS),
-      path_truncated: true,
-    });
+    expect(notFoundLines(logs)).toEqual([
+      {
+        msg: "ingest.not_found",
+        v: 1,
+        method: "PUT",
+        path: path.slice(0, MAX_PATH_CHARS),
+        path_truncated: true,
+      },
+    ]);
   });
 
-  it("ingest.not_found caps the method and keeps short segments", () => {
+  it("ingest.not_found caps the method", () => {
     // workerd refuses unknown methods before the Worker runs; the cap is a backstop.
-    expect(
-      notFoundLogRecord("X".repeat(100), `${ORIGIN}/api/feature_flag/local_evaluation`),
-    ).toEqual({
+    expect(notFoundLogRecord("X".repeat(100), `${ORIGIN}/v1/batch`, ROUTE_LITERALS)).toEqual({
       msg: "ingest.not_found",
       v: 1,
       method: "X".repeat(MAX_METHOD_CHARS),
-      path: "/api/feature_flag/local_evaluation",
+      path: "/v1/batch",
       path_truncated: false,
     });
-    const exact = "k".repeat(MAX_SEGMENT_CHARS);
-    expect(notFoundLogRecord("GET", `${ORIGIN}/${exact}/${exact}k`).path).toBe(
-      `/${exact}/<${String(MAX_SEGMENT_CHARS + 1)} chars>`,
-    );
+  });
+
+  it("every registered route's fixed segments survive in the template, its params do not", () => {
+    const patterns = [
+      "/healthz",
+      ...ADAPTERS.flatMap((a) => [...a.ingestRoutes, ...a.auxRoutes].map((r) => r.path)),
+    ];
+    expect(patterns.length).toBeGreaterThan(20);
+    for (const pattern of patterns) {
+      const filled = pattern.replace(/:[A-Za-z0-9_]+/g, "paramval");
+      const expected = pattern.replace(/:[A-Za-z0-9_]+/g, "<8 chars>");
+      expect(notFoundLogRecord("GET", `${ORIGIN}${filled}`, ROUTE_LITERALS).path, pattern).toBe(
+        expected,
+      );
+    }
+    for (const literal of ["v1", "batch", "projects", "settings", "webhooks", "revenuecat"]) {
+      expect(ROUTE_LITERALS.has(literal), literal).toBe(true);
+    }
   });
 
   it("/healthz still answers", async () => {

@@ -7,7 +7,7 @@ import { segmentAdapter } from "./adapters/segment/index.ts";
 import type { ProtocolAdapter, RequestInfo } from "./adapters/types.ts";
 import type { Env } from "./env.ts";
 import { handleIngest } from "./shell/ingest.ts";
-import { notFoundLogRecord } from "./shell/not-found.ts";
+import { notFoundLogRecord, routeLiterals } from "./shell/not-found.ts";
 import { errorBody } from "./shell/responses.ts";
 
 // Durable Object classes exported by hapsu-ingest (wrangler.jsonc `exports`).
@@ -71,10 +71,19 @@ for (const adapter of ADAPTERS) {
   }
 }
 
-// Unknown paths and methods: a fixed answer, nothing read. One capped log line (method and
-// path, no header, body or query) leaves a trace of a sender pointed at a wrong path.
+/** Fixed segments of every registered route: the only path text `ingest.not_found` logs. */
+export const ROUTE_LITERALS = routeLiterals([
+  "/healthz",
+  ...ADAPTERS.flatMap((adapter) =>
+    [...adapter.ingestRoutes, ...adapter.auxRoutes].map((route) => route.path),
+  ),
+]);
+
+// Unknown paths and methods: a fixed answer, nothing read. One capped warning (method and a
+// path template of route literals, no header, body or query) leaves a trace of a sender
+// pointed at a wrong path.
 app.notFound((c) => {
-  console.warn(notFoundLogRecord(c.req.method, c.req.url));
+  console.warn(notFoundLogRecord(c.req.method, c.req.url, ROUTE_LITERALS));
   return c.json(errorBody("not_found"), 404);
 });
 
