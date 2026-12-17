@@ -503,8 +503,8 @@ Lists everything of the instance, verifies its ownership markers (_hapsu/instanc
 HAPSU_INSTANCE), asks you to confirm (typing the instance name for non-disposable instances),
 then deletes container applications, Cloudflare Access applications, Custom Domains, Workers
 (with their Durable Object namespaces), the Workflow, registry images, pipelines, sinks,
-streams, the tables and every object in the bucket (deleting _hapsu/instance.json last), and
-the bucket, and lists the account again to show nothing is left. (Cloudflare does not
+streams, the tables, the bucket's R2 Data Catalog record, every object in the bucket
+(deleting _hapsu/instance.json last), and the bucket, and lists the account again to show nothing is left. (Cloudflare does not
 auto-delete Advanced Certificates on your zone.) This deletes all collected events and
 cannot be undone.
 

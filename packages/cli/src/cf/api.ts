@@ -486,6 +486,38 @@ export class CloudflareApi {
     return found;
   }
 
+  /**
+   * A strict read of whether the bucket's R2 Data Catalog record exists, for cleanup evidence
+   * (issue #351): only a 404 means absent, a successful answer means present, and anything
+   * else is unknown (unlike `catalog()`, which reads many failed answers as no catalog).
+   */
+  async catalogRecord(
+    bucket: string,
+  ): Promise<
+    | { kind: "absent" }
+    | { kind: "present"; status: string; catalogUri: string; warehouse: string }
+    | { kind: "unknown"; detail: string }
+  > {
+    try {
+      const { status, body } = await this.raw("GET", `/r2-catalog/${bucket}`);
+      if (status === 404) return { kind: "absent" };
+      if (status === 200 && body?.success !== false && body?.result) {
+        const r = body.result as { status?: unknown; catalog_uri?: unknown; name?: unknown };
+        const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
+        return {
+          kind: "present",
+          status: str(r.status, "unknown"),
+          catalogUri: str(r.catalog_uri, ""),
+          warehouse: str(r.name, ""),
+        };
+      }
+      const errs = (body?.errors ?? []).map((e) => e.message).join("; ");
+      return { kind: "unknown", detail: `HTTP ${status}${errs ? ` ${errs}` : ""}` };
+    } catch (err) {
+      return { kind: "unknown", detail: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   async catalog(bucket: string): Promise<CatalogInfo | null> {
     const { status, body, attempts, retryAfterExceededSec } = await this.raw(
       "GET",
