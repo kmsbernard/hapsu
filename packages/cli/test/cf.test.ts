@@ -1395,7 +1395,7 @@ describe("cf teardown", () => {
       },
     );
 
-    it("a preserved bucket leaves the record out of the deleted list and makes no catalog call", async () => {
+    it("a preserved bucket is kept without any catalog change (catalog calls are read-only)", async () => {
       const { fake } = await initialized();
       fake.failWrangler = (args) =>
         args.slice(0, 3).join(" ") === "containers images list" ? "HTTP 403 forbidden" : undefined;
@@ -1403,9 +1403,60 @@ describe("cf teardown", () => {
       expect(res.code).toBe(1);
       const out = JSON.parse(res.stdout);
       expect(out.deleted.join("\n")).not.toContain("R2 Data Catalog record");
-      expect(catalogDeletes(fake)).toEqual([]);
+      expect(fake.buckets.has(N.bucket)).toBe(true);
+      const catalogCalls = fake.api.filter((c) => /\/(r2|basin)-catalog\//.test(c.path));
+      expect(catalogCalls.length).toBeGreaterThan(0);
+      expect(catalogCalls.every((c) => c.method === "GET")).toBe(true);
       expect(fake.catalogs.get(N.bucket)?.status).toBe("active");
     });
+
+    it("a delete answering 200 with success false is a warning, confirmed by a strict read", async () => {
+      const { fake } = await initialized();
+      fake.catalogDelete = () =>
+        Response.json(
+          { success: false, result: null, errors: [{ code: 1, message: "busy" }] },
+          { status: 200 },
+        );
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+      expect(res.code, res.stderr).toBe(0);
+      const out = JSON.parse(res.stdout);
+      expect(out.warnings).toEqual([
+        "catalog record delete: HTTP 200 busy",
+        `R2 Data Catalog record of ${N.bucket} is still there (status inactive)`,
+      ]);
+      expect(out.deleted.join("\n")).not.toContain("R2 Data Catalog record");
+      expect(catalogDeletes(fake)).toHaveLength(1);
+    });
+
+    it.each([
+      [409, "always"],
+      [200, "always"],
+      [409, "first"],
+      [200, "first"],
+    ] as const)(
+      "a failed discovery read (HTTP %i, %s read) is not taken as no catalog: the record is still deleted",
+      async (status, mode) => {
+        const { fake } = await initialized();
+        let reads = 0;
+        fake.catalogRead = () =>
+          mode === "always" || ++reads === 1
+            ? Response.json(
+                { success: false, result: null, errors: [{ code: 1, message: "busy" }] },
+                { status },
+              )
+            : undefined;
+        const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+        expect(res.code, res.stderr).toBe(0);
+        const out = JSON.parse(res.stdout);
+        expect(out.warnings).toEqual(
+          mode === "always" ? [`catalog read: HTTP ${status} busy`] : [],
+        );
+        expect(catalogDeletes(fake)).toHaveLength(1);
+        expect(fake.catalogs.has(N.bucket)).toBe(false);
+        expect(fake.buckets.has(N.bucket)).toBe(false);
+        expect(out.deleted).toContain(`catalog     ${N.bucket} (R2 Data Catalog record)`);
+      },
+    );
 
     it("makes no delete call when the bucket has no catalog", async () => {
       const { fake } = await initialized();

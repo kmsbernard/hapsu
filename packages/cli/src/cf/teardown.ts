@@ -251,8 +251,18 @@ export async function runTeardown(
         i.tags.length ? i.tags.map((t) => `image       ${i.name}:${t}`) : [`image       ${i.name}`],
       )
     : [];
+  // Discovery reads several failed answers as "no catalog": re-read strictly, so only a 404
+  // skips the record delete (issue #351).
+  const catalogProbe =
+    before.bucket && !before.catalog ? await api.catalogRecord(n.bucket) : undefined;
+  const catalogResult = {
+    removed: false,
+    unsure: catalogProbe !== undefined && catalogProbe.kind !== "absent",
+  };
   const catalogLines =
-    before.bucket && before.catalog ? [`catalog     ${n.bucket} (R2 Data Catalog record)`] : [];
+    before.bucket && (before.catalog || catalogResult.unsure)
+      ? [`catalog     ${n.bucket} (R2 Data Catalog record)`]
+      : [];
   const doomed = [...existing(before, n), ...catalogLines, ...imageLines];
   const accessUnchecked = !before.accessReadable && !before.zeroTrustOff;
   const accessWarning = accessUncheckedWarning(before, n);
@@ -360,7 +370,8 @@ export async function runTeardown(
     }
   }
 
-  const warnings: string[] = [];
+  const warnings: string[] =
+    catalogProbe?.kind === "unknown" ? [`catalog read: ${catalogProbe.detail}`] : [];
   const timings: { step: string; seconds: number }[] = [];
   let stepFailed = false;
   const step = async (label: string, fn: () => Promise<void>) => {
@@ -463,7 +474,6 @@ export async function runTeardown(
       );
     }
   }
-  const catalogResult = { removed: false };
   if (before.bucket) {
     if (stepFailed || unverifiedImages) {
       warnings.push(
@@ -542,7 +552,7 @@ async function deleteBucket(
   warnings: string[],
   s3Endpoint: string | undefined,
   retry: RetryDeps,
-  catalogResult: { removed: boolean },
+  catalogResult: { removed: boolean; unsure: boolean },
 ): Promise<void> {
   const n = o.names;
   if (before.catalog?.catalogUri && before.catalog.status === "active") {
@@ -559,6 +569,8 @@ async function deleteBucket(
     await api.post(`/r2-catalog/${n.bucket}/disable`).catch((err: unknown) => {
       warnings.push(`catalog disable: ${err instanceof Error ? err.message : String(err)}`);
     });
+  }
+  if (before.catalog || catalogResult.unsure) {
     catalogResult.removed = await deleteCatalogRecord(api, n.bucket, warnings);
   }
   const validMarker =
@@ -625,7 +637,7 @@ async function deleteBucket(
  * bucket is deleted right after, so force removes nothing a user keeps. A 404 counts as gone;
  * a 409 (busy, protected, over the force limit) or any other error stays a warning and never
  * stops the teardown. Exactly one POST per run (no retry). Returns true only when removal is
- * established: a 2xx answer, or a confirming strict read that answers 404.
+ * established: a 2xx answer that is not `success: false`, or a strict read that answers 404.
  */
 async function deleteCatalogRecord(
   api: CloudflareApi,
@@ -635,7 +647,7 @@ async function deleteCatalogRecord(
   const path = `/basin-catalog/${bucket}/delete?force=true`;
   try {
     const res = await api.raw("POST", path, undefined, { maxAttempts: 1 });
-    if (res.status < 300) return true;
+    if (res.status < 300 && res.body?.success !== false) return true;
     if (res.status !== 404) {
       const errs = (res.body?.errors ?? []).map((e) => e.message).join("; ");
       warnings.push(`catalog record delete: HTTP ${res.status}${errs ? ` ${errs}` : ""}`);
