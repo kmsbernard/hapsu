@@ -660,6 +660,31 @@ describe("queue-delete-user: --name and the bucket marker (#333)", () => {
     },
   );
 
+  it.each([
+    ["with", true],
+    ["without", false],
+  ])(
+    "a blank --bucket with HAPSU_INSTANCE set is a usage error before any request, %s a matching marker",
+    async (_label, withMarker) => {
+      const r2 = new FakeR2(INSTANCE);
+      if (withMarker) r2.set(MARKER, marker(INSTANCE));
+      const spy = counting(r2);
+      for (const blank of ["", "  "]) {
+        const res = await run(
+          ["queue-delete-user", "u-1", "-p", "app-prod", "-y", "--bucket", blank],
+          {
+            env: { ...envNoBucket, HAPSU_INSTANCE: INSTANCE },
+            fetch: spy.fetch,
+          },
+        );
+        expect(res.code).toBe(2);
+        expect(res.stderr).toContain("--bucket needs a bucket name");
+      }
+      expect(spy.calls).toEqual([]);
+      expect(r2.text(QUEUE)).toBeUndefined();
+    },
+  );
+
   it("HAPSU_BUCKET keeps its precedence over HAPSU_INSTANCE", async () => {
     const r2 = new FakeR2();
     const res = await runQueue(r2, ["--list"], { env: r2Env({ HAPSU_INSTANCE: INSTANCE }) });

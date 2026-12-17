@@ -54,6 +54,12 @@ const ROWS: Row[] = [
     error: /use --name or --bucket, not both/,
   },
   { name: "--bucket", flags: { bucket: "my-data" }, env: {}, bucket: "my-data" },
+  {
+    name: "blank --bucket never falls back to the environment",
+    flags: { bucket: " " },
+    env: { HAPSU_BUCKET: "my-data", HAPSU_INSTANCE: "hapsu-prod" },
+    error: /--bucket needs a bucket name/,
+  },
   { name: "HAPSU_BUCKET", flags: {}, env: { HAPSU_BUCKET: "my-data" }, bucket: "my-data" },
   {
     name: "BASIN_BUCKET (tool)",

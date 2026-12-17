@@ -73,8 +73,11 @@ function resolveBucket(
 ): string | undefined {
   checkTargetFlags(flags);
   if (flags.name !== undefined) return checkInstanceName(flags.name);
-  const bucket = flags.bucket?.trim();
-  if (bucket) return bucket;
+  if (flags.bucket !== undefined) {
+    const bucket = flags.bucket.trim();
+    if (!bucket) throw new UsageError("--bucket needs a bucket name");
+    return bucket;
+  }
   // A bucket variable keeps its precedence; HAPSU_INSTANCE is only the fallback.
   const envBucket = first(env, bucketNames);
   if (envBucket) return envBucket;
