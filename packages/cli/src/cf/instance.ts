@@ -13,6 +13,7 @@ import {
   type DurableObjectNamespaceInfo,
   isZeroTrustNotEnabledError,
   type PipelineResource,
+  type WorkerBinding,
   type WorkerDomain,
 } from "./api.ts";
 import { type BucketS3Options, inspectBucketMarker } from "./bucket.ts";
@@ -188,10 +189,7 @@ export async function discover(
       };
       if (app === "ingest") writeKeys = writeKeysState(bindingsResult.bindings, secrets);
       if (app === "mcp" && bindingsResult.bindings) {
-        const audBinding = bindingsResult.bindings.find(
-          (b) => b.type === "plain_text" && b.name === "ACCESS_AUD" && typeof b.text === "string",
-        );
-        mcpAccessAud = audBinding?.text?.trim() || null;
+        mcpAccessAud = mcpAccessAudOf(bindingsResult.bindings);
         const versionBinding = bindingsResult.bindings.find(
           (b) =>
             b.type === "plain_text" && b.name === RELEASE_VERSION_VAR && typeof b.text === "string",
@@ -244,8 +242,18 @@ export async function discover(
   };
 }
 
+/** The MCP Worker's `ACCESS_AUD` plain variable, trimmed, or null when unset or blank. */
+export function mcpAccessAudOf(bindings: readonly WorkerBinding[] | null): string | null {
+  const aud = bindings?.find(
+    (b) => b.type === "plain_text" && b.name === "ACCESS_AUD" && typeof b.text === "string",
+  );
+  return aud?.text?.trim() || null;
+}
+
 /** True when the instance's MCP Worker has Cloudflare Access configured (app or `ACCESS_AUD`). */
-export function isMcpAccessProtected(snapshot: Snapshot): boolean {
+export function isMcpAccessProtected(
+  snapshot: Pick<Snapshot, "mcpAccessAud" | "accessApps">,
+): boolean {
   return Boolean(snapshot.mcpAccessAud || snapshot.accessApps.length > 0);
 }
 

@@ -49,6 +49,12 @@ npx @hapsu/cli@next status
 # Upgrade Workers without touching data, secrets, variables, or workers.dev settings
 npx @hapsu/cli@next upgrade --source package
 
+# Print the SDK and MCP connection snippets again (the MCP token stays a <MCP_TOKEN> placeholder)
+npx @hapsu/cli@next snippets --name <instance>
+
+# Replace a lost or leaked MCP token with a new one, printed once (old tokens get 401 at once)
+npx @hapsu/cli@next mcp-token rotate --name <instance>
+
 # Permanently remove all Cloudflare resources for an instance
 npx @hapsu/cli@next teardown --name <instance>
 ```
