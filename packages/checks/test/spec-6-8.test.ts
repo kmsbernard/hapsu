@@ -8,6 +8,18 @@ import { repoRoot, splitTableRow } from "./repo.ts";
 const SPEC_REL = "docs/spec/6.8-cost-and-gates.md";
 const TOTAL_ITEM = "Total (confirmed G2 model)";
 const TIERS = ["10M", "50M", "100M"] as const;
+/** Every row of the cost table, in order, with Markdown emphasis and code marks removed. */
+const EXPECTED_ITEMS = [
+  "Workers Paid base",
+  "Additional Workers requests",
+  "Basin Pipelines (2 sets)",
+  "R2 Storage (incl. 1–7d snapshots)",
+  "Basin Catalog",
+  "Basin SQL queries (incl. metadata cache)",
+  "Weekly TTL job (hapsu-jobs)",
+  "Weekly GDPR batch (hapsu-jobs)",
+  TOTAL_ITEM,
+];
 
 type Range = readonly [low: number, high: number];
 
@@ -80,8 +92,8 @@ describe("spec 6.8.cost monthly cost table", () => {
   });
 
   it("has a total row whose low and high amounts equal the sum of the item rows per tier", () => {
+    expect([...rows.keys()], "cost table rows and their order").toEqual(EXPECTED_ITEMS);
     expect(totalRow).toBeDefined();
-    expect(rows.size).toBeGreaterThan(1);
     for (const [column, tier] of TIERS.entries()) {
       let low = 0;
       let high = 0;

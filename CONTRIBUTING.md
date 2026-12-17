@@ -91,4 +91,6 @@ Every pull request is also reviewed by an agent or model other than the implemen
 - Findings, their resolution, and the review verdict.
 - Checks the reviewer ran, checks reported by the implementer, and checks not run.
 
+Blocking findings are fixed and reviewed before merge.
+
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
