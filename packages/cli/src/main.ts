@@ -4,7 +4,11 @@ import {
   initCommand,
   KEYS_HELP,
   keysCommand,
+  MCP_TOKEN_HELP,
+  mcpTokenCommand,
+  SNIPPETS_HELP,
   STATUS_HELP,
+  snippetsCommand,
   statusCommand,
   TEARDOWN_HELP,
   teardownCommand,
@@ -64,6 +68,16 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     summary: "Manage the ingest Worker's write keys (list, add, remove, import)",
     help: KEYS_HELP,
     run: keysCommand,
+  },
+  "mcp-token": {
+    summary: "Replace the MCP token with a new one and print it once (mcp-token rotate)",
+    help: MCP_TOKEN_HELP,
+    run: mcpTokenCommand,
+  },
+  snippets: {
+    summary: "Print the SDK and MCP connection snippets of an instance again",
+    help: SNIPPETS_HELP,
+    run: snippetsCommand,
   },
   teardown: {
     summary: "Permanently remove all Cloudflare resources for an instance",

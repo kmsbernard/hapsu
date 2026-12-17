@@ -389,7 +389,10 @@ curl -i -H "content-type: application/json" \
   hapsu keys list --name <instance>                     # every key, its project and key_id
   hapsu keys add app-prod --name <instance>             # issue a new key (prints it and the SDK snippets)
   hapsu keys remove <key or key_id> --name <instance>   # apps still sending it are refused
+  hapsu snippets --name <instance> --key <key_id>       # print the SDK and MCP snippets again for one key
   ```
+
+  `hapsu snippets` only reads. With one write key it uses that key; with several, pass `--key` (the full key or its `key_id`, matched exactly). The MCP token is a secret and always shows as the `<MCP_TOKEN>` placeholder; replace it with yours, or issue a new one with `hapsu mcp-token rotate --name <instance>`.
 
   A removed key is refused: Segment and PostHog clients get `401`, and Mixpanel clients get `200 {"status": 0, "error": "invalid token"}`. Rotation is `add`, ship the new key, then `remove` the old one ([runbook](./operations.md#3-credential-rotation-runbook)). On an instance made before 0.1.0-rc.6 the map is a secret: run `hapsu keys import --name <instance>` once first. It replaces the secret with exactly the map you paste, so any key left out stops working. Run one `hapsu keys` command at a time per instance.
 

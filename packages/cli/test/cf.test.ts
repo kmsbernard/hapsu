@@ -988,7 +988,7 @@ describe("cf init resume", () => {
 
   const ROTATE = {
     write_key: `the INGEST_WRITE_KEYS variable on ${N.worker.ingest}`,
-    mcp_token: `npx wrangler secret put MCP_AUTH_TOKENS --name ${N.worker.mcp}`,
+    mcp_token: `hapsu mcp-token rotate --name ${NAME}`,
   };
   const failDeployOf = (fake: FakeCloudflare, worker: string) => {
     fake.failWrangler = (args) =>

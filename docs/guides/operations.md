@@ -298,9 +298,19 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
 - **Token rotation (zero downtime):** Worker secrets cannot be read back, so keep the token (and signing secret, if set) printed by `hapsu webhook add` in a secret manager. To rotate without downtime, write both the old and new `{project, token, signing_secret?}` entries with `npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
 - **HMAC signing secret rotation:** RevenueCat invalidates the previous signing secret immediately when rotated; deliveries return `401` until `INGEST_WEBHOOK_REVENUECAT` is updated and are recovered automatically by RevenueCat's retries (up to ~80 minutes).
 
-### 2. MCP Bearer Tokens (`MCP_AUTH_TOKENS`) — Zero Downtime
+### 2. MCP Bearer Tokens (`MCP_AUTH_TOKENS`)
 
-`MCP_AUTH_TOKENS` on `<instance>-mcp` accepts multiple comma- or whitespace-separated tokens (each must be `>= 32` characters; shorter tokens are ignored, and an empty secret fails closed).
+`MCP_AUTH_TOKENS` on `<instance>-mcp` accepts multiple comma- or whitespace-separated tokens (each must be `>= 32` characters; shorter tokens are ignored, and an empty secret fails closed). The secret cannot be read back, and Hapsu stores no copy of the token.
+
+**One step, with the CLI (also for a lost token):**
+
+```bash
+hapsu mcp-token rotate --name <instance>
+```
+
+It replaces `MCP_AUTH_TOKENS` with one new token (no redeploy), checks it with an authenticated MCP `tools/list`, and prints it once; save it in your secret manager. Every previous token stops working at once: MCP clients get `401` until you give them the new token. It asks first (`--yes` without a terminal, where `--name` is also required). Behind Cloudflare Access, or when the MCP Worker has no public URL, it still replaces the token but skips the check and says so. `--json` prints `{ok, instance, mcp_token, mcp_url, verified, replaced}`; `--dry-run` changes nothing and issues no token.
+
+**Zero downtime, with Wrangler** (old and new token accepted together while you update clients):
 
 1. Generate a new token (`openssl rand -hex 32`).
 2. Add the new token alongside the old one:
