@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { QuarantineQueryRequest, QuarantineStore } from "../../src/quarantine/index.ts";
 import type { QueryEngine } from "../../src/sql/engine.ts";
 import { guardSql } from "../../src/sql/guard.ts";
-import { getStatusTool, parseEngineTimestamp } from "../../src/tools/get-status.ts";
+import {
+  getStatusTool,
+  parseEngineTimestamp,
+  ZERO_EVENTS_NOTE,
+} from "../../src/tools/get-status.ts";
 import { createToolRegistry, MAX_CELL_CHARS, toTsv } from "../../src/tools/index.ts";
 import { MAX_LINKED_IDS } from "../../src/tools/resolve-identity.ts";
 import { context, expectSuccess, fakeEngine, NOW, rowsResult } from "./helpers.ts";
@@ -190,6 +194,48 @@ describe("get_status", () => {
     });
     expect(res.warnings).toEqual([]);
     expect(res.rows).toHaveLength(2);
+  });
+
+  it("adds the zero-events next-step note only when both tables have no rows (#326)", async () => {
+    const statusFor = (eventRows: number, edgeRows = 0) =>
+      fakeEngine({
+        query: rowsResult(STATUS_COLUMNS, [
+          [
+            "events",
+            eventRows,
+            eventRows === 0 ? null : "2026-01-01T00:00:00",
+            eventRows === 0 ? null : "2026-11-29T12:30:56.123456",
+            eventRows === 0 ? null : "2026-11-29T12:30:00",
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+          ],
+          ["identity_edges", edgeRows, null, null, null, null, null, null, null, null, null],
+        ]),
+      });
+    const withEvents = expectSuccess(await registry.call("get_status", {}, context(statusFor(5))));
+    const empty = expectSuccess(await registry.call("get_status", {}, context(statusFor(0))));
+    const edgesOnly = expectSuccess(
+      await registry.call("get_status", {}, context(statusFor(0, 3))),
+    );
+
+    expect(ZERO_EVENTS_NOTE).toBe(
+      "No events yet: new events take about 120 s (about 2 minutes) to appear. " +
+        "If none appear after that, check that the sender uses a valid write key and the instance's ingest URL.",
+    );
+    expect(withEvents.notes).toHaveLength(6);
+    expect(withEvents.notes).not.toContain(ZERO_EVENTS_NOTE);
+    expect(edgesOnly.notes).toEqual(withEvents.notes);
+    expect(empty.notes).toEqual([...(withEvents.notes ?? []), ZERO_EVENTS_NOTE]);
+    expect(empty.warnings).toEqual([]);
+    // No other field changes: the hint lives only in notes.
+    expect(Object.keys(empty).sort()).toEqual(Object.keys(withEvents).sort());
+    expect(Object.keys(empty.data as object).sort()).toEqual(
+      Object.keys(withEvents.data as object).sort(),
+    );
   });
 
   it("surfaces non-zero reset_past, sender_inferred, and unknown_sdk counts in data and warnings", async () => {
