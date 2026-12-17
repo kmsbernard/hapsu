@@ -65,9 +65,9 @@ LIMIT 1001`,
   });
 
   it.each([
-    ["default project listed", "app", true, []],
-    ["default project absent", "ap", false, ["unknown_project"]],
-  ] as const)("%s", async (_name, defaultProjectId, hasRows, warningCodes) => {
+    ["default project listed", "app", true],
+    ["default project absent", "ap", false],
+  ] as const)("%s, with no warning (#334)", async (_name, defaultProjectId, hasRows) => {
     const engine = fakeEngine({
       query: rowsResult(PROJECT_COLUMNS, [["app", 7, "2026-01-01", "2026-11-29"]]),
     });
@@ -78,8 +78,7 @@ LIMIT 1001`,
       default_project_id: defaultProjectId,
       default_project_has_rows: hasRows,
     });
-    expect(codes(res.warnings)).toEqual(warningCodes);
-    if (!hasRows) expect(res.warnings[0]).toEqual(unknownProjectWarning({}, defaultProjectId));
+    expect(res.warnings).toEqual([]);
   });
 
   it("returns no rows on an empty instance (never cached, #325)", async () => {
@@ -157,39 +156,55 @@ describe("no_rows_for_project", () => {
   });
 
   const EMPTY = () => rowsResult([], []);
-  /** Tool, input, and a non-empty answer to every query. */
+  /**
+   * The funnel's final aggregate always returns one row, so its empty answer is zero counts.
+   * The shared-events count query gets its own result.
+   */
+  const funnelAnswer = (counts: readonly number[]) => (sql: string) =>
+    sql.includes("AS shared_events")
+      ? rowsResult(["shared_events"], [[0]])
+      : rowsResult(["step1", "step2"], [counts]);
+  /** Tool, input, the tool's real empty answer, and a non-empty answer to every query. */
   const TOOLS = [
     [
       "list_events",
       {},
+      EMPTY,
       () =>
         rowsResult(
           ["event_kind", "event_name", "approx_events", "first_seen", "last_seen"],
           [["track", "Purchase", 3, "a", "b"]],
         ),
     ],
-    ["list_property_keys", { event_name: "Purchase" }, () => rowsResult(["properties"], [["{}"]])],
+    [
+      "list_property_keys",
+      { event_name: "Purchase" },
+      EMPTY,
+      () => rowsResult(["properties"], [["{}"]]),
+    ],
     [
       "metric_timeseries",
       { metric: "events" },
+      EMPTY,
       () => rowsResult(["bucket", "value"], [["2026-11-29 00:00:00", 5]]),
     ],
     [
       "funnel",
       { steps: [{ event_name: "a" }, { event_name: "b" }] },
-      () => rowsResult(["step1", "step2"], [[5, 2]]),
+      funnelAnswer([0, 0]),
+      funnelAnswer([1, 0]),
     ],
-    ["get_user_timeline", { id: "u1" }, undefined],
+    ["get_user_timeline", { id: "u1" }, EMPTY, undefined],
   ] as const;
 
-  for (const [tool, input, nonEmpty] of TOOLS) {
+  for (const [tool, input, empty, nonEmpty] of TOOLS) {
     describe(tool, () => {
       it("warns on an empty result for the project_id input", async () => {
         const res = expectSuccess(
           await registry.call(
             tool,
             { ...input, project_id: "ap" },
-            context(fakeEngine({ query: EMPTY })),
+            context(fakeEngine({ query: empty })),
           ),
         );
         expect(res.warnings).toContainEqual(noRowsForProjectWarning({ project_id: "ap" }, "ap"));
@@ -200,7 +215,7 @@ describe("no_rows_for_project", () => {
           await registry.call(
             tool,
             input,
-            context(fakeEngine({ query: EMPTY }), { defaultProjectId: "ap" }),
+            context(fakeEngine({ query: empty }), { defaultProjectId: "ap" }),
           ),
         );
         expect(res.warnings).toContainEqual(noRowsForProjectWarning({}, "ap"));
@@ -208,10 +223,22 @@ describe("no_rows_for_project", () => {
 
       it("does not warn without a project", async () => {
         const res = expectSuccess(
-          await registry.call(tool, input, context(fakeEngine({ query: EMPTY }))),
+          await registry.call(tool, input, context(fakeEngine({ query: empty }))),
         );
         expect(codes(res.warnings)).not.toContain("no_rows_for_project");
       });
+
+      if (tool === "funnel") {
+        it("uses the zero-count aggregate row, not an empty row set", async () => {
+          const engine = fakeEngine({ query: funnelAnswer([0, 0]) });
+          const res = expectSuccess(
+            await registry.call(tool, { ...input, project_id: "ap" }, context(engine)),
+          );
+          expect(res.row_count).toBeGreaterThan(0);
+          expect(engine.queried.some((sql) => sql.includes("AS shared_events"))).toBe(true);
+          expect(codes(res.warnings)).toContain("no_rows_for_project");
+        });
+      }
 
       if (nonEmpty) {
         it("does not warn when rows match", async () => {

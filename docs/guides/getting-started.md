@@ -297,7 +297,7 @@ Hapsu has no dashboard to open. In an MCP Apps-capable client, four tools show t
 <details>
 <summary>Or query directly from your terminal (<code>hapsu tool</code>)</summary>
 
-You can also call all 10 read-only MCP tools directly from a shell through the exact same `ToolRegistry`, SQL guard, and `EXPLAIN` scan ceiling used by the Worker:
+You can also call every read-only MCP tool directly from a shell through the exact same `ToolRegistry`, SQL guard, and `EXPLAIN` scan ceiling used by the Worker:
 
 ```bash
 export BASIN_SQL_TOKEN="<basin-sql-read-token>"   # or CLOUDFLARE_API_TOKEN

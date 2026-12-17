@@ -203,6 +203,41 @@ describe("callToolCached (fake Workers Caching)", () => {
     expect(engine.queried).toHaveLength(2);
   });
 
+  it("list_projects: an empty list is never stored, a new project shows next call, and a cached list refreshes at 300 s (#334, #325)", async () => {
+    const columns = ["project_id", "approx_rows", "oldest_ingest_ts", "latest_ingest_ts"];
+    let projects: (readonly unknown[])[] = [];
+    const engine = fakeEngine({ query: () => rowsResult(columns, projects) });
+    const t = clock();
+    const wc = fakeWorkersCache(engine, t.now);
+    const opts = { cache: wc.cache, dataScope: "all", now: t.now };
+    const listed = async () => {
+      const res = await callToolCached(registry, "list_projects", {}, context(engine), opts);
+      if (!res.response.ok) throw new Error("list_projects failed");
+      return {
+        ids: (res.response.rows ?? []).map((row) => row[0]),
+        status: res.cache?.status,
+      };
+    };
+
+    // Empty instance: answered, never stored.
+    expect(await listed()).toEqual({ ids: [], status: "miss" });
+    expect(wc.entries.size).toBe(0);
+
+    // Project A gets its first rows: it shows on the very next call, which is then stored.
+    projects = [["A", 3, "2026-11-29 11:00:00", "2026-11-29 11:59:00"]];
+    t.advance(1_000);
+    expect(await listed()).toEqual({ ids: ["A"], status: "miss" });
+    expect(wc.entries.size).toBe(1);
+
+    // Project B arrives: the cached list holds until the 300 s TTL, then refreshes.
+    projects = [["B", 1, "2026-11-29 12:00:00", "2026-11-29 12:00:01"], ...projects];
+    t.advance(299_999);
+    expect(await listed()).toEqual({ ids: ["A"], status: "hit" });
+    t.advance(1);
+    expect(await listed()).toEqual({ ids: ["B", "A"], status: "miss" });
+    expect(engine.queried).toHaveLength(3);
+  });
+
   it("never stores an empty result, so events that arrive later show up on the next call", async () => {
     let rows: (readonly unknown[])[] = [];
     const engine = fakeEngine({ query: () => rowsResult(["event_kind", "event_name"], rows) });

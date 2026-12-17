@@ -12,11 +12,10 @@ import {
   retainedSince,
   TTL_DAYS,
   TTL_JOB_INTERVAL_DAYS,
-  unknownProjectWarning,
 } from "./common.ts";
 import { columnNames, executedQuery, runToolQuery, success } from "./respond.ts";
 import { qualifiedTable, sqlInteger, sqlTimestamp } from "./sql-text.ts";
-import { defineTool, type Issue, type ToolContext } from "./types.ts";
+import { defineTool, type ToolContext } from "./types.ts";
 
 /** Most projects returned. */
 export const MAX_PROJECTS = 1000;
@@ -60,10 +59,6 @@ export const listProjectsTool = defineTool({
     // With more rows than shown, a missing default may be on a later page: say nothing.
     const defaultHasRows =
       defaultProject === null ? null : projects.has(defaultProject) ? true : more ? null : false;
-    const warnings: Issue[] = [...result.warnings];
-    if (defaultProject !== null && defaultHasRows === false) {
-      warnings.push(unknownProjectWarning({}, defaultProject));
-    }
 
     const notes = [
       "Lists project_ids that have event rows in the retained range; a project whose write key exists but has never received an event is not listed.",
@@ -83,7 +78,7 @@ export const listProjectsTool = defineTool({
         default_project_id: defaultProject,
         default_project_has_rows: defaultHasRows,
       },
-      warnings,
+      warnings: result.warnings,
       notes,
       query: executedQuery(result),
     });
