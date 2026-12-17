@@ -7,7 +7,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizePostHog } from "../../src/adapters/posthog/normalize.ts";
 import { SEGMENT_SETTINGS_RESPONSE } from "../../src/adapters/segment/index.ts";
-import app, { ADAPTERS, ROUTE_LITERALS } from "../../src/index.ts";
+import app, { ADAPTERS, ROUTE_TEMPLATES } from "../../src/index.ts";
 import { DEFAULT_SHELL_LIMITS } from "../../src/shell/config.ts";
 import { MAX_METHOD_CHARS, MAX_PATH_CHARS, notFoundLogRecord } from "../../src/shell/not-found.ts";
 import { ERROR_STATUS, type ErrorCode } from "../../src/shell/responses.ts";
@@ -1324,7 +1324,7 @@ describe("routing", () => {
       msg: "ingest.not_found",
       v: 1,
       method: "POST",
-      path: `/v1/<5 chars>/<${String(key.length)} chars>/<1 chars>`,
+      path: `/<2 chars>/<5 chars>/<${String(key.length)} chars>/<1 chars>`,
       path_truncated: false,
     };
     expect(notFoundLines(logs)).toEqual([line]);
@@ -1351,7 +1351,7 @@ describe("routing", () => {
     ],
     [
       "/wrong/v1/projects/aaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbb/settings",
-      "/<5 chars>/v1/projects/<16 chars>/<16 chars>/settings",
+      "/<5 chars>/<2 chars>/<8 chars>/<16 chars>/<16 chars>/settings",
       ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"],
     ],
     [
@@ -1359,7 +1359,24 @@ describe("routing", () => {
       "/<6 chars>/array/<10 chars>/config",
       ["demo%4Bey8", "demoKey8", "prefix"],
     ],
-    ["/webhooks/revenuecat/demoToken8", "/webhooks/revenuecat/<10 chars>", ["demoToken8"]],
+    ["/webhooks/revenuecat/demoToken8", "/<8 chars>/<10 chars>/<10 chars>", ["demoToken8"]],
+    // A key or token that spells a route word is still masked in its slot.
+    [
+      "/wrong/v1/projects/webhooks/settings",
+      "/<5 chars>/v1/projects/<8 chars>/settings",
+      ["webhooks"],
+    ],
+    ["/array/webhooks/config", "/array/<8 chars>/config", ["webhooks"]],
+    ["/webhooks/revenuecat/identify", "/<8 chars>/<10 chars>/<8 chars>", ["identify", "webhooks"]],
+    [
+      "/wrong/v1/projects/projects/settings/settings",
+      "/<5 chars>/<2 chars>/<8 chars>/<8 chars>/<8 chars>/settings",
+      ["projects"],
+    ],
+    // A prefixed URL and a doubled /v1 show the route; anything else is lengths only.
+    ["/proxy/v1/batch", "/<5 chars>/v1/batch", ["proxy"]],
+    ["/v1/v1/batch/", "/<2 chars>/v1/batch/", []],
+    ["/v1/batch/extra", "/<2 chars>/<5 chars>/<5 chars>", ["batch", "extra"]],
     [
       "/users/a%40example.org/192.0.2.1",
       "/<5 chars>/<15 chars>/<9 chars>",
@@ -1402,7 +1419,7 @@ describe("routing", () => {
         msg: "ingest.not_found",
         v: 1,
         method: "PUT",
-        path: path.slice(0, MAX_PATH_CHARS),
+        path: `/${"<2 chars>/".repeat(500)}`.slice(0, MAX_PATH_CHARS),
         path_truncated: true,
       },
     ]);
@@ -1410,7 +1427,7 @@ describe("routing", () => {
 
   it("ingest.not_found caps the method", () => {
     // workerd refuses unknown methods before the Worker runs; the cap is a backstop.
-    expect(notFoundLogRecord("X".repeat(100), `${ORIGIN}/v1/batch`, ROUTE_LITERALS)).toEqual({
+    expect(notFoundLogRecord("X".repeat(100), `${ORIGIN}/v1/batch`, ROUTE_TEMPLATES)).toEqual({
       msg: "ingest.not_found",
       v: 1,
       method: "X".repeat(MAX_METHOD_CHARS),
@@ -1419,21 +1436,36 @@ describe("routing", () => {
     });
   });
 
-  it("every registered route's fixed segments survive in the template, its params do not", () => {
+  it("a wrong method on a route logs the route", async () => {
+    const logs = captureLogs();
+    const res = await SELF.fetch(`${ORIGIN}/v1/batch`, { method: "GET" });
+    expect(await res.json()).toEqual({ error: "not_found" });
+    expect(notFoundLines(logs)).toEqual([
+      { msg: "ingest.not_found", v: 1, method: "GET", path: "/v1/batch", path_truncated: false },
+    ]);
+  });
+
+  it("every registered route shows its fixed segments and masks its slots, whatever fills them", () => {
     const patterns = [
       "/healthz",
       ...ADAPTERS.flatMap((a) => [...a.ingestRoutes, ...a.auxRoutes].map((r) => r.path)),
     ];
     expect(patterns.length).toBeGreaterThan(20);
-    for (const pattern of patterns) {
-      const filled = pattern.replace(/:[A-Za-z0-9_]+/g, "paramval");
-      const expected = pattern.replace(/:[A-Za-z0-9_]+/g, "<8 chars>");
-      expect(notFoundLogRecord("GET", `${ORIGIN}${filled}`, ROUTE_LITERALS).path, pattern).toBe(
-        expected,
-      );
-    }
-    for (const literal of ["v1", "batch", "projects", "settings", "webhooks", "revenuecat"]) {
-      expect(ROUTE_LITERALS.has(literal), literal).toBe(true);
+    const words = new Set(
+      ROUTE_TEMPLATES.flat().filter((s): s is string => s !== null && s.length >= 8),
+    );
+    expect(words).toContain("webhooks");
+    for (const word of ["paramval", ...words]) {
+      for (const pattern of patterns) {
+        const filled = pattern.replace(/:[A-Za-z0-9_]+/g, word);
+        const expected = pattern.replace(/:[A-Za-z0-9_]+/g, `<${String(word.length)} chars>`);
+        const got = notFoundLogRecord("GET", `${ORIGIN}${filled}`, ROUTE_TEMPLATES).path;
+        expect(got, `${pattern} with ${word}`).toBe(expected);
+        expect(
+          notFoundLogRecord("GET", `${ORIGIN}/prefix${filled}`, ROUTE_TEMPLATES).path,
+          `/prefix${pattern} with ${word}`,
+        ).toBe(`/<6 chars>${expected}`);
+      }
     }
   });
 

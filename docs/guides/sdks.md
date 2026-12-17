@@ -426,7 +426,7 @@ curl -i -H "content-type: application/json" \
 | Mixpanel | `POST /import`, `POST /import/` (refusal; import history with `hapsu import mixpanel`) | `400 {"status":0,"error":"import_not_supported"}` |
 | Health | `GET /healthz` | `200 {"ok":true,"service":"hapsu-ingest"}` |
 
-Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body. Each one leaves an `ingest.not_found` warning in the `<instance>-ingest` Workers Logs with the method and a sanitized path: Hapsu route segments as written, every other segment as `<N chars>`, no query string or headers; see [Troubleshooting](./operations.md#5-troubleshooting-faq).
+Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body. Each one leaves an `ingest.not_found` warning in the `<instance>-ingest` Workers Logs with the method and a sanitized path: every segment as `<N chars>`, except the fixed words of a Hapsu route the path ends with (key and token slots stay masked), no query string or headers; see [Troubleshooting](./operations.md#5-troubleshooting-faq).
 
 </details>
 

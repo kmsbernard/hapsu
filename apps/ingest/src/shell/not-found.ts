@@ -2,13 +2,14 @@
  * The log line for a request no route matched (`msg: "ingest.not_found"`), so a sender pointed
  * at a wrong path leaves a trace in Workers Logs and `wrangler tail`. Versioned by `v`.
  *
- * It holds the method and a path template only: no header, body, query string or IP. A path
- * segment is logged as written only when it is a fixed literal of a registered route (`v1`,
- * `batch`, `projects`, `settings`, `webhooks`, ...). Every other segment, short, encoded or
- * unknown, is logged as `<N chars>`, because a misconfigured SDK can put a write key, a webhook
- * token or user data in the path. The slashes stay, so an extra prefix or a doubled `/v1`
- * stays visible. The template is capped at `MAX_PATH_CHARS` and the method at
- * `MAX_METHOD_CHARS`, so a flood of odd requests cannot make one line large.
+ * It holds the method and a path template only: no header, body, query string or IP. Every
+ * segment is logged as `<N chars>` (slashes kept), except that when the end of the path has the
+ * shape of one registered route pattern, that pattern's fixed segments are shown in place:
+ * `/<6 chars>/v1/batch` shows an extra prefix. A parameter slot is masked even when it spells
+ * a route word, because a write key or webhook token can (custom keys are 8 to 128 characters
+ * and may hold slashes). When the longest matching patterns tie, nothing is shown. The template
+ * is capped at `MAX_PATH_CHARS` and the method at `MAX_METHOD_CHARS`, so a flood of odd
+ * requests cannot make one line large.
  */
 export interface NotFoundLogRecord {
   msg: "ingest.not_found";
@@ -22,17 +23,23 @@ export interface NotFoundLogRecord {
 export const MAX_PATH_CHARS = 200;
 export const MAX_METHOD_CHARS = 16;
 
-const LITERAL_SEGMENT = /^[A-Za-z0-9_.-]+$/;
+/** A route pattern as segments; `null` is a parameter slot. */
+export type RouteTemplate = readonly (string | null)[];
 
-/** The fixed segments of route patterns such as "/v1/projects/:writeKey/settings". */
-export function routeLiterals(patterns: Iterable<string>): ReadonlySet<string> {
-  const literals = new Set<string>();
+/** "/v1/projects/:writeKey/settings/" → ["v1", "projects", null, "settings"], deduplicated. */
+export function routeTemplates(patterns: Iterable<string>): readonly RouteTemplate[] {
+  const byKey = new Map<string, RouteTemplate>();
   for (const pattern of patterns) {
-    for (const segment of pattern.split("/")) {
-      if (LITERAL_SEGMENT.test(segment)) literals.add(segment);
-    }
+    const segments = pattern.split("/").filter((s) => s !== "");
+    if (segments.length === 0) continue;
+    const template = segments.map((s) => (s.startsWith(":") ? null : s));
+    byKey.set(template.map((s) => s ?? ":").join("/"), template);
   }
-  return literals;
+  return [...byKey.values()];
+}
+
+function mask(segment: string): string {
+  return segment === "" ? "" : `<${String(segment.length)} chars>`;
 }
 
 function cap(value: string, max: number): string {
@@ -42,16 +49,27 @@ function cap(value: string, max: number): string {
 export function notFoundLogRecord(
   method: string,
   url: string,
-  literals: ReadonlySet<string>,
+  templates: readonly RouteTemplate[],
 ): NotFoundLogRecord {
   // `pathname` holds neither the query string nor the fragment; it stays percent-encoded, so
-  // an encoded segment never equals a literal.
-  const template = new URL(url).pathname
-    .split("/")
-    .map((segment) =>
-      segment === "" || literals.has(segment) ? segment : `<${String(segment.length)} chars>`,
-    )
-    .join("/");
+  // an encoded segment never equals a literal. A trailing slash is matched as absent.
+  const segments = new URL(url).pathname.split("/").slice(1);
+  const end = segments.at(-1) === "" ? segments.length - 1 : segments.length;
+  const fits = (t: RouteTemplate): boolean =>
+    t.length <= end &&
+    t.every((lit, i) => {
+      const segment = segments[end - t.length + i] ?? "";
+      return lit === null ? segment !== "" : segment === lit;
+    });
+  const matches = templates.filter(fits).sort((a, b) => b.length - a.length);
+  const best = matches[0] && matches[1]?.length !== matches[0].length ? matches[0] : undefined;
+  const start = end - (best?.length ?? 0);
+  const template = `/${segments
+    .map((segment, i) => {
+      const lit = best && i >= start && i < end ? best[i - start] : null;
+      return lit ?? mask(segment);
+    })
+    .join("/")}`;
   return {
     msg: "ingest.not_found",
     v: 1,
