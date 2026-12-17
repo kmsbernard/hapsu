@@ -196,8 +196,8 @@ describe("get_status", () => {
     expect(res.rows).toHaveLength(2);
   });
 
-  it("adds the zero-events next-step note only when the events table has no rows (#326)", async () => {
-    const statusFor = (eventRows: number) =>
+  it("adds the zero-events next-step note only when both tables have no rows (#326)", async () => {
+    const statusFor = (eventRows: number, edgeRows = 0) =>
       fakeEngine({
         query: rowsResult(STATUS_COLUMNS, [
           [
@@ -213,18 +213,22 @@ describe("get_status", () => {
             0,
             0,
           ],
-          ["identity_edges", 0, null, null, null, null, null, null, null, null, null],
+          ["identity_edges", edgeRows, null, null, null, null, null, null, null, null, null],
         ]),
       });
     const withEvents = expectSuccess(await registry.call("get_status", {}, context(statusFor(5))));
     const empty = expectSuccess(await registry.call("get_status", {}, context(statusFor(0))));
+    const edgesOnly = expectSuccess(
+      await registry.call("get_status", {}, context(statusFor(0, 3))),
+    );
 
     expect(ZERO_EVENTS_NOTE).toBe(
-      "No events yet: new events take about 2 minutes to appear. " +
+      "No events yet: new events take about 120 s (about 2 minutes) to appear. " +
         "If none appear after that, check that the sender uses a valid write key and the instance's ingest URL.",
     );
     expect(withEvents.notes).toHaveLength(6);
     expect(withEvents.notes).not.toContain(ZERO_EVENTS_NOTE);
+    expect(edgesOnly.notes).toEqual(withEvents.notes);
     expect(empty.notes).toEqual([...(withEvents.notes ?? []), ZERO_EVENTS_NOTE]);
     expect(empty.warnings).toEqual([]);
     // No other field changes: the hint lives only in notes.
