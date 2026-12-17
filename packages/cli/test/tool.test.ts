@@ -253,3 +253,90 @@ describe("hapsu tool call", () => {
     expect((await run(["tool", "call", "run_sql", "[]"], { env: ENV })).code).toBe(2);
   });
 });
+
+describe("hapsu tool call: --name (#333)", () => {
+  const NO_BUCKET = {
+    CLOUDFLARE_ACCOUNT_ID: "acct-0123456789",
+    CLOUDFLARE_API_TOKEN: "secret-token-value-123",
+  };
+  const call = (argv: string[], env: Record<string, string>) => {
+    const fake = fakeEngine();
+    return run(["tool", "call", "list_events", '{"days": 7}', ...argv], {
+      env,
+      createEngine: fake.createEngine,
+    }).then((res) => ({ res, buckets: fake.seen.configs.map((c) => c.bucket) }));
+  };
+
+  it("--name sets the bucket to the instance name", async () => {
+    const { res, buckets } = await call(["--name", "hapsu-prod"], NO_BUCKET);
+    expect(res.code).toBe(0);
+    expect(buckets).toEqual(["hapsu-prod"]);
+  });
+
+  it("HAPSU_INSTANCE counts; --name wins over it and over HAPSU_BUCKET", async () => {
+    expect((await call([], { ...NO_BUCKET, HAPSU_INSTANCE: "hapsu-prod" })).buckets).toEqual([
+      "hapsu-prod",
+    ]);
+    const flag = await call(["--name", "hapsu-prod"], {
+      ...NO_BUCKET,
+      HAPSU_INSTANCE: "hapsu-dev",
+      HAPSU_BUCKET: "data",
+    });
+    expect(flag.buckets).toEqual(["hapsu-prod"]);
+  });
+
+  it("--name with --bucket is a usage error", async () => {
+    const { res, buckets } = await call(["--name", "hapsu-prod", "--bucket", "data"], NO_BUCKET);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("use --name or --bucket, not both");
+    expect(buckets).toEqual([]);
+  });
+
+  it("an invalid --name is refused", async () => {
+    const { res } = await call(["--name", "prod"], NO_BUCKET);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("refusing instance name");
+  });
+
+  it("--bucket, HAPSU_BUCKET and BASIN_BUCKET keep working", async () => {
+    expect((await call(["--bucket", "flag-bucket"], NO_BUCKET)).buckets).toEqual(["flag-bucket"]);
+    expect((await call([], { ...NO_BUCKET, HAPSU_BUCKET: "data" })).buckets).toEqual(["data"]);
+    expect(
+      (await call([], { ...NO_BUCKET, BASIN_BUCKET: "basin", HAPSU_BUCKET: "data" })).buckets,
+    ).toEqual(["basin"]);
+  });
+
+  it("--name with --bucket is refused on the offline paths too, before any request", async () => {
+    const both = ["--name", "hapsu-prod", "--bucket", "data"];
+    let calls = 0;
+    const fetch: typeof globalThis.fetch = () => {
+      calls++;
+      return Promise.resolve(new Response(null, { status: 599 }));
+    };
+    for (const argv of [
+      ["tool", "list", ...both],
+      ["tool", "call", "get_schema", ...both],
+    ]) {
+      const res = await run(argv, { fetch });
+      expect(res.code).toBe(2);
+      expect(res.stderr).toContain("use --name or --bucket, not both");
+    }
+    expect(calls).toBe(0);
+  });
+
+  it("offline paths ignore credentials and ambient target variables", async () => {
+    const env = { HAPSU_INSTANCE: "Not-An-Instance", HAPSU_BUCKET: "x" };
+    expect((await run(["tool", "list"], { env })).code).toBe(0);
+    expect((await run(["tool", "call", "get_schema"], { env })).code).toBe(0);
+    expect(
+      (await run(["tool", "call", "get_schema", "--name", "hapsu-prod"], { env: {} })).code,
+    ).toBe(0);
+  });
+
+  it("help names --name", async () => {
+    const res = await run(["tool", "--help"]);
+    expect(res.stdout).toContain(
+      "--name <instance>  Hapsu instance (its bucket; or --bucket / BASIN_BUCKET / HAPSU_BUCKET;",
+    );
+  });
+});

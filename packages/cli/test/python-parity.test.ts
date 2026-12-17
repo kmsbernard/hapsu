@@ -108,17 +108,17 @@ describe.skipIf(!runner)(`python parity (job's gdpr_queue.py via ${runner?.[0]})
     ];
     const snapshots: { name: string; data: string }[] = [];
     for (const id of ids) {
-      const res = await runQueue(r2, ["--project", "app-prod", "--yes", "--", id]);
+      const res = await runQueue(r2, ["add", "--project", "app-prod", "--yes", "--", id]);
       expect(res.code).toBe(0);
       snapshots.push({ name: `after ${JSON.stringify(id)}`, data: r2.text(QUEUE) as string });
     }
     const listed = parseQueue(r2.text(QUEUE) as string);
-    const cancel = await runQueue(r2, ["--cancel", listed[1]?.request_id as string]);
+    const cancel = await runQueue(r2, ["cancel", listed[1]?.request_id as string]);
     expect(cancel.code).toBe(0);
     snapshots.push({ name: "after cancel", data: r2.text(QUEUE) as string });
-    const dry = await runQueue(r2, ["late", "--project", "p2", "--dry-run", "--json"]);
+    const dry = await runQueue(r2, ["add", "late", "--project", "p2", "--dry-run", "--json"]);
     snapshots.push({ name: "dry run", data: JSON.parse(dry.stdout).queue_file });
-    const all = await runQueue(r2, ["--cancel", listed[0]?.request_id as string]);
+    const all = await runQueue(r2, ["cancel", listed[0]?.request_id as string]);
     expect(all.code).toBe(0);
     snapshots.push({ name: "empty list", data: renderQueue([]) });
 

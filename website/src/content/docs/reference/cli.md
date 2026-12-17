@@ -28,7 +28,7 @@ Commands:
   instances          List the Hapsu instances in your Cloudflare account
   teardown           Permanently remove all Cloudflare resources for an instance
   import             Import stored history from PostHog or Mixpanel into an existing Hapsu instance
-  queue-delete-user  Queue, list or cancel a GDPR user deletion for the weekly cleanup
+  queue-delete-user  GDPR user deletion: add, list, cancel, or view the history of the weekly cleanup
   tool               List or call the MCP tools against your data (same registry as hapsu-mcp)
 
 Options:
@@ -648,29 +648,39 @@ Exit status: 0 done or detached, 1 failed or verification mismatch, 2 usage erro
 
 ```text
 Usage:
-  hapsu queue-delete-user <user-id> --project <project-id> [--yes] [--dry-run]
-  hapsu queue-delete-user --list [--project <project-id>]
-  hapsu queue-delete-user --cancel <request-id> [--dry-run]
+  hapsu queue-delete-user add <user-id> --project <project-id> [--yes] [--dry-run]
+  hapsu queue-delete-user list [--project <project-id>]
+  hapsu queue-delete-user cancel <request-id> [--dry-run]
+  hapsu queue-delete-user history [--json]
 
 Queues a GDPR deletion of one user's events and identity edges. The weekly hapsu-jobs run
 deletes every queued user in one batch. Deletion cannot be undone.
 
 The request goes to hapsu-jobs/gdpr/queue.json in your data bucket (the queue the job
-reads), written with conditional PUTs so concurrent writers never lose a request.
+reads), written with conditional PUTs so concurrent writers never lose a request. A bucket
+whose _hapsu/instance.json marker names another instance is refused.
+
+Subcommands:
+  add <user-id>          Queue the deletion of one user in one project.
+  list                   Show queued requests and the batch the job is running.
+  cancel <request-id>    Remove a queued request that the job has not claimed yet.
+  history                Show the latest 20 batches the job ran, with their deletion
+                         counts (from each batch's report.json).
 
 Arguments:
   <user-id>              The user ID exactly as your app sent it (events.user_id). Case,
                          leading zeros and characters matter. Put -- before an ID that
-                         starts with "-".
+                         starts with "-", after the options:
+                         add --project <id> --yes -- -legacy-id
 
 Options:
-  -p, --project <id>     Project the user's events carry (required to queue).
+  -p, --project <id>     Project the user's events carry (required for add; filters list).
   -y, --yes              Do not ask for confirmation (for scripts).
       --dry-run          Show the queue file that would be written; write nothing.
-      --list             Show queued requests and the batch the job is running.
-      --cancel <id>      Remove a queued request that the job has not claimed yet.
       --json             Print one JSON object instead of text.
       --account-id <id>  Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+      --name <instance>  Hapsu instance whose bucket holds the queue (or --bucket / HAPSU_BUCKET;
+                         or HAPSU_INSTANCE).
       --bucket <name>    R2 data bucket (or HAPSU_BUCKET).
       --prefix <prefix>  Queue location in the bucket (or HAPSU_GDPR_PREFIX;
                          default hapsu-jobs/gdpr/).
@@ -714,6 +724,8 @@ Options:
       --now <iso>        Fix the clock for time windows (reproducible output).
       --account-id <id>  Cloudflare account ID (or BASIN_ACCOUNT_ID / CLOUDFLARE_ACCOUNT_ID /
                          CF_ACCOUNT_ID).
+      --name <instance>  Hapsu instance (its bucket; or --bucket / BASIN_BUCKET / HAPSU_BUCKET;
+                         or HAPSU_INSTANCE).
       --bucket <name>    R2 bucket with the catalog (or BASIN_BUCKET / HAPSU_BUCKET).
   -h, --help             Show this help.
 

@@ -13,7 +13,7 @@ import {
   type ToolContext,
   type ToolResponse,
 } from "@hapsu/mcp/src/tools/index.ts";
-import { missingError, resolveTarget, resolveToken } from "../config.ts";
+import { checkTargetFlags, missingError, resolveTarget, resolveToken } from "../config.ts";
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, redacting, UsageError } from "../io.ts";
 import {
   backoffDelayMs,
@@ -48,6 +48,8 @@ Options:
       --now <iso>        Fix the clock for time windows (reproducible output).
       --account-id <id>  Cloudflare account ID (or BASIN_ACCOUNT_ID / CLOUDFLARE_ACCOUNT_ID /
                          CF_ACCOUNT_ID).
+      --name <instance>  Hapsu instance (its bucket; or --bucket / BASIN_BUCKET / HAPSU_BUCKET;
+                         or HAPSU_INSTANCE).
       --bucket <name>    R2 bucket with the catalog (or BASIN_BUCKET / HAPSU_BUCKET).
   -h, --help             Show this help.
 
@@ -66,6 +68,7 @@ const OPTIONS = {
   now: { type: "string" },
   "account-id": { type: "string" },
   bucket: { type: "string" },
+  name: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -92,6 +95,7 @@ export async function tool(args: readonly string[], rawIo: Io): Promise<number> 
     rawIo.stdout(TOOL_HELP);
     return flags.help ? EXIT_OK : EXIT_USAGE;
   }
+  checkTargetFlags(flags);
   const registry = createToolRegistry();
 
   if (sub === "list") {

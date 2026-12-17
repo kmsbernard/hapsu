@@ -326,7 +326,7 @@ Add `auth` to `COMMANDS` in `packages/cli/src/main.ts` with 3 subcommands (cutti
 | `webhook add` | Included | Same as `upgrade` (requires `-ingest` Worker). |
 | `teardown` | Included | Stored auth in TTY only (**B4**: non-TTY requires env token); `--name` optional in TTY (no default pre-select; typed confirm still required) and mandatory in non-TTY; cleans deleted instance from `config.json`. |
 | `import posthog` | Included | Reads stored deploy token if present (never saves narrow import-only tokens — **B2**); uses shared `discovery.ts` (`-jobs` eligible). |
-| `queue-delete-user` | **Phase 2** (deferred) | Future: add `--name <instance>` alias for `--bucket`, allow stored auth for `--list`/`--dry-run` and TTY `add` only (B4 gate for `--yes`). |
+| `queue-delete-user` | **Phase 2** (deferred) | `--name <instance>` shipped in #333 (bucket = instance name, no API call). Future: allow stored auth for `list`/`--dry-run` and TTY `add` only (B4 gate for `--yes`). |
 | `tool call` | **Unchanged** | Keeps env-only `BASIN_SQL_TOKEN` and explicit `--account-id`/`--bucket` (deploy token intentionally lacks `R2 SQL Read`). |
 
 ---
