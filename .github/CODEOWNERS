@@ -36,4 +36,3 @@
 
 /packages/checks/src/issue-audit.ts @kmsbernard
 /packages/checks/src/issue-unblock.ts @kmsbernard
-/docs/gates.json @kmsbernard

@@ -6,7 +6,6 @@ import { seedAgeProfileFor } from "../services/seed-age-profiles.ts";
 import { runCiSummary } from "./ci-summary.ts";
 import { runDrift } from "./drift.ts";
 import { runInventory } from "./inventory.ts";
-import { MEASURE_USAGE, runMeasure } from "./measure.ts";
 import { runPreflight } from "./preflight.ts";
 import { runQuality } from "./quality.ts";
 import { runQualityBasin } from "./quality-basin.ts";
@@ -76,7 +75,6 @@ function printUsage(): void {
       "      Print seed age. An unverified horizon prints 'horizon unverified'. Exit: 0=PASS, 2=BLOCKED_STALE_SEED",
       "  seed-age observe [--service NAME] --seed-age-json PATH --report PATH --log PATH",
       "      Append one Check D observation (seed day, age, PASS|FAIL) to the log",
-      ...MEASURE_USAGE,
       "  drift [--protocol P] [--sender S] [--candidate-dir DIR] [--baseline-dir DIR]",
       "        [--record-scratch] [--same-pin] [--mode payloads|faults] [--profiles LIST]",
       "        [--no-worker-replay] [--check-versions-only] [--json] [--markdown] [--out-json PATH]",
@@ -109,7 +107,6 @@ async function main(): Promise<number> {
   if (cmd === "record") return await runRecordCommand(subAndRest);
   if (cmd === "seed") return await runSeedCommand(subAndRest);
   if (cmd === "seed-age") return runSeedAge(subAndRest, seedAgeProfileFor);
-  if (cmd === "measure") return await runMeasure(subAndRest);
   if (cmd === "drift") return await runDrift(subAndRest);
   if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);
   if (cmd === "quality") return runQuality(subAndRest);

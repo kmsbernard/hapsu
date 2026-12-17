@@ -7,7 +7,6 @@
 - **Product requirements**: [hapsu-project-brief.md](./hapsu-project-brief.md) and [`docs/spec/`](./spec/)
 - **Protected instances**: kept in each operator's local configuration ([operations guide](./guides/operations.md#6-tearing-down-an-instance))
 - **v0 source checklist**: [release-runbook.md](./release-runbook.md#5-production-release-procedure-m3)
-- **Gate decisions**: `docs/gates.json` (G2 authority; [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror)
 
 ## Agent-first issue model
 
@@ -23,7 +22,7 @@ Expected packet headings by issue kind (templates live in `.github/ISSUE_TEMPLAT
 - **Milestones (3)**: `G2: Schema Freeze`, `v0 Release`, `Post-v0`.
 - **Epics (6)**: Top-level `kind:epic` issues group all leaf issues via native GitHub **Sub-issues**. Agents should read their assigned leaf issue plus its parent epic rather than scanning every open issue. Do not open a PR directly against an epic.
 - **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch. It adds a label before it removes one, one label at a time, so it never erases a label someone else added:
-  - An open blocker (or local G2 `#52` while `docs/gates.json` records G2 as open) adds `blocked`. A reopened blocker adds `blocked` again.
+  - An open blocker adds `blocked`. A reopened blocker adds `blocked` again.
   - When an issue labelled `blocked` has no open blocker left and every blocker closed as `COMPLETED`, `blocked` is removed. A `kind:decision` issue gets `needs-owner` instead; any other issue just loses `blocked`.
   - When an issue labelled `blocked` has no open blocker left but a blocker closed as `NOT_PLANNED` or `DUPLICATE`, `blocked` is replaced by `needs-owner`.
   - Only issues that carry `blocked` are unblocked, so once the owner removes `needs-owner` a later sweep never adds it back. Epics, `ci-failure` / `sdk-drift` alerts and untriaged `kind:bug-report` issues are never touched.
@@ -71,7 +70,7 @@ The full label set (11):
 
 ## Live CI issue check
 
-`pnpm test` stays completely offline (verifying spec waiver format/`file_exists`, known-defect test pins, and `docs/gates.json` syntax). In GitHub Actions, `.github/workflows/ci.yml` runs `packages/checks/src/issue-audit.ts` fail-closed (`issues: read`, `pull-requests: read`) to check **only** code-coupled staleness:
+`pnpm test` stays completely offline (verifying spec waiver format/`file_exists`, and known-defect test pins). In GitHub Actions, `.github/workflows/ci.yml` runs `packages/checks/src/issue-audit.ts` fail-closed (`issues: read`, `pull-requests: read`) to check **only** code-coupled staleness:
 
 - Every `issue_closed` waiver in `docs/spec-waivers.json` and `docs/spec-row-waivers.json` references an open issue that is not already closed and not being closed by the current PR (`closingIssuesReferences`).
 - Every pin in `packages/checks/known-defects.json` references an open issue that is not already closed and not being closed by the current PR, and every `undecided` pin still points to an open `kind:decision` issue.
@@ -86,6 +85,6 @@ node --experimental-strip-types packages/checks/src/issue-audit.ts
 
 ## Recorded gate decisions
 
-`docs/gates.json` is the authoritative record of the G2 production schema-freeze decision (`"G2": "done"` on `main`); [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror. [M3](https://github.com/kmsbernard/hapsu/issues/107) builds on the completed G2, `N1` (`#57`), `D5` (`#68`), Mixpanel, Capture v1, and RevenueCat verification work and awaits human publication approval and the final fresh-account release check.
+The G2 production schema-freeze decision is done ([issue #52](https://github.com/kmsbernard/hapsu/issues/52)). [M3](https://github.com/kmsbernard/hapsu/issues/107) builds on the completed G2, `N1` (`#57`), `D5` (`#68`), Mixpanel, Capture v1, and RevenueCat verification work and awaits human publication approval and the final fresh-account release check.
 
 PRs follow the [independent-review workflow](../CONTRIBUTING.md#recording-the-review).

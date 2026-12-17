@@ -406,7 +406,7 @@ The output says: *"User profiles reflect Mixpanel's state when the import ran. E
 
 **Checks**
 - `packages/checks/src/spec-trace.ts` `ROW_COVERAGE_IDS`: add `6.9.mixpanel` and `6.9.mixpanel-profiles`. Until PRs 2, 3, and 4, use waivers that expire when the implementing file exists (`stored.ts` in PR 2 `#230` for event rows including `6.9.mixpanel#timezone-run-guard`, `stored-profile.ts` in PR 3 `#231` for profile rows, and `mixpanel-probe.ts` in PR 4 `#232` for `6.9.mixpanel#timezone-probe-guard`). PR 3 therefore puts profiles in their own file, `stored-profile.ts`.
-- `docs/gates.json` holds only `G2`; no change. No test in `packages/checks` asserts that Mixpanel has no importer.
+- The gate record holds only `G2`; no change. No test in `packages/checks` asserts that Mixpanel has no importer.
 
 **Code and tests that say it today** (updated in PRs 2–5)
 

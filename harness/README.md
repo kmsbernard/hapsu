@@ -172,7 +172,7 @@ pnpm harness inventory <protocol|service> [--json] [--refresh-sample --from YYYY
 Inspects committed fixtures and golden rows for a protocol:
 - Every observed wire JSON key path (walking all array elements) with value types and sample values.
 - Normalized column fill rates and always-NULL columns per sender.
-- Committed allowlisted real-world shape inventory when present (e.g., `mixpanel`).
+- Committed allowlisted real-world shape inventory when present.
 - `--refresh-sample` performs one bounded read-only export from the `sample` project, builds the allowlisted inventory, and immediately deletes the raw export file.
 
 ### `pnpm harness record`
@@ -230,15 +230,6 @@ pnpm harness seed-age observe [--service NAME] --seed-age-json PATH --report PAT
 ```
 
 Prints `seed-age: service=… day=… age_days=… days_remaining=… horizon_days=… verdict=…`. While the horizon assumption is unverified it also prints `horizon unverified: assumed_days=… measured=false source=…`. Exit `0` on `PASS` and `2` on `BLOCKED_STALE_SEED`. Preflight prints both lines and folds the seed-age line into import Level 2 for services that support import verification, and into Level 3 once Docker and the cost approval are present. Nightly Import Verification runs seed-age before Check D. After Check D it appends one observation, `seed-observation: day=… age_days=… verdict=PASS|FAIL observed_horizon_days=…`, to the job summary and uploads the service's own log (`seed-age-observations` for PostHog, `seed-age-observations-<service>` for any other; not committed). The effective horizon is the oldest `PASS` age in that service's log plus that service's measured reads: PostHog's age-3 read counts only for PostHog, and Mixpanel has none yet. Each service's horizon assumption and measured reads live in `harness/services/seed-age-profiles.ts`.
-
-### `pnpm harness measure mixpanel-import`
-
-```bash
-pnpm harness measure mixpanel-import [--confirm-live] [--only STEPS] [--out PATH] [--markdown] \
-  [--days N] [--profiles N] [--memory-profiles N] [--session-waits 60,300,900] [--empty-day YYYY-MM-DD]
-```
-
-The live Mixpanel measurements for the import design ([remote-mixpanel-import.md](../docs/designs/remote-mixpanel-import.md) §3.8). Without `--confirm-live` it prints the plan, sends nothing and exits `2`. With it, each step writes synthetic data to `mixpanel/scratch` only and reads it back. Steps: `send-events`, `export-scan`, `empty-gzip`, `profiles-seed`, `profiles-query`, `session-expiry`, `consumer-role`, `profiles-memory`. `profiles-query`, `session-expiry` and `consumer-role` read the profiles that `profiles-seed` writes under this invocation's run ID, so the command refuses them unless `profiles-seed` (and, for the last two, `profiles-query`) are in the same invocation. `profiles-query` first polls `/engage` (30, 60, 120, 240 and 480 s) until the seeded profiles are indexed; if they never are, it and the steps after it report `BLOCKED_ENV` without measuring. `profiles-memory` is local and uses no run ID. Any 429 stops the run, as does a 401 or 403 to the scratch account (the Consumer-role step records its own 401/403 as its answer). `/track` writes carry `ip=0`. Credentials come from the state directory (`HAPSU_HARNESS_MIXPANEL_SCRATCH_{TOKEN,SERVICE_USER,SERVICE_SECRET}`, plus optional `_CONSUMER_USER` / `_CONSUMER_SECRET` for the Consumer-role step). The report holds only sanitized facts: counts, key names, shape classes, status codes and timings. Each step's fields are allow-listed (`STEP_RESULT_FIELDS`), vendor numbers are narrowed, and every string is redacted (secrets in all their forms, including the Basic token, then emails, IPv4 and IPv6 addresses and long tokens) before it is cut to length. It never holds IDs, emails, tokens or property values. It ran on `mixpanel/scratch` on 2026-12-12; the results are in §3.8.1 of that design and the maintainer's decisions on them in §3.8.2. Live Check B and Check D on a seeded day are tracked in [#246](https://github.com/kmsbernard/hapsu/issues/246).
 
 ### `pnpm harness drift`
 
