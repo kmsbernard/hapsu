@@ -55,13 +55,13 @@ function check(name: string, ok: boolean, detail: unknown = undefined) {
   if (!ok) failed = true;
 }
 
-const first = await hapsu(["live-user-1", "--project", P, "--yes", "--json"]);
+const first = await hapsu(["add", "live-user-1", "--project", P, "--yes", "--json"]);
 check("create queue.json", first.code === 0, { code: first.code, err: first.err || undefined });
-const second = await hapsu(["사용자-2", "--project", P, "--yes", "--json"]);
+const second = await hapsu(["add", "사용자-2", "--project", P, "--yes", "--json"]);
 check("append", second.code === 0);
 
 const parallel = await Promise.all(
-  ["race-a", "race-b", "race-c"].map((u) => hapsu([u, "--project", P, "--yes", "--json"])),
+  ["race-a", "race-b", "race-c"].map((u) => hapsu(["add", u, "--project", P, "--yes", "--json"])),
 );
 check(
   "three concurrent writers all succeed",
@@ -71,22 +71,22 @@ check(
   },
 );
 
-const dup = await hapsu(["live-user-1", "--project", P, "--yes"]);
+const dup = await hapsu(["add", "live-user-1", "--project", P, "--yes"]);
 check("duplicate refused", dup.code === 1 && dup.err.includes("already queued"));
 
-const listed = await hapsu(["--list", "--json"]);
+const listed = await hapsu(["list", "--json"]);
 const list = JSON.parse(listed.out);
 check("list shows 5 pending", listed.code === 0 && list.requests.length === 5, {
   users: list.requests.map((r: { user_id: string }) => r.user_id),
 });
 
 const victim = list.requests.find((r: { user_id: string }) => r.user_id === "race-b");
-const cancel = await hapsu(["--cancel", victim.request_id, "--json"]);
+const cancel = await hapsu(["cancel", victim.request_id, "--json"]);
 check("cancel pending", cancel.code === 0 && JSON.parse(cancel.out).status === "cancelled");
-const again = await hapsu(["--cancel", victim.request_id]);
+const again = await hapsu(["cancel", victim.request_id]);
 check("cancel again refused", again.code === 1);
 
-const dry = await hapsu(["dry-user", "--project", P, "--dry-run", "--json"]);
+const dry = await hapsu(["add", "dry-user", "--project", P, "--dry-run", "--json"]);
 check("dry run", dry.code === 0 && parseQueue(JSON.parse(dry.out).queue_file).length === 5);
 
 // Read the exact bytes back and run the job's loader on them.

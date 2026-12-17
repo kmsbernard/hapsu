@@ -212,3 +212,74 @@ export async function listRequests(store: ObjectStore, projectId?: string): Prom
     openBatch: index.batches.find((b) => b.batch_id === index.open_batch) ?? null,
   };
 }
+
+// --- history -------------------------------------------------------------------------------------
+
+/** Batches `history` shows: the latest ones in index.json. */
+export const HISTORY_LIMIT = 20;
+
+export interface HistoryBatch {
+  readonly batch_id: string;
+  readonly status: string;
+  readonly created_at: string | null;
+  readonly finished_at: string | null;
+  readonly carry_over: boolean | null;
+  readonly request_ids: readonly string[];
+  /** batches/<batch_id>/report.json as the job stored it (identifier-free), or null. */
+  readonly report: unknown;
+}
+
+export interface History {
+  /** Newest first. */
+  readonly batches: HistoryBatch[];
+  /** Batches in index.json, including those beyond the limit. */
+  readonly total: number;
+}
+
+const reportKey = (batchId: string): string => `batches/${batchId}/report.json`;
+
+// Iceberg snapshot IDs are 64-bit integers: keep every digit (JSON.rawJSON, Node 22+).
+const rawJSON = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
+function lossless(_key: string, value: unknown, context?: { source?: string }): unknown {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    !Number.isSafeInteger(value) &&
+    context?.source !== undefined &&
+    /^-?\d+$/.test(context.source)
+    ? rawJSON(context.source)
+    : value;
+}
+
+/** Parses a report, keeping integers beyond 2^53 exact when it is printed again. */
+export function parseReport(text: string): unknown {
+  return JSON.parse(text, lossless as (key: string, value: unknown) => unknown);
+}
+
+/** The latest batches in index.json (newest first) with each one's final report, if any. */
+export async function listHistory(store: ObjectStore): Promise<History> {
+  const index = await readIndex(store);
+  const latest = index.batches.slice(-HISTORY_LIMIT).reverse();
+  const batches = await Promise.all(
+    latest.map(async (b): Promise<HistoryBatch> => {
+      const obj = await store.get(reportKey(b.batch_id));
+      let report: unknown = null;
+      if (obj !== null) {
+        try {
+          report = parseReport(new TextDecoder().decode(obj.data));
+        } catch {
+          throw new StoreError(`${store.describe(reportKey(b.batch_id))} is not JSON`);
+        }
+      }
+      return {
+        batch_id: b.batch_id,
+        status: b.status,
+        created_at: b.created_at ?? null,
+        finished_at: b.finished_at ?? null,
+        carry_over: b.carry_over ?? null,
+        request_ids: b.request_ids,
+        report,
+      };
+    }),
+  );
+  return { batches, total: index.batches.length };
+}

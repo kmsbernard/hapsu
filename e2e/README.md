@@ -59,7 +59,7 @@ Because the runner invokes `hapsu init --disposable --label e2e --single-token` 
 | `mcp_checks` | Call deployed `hapsu-mcp` Worker over Bearer-authenticated Streamable HTTP | (1) `get_schema` succeeds (includes `__ingest_ts`, `partition_pruning`); (2) `get_status` returns valid row counts & freshness for both tables, and `list_projects` lists the run's project with at least the sent events; (3) `run_sql` verifies all 6 mapped rows + `json_get_str`/`json_get_int` + `result.metrics.bytes_scanned`; (4) `resolve_identity` returns linked anonymous/account IDs for both Segment and PostHog; (5) an `events` query without `__ingest_ts` is blocked with `guard_rejected` / `missing_ingest_ts_range` (stage `guard`) |
 | `quota_keys` | On this run's own instance only: `hapsu quota show`, then `hapsu quota set --hourly <current + 1 GB>`, `hapsu keys list`, and one Segment track event | `quota set` exits 0 with `after.hourly_bytes` = the new value; `keys list` still lists the run's write key; the event gets `200 {"success":true}` (issue #332: the settings PATCH keeps the write keys) |
 | `cleanup_ttl` | Trigger and poll `${instance}-jobs-ttl` via REST API | Status `complete`, `exitCode: 0`, `report.ok: true`, both `hapsu.events` and `hapsu.identity_edges` report `noop` |
-| `cleanup_gdpr` | Enqueue 1 Segment user via `queue-delete-user`, then trigger and poll `${instance}-jobs-gdpr` | Enqueue succeeds → workflow `complete` → `plan` claims 1 request (`requests: 1`) → 0 closed partitions (`units: 0`, `status: finalized`) → compaction restored on both tables (`restored: true`) → `queue-delete-user --list` shows 0 queued requests and no open batch |
+| `cleanup_gdpr` | Enqueue 1 Segment user via `queue-delete-user add`, then trigger and poll `${instance}-jobs-gdpr` | Enqueue succeeds → workflow `complete` → `plan` claims 1 request (`requests: 1`) → 0 closed partitions (`units: 0`, `status: finalized`) → compaction restored on both tables (`restored: true`) → `queue-delete-user list` shows 0 queued requests and no open batch |
 | `cf_teardown` | Always run `hapsu teardown --name <instance> --yes --json` in `finally` regardless of pass/fail | Exit code 0, `ok: true`, 0 `leftovers` |
 
 ## What Is (and Is Not) Covered
@@ -67,7 +67,7 @@ Because the runner invokes `hapsu init --disposable --label e2e --single-token` 
 - **Covered**:
   - Full lifecycle from `hapsu init` → live deployment of 3 Workers, 2 Pipelines sets, Basin Catalog, Workflows, and Containers → `hapsu teardown` with guaranteed 0 leftovers
   - Segment/PostHog ingest adapters, ~2-minute Pipelines visibility, Remote MCP Streamable HTTP (Bearer), Basin SQL queries, JSON getters, `result.metrics`, and static SQL guardrails (mandatory `__ingest_ts`)
-  - Cold-start end-to-end execution of `hapsu-jobs` TTL/GDPR Workflows and PyIceberg containers on a live account, including GDPR `plan` reading and claiming a queue entry written by `queue-delete-user`, toggling/restoring compaction, and finalizing
+  - Cold-start end-to-end execution of `hapsu-jobs` TTL/GDPR Workflows and PyIceberg containers on a live account, including GDPR `plan` reading and claiming a queue entry written by `queue-delete-user add`, toggling/restoring compaction, and finalizing
 - **Not covered**:
   - **Actual TTL partition drops, GDPR row rewrites, concurrent commit conflicts (`snap_changed=True`), and post-expiration R2 object disappearance**: A newly provisioned instance has neither >365-day partitions nor >48-hour closed partitions, so Nightly E2E verifies clean completion with no eligible closed partitions (`noop` / `units: 0`). Actual deletion, non-resurrection, and orphan cleanup are verified by **PoC 3**.
   - **Workers Cache API hit verification**: Requires a custom domain rather than `workers.dev`; covered by `apps/mcp/scripts/staging-cache-check.mjs` and PoC 4.
@@ -86,7 +86,7 @@ Live staging account verification (2026-11-29): **PASS**, total **523 s (~8.7 mi
 | `mcp_checks` | 14 s | ~10 – 20 s | Small-table Basin SQL queries & guardrail checks |
 | `quota_keys` | not yet measured | A few seconds | 3 CLI calls (Workers settings API) + 1 ingest request |
 | `cleanup_ttl` | 13 s | ~15 – 60 s | `basic` container startup + metadata `noop` check |
-| `cleanup_gdpr` | 49 s | ~1 – 2 min | `queue-delete-user` + `standard-1` container startup + `plan`/`pause`/`commit(0)`/`finalize` + empty-queue verification |
+| `cleanup_gdpr` | 49 s | ~1 – 2 min | `queue-delete-user add` + `standard-1` container startup + `plan`/`pause`/`commit(0)`/`finalize` + empty-queue verification |
 | `cf_teardown` | 61 s | ~1 – 1.5 min | Delete container apps, Workers, registry images, Pipelines, R2 bucket + post-delete listing |
 | **Total** | **523 s (~8.7 min)** | **~9 min (8 – 13 min w/ margin)** | Workflow step timeout 24 min, job timeout 30 min |
 

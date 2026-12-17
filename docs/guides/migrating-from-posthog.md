@@ -209,7 +209,7 @@ Three shapes cannot be reconstructed unambiguously from a stored PostHog row:
 - Once imported, rows carry the exact same `project_id`, `user_id`, `distinct_id`, and `identity_edges` structure as live rows, so subsequent weekly GDPR runs delete imported history cleanly.
 - **Operator responsibility:** If a user requests erasure while you are still migrating:
   1. **Delete that user in PostHog first** and wait for PostHog's deletion to complete (otherwise a later incremental import could re-import that user's events).
-  2. Queue the deletion in Hapsu (`hapsu queue-delete-user`; see [Privacy, Security & GDPR](./privacy-security-gdpr.md#5-gdpr-user-deletion-runbook)).
+  2. Queue the deletion in Hapsu (`hapsu queue-delete-user add <user-id> --project <id>`; see [Privacy, Security & GDPR](./privacy-security-gdpr.md#5-gdpr-user-deletion-runbook)).
 
 ---
 

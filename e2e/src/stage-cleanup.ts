@@ -81,6 +81,7 @@ export async function stageGdpr(ctx: E2eContext): Promise<void> {
     const queueRes = await deps.cli(
       [
         "queue-delete-user",
+        "add",
         fixture.segUserId,
         "--project",
         active.project,
@@ -185,7 +186,7 @@ export async function stageGdpr(ctx: E2eContext): Promise<void> {
     const listRes = await deps.cli(
       [
         "queue-delete-user",
-        "--list",
+        "list",
         "--bucket",
         active.instance,
         "--account-id",
