@@ -322,21 +322,31 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
 
 ### 4. R2 Data / Catalog Token (`HAPSU_DATA_TOKEN`) — Multi-Location Update
 
-`HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) is stored in **three places** during `hapsu init`. When rotating it, create the new R2 API token first and update all three **before** revoking the old token:
+`hapsu init` stores `HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) in the places below. On an instance made with `--single-token`, the data token is the deploy token that `hapsu init` ran with: `CLOUDFLARE_API_TOKEN` if it was set, otherwise the token saved by `hapsu auth login`. That deploy token is then in the first three places, and also in the MCP Worker unless a separate `HAPSU_SQL_TOKEN` was set. A deploy token you saved later, or one that differs from the one init used, is not in any of them.
 
-1. **Jobs Worker secret:**
+| Where | Set by `hapsu init` as |
+|---|---|
+| Pipelines sinks `<prefix>_events_sink` and `<prefix>_identity_edges_sink`, where `<prefix>` is the instance name with `-` replaced by `_` (for `hapsu-demo`: `hapsu_demo_events_sink`, `hapsu_demo_identity_edges_sink`) | `--catalog-token` when the sink is created |
+| Basin Catalog maintenance (compaction and snapshot expiration) on bucket `<instance>` | `--token` when maintenance is enabled |
+| `HAPSU_CATALOG_TOKEN` on `<instance>-jobs` | Worker secret |
+| `BASIN_SQL_TOKEN` on `<instance>-mcp`, when no separate `HAPSU_SQL_TOKEN` was given at init | Worker secret |
+
+No `hapsu` command replaces this token. `hapsu init --name <instance>` on an existing instance leaves sinks, maintenance credentials and Worker secrets unchanged, and `hapsu upgrade` preserves secrets. If the token expires or is revoked, the places above keep failing until each one is updated by hand. Create the new token first and update every place **before** revoking the old one.
+
+> **Not verified.** Only the Worker secret step below is a known working command. The catalog maintenance and sink steps have not been run against a Hapsu instance; treat them as what Cloudflare documents, not as a tested procedure, and check `hapsu status --name <instance>` after each one.
+
+1. **Worker secrets (known command):**
    ```bash
    npx wrangler secret put HAPSU_CATALOG_TOKEN --name <instance>-jobs
+   # only if no separate HAPSU_SQL_TOKEN was given at init:
+   npx wrangler secret put BASIN_SQL_TOKEN --name <instance>-mcp
    ```
-2. **Basin Catalog maintenance credentials** (re-register compaction and snapshot-expiration with the new token):
+2. **Basin Catalog maintenance (unverified).** These are the commands `hapsu init` runs. Whether running them again on an instance where maintenance is already enabled replaces the stored token has not been checked:
    ```bash
    npx wrangler basin catalog compaction enable <instance> --target-size 128 --token "<new-data-token>"
    npx wrangler basin catalog snapshot-expiration enable <instance> --older-than-days 1 --retain-last 5 --token "<new-data-token>"
    ```
-3. **Basin Pipelines sinks (`events` and `identity_edges`):**
-   Update the catalog token configured on both `<instance>_events_sink` and `<instance>_identity_edges_sink` in the Cloudflare Dashboard (*Pipelines > Sinks*) or via Wrangler. Verify with `hapsu status --name <instance>` that Pipelines drop metrics stay at `0` before revoking the old R2 token.
-
-*(If you did not set a separate `HAPSU_SQL_TOKEN` during `hapsu init`, also update `BASIN_SQL_TOKEN` on `<instance>-mcp` as in step 3 above.)*
+3. **Pipelines sinks (unverified).** Wrangler has no sink update command ([Wrangler commands](https://developers.cloudflare.com/pipelines/reference/wrangler-commands/)). The Cloudflare API lists [Update Sink](https://developers.cloudflare.com/api/pipelines/sinks/methods/update/) (`PATCH /accounts/{account_id}/pipelines/v1/sinks/{sink_id}`), which may change `config.token` on a catalog sink; pipelines that use the sink keep their current version until they are moved with Update Pipeline Tables. Nobody has run this on a Hapsu instance. If it does not work, renewing a sink's token may mean deleting and recreating the sink and its pipeline, and records sent while the pipeline is gone may be lost. Watch that Pipelines drop metrics in `hapsu status --name <instance>` stay at `0` before revoking the old token.
 
 ### 5. Deploy & Analytics Tokens (`CLOUDFLARE_API_TOKEN`, `HAPSU_ANALYTICS_TOKEN`)
 
@@ -371,6 +381,7 @@ hapsu status --name <instance> --json
 |---|---|---|
 | `GET /healthz` | `<instance>-ingest`, `<instance>-mcp` | Unauthenticated liveness probe (`{"ok":true,"service":"..."}`). `<instance>-jobs` has no public URL. |
 | `ingest.quarantine_sample` | `<instance>-ingest` Workers Logs (`npx wrangler tail <instance>-ingest`) | Primary indicator for rejected/invalid events. Emitted on the first occurrence of every `(stage, stream, reason)` per isolate and at `QUARANTINE_SAMPLE_RATE` (default `0.1`, `0` disables, `1` logs every request) thereafter. Logs only stage, stream, reason, schema column/issue codes, counts, `project_id`, and non-secret `key_id` — **never** payload values, event names, user IDs, write keys, or IPs. |
+| `ingest.not_found` | `<instance>-ingest` Workers Logs (`npx wrangler tail <instance>-ingest`) | One `warn` line per request that matched no route (the answer stays `404 {"error":"not_found"}`). Logs only `method` and a sanitized `path`: no header, body, query string or IP. Every segment is logged as `<N chars>`, slashes kept, except one case: when the end of the path has the shape of one Hapsu route (for example `/v1/batch` or `/v1/projects/:writeKey/settings`), that route's fixed words are shown in place, so `/<6 chars>/v1/batch` shows an extra path prefix and `/<2 chars>/v1/batch` a doubled `/v1`. A route's key or token slot, and anything after a webhook endpoint (`/webhooks/<provider>/...`), is always `<N chars>`, even when the value spells a route word, and a path that matches no route or two equally long routes shows lengths only, because a misconfigured SDK can put a write key, a webhook token or user data in the path. The path is cut at 200 characters (`path_truncated: true`). |
 | `get_status` tool | `hapsu-mcp` / `hapsu tool call` | Data freshness (latest `__ingest_ts` / `received_at`), lag in seconds, 365-day TTL retention window, approximate row counts, quarantine counters, `reset_past` warnings, and unknown/inferred SDK counts. |
 | `serverInfo.version` | MCP `initialize` response | The Hapsu release `<instance>-mcp` was deployed from. `0.0.0` means it was deployed without the CLI, or by a CLI that did not set the version yet (`hapsu upgrade` sets it). |
 | Pipelines drop metrics | `hapsu status` | Should stay `0` because `hapsu-ingest` pre-validates every record before `send()`. Non-zero drops indicate schema drift or sink credential issues. |
@@ -389,6 +400,7 @@ hapsu status --name <instance> --json
 | Symptom | Likely cause | How to diagnose & fix |
 |---|---|---|
 | **Events returned `200`, but do not appear in MCP / SQL** | 1. Ingestion lag (~2 min).<br>2. Query `__ingest_ts` window missed the write time.<br>3. Wrong `project_id` filter (the result carries an `unknown_project` or `no_rows_for_project` warning).<br>4. Event was **quarantined** (batch still returns `200`). | 1. Wait ~2 minutes and call `get_status` to check `latest_ingest_ts` and quarantine counters.<br>2. Stream live logs with `npx wrangler tail <instance>-ingest` and look for `ingest.quarantine_sample` (shows exact schema column/reason).<br>3. Run `hapsu status --name <instance>` to verify `dropped = 0`.<br>4. Call `list_projects` to see the `project_id`s that have data. |
+| **SDK gets `404 {"error":"not_found"}`, or sends and nothing arrives** | The SDK points at a path or method Hapsu does not serve: a wrong `host` / `api_host` / `apiHost` (an extra `/v1` or path prefix, a vendor proxy path), a legacy transport (Mixpanel `GET ?data=`, JSONP), or a route the Worker does not have yet. Many SDKs drop a `404` without telling you. | Stream `npx wrangler tail <instance>-ingest` (or open **Dashboard > Workers & Pages > `<instance>-ingest` > Logs** for recent requests; Workers Logs are on for `<instance>-ingest`) while the app sends, and look for `ingest.not_found`. Its `method` and `path` show the shape of what the SDK called (unknown segments appear as `<N chars>`, for example `/<6 chars>/v1/batch` for an extra prefix); compare them with the routes in [Connecting SDKs](./sdks.md) and fix the SDK host setting. |
 | **`401 unknown_write_key` or `missing_write_key`** | Key typo, revoked key, or Segment Web SDK missing `apiKey` inside `integrations["Segment.io"]`. | Confirm the key is listed by `hapsu keys list --name <instance>`. For `@segment/analytics-next`, ensure `integrations["Segment.io"].apiKey` is set (see [Connecting SDKs](./sdks.md#segment--web-segmentanalytics-next)). |
 | **`429 quota_exceeded` or leaked write key** | Key hit its UTC hourly (`QUOTA_HOURLY_BYTES`) or daily (`QUOTA_DAILY_BYTES`) output byte budget, or a key is under abuse. | Find the key's `key_id` (printed by `hapsu init` and `hapsu keys list`, logged in `ingest.request`, or first 32 hex chars of `SHA-256(write_key)`). Open **Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio** for that `key_id` to inspect `usage`, raise/reset the budget, or set `budget` to `0` to immediately block the key while rotating it (`hapsu keys add`, then `hapsu keys remove`). Exact SQL in [Costs & Spend Bounds](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
 | **`503 config_error` on ingest** | Missing `INGEST_WRITE_KEYS` (for example after a manual `wrangler deploy` without `--keep-vars`), missing `WRITE_KEY_QUOTA` binding, or invalid value on `PRIVACY_COLLECT_IP` / `PRIVACY_COLLECT_USER_AGENT` / `PRIVACY_STRIP_URL_QUERY` (empty string or typo). | Run `hapsu status --name <instance>` (its `write keys` row) and check `<instance>-ingest` variables in Cloudflare Dashboard. Restore a lost map with `hapsu keys import --name <instance>`. Every `PRIVACY_*` variable must be strictly `"true"` or `"false"` (or unset). |
