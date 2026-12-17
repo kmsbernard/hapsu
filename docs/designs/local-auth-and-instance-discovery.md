@@ -246,7 +246,7 @@ Used uniformly by `init`, `status`, `upgrade`, `webhook add`, `teardown`, and `i
 - When confirmed revoked/expired in an interactive TTY:
   - Check `config.accounts[accountId]?.singleTokenInstances`:
     - **Default (separate-token) mode:** Reassure the user that replacing the deploy token does **not** interrupt live Workers or data ingestion.
-    - **`--single-token` instance recorded:** Replace reassurance with an explicit warning that sinks, `hapsu-mcp`, and `hapsu-jobs` hold the same token and are already failing; rolling a new token requires `hapsu init --name <instance>`.
+    - **`--single-token` instance recorded:** Replace reassurance with an explicit warning that sinks, `hapsu-mcp`, and `hapsu-jobs` hold the same token and are already failing; `hapsu init` does not replace it, so the warning links the manual runbook (operations guide, credential rotation §4).
   - Offer `[Paste replacement deploy token (Recommended) / Open dashboard to create new deploy token / Remove stored token (logout) / Cancel]`.
 
 ### 4.3 Eligibility-Aware Instance Discovery (B6)

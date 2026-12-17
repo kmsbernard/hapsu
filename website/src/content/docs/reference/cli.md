@@ -112,7 +112,8 @@ Options:
   --project <id>           project_id the first write key maps to (default: default).
   --single-token           Reuse the deploy token as data and SQL token (stored in the
                            sinks, MCP and jobs Workers). Without it HAPSU_DATA_TOKEN is
-                           required (or created interactively in a terminal).
+                           required (or created interactively in a terminal). Replacing
+                           it later is a manual update in several places (operations guide).
   --ingest-domain <host>   Attach a Worker Custom Domain to <instance>-ingest (e.g.
                            events.example.com). Verifies /healthz then disables workers.dev
                            unless --keep-workers-dev is set.

@@ -19,6 +19,7 @@ import {
   isStoredAuthBlockedByCi,
   isStoredAuthDisabled,
   resolveDeployAuth,
+  SINGLE_TOKEN_RUNBOOK_URL,
 } from "../src/cf/auth-resolver.ts";
 import {
   isInsideGitWorkTree,
@@ -762,6 +763,15 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("--single-token");
     expect(res.stderr).toContain("hapsu-eval123456");
+    // #331: name every place that holds the token, say init does not replace it, link the runbook.
+    expect(res.stderr).toContain(
+      "hapsu-eval123456 used --single-token, so its Pipelines sinks, catalog maintenance, MCP Worker and jobs Worker hold this same token and are already failing. `hapsu init` does not replace it there; see " +
+        SINGLE_TOKEN_RUNBOOK_URL,
+    );
+    expect(SINGLE_TOKEN_RUNBOOK_URL).toMatch(
+      /docs\/guides\/operations\.md#4-r2-data--catalog-token-hapsu_data_token--multi-location-update$/,
+    );
+    expect(res.stderr).not.toContain("hapsu init --name");
   });
 
   it("B4: refuses non-interactive teardown with stored credentials, allows env token", async () => {

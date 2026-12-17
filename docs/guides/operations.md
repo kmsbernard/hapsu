@@ -322,21 +322,31 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
 
 ### 4. R2 Data / Catalog Token (`HAPSU_DATA_TOKEN`) — Multi-Location Update
 
-`HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) is stored in **three places** during `hapsu init`. When rotating it, create the new R2 API token first and update all three **before** revoking the old token:
+`hapsu init` stores `HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) in the places below. On an instance made with `--single-token`, the deploy token (`CLOUDFLARE_API_TOKEN`) is that data token, so the deploy token itself is in all of these places:
 
-1. **Jobs Worker secret:**
+| Where | Set by `hapsu init` as |
+|---|---|
+| Pipelines sinks `<instance>_events_sink` and `<instance>_identity_edges_sink` | `--catalog-token` when the sink is created |
+| Basin Catalog maintenance (compaction and snapshot expiration) on bucket `<instance>` | `--token` when maintenance is enabled |
+| `HAPSU_CATALOG_TOKEN` on `<instance>-jobs` | Worker secret |
+| `BASIN_SQL_TOKEN` on `<instance>-mcp`, when no separate `HAPSU_SQL_TOKEN` was given at init | Worker secret |
+
+No `hapsu` command replaces this token. `hapsu init --name <instance>` on an existing instance leaves sinks, maintenance credentials and Worker secrets unchanged, and `hapsu upgrade` preserves secrets. If the token expires or is revoked, the places above keep failing until each one is updated by hand. Create the new token first and update every place **before** revoking the old one.
+
+> **Not verified.** Only the Worker secret step below is a known working command. The catalog maintenance and sink steps have not been run against a Hapsu instance; treat them as what Cloudflare documents, not as a tested procedure, and check `hapsu status --name <instance>` after each one.
+
+1. **Worker secrets (known command):**
    ```bash
    npx wrangler secret put HAPSU_CATALOG_TOKEN --name <instance>-jobs
+   # only if no separate HAPSU_SQL_TOKEN was given at init:
+   npx wrangler secret put BASIN_SQL_TOKEN --name <instance>-mcp
    ```
-2. **Basin Catalog maintenance credentials** (re-register compaction and snapshot-expiration with the new token):
+2. **Basin Catalog maintenance (unverified).** These are the commands `hapsu init` runs. Whether running them again on an instance where maintenance is already enabled replaces the stored token has not been checked:
    ```bash
    npx wrangler basin catalog compaction enable <instance> --target-size 128 --token "<new-data-token>"
    npx wrangler basin catalog snapshot-expiration enable <instance> --older-than-days 1 --retain-last 5 --token "<new-data-token>"
    ```
-3. **Basin Pipelines sinks (`events` and `identity_edges`):**
-   Update the catalog token configured on both `<instance>_events_sink` and `<instance>_identity_edges_sink` in the Cloudflare Dashboard (*Pipelines > Sinks*) or via Wrangler. Verify with `hapsu status --name <instance>` that Pipelines drop metrics stay at `0` before revoking the old R2 token.
-
-*(If you did not set a separate `HAPSU_SQL_TOKEN` during `hapsu init`, also update `BASIN_SQL_TOKEN` on `<instance>-mcp` as in step 3 above.)*
+3. **Pipelines sinks (unverified).** Wrangler has no sink update command ([Wrangler commands](https://developers.cloudflare.com/pipelines/reference/wrangler-commands/)). The Cloudflare API lists [Update Sink](https://developers.cloudflare.com/api/pipelines/sinks/methods/update/) (`PATCH /accounts/{account_id}/pipelines/v1/sinks/{sink_id}`), which may change `config.token` on a catalog sink; pipelines that use the sink keep their current version until they are moved with Update Pipeline Tables. Nobody has run this on a Hapsu instance. If it does not work, renewing a sink's token may mean deleting and recreating the sink and its pipeline, and records sent while the pipeline is gone may be lost. Watch that Pipelines drop metrics in `hapsu status --name <instance>` stay at `0` before revoking the old token.
 
 ### 5. Deploy & Analytics Tokens (`CLOUDFLARE_API_TOKEN`, `HAPSU_ANALYTICS_TOKEN`)
 
