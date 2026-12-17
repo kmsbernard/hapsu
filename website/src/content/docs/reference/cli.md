@@ -623,7 +623,8 @@ Usage:
   hapsu tool call <tool> [<json-args> | -] [options]
 
 Runs the hapsu-mcp tools (get_schema, run_sql, list_events, list_property_keys,
-resolve_identity, get_user_timeline, get_status, render_chart, metric_timeseries, funnel)
+resolve_identity, get_user_timeline, get_status, list_projects, render_chart,
+metric_timeseries, funnel)
 against your data with the Worker's registry, SQL guard and scan-byte limit. Prints the
 tool's result envelope as JSON; --pretty prints it as text.
 

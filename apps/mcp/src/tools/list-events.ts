@@ -9,6 +9,7 @@ import {
   effectiveProject,
   eventKindField,
   INGEST_TS,
+  noRowsForProjectWarning,
   projectFilter,
   projectIdField,
 } from "./common.ts";
@@ -81,11 +82,16 @@ export const listEventsTool = defineTool({
     if (!run.ok) return run.failure;
     const { result } = run;
     const more = result.rows.length > input.limit;
+    const project = effectiveProject(input, ctx);
+    const warnings =
+      project !== undefined && result.rows.length === 0
+        ? [...result.warnings, noRowsForProjectWarning(input, project)]
+        : result.warnings;
     return success("list_events", {
       columns: columnNames(result),
       rows: more ? result.rows.slice(0, input.limit) : result.rows,
       moreRows: more,
-      warnings: result.warnings,
+      warnings,
       notes: more
         ? [
             `Only the ${input.limit} most frequent names are shown; raise limit or filter by event_kind.`,
