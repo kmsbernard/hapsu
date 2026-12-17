@@ -129,7 +129,7 @@ describe("packages/cli/README.md", () => {
   it("shows the real queue-delete-user syntax", () => {
     expect(readme).not.toContain("--user-id");
     expect(readme).toContain(
-      "npx @hapsu/cli@next queue-delete-user <user-id> --project <project-id> --bucket <instance>",
+      "npx @hapsu/cli@next queue-delete-user add <user-id> --project <project-id> --name <instance>",
     );
   });
 

@@ -389,7 +389,7 @@ hapsu status --name <instance> --json
 
 - **Schedule:** `TtlWorkflow` runs every **Sunday at 18:37 UTC** and chains `GdprWorkflow` as its final step.
 - **Workflow execution history:** Inspect `<instance>-jobs-ttl` and `<instance>-jobs-gdpr` runs in **Cloudflare Dashboard > Workflows** (or `npx wrangler workflows instances list <instance>-jobs-ttl`).
-- **GDPR batch audit reports:** Every completed GDPR batch writes an identifier-free report to `r2://<instance>/hapsu-jobs/gdpr/batches/<batch_id>/report.json` with counts of deleted rows, tombstones, rewritten files, `deferred` partitions, `reingested_after_deletion`, `duration_ms`, and `peak_memory_mb`. `hapsu queue-delete-user --name <instance> --history` lists the latest 20 batches with their deleted-row counts, and `--history --json` prints each report in full ([privacy guide](./privacy-security-gdpr.md#viewing-past-deletion-batches)).
+- **GDPR batch audit reports:** Every completed GDPR batch writes an identifier-free report to `r2://<instance>/hapsu-jobs/gdpr/batches/<batch_id>/report.json` with counts of deleted rows, tombstones, rewritten files, `deferred` partitions, `reingested_after_deletion`, `duration_ms`, and `peak_memory_mb`. `hapsu queue-delete-user history --name <instance>` lists the latest 20 batches with their deleted-row counts, and `history --json` prints each report in full ([privacy guide](./privacy-security-gdpr.md#viewing-past-deletion-batches)).
 - **Self-healing compaction:** If a GDPR batch crashes while Basin Catalog compaction is paused, the next `GdprWorkflow` `plan` step automatically detects and restores the saved compaction setting before proceeding.
 
 ---

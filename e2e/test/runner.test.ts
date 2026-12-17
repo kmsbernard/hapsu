@@ -259,7 +259,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
         };
       }
       if (args[0] === "queue-delete-user") {
-        if (args.includes("--list")) {
+        if (args[1] === "list") {
           const remaining = overrides.gdprQueueRemaining ?? 0;
           return {
             code: 0,

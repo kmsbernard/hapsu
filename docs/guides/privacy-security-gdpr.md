@@ -118,19 +118,22 @@ export CLOUDFLARE_ACCOUNT_ID="<account-id>"
 export HAPSU_INSTANCE="<instance>"   # or pass --name <instance>; --bucket / HAPSU_BUCKET still work and win over it
 
 # Preview without writing
-hapsu queue-delete-user "user-42" --project app-prod --dry-run
+hapsu queue-delete-user add "user-42" --project app-prod --dry-run
 
 # Queue interactively (asks you to re-type the user ID)
-hapsu queue-delete-user "user-42" --project app-prod
+hapsu queue-delete-user add "user-42" --project app-prod
 
 # Non-interactive (scripts / automation)
-hapsu queue-delete-user "user-42" --project app-prod --yes
+hapsu queue-delete-user add "user-42" --project app-prod --yes
 
 # If a user ID starts with "-", put "--" before it
-hapsu queue-delete-user -- "-legacy-id-9" --project app-prod --yes
+hapsu queue-delete-user add -- "-legacy-id-9" --project app-prod --yes
 ```
 
 The instance's bucket is its name, so `--name <instance>` is all the CLI needs to find the queue; `--name` together with `--bucket` is refused. `HAPSU_INSTANCE` is used only when no `--name`, `--bucket` or `HAPSU_BUCKET` is given. Before it reads or writes, `queue-delete-user` checks the bucket's `_hapsu/instance.json` marker and refuses a bucket whose marker names another instance (or is not a valid marker). A bucket with no marker, such as one you named yourself with `--bucket`, is used as given.
+
+> [!NOTE]
+> **Upgrading from 0.1.0-rc.5 or earlier:** `queue-delete-user` now takes subcommands. `hapsu queue-delete-user <user-id>` is now `add <user-id>`, and `--list`, `--cancel <id>` and `--history` are now `list`, `cancel <id>` and `history`. The old forms exit 2 with the new form in the message; update scripts that call them.
 
 > [!IMPORTANT]
 > **Exact ID matching:** Pass `<user-id>` **exactly** as stored in `events.user_id` / `distinct_id` and `identity_edges.to_id` (case, leading zeros, and punctuation matter; max 200 chars, no surrounding whitespace).
@@ -139,30 +142,30 @@ The instance's bucket is its name, so `--name <instance>` is all the CLI needs t
 
 ```bash
 # List pending requests and any currently running batch
-hapsu queue-delete-user --list
-hapsu queue-delete-user --list --project app-prod --json
+hapsu queue-delete-user list
+hapsu queue-delete-user list --project app-prod --json
 
 # Cancel a pending request (only possible before the weekly job claims it)
-hapsu queue-delete-user --cancel req_01J...
+hapsu queue-delete-user cancel req_01J...
 ```
 
 ### Viewing Past Deletion Batches
 
 ```bash
 # The latest 20 batches, newest first
-hapsu queue-delete-user --history
+hapsu queue-delete-user history
 
 # Each batch's request IDs and its full identifier-free report
-hapsu queue-delete-user --history --json
+hapsu queue-delete-user history --json
 ```
 
 ```text
 BATCH_ID   FINISHED_AT           REQUESTS  EVENTS_DELETED  EDGES_DELETED  CARRY_OVER
 b_…        2026-12-13T18:52:10Z  2         1,204           6              no
-Requests of a batch: hapsu queue-delete-user --history --json (request_ids per batch).
+Requests of a batch: hapsu queue-delete-user history --json (request_ids per batch).
 ```
 
-`--history` reads `hapsu-jobs/gdpr/index.json` and each batch's `batches/<batch_id>/report.json`, which the weekly job already writes; nothing new is stored. `EVENTS_DELETED` and `EDGES_DELETED` are `rows_deleted` of `events` and `identity_edges` in the report (tombstones and per-partition counts are in `--json`). `REQUESTS` counts the requests the batch newly claimed from the queue; requests carried over from an earlier batch are listed in the report's `requests` (`carried_from`), so a carry-only run can show `0` requests next to deleted rows. A batch the job is still claiming or running shows `(running)`, and a batch without a report shows `(no report)` (`"report": null` in JSON). `CARRY_OVER: yes` means matching rows in partitions that were still open are deleted by a following weekly run. A `report.json` that is not JSON fails the command by design, naming the object, so a damaged report is never mistaken for a missing one. The CLI prints a report as stored; reports the job writes carry no user IDs, so that output is safe to keep.
+`history` reads `hapsu-jobs/gdpr/index.json` and each batch's `batches/<batch_id>/report.json`, which the weekly job already writes; nothing new is stored. `EVENTS_DELETED` and `EDGES_DELETED` are `rows_deleted` of `events` and `identity_edges` in the report (tombstones and per-partition counts are in `--json`). `REQUESTS` counts the requests the batch newly claimed from the queue; requests carried over from an earlier batch are listed in the report's `requests` (`carried_from`), so a carry-only run can show `0` requests next to deleted rows. A batch the job is still claiming or running shows `(running)`, and a batch without a report shows `(no report)` (`"report": null` in JSON). `CARRY_OVER: yes` means matching rows in partitions that were still open are deleted by a following weekly run. A `report.json` that is not JSON fails the command by design, naming the object, so a damaged report is never mistaken for a missing one. The CLI prints a report as stored; reports the job writes carry no user IDs, so that output is safe to keep.
 
 Requests are stored in `r2://<bucket>/hapsu-jobs/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
 
@@ -213,7 +216,7 @@ For each queued `(project_id = P, user_id = U)`:
   - **Carried sole anonymous IDs:** Once an earlier batch resolves an anonymous ID as solely owned by `U`, that ID stays sticky across carry-over while open partitions close — even if another account links or targets the same anonymous ID in the meantime — so deferred `user_id IS NULL` rows of `U` are still deleted and never pass to the new account.
   - **Explicit erasure of shared-device anonymous rows:** Because shared `user_id IS NULL` rows are preserved by default, if you explicitly need to erase them (and clear the shared ID's tombstones), submit the anonymous ID itself as a deletion target:
     ```bash
-    hapsu queue-delete-user "<anonymous-id>" --project app-prod --yes
+    hapsu queue-delete-user add "<anonymous-id>" --project app-prod --yes
     ```
     Targeting the anonymous ID deletes every `events` row where `distinct_id = <anonymous-id>` (or `user_id = <anonymous-id>`) and every `identity_edges` row where `from_id = <anonymous-id>` or `to_id = <anonymous-id>` (including forward and reverse-alias tombstones), without touching other users' rows whose `distinct_id` is their account ID. To avoid shared anonymous IDs in the first place, always call your analytics SDK's `reset()` on logout and account deletion.
 

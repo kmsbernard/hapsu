@@ -45,8 +45,8 @@ describe("hapsu (top level)", () => {
     [["webhook", "--help"], "INGEST_WEBHOOK_<SOURCE>"],
     [["help", "teardown"], "hapsu teardown [--name <instance>]"],
     [["teardown", "--help"], "cannot be undone"],
-    [["help", "queue-delete-user"], "hapsu queue-delete-user <user-id> --project"],
-    [["queue-delete-user", "--help"], "hapsu queue-delete-user --cancel"],
+    [["help", "queue-delete-user"], "hapsu queue-delete-user add <user-id> --project"],
+    [["queue-delete-user", "--help"], "hapsu queue-delete-user cancel <request-id>"],
     [["help", "tool"], "hapsu tool call <tool>"],
     [["tool", "--help"], "hapsu tool list"],
   ])("per-command help: %j", async (argv, text) => {

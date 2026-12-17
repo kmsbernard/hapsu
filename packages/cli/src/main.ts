@@ -76,7 +76,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     run: importCommand,
   },
   "queue-delete-user": {
-    summary: "Queue, list or cancel a GDPR user deletion for the weekly cleanup",
+    summary: "GDPR user deletion: add, list, cancel, or view the history of the weekly cleanup",
     help: QUEUE_HELP,
     run: queueDeleteUser,
   },

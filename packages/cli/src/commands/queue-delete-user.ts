@@ -34,10 +34,10 @@ import { EXIT_FAILED, EXIT_OK, type Io, redacting, UsageError } from "../io.ts";
 import { table } from "../text.ts";
 
 export const QUEUE_HELP = `Usage:
-  hapsu queue-delete-user <user-id> --project <project-id> [--yes] [--dry-run]
-  hapsu queue-delete-user --list [--project <project-id>]
-  hapsu queue-delete-user --cancel <request-id> [--dry-run]
-  hapsu queue-delete-user --history [--json]
+  hapsu queue-delete-user add <user-id> --project <project-id> [--yes] [--dry-run]
+  hapsu queue-delete-user list [--project <project-id>]
+  hapsu queue-delete-user cancel <request-id> [--dry-run]
+  hapsu queue-delete-user history [--json]
 
 Queues a GDPR deletion of one user's events and identity edges. The weekly hapsu-jobs run
 deletes every queued user in one batch. Deletion cannot be undone.
@@ -46,19 +46,22 @@ The request goes to ${DEFAULT_GDPR_PREFIX}${QUEUE_KEY} in your data bucket (the 
 reads), written with conditional PUTs so concurrent writers never lose a request. A bucket
 whose _hapsu/instance.json marker names another instance is refused.
 
+Subcommands:
+  add <user-id>          Queue the deletion of one user in one project.
+  list                   Show queued requests and the batch the job is running.
+  cancel <request-id>    Remove a queued request that the job has not claimed yet.
+  history                Show the latest ${HISTORY_LIMIT} batches the job ran, with their deletion
+                         counts (from each batch's report.json).
+
 Arguments:
   <user-id>              The user ID exactly as your app sent it (events.user_id). Case,
                          leading zeros and characters matter. Put -- before an ID that
-                         starts with "-".
+                         starts with "-" (add -- -legacy-id).
 
 Options:
-  -p, --project <id>     Project the user's events carry (required to queue).
+  -p, --project <id>     Project the user's events carry (required for add; filters list).
   -y, --yes              Do not ask for confirmation (for scripts).
       --dry-run          Show the queue file that would be written; write nothing.
-      --list             Show queued requests and the batch the job is running.
-      --cancel <id>      Remove a queued request that the job has not claimed yet.
-      --history          Show the latest ${HISTORY_LIMIT} batches the job ran, with their deletion
-                         counts (from each batch's report.json).
       --json             Print one JSON object instead of text.
       --account-id <id>  Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
       --name <instance>  Hapsu instance whose bucket holds the queue (or --bucket / HAPSU_BUCKET;
@@ -82,9 +85,6 @@ const OPTIONS = {
   project: { type: "string", short: "p" },
   yes: { type: "boolean", short: "y" },
   "dry-run": { type: "boolean" },
-  list: { type: "boolean" },
-  cancel: { type: "string" },
-  history: { type: "boolean" },
   json: { type: "boolean" },
   "account-id": { type: "string" },
   bucket: { type: "string" },
@@ -103,25 +103,45 @@ function parse(args: readonly string[]) {
   }
 }
 
+const SUBCOMMANDS = ["add", "list", "cancel", "history"] as const;
+type Mode = (typeof SUBCOMMANDS)[number];
+
+/** The mode flags before #346, refused with the subcommand that replaced each. */
+const REMOVED_FLAGS: Readonly<Record<string, string>> = {
+  "--list": "hapsu queue-delete-user list",
+  "--cancel": "hapsu queue-delete-user cancel <request-id>",
+  "--history": "hapsu queue-delete-user history",
+};
+
+function refuseRemovedForms(args: readonly string[]): void {
+  const end = args.indexOf("--");
+  for (const arg of end === -1 ? args : args.slice(0, end)) {
+    const flag = arg.split("=")[0] as string;
+    const replacement = REMOVED_FLAGS[flag];
+    if (replacement) throw new UsageError(`${flag} was removed; use ${replacement}`);
+  }
+}
+
 export async function queueDeleteUser(args: readonly string[], rawIo: Io): Promise<number> {
-  const { values: flags, positionals } = parse(args);
+  refuseRemovedForms(args);
+  const { values: flags, positionals: all } = parse(args);
   if (flags.help) {
     rawIo.stdout(QUEUE_HELP);
     return EXIT_OK;
   }
-  const modes = [
-    flags.list ? "--list" : null,
-    flags.cancel !== undefined ? "--cancel" : null,
-    flags.history ? "--history" : null,
-  ].filter(Boolean);
-  if (modes.length > 1) throw new UsageError("use only one of --list, --cancel and --history");
-  const mode = flags.list
-    ? "list"
-    : flags.cancel !== undefined
-      ? "cancel"
-      : flags.history
-        ? "history"
-        : "add";
+  const [sub, ...positionals] = all;
+  if (sub === undefined)
+    throw new UsageError(
+      "missing subcommand: add, list, cancel or history (see: hapsu queue-delete-user --help)",
+    );
+  if (!(SUBCOMMANDS as readonly string[]).includes(sub)) {
+    // Never echo the argument: before #346 it was a user ID.
+    throw new UsageError(
+      "unknown subcommand (a bare user ID was removed); to queue a deletion use " +
+        "hapsu queue-delete-user add <user-id> --project <project-id>",
+    );
+  }
+  const mode = sub as Mode;
 
   // Validate everything that needs no network first.
   let userId: string | undefined;
@@ -150,19 +170,20 @@ export async function queueDeleteUser(args: readonly string[], rawIo: Io): Promi
       );
     }
   } else {
-    if (positionals.length > 0)
+    const expected = mode === "cancel" ? 1 : 0;
+    if (mode === "cancel" && (positionals[0] ?? "").trim() === "")
+      throw new UsageError("cancel needs a <request-id>");
+    if (positionals.length > expected)
       throw new UsageError(
-        `unexpected argument ${showId(positionals[0] as string)} with ${modes[0]}`,
+        `unexpected argument ${showId(positionals[expected] as string)} with ${mode}`,
       );
-    if (mode === "cancel" && (flags.cancel ?? "").trim() === "")
-      throw new UsageError("--cancel needs a request ID");
-    if (flags.yes) throw new UsageError(`--yes applies only when queueing, not with ${modes[0]}`);
+    if (flags.yes) throw new UsageError(`--yes applies only to add, not to ${mode}`);
     if (mode === "list" && flags["dry-run"])
-      throw new UsageError("--dry-run does not apply to --list");
+      throw new UsageError("--dry-run does not apply to list");
     if (mode === "history" && flags["dry-run"])
-      throw new UsageError("--dry-run does not apply to --history");
+      throw new UsageError("--dry-run does not apply to history");
     if (mode === "history" && projectId !== undefined)
-      throw new UsageError("--project does not apply to --history (batches carry no project)");
+      throw new UsageError("--project does not apply to history (batches carry no project)");
   }
 
   const { store, io, checkMarker } = await openStore(flags, rawIo);
@@ -171,12 +192,13 @@ export async function queueDeleteUser(args: readonly string[], rawIo: Io): Promi
     if (mode === "history") return printHistory(io, flags, await listHistory(store), store);
     if (mode === "list") return printList(io, flags, await listRequests(store, projectId), store);
     if (mode === "cancel") {
+      const requestId = (positionals[0] as string).trim();
       const result = await cancelRequest(store, {
-        requestId: (flags.cancel as string).trim(),
+        requestId,
         dryRun: flags["dry-run"] === true,
         sleep: io.sleep,
       });
-      return printCancel(io, flags, result, (flags.cancel as string).trim());
+      return printCancel(io, flags, result, requestId);
     }
     const now = io.now();
     const request: DeleteRequest = {
@@ -373,7 +395,7 @@ function printAdd(io: Io, flags: Flags, result: AddResult, store: ObjectStore, n
   } else {
     io.stdout(
       `Queued GDPR deletion request:\n${describeRequest(result.request)}\n  queue         ${queueObject}\n\n` +
-        `${t.lines}Cancel (until the job claims it): hapsu queue-delete-user --cancel ${result.request.request_id}\n`,
+        `${t.lines}Cancel (until the job claims it): hapsu queue-delete-user cancel ${result.request.request_id}\n`,
     );
   }
   return EXIT_OK;
@@ -456,7 +478,7 @@ function printCancel(io: Io, flags: Flags, result: CancelResult, requestId: stri
     case "not_found":
       io.stderr(
         `error: ${requestId} is not in the queue and no batch lists it: it was never queued, or it was already\n` +
-          "processed and removed. Nothing to cancel. See: hapsu queue-delete-user --list\n",
+          "processed and removed. Nothing to cancel. See: hapsu queue-delete-user list\n",
       );
       return EXIT_FAILED;
   }
@@ -500,7 +522,7 @@ function printHistory(io: Io, flags: Flags, history: History, store: ObjectStore
   if (history.total > history.batches.length)
     io.stdout(`Showing the latest ${history.batches.length} of ${history.total} batches.\n`);
   io.stdout(
-    "Requests of a batch: hapsu queue-delete-user --history --json (request_ids per batch).\n",
+    "Requests of a batch: hapsu queue-delete-user history --json (request_ids per batch).\n",
   );
   return EXIT_OK;
 }
