@@ -319,7 +319,7 @@ After wiring an SDK into your app, verify the full path from device to Iceberg b
    ```bash
    npx wrangler tail <instance>-ingest
    ```
-   Confirm requests succeed (`200`) and look for any `ingest.quarantine_sample` warnings. Quarantine logs tell you the exact `(stage, stream, reason)` and schema column/issue code if an event is being dropped (without logging user PII).
+   Confirm requests succeed (`200`) and look for any `ingest.quarantine_sample` or `ingest.not_found` warnings. An `ingest.not_found` line means the SDK called a path Hapsu does not serve; its `path` shows which. Quarantine logs tell you the exact `(stage, stream, reason)` and schema column/issue code if an event is being dropped (without logging user PII).
 2. **Wait ~2 minutes** for Basin Pipelines to roll and commit, then confirm your new event names appear:
    ```bash
    hapsu tool call list_events '{"days": 1}' --pretty
@@ -426,7 +426,7 @@ curl -i -H "content-type: application/json" \
 | Mixpanel | `POST /import`, `POST /import/` (refusal; import history with `hapsu import mixpanel`) | `400 {"status":0,"error":"import_not_supported"}` |
 | Health | `GET /healthz` | `200 {"ok":true,"service":"hapsu-ingest"}` |
 
-Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body.
+Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body. Each one leaves an `ingest.not_found` line (method and path only) in the `<instance>-ingest` Workers Logs; see [Troubleshooting](./operations.md#5-troubleshooting-faq).
 
 </details>
 

@@ -9,6 +9,12 @@ import { normalizePostHog } from "../../src/adapters/posthog/normalize.ts";
 import { SEGMENT_SETTINGS_RESPONSE } from "../../src/adapters/segment/index.ts";
 import app from "../../src/index.ts";
 import { DEFAULT_SHELL_LIMITS } from "../../src/shell/config.ts";
+import {
+  MAX_METHOD_CHARS,
+  MAX_PATH_CHARS,
+  MAX_SEGMENT_CHARS,
+  notFoundLogRecord,
+} from "../../src/shell/not-found.ts";
 import { ERROR_STATUS, type ErrorCode } from "../../src/shell/responses.ts";
 import {
   basic,
@@ -1299,6 +1305,77 @@ describe("routing", () => {
     await expectError(await SELF.fetch(`${ORIGIN}/v1/batch`), "not_found");
     expect(limit).not.toHaveBeenCalled();
     expect(streams.events).toEqual([]);
+  });
+
+  it("unknown path: the same 404, and one capped ingest.not_found line with no secrets", async () => {
+    const logs = captureLogs();
+    // Built at run time so the secret scan does not see a token-shaped literal.
+    const key = ["phc", "k".repeat(43)].join("_");
+    const auth = basic(SEGMENT_KEY);
+    const res = await SELF.fetch(`${ORIGIN}/v1/wrong/${key}/x?api_key=${SEGMENT_KEY}#frag`, {
+      method: "POST",
+      headers: { authorization: auth, "x-write-key": SEGMENT_KEY },
+      body: JSON.stringify({ writeKey: SEGMENT_KEY, event: "Order Completed" }),
+    });
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('{"error":"not_found"}');
+    const lines = logs.calls
+      .flat()
+      .filter((a) => (a as { msg?: string }).msg === "ingest.not_found");
+    expect(lines).toEqual([
+      {
+        msg: "ingest.not_found",
+        v: 1,
+        method: "POST",
+        path: `/v1/wrong/<${String(key.length)} chars>/x`,
+        path_truncated: false,
+      },
+    ]);
+    const text = logs.text();
+    for (const secret of [
+      key,
+      SEGMENT_KEY,
+      auth,
+      auth.slice(6),
+      "api_key",
+      "frag",
+      "Order Completed",
+    ]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it("ingest.not_found caps a long path", async () => {
+    const logs = captureLogs();
+    const path = `/${"a/".repeat(500)}`;
+    const res = await SELF.fetch(`${ORIGIN}${path}`, { method: "PUT" });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+    const line = logs.calls.flat().find((a) => (a as { msg?: string }).msg === "ingest.not_found");
+    expect(line).toEqual({
+      msg: "ingest.not_found",
+      v: 1,
+      method: "PUT",
+      path: path.slice(0, MAX_PATH_CHARS),
+      path_truncated: true,
+    });
+  });
+
+  it("ingest.not_found caps the method and keeps short segments", () => {
+    // workerd refuses unknown methods before the Worker runs; the cap is a backstop.
+    expect(
+      notFoundLogRecord("X".repeat(100), `${ORIGIN}/api/feature_flag/local_evaluation`),
+    ).toEqual({
+      msg: "ingest.not_found",
+      v: 1,
+      method: "X".repeat(MAX_METHOD_CHARS),
+      path: "/api/feature_flag/local_evaluation",
+      path_truncated: false,
+    });
+    const exact = "k".repeat(MAX_SEGMENT_CHARS);
+    expect(notFoundLogRecord("GET", `${ORIGIN}/${exact}/${exact}k`).path).toBe(
+      `/${exact}/<${String(MAX_SEGMENT_CHARS + 1)} chars>`,
+    );
   });
 
   it("/healthz still answers", async () => {
