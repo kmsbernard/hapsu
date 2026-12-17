@@ -262,7 +262,7 @@ function keptCredentialsNote(names: InstanceNames, kept: readonly CredentialName
   const commands = kept.map((name) => {
     const { app, binding } = CREDENTIAL[name];
     return name === "write_key"
-      ? `  write keys: hapsu keys list --name ${names.instance} shows them (the ${binding} variable on ${names.worker[app]}; instances made before 0.1.0-rc.6 hold a secret: run hapsu keys import --name ${names.instance} once)\n`
+      ? `  write keys: hapsu keys list --name ${names.instance} shows them (the ${binding} variable on ${names.worker[app]}; instances made before 0.1.0-rc.6 hold a secret: run hapsu keys migrate --name ${names.instance} once)\n`
       : `  npx wrangler secret put ${binding} --name ${names.worker[app]}\n`;
   });
   return (
@@ -647,7 +647,7 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
   // (variable, legacy secret, or unreadable) is never given another: --keep-vars keeps the
   // variable and Wrangler keeps every secret, so live keys are never replaced.
   // The snapshot can be minutes old: read the map again right before issuing, and if one has
-  // appeared since (another run, hapsu keys import), keep it and issue nothing. A 404 means the
+  // appeared since (another run, hapsu keys migrate), keep it and issue nothing. A 404 means the
   // Worker does not exist yet.
   const issueWriteKey =
     app === "ingest" &&
