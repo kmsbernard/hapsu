@@ -9,12 +9,22 @@ import {
   callToolCached,
   canonicalJson,
   fillToolResult,
+  isEmptyResult,
   type ToolResultCache,
 } from "../../src/cache/index.ts";
 import { createToolRegistry } from "../../src/tools/index.ts";
+import { success } from "../../src/tools/respond.ts";
 import type { ToolContext } from "../../src/tools/types.ts";
 import { context, type FakeEngine, fakeEngine, rowsResult } from "../tools/helpers.ts";
-import { connectClient, envelope, mockBasin, TOKEN, WORKERS_DEV_HOST, worker } from "./helpers.ts";
+import {
+  basinRows,
+  connectClient,
+  envelope,
+  mockBasin,
+  TOKEN,
+  WORKERS_DEV_HOST,
+  worker,
+} from "./helpers.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -161,12 +171,12 @@ describe("callToolCached (fake Workers Caching)", () => {
         context(fakeEngine()),
         "all",
       );
-      const res = await fillToolResult(
-        registry,
-        call,
-        "id",
-        context(fakeEngine({ query: listEventsResult })),
-      );
+      // A non-empty result for each tool: empty results are never stored.
+      const query =
+        tool === "list_property_keys"
+          ? rowsResult(["properties"], [['{"plan":"pro"}']])
+          : listEventsResult;
+      const res = await fillToolResult(registry, call, "id", context(fakeEngine({ query })));
       ttls.push(res.headers.get("Cache-Control"));
     }
     expect(ttls).toEqual(["max-age=300", "max-age=600", "max-age=900", "max-age=300"]);
@@ -191,6 +201,76 @@ describe("callToolCached (fake Workers Caching)", () => {
     expect(second.response.ok).toBe(true);
     expect(second.cache?.status).toBe("miss");
     expect(engine.queried).toHaveLength(2);
+  });
+
+  it("never stores an empty result, so events that arrive later show up on the next call", async () => {
+    let rows: (readonly unknown[])[] = [];
+    const engine = fakeEngine({ query: () => rowsResult(["event_kind", "event_name"], rows) });
+    const t = clock();
+    const wc = fakeWorkersCache(engine, t.now);
+    const opts = { cache: wc.cache, dataScope: "all", now: t.now };
+    const first = await callToolCached(registry, "list_events", {}, context(engine), opts);
+    expect(first.response.ok && first.response.row_count).toBe(0);
+    expect(wc.entries.size).toBe(0);
+    rows = [["track", "Purchase"]];
+    t.advance(30_000);
+    const second = await callToolCached(registry, "list_events", {}, context(engine), opts);
+    expect(second.response.ok && second.response.row_count).toBe(1);
+    expect(second.cache?.status).toBe("miss");
+    // Once non-empty, the result is cached as before.
+    t.advance(30_000);
+    const third = await callToolCached(registry, "list_events", {}, context(engine), opts);
+    expect(third.cache?.status).toBe("hit");
+    expect(engine.queried).toHaveLength(2);
+  });
+
+  it("never stores a get_status whose tables count zero rows", async () => {
+    const statusRows = (n: number) =>
+      rowsResult(
+        ["table_name", "approx_rows", "latest_ingest_ts"],
+        [
+          ["events", n, null],
+          ["identity_edges", 0, null],
+        ],
+      );
+    let count = 0;
+    const engine = fakeEngine({ query: () => statusRows(count) });
+    const t = clock();
+    const wc = fakeWorkersCache(engine, t.now);
+    const opts = { cache: wc.cache, dataScope: "all", now: t.now };
+    await callToolCached(registry, "get_status", {}, context(engine), opts);
+    expect(wc.entries.size).toBe(0);
+    count = 1;
+    const second = await callToolCached(registry, "get_status", {}, context(engine), opts);
+    expect(second.cache?.status).toBe("miss");
+    expect(wc.entries.size).toBe(1);
+    expect(
+      (await callToolCached(registry, "get_status", {}, context(engine), opts)).cache?.status,
+    ).toBe("hit");
+  });
+
+  it("reruns the tool if the cache serves an empty entry", async () => {
+    const engine = fakeEngine({ query: rowsResult(["event_kind", "event_name"], []) });
+    const stored: ToolResultCache = {
+      async fetch(_path, call) {
+        const res = await fillToolResult(registry, call, "someone-else", context(engine), () => T0);
+        return { body: await res.json(), cacheStatus: "HIT" };
+      },
+    };
+    const res = await callToolCached(registry, "list_events", {}, context(engine), {
+      cache: stored,
+      dataScope: "all",
+      now: () => T0,
+    });
+    expect(res.cache?.status).toBe("miss");
+    expect(engine.queried).toHaveLength(2);
+  });
+
+  it("marks an empty result uncacheable for the platform", async () => {
+    const engine = fakeEngine({ query: rowsResult(["event_kind", "event_name"], []) });
+    const call = cachedCall("list_events", { days: 30, limit: 200 }, context(engine), "all");
+    const res = await fillToolResult(registry, call, "id", context(engine));
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
   });
 
   it("marks an error response uncacheable for the platform", async () => {
@@ -309,6 +389,114 @@ describe("callToolCached (fake Workers Caching)", () => {
   });
 });
 
+describe("isEmptyResult", () => {
+  const ok = (tool: string, columns: string[], rows: unknown[][], format?: "tsv") =>
+    success(tool, { columns, rows, query: null, ...(format ? { format } : {}) });
+
+  it.each([
+    ["no rows", ok("list_events", ["event_name"], []), true],
+    ["no rows (tsv)", ok("get_user_timeline", ["event_name"], [], "tsv"), true],
+    ["rows", ok("list_events", ["event_name"], [["Purchase"]]), false],
+    [
+      "rows of a tool with no count column",
+      ok("resolve_identity", ["distinct_id"], [["u"]]),
+      false,
+    ],
+    [
+      "funnel with 0 users in every step",
+      ok(
+        "funnel",
+        ["step", "users"],
+        [
+          [1, 0],
+          [2, 0],
+        ],
+      ),
+      true,
+    ],
+    [
+      "funnel with users in step 1",
+      ok(
+        "funnel",
+        ["step", "users"],
+        [
+          [1, 3],
+          [2, 0],
+        ],
+      ),
+      false,
+    ],
+    [
+      "metric_timeseries with 0 in every bucket",
+      ok(
+        "metric_timeseries",
+        ["bucket_utc", "value"],
+        [
+          ["d1", 0],
+          ["d2", 0],
+        ],
+        "tsv",
+      ),
+      true,
+    ],
+    [
+      "metric_timeseries with a non-zero bucket",
+      ok(
+        "metric_timeseries",
+        ["bucket_utc", "value"],
+        [
+          ["d1", 0],
+          ["d2", 2.5],
+        ],
+        "tsv",
+      ),
+      false,
+    ],
+    [
+      "get_status with 0 or NULL rows in every table",
+      ok(
+        "get_status",
+        ["table_name", "approx_rows"],
+        [
+          ["events", "0"],
+          ["identity_edges", null],
+        ],
+      ),
+      true,
+    ],
+    [
+      "get_status with events",
+      ok(
+        "get_status",
+        ["table_name", "approx_rows"],
+        [
+          ["events", "4"],
+          ["identity_edges", 0],
+        ],
+      ),
+      false,
+    ],
+    [
+      "a count tool without its count column",
+      ok("get_status", ["table_name"], [["events"]]),
+      false,
+    ],
+  ])("%s", (_label, response, empty) => {
+    expect(isEmptyResult(response)).toBe(empty);
+  });
+
+  it("is false for an error", () => {
+    expect(
+      isEmptyResult({
+        ok: false,
+        tool: "list_events",
+        error: { code: "timeout", message: "m", hint: "h", retryable: true },
+        query: null,
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("cache keys", () => {
   const ctx = { namespace: "hapsu", defaultProjectId: undefined };
 
@@ -379,7 +567,7 @@ describe("ToolResultCache entrypoint", () => {
   );
 
   it("computes a result for a well-formed call", async () => {
-    mockBasin();
+    mockBasin(() => basinRows([{ table_name: "events", approx_rows: 3 }]));
     const res = await request(goodCall);
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("max-age=300");
