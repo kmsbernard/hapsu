@@ -40,6 +40,9 @@ interface HarnessOverrides {
   gdprWorkflowStatus?: "complete" | "errored";
   gdprCompactionRestored?: boolean;
   gdprQueueRemaining?: number;
+  quotaSetFail?: boolean;
+  keysListWithoutKey?: boolean;
+  quotaEventStatus?: number;
   teardownLeftovers?: string[];
   teardownExitCode?: number;
   teardownEmptyStdout?: boolean;
@@ -55,6 +58,7 @@ interface HarnessOverrides {
 function makeHarness(overrides: HarnessOverrides = {}) {
   let clockMs = Date.parse("2026-11-29T19:17:00.000Z");
   const cliCalls: string[][] = [];
+  const quotaEvents: unknown[] = [];
   const stateWrites: InstanceStateFile[] = [];
   let stateRemoved = false;
   let writtenReport: E2eReport | null = null;
@@ -258,6 +262,51 @@ function makeHarness(overrides: HarnessOverrides = {}) {
           stderr: "",
         };
       }
+      if (args[0] === "quota" && args[1] === "show") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            instance: INSTANCE,
+            daily_bytes: 100_000_000_000,
+            hourly_bytes: 12_000_000_000,
+          }),
+          stderr: "",
+        };
+      }
+      if (args[0] === "quota" && args[1] === "set") {
+        if (overrides.quotaSetFail) {
+          return {
+            code: 1,
+            stdout: JSON.stringify({ ok: false, instance: INSTANCE, error: "x" }),
+            stderr: "hapsu quota set failed: x\n",
+          };
+        }
+        const hourly = Number(args[args.indexOf("--hourly") + 1]);
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            instance: INSTANCE,
+            before: { daily_bytes: 100_000_000_000, hourly_bytes: 12_000_000_000 },
+            after: { daily_bytes: 100_000_000_000, hourly_bytes: hourly },
+            dry_run: false,
+          }),
+          stderr: "",
+        };
+      }
+      if (args[0] === "keys" && args[1] === "list") {
+        const key = overrides.keysListWithoutKey ? "hk_other_key_0123456789" : SECRETS.writeKey;
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            instance: INSTANCE,
+            keys: [{ key, key_id: "0".repeat(32), project: "e2e" }],
+          }),
+          stderr: "",
+        };
+      }
       if (args[0] === "queue-delete-user") {
         if (args[1] === "list") {
           const remaining = overrides.gdprQueueRemaining ?? 0;
@@ -294,6 +343,20 @@ function makeHarness(overrides: HarnessOverrides = {}) {
 
       // Ingest endpoints
       if (url.endsWith("/v1/batch")) {
+        // The quota_keys event: exactly one track, sent with the run's own write key.
+        const sent = JSON.parse(String(init?.body ?? "{}")) as {
+          writeKey?: string;
+          batch?: { type?: string; event?: string }[];
+        };
+        if (sent.batch?.some((e) => e.event === "e2e_quota_check")) {
+          quotaEvents.push(sent);
+          const ok =
+            sent.writeKey === SECRETS.writeKey &&
+            sent.batch.length === 1 &&
+            sent.batch[0]?.type === "track";
+          const status = ok ? (overrides.quotaEventStatus ?? 200) : 401;
+          return jsonRes(status === 200 ? { success: true } : { error: "bad" }, status);
+        }
         const status = overrides.ingestStatus ?? 200;
         if (overrides.leakSecretInError && status !== 200) {
           throw new Error(
@@ -557,6 +620,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
     config,
     deps,
     cliCalls,
+    quotaEvents,
     stateWrites,
     getStateRemoved: () => stateRemoved,
     getWrittenReport: () => writtenReport,
@@ -578,7 +642,7 @@ function assertNoSecrets(report: E2eReport): void {
 }
 
 describe("runE2e", () => {
-  it("runs all 7 stages to PASS, removes state file, and scrubs all secrets from the report", async () => {
+  it("runs all 8 stages to PASS, removes state file, and scrubs all secrets from the report", async () => {
     const h = makeHarness({ sseMcpResponse: true });
     const report = await runE2e(h.config, h.deps);
 
@@ -603,10 +667,48 @@ describe("runE2e", () => {
     expect(teardownCall).toContain(INSTANCE);
     expect(teardownCall).toContain("--yes");
 
+    // quota_keys raises the hourly budget above the current one, on the run's own instance only.
+    const quotaSet = h.cliCalls.find((c) => c[0] === "quota" && c[1] === "set");
+    expect(quotaSet).toEqual([
+      "quota",
+      "set",
+      "--hourly",
+      "13000000000",
+      "--name",
+      INSTANCE,
+      "--account-id",
+      SECRETS.accountId,
+      "--json",
+    ]);
+    expect(h.cliCalls.some((c) => c[0] === "keys" && c[1] === "list" && c.includes(INSTANCE))).toBe(
+      true,
+    );
+    expect(h.quotaEvents).toHaveLength(1);
+    expect(h.quotaEvents[0]).toMatchObject({
+      writeKey: SECRETS.writeKey,
+      batch: [{ type: "track", event: "e2e_quota_check" }],
+    });
+
     assertNoSecrets(report);
     const md = formatSummaryMarkdown(report);
     expect(md).toContain("**PASS**");
     expect(md).toContain(INSTANCE);
+  });
+
+  it.each([
+    [{ quotaSetFail: true }, "quota_set_raised_hourly"],
+    [{ keysListWithoutKey: true }, "keys_list_still_has_key"],
+    [{ quotaEventStatus: 429 }, "event_still_accepted"],
+  ] as const)("fails quota_keys (%j) but still runs cleanup and teardown", async (o, check) => {
+    const h = makeHarness(o);
+    const report = await runE2e(h.config, h.deps);
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["quota_keys"]);
+    const stage = report.stages.find((s) => s.id === "quota_keys");
+    expect(stage?.checks.find((c) => !c.ok)?.name).toBe(check);
+    expect(report.stages.find((s) => s.id === "cleanup_gdpr")?.status).toBe("pass");
+    expect(report.teardown_ok).toBe(true);
+    assertNoSecrets(report);
   });
 
   it("still runs cf_teardown when cf_init fails after printing an instance name, and redacts leaked secrets", async () => {

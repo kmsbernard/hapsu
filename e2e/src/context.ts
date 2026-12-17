@@ -186,6 +186,7 @@ const STAGE_LABELS = {
   ingest: "Send Segment and PostHog events",
   wait_visibility: "Wait for Pipelines flush to Iceberg",
   mcp_checks: "Verify MCP tools and SQL guard",
+  quota_keys: "Raise the hourly quota; key still works",
   cleanup_ttl: "Trigger and verify TTL workflow",
   cleanup_gdpr: "Queue GDPR deletion and verify workflow",
 } as const;

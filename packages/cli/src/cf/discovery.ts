@@ -50,16 +50,24 @@ function parseWorkerInstance(
  * records. Only Workers whose `HAPSU_INSTANCE` plain-text var matches the candidate instance name
  * are included (§3.3). Tolerates HTTP 403 (narrow import token) and Cloudflare error code `10042`
  * (R2 not enabled on the account) on `listBuckets()`.
+ *
+ * `strict` (`hapsu instances`, an inventory rather than a picker): what cannot be read is an
+ * error, never reported as missing. Only R2 not being enabled still counts as no buckets.
  */
 export async function discoverAccountInstances(
   api: CloudflareApi,
+  options: { readonly strict?: boolean } = {},
 ): Promise<readonly DiscoveredInstance[]> {
   const [workers, buckets] = await Promise.all([
     api.listWorkers(),
     api.listBuckets().catch((err: unknown) => {
       if (err instanceof ApiError) {
         const isR2Disabled = err.codes.includes(10042) || err.message.includes("10042");
-        if (err.status === 403 || isR2Disabled) return [] as string[];
+        if (isR2Disabled || (err.status === 403 && !options.strict)) return [] as string[];
+        if (err.status === 403)
+          throw new Error(
+            "the token may not list R2 buckets (HTTP 403), so the list would be incomplete; use a token with Workers R2 Storage read",
+          );
       }
       throw err;
     }),
@@ -87,7 +95,12 @@ export async function discoverAccountInstances(
 
   const verifiedWorkers = await Promise.all(
     workerCandidates.map(async ({ script, parsed }) => {
-      const bindings = await api.workerSettingsBindings(script).catch(() => null);
+      const bindings = await api.workerSettingsBindings(script).catch((err: unknown) => {
+        if (!options.strict) return null;
+        throw new Error(
+          `the settings of Worker ${script} could not be read (${err instanceof Error ? err.message : String(err)}), so the list would be incomplete`,
+        );
+      });
       const marker = extractWorkerMarker(bindings);
       return marker === parsed.name ? parsed : null;
     }),
