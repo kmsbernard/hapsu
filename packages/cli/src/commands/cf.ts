@@ -16,6 +16,7 @@ import {
 import { runGuidedInit } from "../cf/init-wizard.ts";
 import { runInstances } from "../cf/instances.ts";
 import { KEYS_ACTIONS, type KeysAction, runKeys } from "../cf/keys.ts";
+import { MCP_TOKEN_ACTIONS, type McpTokenAction, runMcpToken } from "../cf/mcp-token.ts";
 import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
 import {
   assertInstanceOperationAllowed,
@@ -27,6 +28,7 @@ import {
   NAMING_RULE,
 } from "../cf/naming.ts";
 import { QUOTA_ACTIONS, type QuotaAction, runQuota } from "../cf/quota.ts";
+import { runSnippets } from "../cf/snippets-command.ts";
 import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
 import { runTeardown } from "../cf/teardown.ts";
@@ -280,6 +282,46 @@ Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth l
 ${EXIT_STATUS_HELP}
 `;
 
+export const MCP_TOKEN_HELP = `Usage:
+  hapsu mcp-token rotate [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
+
+Replaces the MCP_AUTH_TOKENS secret on <instance>-mcp with one new token (the same generator as
+hapsu init), checks it with an authenticated MCP tools/list, and prints it once. Hapsu stores no
+copy: keep it in a secret manager. The secret cannot be read back, so every previous MCP token
+stops working at once (401) until each client gets the new one. Use it also when the token is
+lost. On an MCP Worker behind Cloudflare Access, or without a public URL, the token is replaced
+but not checked, and a note says so.
+
+Zero-downtime rotation (old and new token accepted together for a while) stays a Wrangler step:
+see docs/guides/operations.md, section 3.2.
+
+Asks first: "Every MCP client using the current token gets 401 until you give it the new one.
+Replace MCP_AUTH_TOKENS on <instance>-mcp?" (--yes without a terminal).
+
+If the answer to the write is lost, the new token is checked with tools/list: accepted, the run
+succeeds as usual; otherwise it fails without printing the token and says the outcome is
+unknown. Running the command again is always safe: it issues another new token.
+
+Results for automation (--json):
+  exit 0, ok true                  replaced; verified false when it could not be checked.
+  exit 1, ok false, mcp_token set  replaced, but the new token was not accepted in time:
+                                   keep this token, old tokens no longer work.
+  exit 1, ok false, error only     nothing written, or the outcome is unknown: run it again.
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal,
+                           also with --dry-run).
+  -y, --yes                Do not prompt (required without a terminal).
+  --dry-run                Show what would change; write nothing and issue no token.
+  --json                   Print one JSON object on stdout ({ok, instance, mcp_token, mcp_url,
+                           verified, replaced}) at the end; never prompts.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
 export const QUOTA_HELP = `Usage:
   hapsu quota show [--name <instance>] [--json] [--account-id <id>]
   hapsu quota set [--daily <size>] [--hourly <size>] [--name <instance>]
@@ -312,6 +354,29 @@ Options:
   --dry-run                set: show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            set: Hapsu checkout whose ingest config to use (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
+export const SNIPPETS_HELP = `Usage:
+  hapsu snippets [--name <instance>] [--key <key | key_id>] [--json] [--account-id <id>]
+
+Prints the SDK and MCP connection snippets of an existing instance again, for one write key,
+with its ingest and MCP URLs. Read-only. The write key is not a secret and is shown in full.
+The MCP token is a secret that cannot be read back: the snippets always show the placeholder
+<MCP_TOKEN> (lost it? hapsu mcp-token rotate --name <instance>). When the ingest Worker has no
+public URL, only the MCP part is printed.
+
+Options:
+  --name <instance>        Instance to read (hapsu-<label>; optional when unambiguous).
+  --key <key | key_id>     The write key to use, matched exactly, in full or by its key_id
+                           (hapsu keys list shows them). Required when the instance has more
+                           than one key.
+  --json                   Print one JSON object on stdout ({ok, instance, ingest_url, mcp_url,
+                           write_key, key_id, project, access_protected, snippets}).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
 Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
@@ -412,6 +477,8 @@ type DeployCommand =
   | "status"
   | "webhook"
   | "keys"
+  | "mcp-token"
+  | "snippets"
   | "quota"
   | "instances"
   | "teardown";
@@ -453,6 +520,8 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   status: ["name", "hours", "json", "account-id"],
   webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
   keys: ["name", "key", "yes", "dry-run", "json", "repo", "source", "account-id"],
+  "mcp-token": ["name", "yes", "dry-run", "json", "account-id"],
+  snippets: ["name", "key", "json", "account-id"],
   quota: ["name", "daily", "hourly", "dry-run", "json", "repo", "source", "account-id"],
   instances: ["json", "account-id"],
   teardown: ["name", "yes", "allow-non-disposable", "dry-run", "json", "repo", "account-id"],
@@ -464,6 +533,8 @@ const COMMAND_HELP: Readonly<Record<DeployCommand, string>> = {
   status: STATUS_HELP,
   webhook: WEBHOOK_HELP,
   keys: KEYS_HELP,
+  "mcp-token": MCP_TOKEN_HELP,
+  snippets: SNIPPETS_HELP,
   quota: QUOTA_HELP,
   instances: INSTANCES_HELP,
   teardown: TEARDOWN_HELP,
@@ -482,6 +553,10 @@ const KEYS_IMPORT_RENAMED =
 
 export const keysCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("keys", args, io);
+export const mcpTokenCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("mcp-token", args, io);
+export const snippetsCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("snippets", args, io);
 export const quotaCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("quota", args, io);
 export const instancesCommand = (args: readonly string[], io: Io): Promise<number> =>
@@ -516,6 +591,7 @@ async function runDeployCommand(
   let webhookSource: WebhookSource | undefined;
   let keysAction: KeysAction | undefined;
   let keysTarget: string | undefined;
+  let mcpTokenAction: McpTokenAction | undefined;
   let quotaAction: QuotaAction | undefined;
   if (sub === "webhook") {
     if (positionals.length === 0) {
@@ -559,6 +635,19 @@ async function runDeployCommand(
     if (extra !== undefined) throw new UsageError(`unexpected argument "${extra}"`);
     if (flags.key !== undefined && keysAction !== "add")
       throw new UsageError(`--key does not apply to hapsu keys ${keysAction}`);
+  } else if (sub === "mcp-token") {
+    const action = positionals[0];
+    if (action === undefined) {
+      io.stderr(helpText);
+      return EXIT_USAGE;
+    }
+    if (!(MCP_TOKEN_ACTIONS as readonly string[]).includes(action))
+      throw new UsageError(
+        `unknown hapsu mcp-token action "${action}" (${MCP_TOKEN_ACTIONS.join(", ")})`,
+      );
+    mcpTokenAction = action as McpTokenAction;
+    if (positionals[1] !== undefined)
+      throw new UsageError(`unexpected argument "${positionals[1]}"`);
   } else if (sub === "quota") {
     const action = positionals[0];
     if (action === undefined) {
@@ -752,23 +841,27 @@ async function runDeployCommand(
       ? "hapsu webhook add"
       : sub === "keys"
         ? `hapsu keys ${keysAction}`
-        : sub === "quota"
-          ? `hapsu quota ${quotaAction}`
-          : `hapsu ${sub}`;
+        : sub === "mcp-token"
+          ? `hapsu mcp-token ${mcpTokenAction}`
+          : sub === "quota"
+            ? `hapsu quota ${quotaAction}`
+            : `hapsu ${sub}`;
   const isDryRun = flags["dry-run"] === true;
   const ui = !nonInteractive
     ? deps(io).ui(io, { scrub: (t) => io.redactor?.scrub(t) ?? t })
     : undefined;
 
   // Non-interactive mutating commands always require an explicit --name before touching the API.
+  // mcp-token rotate needs it even with --dry-run (the approved rule).
   if (
-    (sub === "teardown" ||
-      sub === "upgrade" ||
-      sub === "webhook" ||
-      (sub === "keys" && keysAction !== "list") ||
-      (sub === "quota" && quotaAction === "set")) &&
+    (sub === "mcp-token" ||
+      ((sub === "teardown" ||
+        sub === "upgrade" ||
+        sub === "webhook" ||
+        (sub === "keys" && keysAction !== "list") ||
+        (sub === "quota" && quotaAction === "set")) &&
+        !isDryRun)) &&
     nonInteractive &&
-    !isDryRun &&
     explicitName === undefined
   ) {
     throw new UsageError(
@@ -828,9 +921,14 @@ async function runDeployCommand(
         ? { kind: "workers", required: only ? [only] : ["ingest", "mcp", "jobs"] }
         : sub === "webhook" || sub === "keys" || sub === "quota"
           ? { kind: "workers", required: ["ingest"] }
-          : { kind: "any" };
+          : sub === "mcp-token"
+            ? { kind: "workers", required: ["mcp"] }
+            : sub === "snippets"
+              ? { kind: "workers", required: ["ingest", "mcp"] }
+              : { kind: "any" };
     const allowNonInteractiveAutoSelect =
       sub === "status" ||
+      sub === "snippets" ||
       (sub === "keys" && keysAction === "list") ||
       (sub === "quota" && quotaAction === "show") ||
       isDryRun;
@@ -908,6 +1006,30 @@ async function runDeployCommand(
         dryRun: isDryRun,
         nonInteractive,
         authSource,
+      },
+      io,
+    );
+  if (sub === "mcp-token")
+    return runMcpToken(
+      {
+        names,
+        tokens,
+        accountId,
+        json: flags.json === true,
+        yes: flags.yes === true,
+        dryRun: isDryRun,
+        nonInteractive,
+      },
+      io,
+    );
+  if (sub === "snippets")
+    return runSnippets(
+      {
+        names,
+        tokens,
+        accountId,
+        ...(flags.key !== undefined ? { key: flags.key } : {}),
+        json: flags.json === true,
       },
       io,
     );

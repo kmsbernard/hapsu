@@ -64,26 +64,32 @@ describe("hapsu init PostHog Web snippet", () => {
 });
 
 describe("Wrangler commands the CLI prints", () => {
-  it.each([
-    "cf/webhook.ts",
-    "cf/blockers.ts",
-    "cf/init.ts",
-    "cf/snippets.ts",
-    "commands/import.ts",
-  ])("%s never prints a bare `wrangler secret put`", (file) => {
-    const source = readFileSync(`${REPO}packages/cli/src/${file}`, "utf8");
-    expect(source).toContain("npx wrangler secret put");
-    expect(source).not.toMatch(/(?<!npx )wrangler secret put/);
-  });
+  it.each(["cf/webhook.ts", "cf/blockers.ts", "commands/import.ts"])(
+    "%s never prints a bare `wrangler secret put`",
+    (file) => {
+      const source = readFileSync(`${REPO}packages/cli/src/${file}`, "utf8");
+      expect(source).toContain("npx wrangler secret put");
+      expect(source).not.toMatch(/(?<!npx )wrangler secret put/);
+    },
+  );
 });
 
 describe("hapsu init credential rotation note", () => {
   const out = render();
 
-  it("uses npx wrangler so no global install is needed", () => {
-    expect(out).toContain(`npx wrangler secret put MCP_AUTH_TOKENS --name ${names.worker.mcp}`);
-    expect(out).not.toMatch(/^\s+wrangler secret put/m);
+  it("points a lost MCP token to hapsu mcp-token rotate, not Wrangler (#328)", () => {
+    expect(out).toContain(`Lost the MCP token? Replace it`);
+    expect(out).toContain(`  hapsu mcp-token rotate --name ${names.instance}\n`);
+    expect(out).not.toContain("wrangler secret put");
   });
+
+  it.each(["cf/init.ts", "cf/snippets.ts"])(
+    "%s never hints at wrangler for MCP_AUTH_TOKENS (#328)",
+    (file) => {
+      const source = readFileSync(`${REPO}packages/cli/src/${file}`, "utf8");
+      expect(source).not.toMatch(/wrangler secret put (MCP_AUTH_TOKENS|\$\{binding\})/);
+    },
+  );
 
   it("never tells the operator to put the write keys in a secret (#320)", () => {
     expect(out).not.toContain("secret put INGEST_WRITE_KEYS");

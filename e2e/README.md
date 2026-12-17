@@ -53,6 +53,7 @@ Because the runner invokes `hapsu init --disposable --label e2e --single-token` 
 | Stage | Action | Pass Criteria |
 |---|---|---|
 | `cf_init` | `hapsu init --disposable --label e2e --single-token --json` | Exit code 0, `ok: true`, instance name matching `hapsu-e2e[a-z0-9]{6}`, URLs and credentials returned |
+| `mcp_token_rotate` | `hapsu mcp-token rotate --name <instance> --yes --json` on the run's own disposable instance | Exit code 0, `ok`, `replaced` and `verified` true, a new token returned; `tools/list` with the new token answers 200 and with the old token 401 (each polled for up to 120 s). Every later stage uses the new token |
 | `ingest` | Send Segment `/v1/batch` (2 tracks + 1 identify) and PostHog `/batch/` (2 tracks + 1 `$identify`) | Segment `200 {"success":true}`, PostHog `200 {"status":1}` |
 | `wait_visibility` | Poll via uncached MCP `run_sql` (default max 240 s) | All 6 `event_id`s and 2 `identity_edges` rows become visible in Basin SQL |
 | `mcp_checks` | Call deployed `hapsu-mcp` Worker over Bearer-authenticated Streamable HTTP | (1) `get_schema` succeeds (includes `__ingest_ts`, `partition_pruning`); (2) `get_status` returns valid row counts & freshness for both tables, and `list_projects` lists the run's project with at least the sent events; (3) `run_sql` verifies all 6 mapped rows + `json_get_str`/`json_get_int` + `result.metrics.bytes_scanned`; (4) `resolve_identity` returns linked anonymous/account IDs for both Segment and PostHog; (5) an `events` query without `__ingest_ts` is blocked with `guard_rejected` / `missing_ingest_ts_range` (stage `guard`) |
@@ -79,6 +80,7 @@ Live staging account verification (2026-11-29): **PASS**, total **523 s (~8.7 mi
 | Stage | Measured (2026-11-29) | Expected Range | Notes |
 |---|---:|---:|---|
 | `cf_init` (incl. Docker build & push) | 244 s | ~4 – 6 min | Includes building `apps/jobs/container/Dockerfile` (~527 MB, Python 3.12 + PyIceberg/PyArrow) and pushing to CF registry |
+| `mcp_token_rotate` | not yet measured | A few seconds to ~2 min | 1 CLI call (Workers secrets API) + `tools/list` polls until the new token gets 200 and the old one 401 |
 | `ingest` | 4 s | A few seconds | 1 call each to Segment `/v1/batch` and PostHog `/batch/` |
 | `wait_visibility` | 138 s | ~2 – 2.5 min | 60 s roll + ~60 s commit propagation (Day 0 measured 110–135 s) |
 | `mcp_checks` | 14 s | ~10 – 20 s | Small-table Basin SQL queries & guardrail checks |

@@ -5,6 +5,7 @@
 
 export const REQUIRED_STAGES = [
   "cf_init",
+  "mcp_token_rotate",
   "ingest",
   "wait_visibility",
   "mcp_checks",

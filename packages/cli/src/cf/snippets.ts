@@ -1,4 +1,7 @@
-/** Copy-paste client configuration printed at the end of `hapsu init` and by `hapsu keys add`. */
+/**
+ * Copy-paste client configuration printed at the end of `hapsu init`, by `hapsu keys add` and by
+ * `hapsu snippets`.
+ */
 
 import { ACCESS_SERVICE_TOKENS_URL } from "./access.ts";
 import type { InstanceNames } from "./naming.ts";
@@ -11,7 +14,32 @@ export function snippets(v: {
   names: InstanceNames;
   accessProtected?: boolean;
 }): string {
-  const mcpSnippets = v.accessProtected
+  return `${sdkSnippets(v)}
+${mcpSnippets(v)}
+
+Write keys are not secret (they ship in your apps): they stay readable in the INGEST_WRITE_KEYS
+variable on ${v.names.worker.ingest}, visible to anyone with Workers read access on the account.
+  Show them again: hapsu keys list --name ${v.names.instance}
+  Rotate: hapsu keys add <project> --name ${v.names.instance}, ship the new key, then hapsu keys remove <old key>
+${lostMcpTokenNote(v.names)}
+Remove this instance and all its data: hapsu teardown --name ${v.names.instance}
+`;
+}
+
+/** How to replace a lost MCP token (#328): the CLI one-step path, then the zero-downtime runbook. */
+export function lostMcpTokenNote(names: InstanceNames): string {
+  return `Lost the MCP token? Replace it (every client using the old one gets 401 until updated):
+  hapsu mcp-token rotate --name ${names.instance}
+  Zero-downtime rotation: https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md#3-credential-rotation-runbook`;
+}
+
+/** The MCP client snippets (Claude Code, mcp.json): Bearer token, or an Access Service Token. */
+export function mcpSnippets(v: {
+  mcp: string;
+  mcpToken: string;
+  accessProtected?: boolean;
+}): string {
+  return v.accessProtected
     ? `Claude Code (Cloudflare Access Service Token — create at ${ACCESS_SERVICE_TOKENS_URL}):
   claude mcp add --transport http hapsu ${v.mcp} \\
     --header "CF-Access-Client-Id: <client-id>" \\
@@ -24,18 +52,6 @@ Cursor and other clients (mcp.json, Cloudflare Access Service Token):
 
 Cursor and other clients (mcp.json):
   {"mcpServers":{"hapsu":{"url":"${v.mcp}","headers":{"Authorization":"Bearer ${v.mcpToken}"}}}}`;
-  return `${sdkSnippets(v)}
-${mcpSnippets}
-
-Write keys are not secret (they ship in your apps): they stay readable in the INGEST_WRITE_KEYS
-variable on ${v.names.worker.ingest}, visible to anyone with Workers read access on the account.
-  Show them again: hapsu keys list --name ${v.names.instance}
-  Rotate: hapsu keys add <project> --name ${v.names.instance}, ship the new key, then hapsu keys remove <old key>
-Lost the MCP token? Replace it (this redeploys the Worker; npx runs Wrangler without a global install):
-  npx wrangler secret put MCP_AUTH_TOKENS --name ${v.names.worker.mcp}
-  Zero-downtime rotation: https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md#3-credential-rotation-runbook
-Remove this instance and all its data: hapsu teardown --name ${v.names.instance}
-`;
 }
 
 /** The SDK and curl snippets for one write key (no MCP part). */

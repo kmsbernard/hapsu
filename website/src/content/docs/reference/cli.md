@@ -22,6 +22,8 @@ Commands:
   status             Inspect health, domains, Access, webhooks, and drop metrics
   webhook            Connect a third-party webhook source (e.g. webhook add revenuecat)
   keys               Manage the ingest Worker's write keys (list, add, remove, migrate)
+  mcp-token          Replace the MCP token with a new one and print it once (mcp-token rotate)
+  snippets           Print the SDK and MCP connection snippets of an instance again
   quota              Show or change the ingest Worker's per-write-key byte quotas (show, set)
   instances          List the Hapsu instances in your Cloudflare account
   teardown           Permanently remove all Cloudflare resources for an instance
@@ -349,6 +351,75 @@ Options:
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu mcp-token
+
+```text
+Usage:
+  hapsu mcp-token rotate [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
+
+Replaces the MCP_AUTH_TOKENS secret on <instance>-mcp with one new token (the same generator as
+hapsu init), checks it with an authenticated MCP tools/list, and prints it once. Hapsu stores no
+copy: keep it in a secret manager. The secret cannot be read back, so every previous MCP token
+stops working at once (401) until each client gets the new one. Use it also when the token is
+lost. On an MCP Worker behind Cloudflare Access, or without a public URL, the token is replaced
+but not checked, and a note says so.
+
+Zero-downtime rotation (old and new token accepted together for a while) stays a Wrangler step:
+see docs/guides/operations.md, section 3.2.
+
+Asks first: "Every MCP client using the current token gets 401 until you give it the new one.
+Replace MCP_AUTH_TOKENS on <instance>-mcp?" (--yes without a terminal).
+
+If the answer to the write is lost, the new token is checked with tools/list: accepted, the run
+succeeds as usual; otherwise it fails without printing the token and says the outcome is
+unknown. Running the command again is always safe: it issues another new token.
+
+Results for automation (--json):
+  exit 0, ok true                  replaced; verified false when it could not be checked.
+  exit 1, ok false, mcp_token set  replaced, but the new token was not accepted in time:
+                                   keep this token, old tokens no longer work.
+  exit 1, ok false, error only     nothing written, or the outcome is unknown: run it again.
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal,
+                           also with --dry-run).
+  -y, --yes                Do not prompt (required without a terminal).
+  --dry-run                Show what would change; write nothing and issue no token.
+  --json                   Print one JSON object on stdout ({ok, instance, mcp_token, mcp_url,
+                           verified, replaced}) at the end; never prompts.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu snippets
+
+```text
+Usage:
+  hapsu snippets [--name <instance>] [--key <key | key_id>] [--json] [--account-id <id>]
+
+Prints the SDK and MCP connection snippets of an existing instance again, for one write key,
+with its ingest and MCP URLs. Read-only. The write key is not a secret and is shown in full.
+The MCP token is a secret that cannot be read back: the snippets always show the placeholder
+<MCP_TOKEN> (lost it? hapsu mcp-token rotate --name <instance>). When the ingest Worker has no
+public URL, only the MCP part is printed.
+
+Options:
+  --name <instance>        Instance to read (hapsu-<label>; optional when unambiguous).
+  --key <key | key_id>     The write key to use, matched exactly, in full or by its key_id
+                           (hapsu keys list shows them). Required when the instance has more
+                           than one key.
+  --json                   Print one JSON object on stdout ({ok, instance, ingest_url, mcp_url,
+                           write_key, key_id, project, access_protected, snippets}).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
 Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
