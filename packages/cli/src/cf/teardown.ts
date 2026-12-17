@@ -12,9 +12,11 @@
  *    ingest Worker's per-key quota counters and the jobs Worker's container objects;
  * 4. the Workflow, and the instance's images in Cloudflare's container registry;
  * 5. pipelines, then sinks, then streams;
- * 6. the bucket: drop the Iceberg tables, disable the catalog, delete every object (deleting
- *    `_hapsu/instance.json` last so an interrupted teardown stays resumable) and abort
- *    incomplete multipart uploads, then delete the bucket (retried while R2 says not empty).
+ * 6. the bucket: drop the Iceberg tables and the `hapsu` namespace, disable the catalog, delete
+ *    its R2 Data Catalog record (without force: a 404 counts as gone, any other answer stays a
+ *    warning), delete every object (deleting `_hapsu/instance.json` last so an interrupted
+ *    teardown stays resumable) and abort incomplete multipart uploads, then delete the bucket
+ *    (retried while R2 says not empty).
  *
  * Then a fresh listing proves nothing belonging to the instance is left, Durable Object
  * namespaces included (the API has no call to delete one on its own: a namespace left after
@@ -249,7 +251,9 @@ export async function runTeardown(
         i.tags.length ? i.tags.map((t) => `image       ${i.name}:${t}`) : [`image       ${i.name}`],
       )
     : [];
-  const doomed = [...existing(before, n), ...imageLines];
+  const catalogLines =
+    before.bucket && before.catalog ? [`catalog     ${n.bucket} (R2 Data Catalog record)`] : [];
+  const doomed = [...existing(before, n), ...catalogLines, ...imageLines];
   const accessUnchecked = !before.accessReadable && !before.zeroTrustOff;
   const accessWarning = accessUncheckedWarning(before, n);
 
@@ -553,6 +557,7 @@ async function deleteBucket(
     await api.post(`/r2-catalog/${n.bucket}/disable`).catch((err: unknown) => {
       warnings.push(`catalog disable: ${err instanceof Error ? err.message : String(err)}`);
     });
+    await deleteCatalogRecord(api, n.bucket, warnings);
   }
   const validMarker =
     before.bucketMarker?.kind === "valid" && before.bucketMarker.marker.instance === n.instance
@@ -608,5 +613,38 @@ async function deleteBucket(
     }
     // The catalog may still be purging dropped tables: wait and empty again.
     await io.sleep(5000);
+  }
+}
+
+/**
+ * Deletes the bucket's R2 Data Catalog record (issue #351), without `force`: the tables and the
+ * `hapsu` namespace were dropped first. A 404 counts as gone; a 409 (still holds namespaces,
+ * busy, protected) or any other error stays a warning and never stops the teardown. A fresh
+ * read afterwards reports a record that is still there.
+ */
+async function deleteCatalogRecord(
+  api: CloudflareApi,
+  bucket: string,
+  warnings: string[],
+): Promise<void> {
+  const path = `/r2-catalog/${bucket}/delete`;
+  try {
+    const res = await api.raw("POST", path, undefined, { idempotent: true });
+    if (res.status >= 300 && res.status !== 404) {
+      const errs = (res.body?.errors ?? []).map((e) => e.message).join("; ");
+      warnings.push(`catalog record delete: HTTP ${res.status}${errs ? ` ${errs}` : ""}`);
+    }
+  } catch (err) {
+    warnings.push(`catalog record delete: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  try {
+    const left = await api.catalog(bucket);
+    if (left) {
+      warnings.push(`R2 Data Catalog record of ${bucket} is still there (status ${left.status})`);
+    }
+  } catch (err) {
+    warnings.push(
+      `R2 Data Catalog record of ${bucket} could not be checked: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 }

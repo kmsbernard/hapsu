@@ -466,6 +466,27 @@ export async function listRegistryImages(
  * retries on transient network errors. Does not call `/workers/subdomain` because the account's
  * subdomain is not an instance resource.
  */
+/**
+ * The R2 Data Catalog record of the instance's bucket, if one is still there (issue #351):
+ * its status, or null when Cloudflare answers 404 / no record. Read-only.
+ */
+export async function catalogRecordLeft(
+  fetchImpl: typeof fetch,
+  accountId: string,
+  token: string,
+  instance: string,
+  sleep: (ms: number) => Promise<void>,
+  redactor: Redactor,
+): Promise<string | null> {
+  const api = new CloudflareApi(token, accountId, fetchImpl, { sleep });
+  try {
+    const record = await api.catalog(instanceNames(instance).bucket);
+    return record ? record.status : null;
+  } catch (err) {
+    throw new Error(redactor.scrubText(err instanceof Error ? err.message : String(err)));
+  }
+}
+
 export async function listInstanceResources(
   fetchImpl: typeof fetch,
   accountId: string,

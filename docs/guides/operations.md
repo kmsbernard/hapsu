@@ -423,7 +423,9 @@ hapsu status --name <instance> --json
 
 ## 6. Tearing Down an Instance
 
-`hapsu teardown` permanently deletes every resource belonging to an instance: container applications, Cloudflare Access applications, Custom Domains, Workers (including their Durable Object namespaces), Workflows, registry images, pipelines, sinks, streams, Iceberg tables, **every object in the R2 bucket** (deleting `_hapsu/instance.json` last), and the R2 bucket itself, then re-lists the account to confirm nothing remains. (Cloudflare does not auto-delete Advanced Certificates on your zone.)
+`hapsu teardown` permanently deletes every resource belonging to an instance: container applications, Cloudflare Access applications, Custom Domains, Workers (including their Durable Object namespaces), Workflows, registry images, pipelines, sinks, streams, Iceberg tables, the bucket's R2 Data Catalog record, **every object in the R2 bucket** (deleting `_hapsu/instance.json` last), and the R2 bucket itself, then re-lists the account to confirm nothing remains. (Cloudflare does not auto-delete Advanced Certificates on your zone.)
+
+The catalog record is deleted after the tables and the `hapsu` namespace are dropped and the catalog is disabled, before the bucket is emptied. If Cloudflare refuses the delete (for example HTTP 409 while the catalog is busy), teardown carries on and warns that the record is still there; it needs the deploy token's `Workers R2 Data Catalog > Edit` permission.
 
 > [!WARNING]
 > Teardown deletes all collected event data and cannot be undone.

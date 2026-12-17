@@ -117,6 +117,8 @@ export class FakeCloudflare {
   /** Order in which S3 object keys were deleted (to verify marker-deleted-last). */
   readonly deletedBucketKeys: { readonly bucket: string; readonly key: string }[] = [];
   readonly catalogs = new Map<string, Catalog>();
+  /** Overrides the answer to deleting a bucket's catalog record (undefined: the default). */
+  catalogDelete?: ((bucket: string) => Response | undefined) | undefined;
   readonly streams = new Map<string, string>();
   readonly streamSchemas = new Map<string, unknown>();
   readonly sinks = new Map<string, string>();
@@ -517,6 +519,16 @@ export class FakeCloudflare {
       if (seg[2] === "disable" && m === "POST") {
         if (cat) cat.status = "inactive";
         return this.json(null);
+      }
+      if (seg[2] === "delete" && m === "POST") {
+        const override = this.catalogDelete?.(seg[1]);
+        if (override) return override;
+        if (!cat) return this.json(null, 404);
+        // Without force, Cloudflare refuses a catalog that still holds tables.
+        if (cat.tables.size > 0 && url.searchParams.get("force") !== "true")
+          return this.accessError(409, 40_009, "catalog is not empty");
+        this.catalogs.delete(seg[1]);
+        return new Response(null, { status: 204 });
       }
       if (!cat) return this.json(null, 404);
       return this.json({

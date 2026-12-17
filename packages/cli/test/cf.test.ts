@@ -1247,10 +1247,16 @@ describe("cf teardown", () => {
     const sink = at((p) => p.startsWith("/pipelines/v1/sinks/"));
     const stream = at((p) => p.startsWith("/pipelines/v1/streams/"));
     const disable = at((p) => p.endsWith("/disable"));
+    const catalogDelete = at((p) => p === `/r2-catalog/${N.bucket}/delete`);
     const bucket = at((p) => p.startsWith(`/r2/buckets/${N.bucket}`));
     expect(
-      [container, ingest, cleanup, pipeline, sink, stream, disable, bucket].every((i) => i >= 0),
+      [container, ingest, cleanup, pipeline, sink, stream, disable, catalogDelete, bucket].every(
+        (i) => i >= 0,
+      ),
     ).toBe(true);
+    expect(disable).toBeLessThan(catalogDelete);
+    expect(catalogDelete).toBeLessThan(bucket);
+    expect(fake.catalogs.has(N.bucket)).toBe(false);
     expect(container).toBeLessThan(cleanup);
     expect(ingest).toBeLessThan(cleanup);
     expect(cleanup).toBeLessThan(pipeline);
@@ -1270,6 +1276,115 @@ describe("cf teardown", () => {
     expect(fake.calls.map((c) => c.args.slice(0, 3).join(" "))).toContain(
       "containers images delete",
     );
+  });
+
+  describe("R2 Data Catalog record (#351)", () => {
+    const catalogDeletes = (fake: FakeCloudflare) =>
+      fake.api.filter((c) => c.path.endsWith(`/r2-catalog/${N.bucket}/delete`));
+
+    it("drops the tables, disables, deletes the record without force, then empties and deletes the bucket", async () => {
+      const { fake } = await initialized();
+      const seen: { tables: number; status?: string; keysDeleted: number; bucket: boolean }[] = [];
+      fake.catalogDelete = (bucket) => {
+        const cat = fake.catalogs.get(bucket);
+        seen.push({
+          tables: cat?.tables.size ?? -1,
+          ...(cat ? { status: cat.status } : {}),
+          keysDeleted: fake.deletedBucketKeys.length,
+          bucket: fake.buckets.has(bucket),
+        });
+        return undefined;
+      };
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+      expect(res.code, res.stderr).toBe(0);
+      // Tables dropped and catalog disabled before; nothing emptied and the bucket still there.
+      expect(seen).toEqual([{ tables: 0, status: "inactive", keysDeleted: 0, bucket: true }]);
+      expect(catalogDeletes(fake).map((c) => c.method)).toEqual(["POST"]);
+      expect(catalogDeletes(fake)[0]?.path).not.toContain("force");
+      expect(fake.catalogs.has(N.bucket)).toBe(false);
+      expect(fake.deletedBucketKeys.length).toBeGreaterThan(0);
+      expect(fake.buckets.has(N.bucket)).toBe(false);
+      const out = JSON.parse(res.stdout);
+      expect(out.warnings).toEqual([]);
+      expect(out.deleted).toContain(`catalog     ${N.bucket} (R2 Data Catalog record)`);
+    });
+
+    it("a 404 counts as gone", async () => {
+      const { fake } = await initialized();
+      fake.catalogDelete = (bucket) => {
+        fake.catalogs.delete(bucket);
+        return Response.json({ success: false, result: null, errors: [] }, { status: 404 });
+      };
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+      expect(res.code, res.stderr).toBe(0);
+      expect(JSON.parse(res.stdout).warnings).toEqual([]);
+      expect(fake.buckets.has(N.bucket)).toBe(false);
+    });
+
+    it.each([
+      [409, "catalog record delete: HTTP 409 catalog is busy"],
+      [500, "catalog record delete: HTTP 500 catalog is busy"],
+    ])(
+      "a %i stays a warning, the rest of teardown runs, and the record left is reported",
+      async (status, warning) => {
+        const { fake } = await initialized();
+        fake.catalogDelete = () =>
+          Response.json(
+            { success: false, result: null, errors: [{ code: 1, message: "catalog is busy" }] },
+            { status },
+          );
+        const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+        expect(res.code, res.stderr).toBe(0);
+        const out = JSON.parse(res.stdout);
+        expect(out.warnings).toEqual([
+          warning,
+          `R2 Data Catalog record of ${N.bucket} is still there (status inactive)`,
+        ]);
+        expect(res.stderr).toContain(`is still there`);
+        expect(fake.catalogs.get(N.bucket)?.status).toBe("inactive");
+        expect(fake.buckets.has(N.bucket)).toBe(false);
+      },
+    );
+
+    it("makes no delete call when the bucket has no catalog", async () => {
+      const { fake } = await initialized();
+      fake.catalogs.delete(N.bucket);
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+      expect(res.code, res.stderr).toBe(0);
+      expect(catalogDeletes(fake)).toEqual([]);
+      expect(fake.api.some((c) => c.path.endsWith("/disable"))).toBe(false);
+      expect(JSON.parse(res.stdout).deleted.join("\n")).not.toContain("R2 Data Catalog record");
+    });
+
+    it("--dry-run lists the record and makes no delete call", async () => {
+      const { fake } = await initialized();
+      const res = await cf(fake, ["teardown", "--name", NAME, "--dry-run"]);
+      expect(res.code).toBe(0);
+      expect(res.stderr).toContain(`  catalog     ${N.bucket} (R2 Data Catalog record)\n`);
+      expect(catalogDeletes(fake)).toEqual([]);
+      expect(fake.catalogs.get(N.bucket)?.status).toBe("active");
+    });
+
+    it("a protected instance is refused before any catalog call", async () => {
+      const { fake } = await initialized();
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes"], {
+        env: env({ HAPSU_PROTECTED_INSTANCES: NAME }),
+      });
+      expect(res.code).toBe(2);
+      expect(fake.api).toEqual([]);
+      expect(fake.catalogs.get(N.bucket)?.status).toBe("active");
+    });
+
+    it("a bucket without a valid ownership marker is refused before any catalog call", async () => {
+      const { fake } = await initialized();
+      fake.setBucketObject(N.bucket, "_hapsu/instance.json", "not json");
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes"]);
+      expect(res.code).toBe(1);
+      expect(res.stderr).toContain(`refusing to tear down ${NAME}`);
+      expect(catalogDeletes(fake)).toEqual([]);
+      expect(fake.api.some((c) => c.path.endsWith("/disable"))).toBe(false);
+      expect(fake.catalogs.get(N.bucket)?.status).toBe("active");
+    });
   });
 
   it("asks for the instance name on a terminal for a non-disposable instance; a wrong answer deletes nothing", async () => {
