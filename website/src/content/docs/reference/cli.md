@@ -508,12 +508,14 @@ Usage:
   hapsu queue-delete-user <user-id> --project <project-id> [--yes] [--dry-run]
   hapsu queue-delete-user --list [--project <project-id>]
   hapsu queue-delete-user --cancel <request-id> [--dry-run]
+  hapsu queue-delete-user --history [--json]
 
 Queues a GDPR deletion of one user's events and identity edges. The weekly hapsu-jobs run
 deletes every queued user in one batch. Deletion cannot be undone.
 
 The request goes to hapsu-jobs/gdpr/queue.json in your data bucket (the queue the job
-reads), written with conditional PUTs so concurrent writers never lose a request.
+reads), written with conditional PUTs so concurrent writers never lose a request. A bucket
+whose _hapsu/instance.json marker names another instance is refused.
 
 Arguments:
   <user-id>              The user ID exactly as your app sent it (events.user_id). Case,
@@ -526,8 +528,12 @@ Options:
       --dry-run          Show the queue file that would be written; write nothing.
       --list             Show queued requests and the batch the job is running.
       --cancel <id>      Remove a queued request that the job has not claimed yet.
+      --history          Show the latest 20 batches the job ran, with their deletion
+                         counts (from each batch's report.json).
       --json             Print one JSON object instead of text.
       --account-id <id>  Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+      --name <instance>  Hapsu instance whose bucket holds the queue (or --bucket / HAPSU_BUCKET;
+                         or HAPSU_INSTANCE).
       --bucket <name>    R2 data bucket (or HAPSU_BUCKET).
       --prefix <prefix>  Queue location in the bucket (or HAPSU_GDPR_PREFIX;
                          default hapsu-jobs/gdpr/).
@@ -570,6 +576,8 @@ Options:
       --now <iso>        Fix the clock for time windows (reproducible output).
       --account-id <id>  Cloudflare account ID (or BASIN_ACCOUNT_ID / CLOUDFLARE_ACCOUNT_ID /
                          CF_ACCOUNT_ID).
+      --name <instance>  Hapsu instance (its bucket; or --bucket / BASIN_BUCKET / HAPSU_BUCKET;
+                         or HAPSU_INSTANCE).
       --bucket <name>    R2 bucket with the catalog (or BASIN_BUCKET / HAPSU_BUCKET).
   -h, --help             Show this help.
 
