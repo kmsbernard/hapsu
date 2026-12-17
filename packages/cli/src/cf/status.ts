@@ -25,6 +25,9 @@ import { APPS, type InstanceNames, TABLES } from "./naming.ts";
 import { webhookSourcesFromSecrets } from "./webhook.ts";
 import { keysPerProject, parseWriteKeyMap, type WriteKeysState } from "./write-keys.ts";
 
+/** The running CLI's own version, set at build time (build.mjs, vitest.config.ts). */
+declare const HAPSU_VERSION: string;
+
 /**
  * The write-key row of `hapsu status` (issue #320): a count per project, never a key, since
  * status output (and `--json`) often lands in CI logs. `hapsu keys list` shows the keys.
@@ -490,9 +493,12 @@ export async function runStatus(
       aud: a.aud,
     })),
   };
+  // Issue #330: the deployed release beside the CLI's, so a mismatch is visible; an instance
+  // deployed before the mcp Worker carried HAPSU_VERSION reads as unknown.
+  const version = { deployed: s.mcpVersion, cli: HAPSU_VERSION };
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, ownership: ownershipJson, urls, domains: domainsJson, access: accessJson, workers, write_keys: writeKeys.json, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, ownership: ownershipJson, urls, domains: domainsJson, access: accessJson, workers, version, write_keys: writeKeys.json, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
     const displayRows = [...rows, importRow];
@@ -500,6 +506,7 @@ export async function runStatus(
       `${table(displayRows)}\n\n` +
         (urls.ingest ? `Ingest URL  ${urls.ingest}\n` : "") +
         (urls.mcp ? `MCP URL     ${urls.mcp}\n` : "") +
+        `Version     deployed ${version.deployed ?? "unknown"}, CLI ${version.cli}\n` +
         (importActive
           ? `Import run  watch live progress with \`npx @hapsu/cli import ${latestSource} --name ${n.instance} --attach\`\n`
           : "") +

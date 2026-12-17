@@ -1374,6 +1374,39 @@ describe("cf status", () => {
       expect(res.stdout).not.toContain(v);
   });
 
+  it("shows the deployed version beside the CLI version (#330)", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const mcpVars = fake.workers.get(N.worker.mcp)?.config.vars as Record<string, string>;
+    mcpVars.HAPSU_VERSION = "0.0.1";
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain(`Version     deployed 0.0.1, CLI ${pkg.version}\n`);
+    const json = await cf(fake, ["status", "--name", NAME, "--json"]);
+    expect(json.code).toBe(0);
+    expect((JSON.parse(json.stdout) as { version: unknown }).version).toEqual({
+      deployed: "0.0.1",
+      cli: pkg.version,
+    });
+  });
+
+  it("shows an unknown deployed version and still succeeds when the mcp Worker has none (#330)", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const mcpVars = fake.workers.get(N.worker.mcp)?.config.vars as Record<string, string>;
+    delete mcpVars.HAPSU_VERSION;
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain(`Version     deployed unknown, CLI ${pkg.version}\n`);
+    expect(res.stdout).toContain("Config: complete");
+    const json = await cf(fake, ["status", "--name", NAME, "--json"]);
+    expect(json.code).toBe(0);
+    expect((JSON.parse(json.stdout) as { version: unknown }).version).toEqual({
+      deployed: null,
+      cli: pkg.version,
+    });
+  });
+
   it("names what is missing and exits 1", async () => {
     const fake = new FakeCloudflare();
     fake.failWrangler = (args) =>

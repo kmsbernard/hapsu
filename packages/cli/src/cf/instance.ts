@@ -25,6 +25,7 @@ import {
   TABLES,
   type Table,
 } from "./naming.ts";
+import { RELEASE_VERSION_VAR } from "./source.ts";
 import { type WriteKeysState, writeKeysProblem, writeKeysState } from "./write-keys.ts";
 
 /** Secret names each Worker needs before it can serve (values are never read back). */
@@ -87,6 +88,11 @@ export interface Snapshot {
   readonly writeKeys: WriteKeysState;
   /** Value of the MCP Worker's `ACCESS_AUD` plain variable if configured, else null. */
   readonly mcpAccessAud: string | null;
+  /**
+   * The deployed Hapsu release: the MCP Worker's `HAPSU_VERSION` plain variable, or null when
+   * the Worker is missing, its settings are unreadable, or it predates the variable.
+   */
+  readonly mcpVersion: string | null;
   readonly subdomain: string | null;
 }
 
@@ -164,6 +170,7 @@ export async function discover(
   ]);
   const workerStates: Partial<Record<App, WorkerState>> = {};
   let mcpAccessAud: string | null = null;
+  let mcpVersion: string | null = null;
   let writeKeys: WriteKeysState = { kind: "absent" };
   for (const app of APPS) {
     if (workers.includes(names.worker[app])) {
@@ -185,6 +192,11 @@ export async function discover(
           (b) => b.type === "plain_text" && b.name === "ACCESS_AUD" && typeof b.text === "string",
         );
         mcpAccessAud = audBinding?.text?.trim() || null;
+        const versionBinding = bindingsResult.bindings.find(
+          (b) =>
+            b.type === "plain_text" && b.name === RELEASE_VERSION_VAR && typeof b.text === "string",
+        );
+        mcpVersion = versionBinding?.text?.trim() || null;
       }
     }
   }
@@ -227,6 +239,7 @@ export async function discover(
     ...(zeroTrustOff ? { zeroTrustOff } : {}),
     writeKeys,
     mcpAccessAud,
+    mcpVersion,
     subdomain,
   };
 }
