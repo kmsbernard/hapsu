@@ -1179,8 +1179,6 @@ describe("queue-delete-user: subcommand parsing edge cases (#346 review)", () =>
   it.each([["list"], ["history"], ["secret-user-77"]])(
     "the legacy `--project p -- %s` form is refused before any request, without echoing the ID",
     async (id) => {
-      const r2 = new FakeR2();
-      r2.set(QUEUE, renderQueue(existing));
       const spy = counting();
       const res = await run(["queue-delete-user", "--project", "p", "--json", "--", id], {
         env: r2Env(),
@@ -1188,9 +1186,12 @@ describe("queue-delete-user: subcommand parsing edge cases (#346 review)", () =>
       });
       expect(res.code).toBe(2);
       expect(res.stdout).toBe("");
-      expect(res.stderr).toContain('a subcommand must come before "--"');
-      expect(res.stderr).toContain("hapsu queue-delete-user add <user-id> --project <project-id>");
-      expect(res.stderr).not.toContain(id === "list" || id === "history" ? "사용자-7" : id);
+      // The same redacted message for every ID: nothing of the argument is echoed.
+      expect(res.stderr).toBe(
+        'error: a subcommand must come before "--" (a bare user ID was removed); ' +
+          "to queue a deletion use hapsu queue-delete-user add <user-id> --project <project-id>\n",
+      );
+      expect(res.stderr).not.toContain(id);
       expect(spy.calls()).toBe(0);
     },
   );
