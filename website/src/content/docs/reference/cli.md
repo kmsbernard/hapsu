@@ -361,7 +361,7 @@ Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or confi
 ```text
 Usage:
   hapsu quota show [--name <instance>] [--json] [--account-id <id>]
-  hapsu quota set [--quota-daily <size>] [--quota-hourly <size>] [--name <instance>]
+  hapsu quota set [--daily <size>] [--hourly <size>] [--name <instance>]
                   [--dry-run] [--json] [--account-id <id>]
 
 Shows or changes the spend bound of <instance>-ingest: the plain-text Worker variables
@@ -384,9 +384,10 @@ once (pre-v0 limit).
 Options:
   --name <instance>        Instance to inspect or change (hapsu-<label>; optional in TTY, and
                            for show when only one instance is found).
-  --quota-daily <size>     set: per-write-key byte budget per UTC day, as in hapsu init.
-  --quota-hourly <size>    set: per-write-key byte budget per UTC hour. Sizes are bytes or
-                           decimal KB/MB/GB/TB, e.g. 50MB.
+  --daily <size>           set: per-write-key byte budget per UTC day (hapsu init's
+                           --quota-daily, same sizes).
+  --hourly <size>          set: per-write-key byte budget per UTC hour (hapsu init's
+                           --quota-hourly). Sizes are bytes or decimal KB/MB/GB/TB, e.g. 50MB.
   --dry-run                set: show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            set: Hapsu checkout whose ingest config to use (or HAPSU_REPO).

@@ -7,7 +7,7 @@
  *   3. wait_visibility — Poll `run_sql` via deployed MCP Worker until rows land (~2 min)
  *   4. mcp_checks      — `get_schema`, `get_status`, `run_sql` data check, `resolve_identity`,
  *                        and SQL guard rejection when `__ingest_ts` is omitted
- *   5. quota_keys      — `hapsu quota set --quota-hourly <current + 1 GB>` on this run's own
+ *   5. quota_keys      — `hapsu quota set --hourly <current + 1 GB>` on this run's own
  *                        instance, then `hapsu keys list` still has the key and one event is
  *                        still accepted (#332)
  *   6. cleanup_ttl     — Trigger `${instance}-jobs-ttl` and verify clean `noop` completion

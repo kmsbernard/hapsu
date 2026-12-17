@@ -282,7 +282,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             stderr: "hapsu quota set failed: x\n",
           };
         }
-        const hourly = Number(args[args.indexOf("--quota-hourly") + 1]);
+        const hourly = Number(args[args.indexOf("--hourly") + 1]);
         return {
           code: 0,
           stdout: JSON.stringify({
@@ -671,7 +671,7 @@ describe("runE2e", () => {
     expect(quotaSet).toEqual([
       "quota",
       "set",
-      "--quota-hourly",
+      "--hourly",
       "13000000000",
       "--name",
       INSTANCE,

@@ -63,8 +63,8 @@ To see or change them later for all keys, use `hapsu quota`:
 # Print the daily and hourly budget per write key, and where per-key usage lives
 hapsu quota show --name hapsu-prod
 
-# Change one or both (same sizes as hapsu init); --dry-run shows the change first
-hapsu quota set --quota-daily 50GB --name hapsu-prod
+# Change one or both with --daily / --hourly (same sizes as hapsu init); --dry-run shows the change first
+hapsu quota set --daily 50GB --name hapsu-prod
 ```
 
 `hapsu quota set` sets the plain-text variables `QUOTA_DAILY_BYTES` and `QUOTA_HOURLY_BYTES` on `<instance>-ingest` in one Workers settings call. That call keeps every other binding, including the write keys, the secrets and the `HAPSU_INSTANCE` marker. It then reads the values back. Nothing is redeployed, and new Worker isolates use the new budget within seconds. Lowering it asks no confirmation: traffic over the new budget gets `429`, and setting a higher value undoes it. It refuses, before writing, when it cannot see the write keys in the settings it read or a quota name is a secret or another kind of binding, and it fails if the read-back no longer shows the write keys. `hapsu init --name <instance>` keeps the budgets of an existing ingest Worker it does not redeploy (for example a complete instance) and points you to `hapsu quota set`; the flags apply only when init redeploys an incomplete ingest Worker. `hapsu upgrade` keeps your values. Do not run `hapsu quota set`, `hapsu keys` or `hapsu init` against one instance from two places at once.

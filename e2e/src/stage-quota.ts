@@ -27,7 +27,7 @@ export async function stageQuota(ctx: E2eContext): Promise<boolean> {
     if (current === null) return undefined;
 
     const target = current + 1_000_000_000;
-    const set = await cli(["quota", "set", "--quota-hourly", String(target)]);
+    const set = await cli(["quota", "set", "--hourly", String(target)]);
     const setJson = parseJsonObject(set.stdout);
     const after = toNumber((setJson?.after as Record<string, unknown> | undefined)?.hourly_bytes);
     checks.push({

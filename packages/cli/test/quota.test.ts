@@ -99,7 +99,7 @@ describe("hapsu quota set", () => {
   it("changes the daily budget in one PATCH and keeps the write keys, every other binding and secret", async () => {
     const fake = await instance();
     const before = others(fake);
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "50GB", "--name", NAME]);
+    const res = await cf(fake, ["quota", "set", "--daily", "50GB", "--name", NAME]);
     expect(res.code, res.stderr).toBe(0);
     expect(ingest(fake).vars.QUOTA_DAILY_BYTES).toBe("50000000000");
     expect(ingest(fake).vars.QUOTA_HOURLY_BYTES).toBe("12000000000");
@@ -119,7 +119,7 @@ describe("hapsu quota set", () => {
 
   it("sends the Durable Object exports and only the changed variables as plain_text", async () => {
     const fake = await instance();
-    await cf(fake, ["quota", "set", "--quota-hourly", "13GB", "--name", NAME]);
+    await cf(fake, ["quota", "set", "--hourly", "13GB", "--name", NAME]);
     const payload = fake.settingsPatches[0]?.payload as {
       bindings: { type: string; name: string; text?: string }[];
       exports: Record<string, unknown>;
@@ -140,9 +140,9 @@ describe("hapsu quota set", () => {
     const res = await cf(fake, [
       "quota",
       "set",
-      "--quota-daily",
+      "--daily",
       "10GB",
-      "--quota-hourly",
+      "--hourly",
       "2GB",
       "--name",
       NAME,
@@ -164,7 +164,7 @@ describe("hapsu quota set", () => {
   it("--dry-run writes nothing, also without --name when only one instance exists", async () => {
     const fake = await instance();
     const before = ingest(fake);
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--dry-run", "--json"]);
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--dry-run", "--json"]);
     expect(res.code, res.stderr).toBe(0);
     expect(JSON.parse(res.stdout)).toMatchObject({
       after: { daily_bytes: 1_000_000_000, hourly_bytes: 12_000_000_000 },
@@ -172,14 +172,14 @@ describe("hapsu quota set", () => {
     });
     expect(fake.settingsPatches).toEqual([]);
     expect(ingest(fake)).toEqual(before);
-    const text = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--dry-run"]);
+    const text = await cf(fake, ["quota", "set", "--daily", "1GB", "--dry-run"]);
     expect(text.stdout).toContain("Dry run (not written).");
     expect(text.stdout).toContain("  daily   100 GB -> 1 GB");
   });
 
   it("lowering needs no confirmation, also without a terminal", async () => {
     const fake = await instance();
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1KB", "--name", NAME]);
+    const res = await cf(fake, ["quota", "set", "--daily", "1KB", "--name", NAME]);
     expect(res.code, res.stderr).toBe(0);
     expect(res.prompts).toEqual([]);
     expect(ingest(fake).vars.QUOTA_DAILY_BYTES).toBe("1000");
@@ -187,7 +187,7 @@ describe("hapsu quota set", () => {
 
   it("writes nothing when the values are already set", async () => {
     const fake = await instance();
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "100GB", "--name", NAME]);
+    const res = await cf(fake, ["quota", "set", "--daily", "100GB", "--name", NAME]);
     expect(res.code, res.stderr).toBe(0);
     expect(res.stdout).toContain("Nothing to change");
     expect(fake.settingsPatches).toEqual([]);
@@ -196,7 +196,7 @@ describe("hapsu quota set", () => {
   it("adds a variable the Worker does not have yet", async () => {
     const fake = await instance();
     delete liveVars(fake).QUOTA_HOURLY_BYTES;
-    const res = await cf(fake, ["quota", "set", "--quota-hourly", "5GB", "--name", NAME, "--json"]);
+    const res = await cf(fake, ["quota", "set", "--hourly", "5GB", "--name", NAME, "--json"]);
     expect(res.code, res.stderr).toBe(0);
     expect(JSON.parse(res.stdout).before.hourly_bytes).toBeNull();
     expect(ingest(fake).vars.QUOTA_HOURLY_BYTES).toBe("5000000000");
@@ -210,7 +210,7 @@ describe("hapsu quota set", () => {
     ["1KB", 1_000],
   ])("size %s is %i bytes (init's parser)", async (size, bytes) => {
     const fake = await instance();
-    const res = await cf(fake, ["quota", "set", "--quota-daily", size, "--dry-run", "--json"]);
+    const res = await cf(fake, ["quota", "set", "--daily", size, "--dry-run", "--json"]);
     expect(res.code, res.stderr).toBe(0);
     expect(JSON.parse(res.stdout).after.daily_bytes).toBe(bytes);
   });
@@ -219,9 +219,9 @@ describe("hapsu quota set", () => {
     "size %j is refused before any call",
     async (size) => {
       const fake = new FakeCloudflare();
-      const res = await cf(fake, ["quota", "set", `--quota-hourly=${size}`, "--name", NAME]);
+      const res = await cf(fake, ["quota", "set", `--hourly=${size}`, "--name", NAME]);
       expect(res.code).toBe(2);
-      expect(res.stderr).toContain("--quota-hourly: a size of at least 1KB");
+      expect(res.stderr).toContain("--hourly: a size of at least 1KB");
       expect(fake.api).toEqual([]);
     },
   );
@@ -231,7 +231,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
   it("refuses a Worker whose HAPSU_INSTANCE marker belongs to another instance", async () => {
     const fake = await instance();
     liveVars(fake).HAPSU_INSTANCE = "hapsu-other";
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME]);
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME]);
     expect(res.code).toBe(1);
     expect(res.stderr).toContain("Refusing to change the quotas");
     expect(fake.settingsPatches).toEqual([]);
@@ -243,7 +243,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
       fake.namespaces.findIndex((n) => n.class === "QuarantineCounters"),
       1,
     );
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME]);
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME]);
     expect(res.code).toBe(1);
     expect(res.stderr).toContain("hapsu upgrade");
     expect(fake.settingsPatches).toEqual([]);
@@ -252,7 +252,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
   it("refuses when the quotas changed between the first read and the write", async () => {
     const fake = await instance();
     let gets = 0;
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
       fetch: async (input, init) => {
         if (isSettingsGet(input, init) && ++gets === 2)
           liveVars(fake).QUOTA_DAILY_BYTES = "7000000000";
@@ -267,7 +267,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
   it("refuses a settings answer without the marker: no PATCH", async () => {
     const fake = await instance();
     let gets = 0;
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
       fetch: async (input, init) =>
         isSettingsGet(input, init) && ++gets === 2
           ? Response.json({ success: true, errors: [], messages: [], result: { bindings: [] } })
@@ -281,7 +281,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
   it("a failed PATCH is not resent; the values are unchanged: fails and points to hapsu quota show", async () => {
     const fake = await instance();
     let patches = 0;
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
       fetch: async (input, init) => {
         if (!isPatch(input, init)) return fake.fetch(input, init);
         patches++;
@@ -300,7 +300,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
 
   it("a PATCH that answered success but did not land fails the read-back", async () => {
     const fake = await instance();
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
       fetch: async (input, init) =>
         isPatch(input, init)
           ? Response.json({ success: true, errors: [], messages: [], result: {} })
@@ -326,7 +326,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
 
   it("refuses when both reads before the write lack the write-key map: no PATCH, keys kept", async () => {
     const fake = await instance();
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
       fetch: withoutMap(fake, 1, 2),
     });
     expect(res.code).toBe(1);
@@ -338,7 +338,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
 
   it("refuses when only the fresh read before the write lacks the map: no PATCH", async () => {
     const fake = await instance();
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
       fetch: withoutMap(fake, 2, 2),
     });
     expect(res.code).toBe(1);
@@ -348,7 +348,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
 
   it("fails when the read-back after the write lacks the map (partial read-back)", async () => {
     const fake = await instance();
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
       fetch: withoutMap(fake, 3),
     });
     expect(res.code).toBe(1);
@@ -364,7 +364,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
     "an ambiguous 503 whose PATCH lost %s fails, even though the quota landed",
     async (_, lose) => {
       const fake = await instance();
-      const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+      const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
         fetch: async (input, init) => {
           if (!isPatch(input, init)) return fake.fetch(input, init);
           await fake.fetch(input, init);
@@ -383,7 +383,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
 
   it("a successful PATCH that lost the map fails the read-back", async () => {
     const fake = await instance();
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME], {
       fetch: async (input, init) => {
         const r = await fake.fetch(input, init);
         if (isPatch(input, init)) delete liveVars(fake).INGEST_WRITE_KEYS;
@@ -400,7 +400,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
     if (!w) throw new Error("no ingest Worker");
     w.secrets.INGEST_WRITE_KEYS = liveVars(fake).INGEST_WRITE_KEYS as string;
     delete liveVars(fake).INGEST_WRITE_KEYS;
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME]);
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME]);
     expect(res.code, res.stderr).toBe(0);
     expect(w.secrets.INGEST_WRITE_KEYS).toBe(JSON.stringify({ [KEY]: "app" }));
   });
@@ -428,7 +428,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
     const fake = await instance();
     bind(fake);
     const before = structuredClone(fake.workers.get(N.worker.ingest));
-    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME]);
+    const res = await cf(fake, ["quota", "set", "--daily", "1GB", "--name", NAME]);
     expect(res.code).toBe(1);
     expect(res.stderr).toContain("not a plain-text variable; nothing was written");
     expect(fake.settingsPatches).toEqual([]);
@@ -475,12 +475,21 @@ describe("hapsu quota: usage", () => {
   it.each([
     [["quota"], "hapsu quota show"],
     [["quota", "bump", "--name", NAME], 'unknown hapsu quota action "bump"'],
-    [["quota", "set", "--name", NAME], "needs --quota-daily <size> or --quota-hourly <size>"],
-    [["quota", "set", "--quota-daily", "1GB"], "hapsu quota set requires an explicit --name"],
-    [["quota", "show", "--quota-daily", "1GB"], "--quota-daily does not apply to hapsu quota show"],
+    [["quota", "set", "--name", NAME], "needs --daily <size> or --hourly <size>"],
+    [["quota", "set", "--daily", "1GB"], "hapsu quota set requires an explicit --name"],
+    [["quota", "show", "--daily", "1GB"], "--daily does not apply to hapsu quota show"],
+    [
+      ["quota", "set", "--quota-daily", "1GB", "--name", NAME],
+      "--quota-daily does not apply to hapsu quota; use --daily <size>",
+    ],
+    [
+      ["quota", "set", "--quota-hourly", "1GB", "--name", NAME],
+      "--quota-hourly does not apply to hapsu quota; use --hourly <size>",
+    ],
+    [["init", "--name", NAME, "--daily", "1GB"], "--daily does not apply to hapsu init"],
     [["quota", "show", "--dry-run"], "--dry-run does not apply to hapsu quota show"],
     [["quota", "show", "extra"], 'unexpected argument "extra"'],
-    [["quota", "set", "--yes", "--quota-daily", "1GB"], "--yes does not apply to hapsu quota"],
+    [["quota", "set", "--yes", "--daily", "1GB"], "--yes does not apply to hapsu quota"],
   ])("%j exits 2", async (argv, message) => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, argv as string[]);
@@ -496,7 +505,9 @@ describe("hapsu init on an existing instance", () => {
     const before = ingest(fake);
     const res = await cf(fake, ["init", "--name", NAME, "--quota-daily", "1GB"]);
     expect(res.code, res.stderr).toBe(0);
-    expect(res.stderr).toContain(`change them with hapsu quota set --name ${NAME}.`);
+    expect(res.stderr).toContain(
+      `change them with hapsu quota set --daily <size> --hourly <size> --name ${NAME}.`,
+    );
     expect(ingest(fake)).toEqual(before);
   });
 
@@ -507,7 +518,7 @@ describe("hapsu init on an existing instance", () => {
     fake.containerApps.length = 0;
     const res = await cf(fake, ["init", "--name", NAME, "--quota-daily", "1GB"]);
     expect(res.stderr).toContain(
-      `--quota-daily / --quota-hourly do not apply: ${N.worker.ingest} already exists and keeps its variables; change them with hapsu quota set --name ${NAME}.`,
+      `--quota-daily / --quota-hourly do not apply: ${N.worker.ingest} already exists and keeps its variables; change them with hapsu quota set --daily <size> --hourly <size> --name ${NAME}.`,
     );
   });
 });

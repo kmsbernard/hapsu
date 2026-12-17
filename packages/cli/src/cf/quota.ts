@@ -144,7 +144,7 @@ async function runShow(o: QuotaOptions, rawIo: Io): Promise<number> {
       `  hourly  ${describe(loaded.values.hourly_bytes)}`,
       "Over it, ingest answers 429 quota_exceeded.",
       ...perKeyLines(o, loaded.namespace),
-      `Change it: hapsu quota set --quota-daily <size> --quota-hourly <size> --name ${o.names.instance}`,
+      `Change it: hapsu quota set --daily <size> --hourly <size> --name ${o.names.instance}`,
     ].join("\n") + "\n",
   );
   return EXIT_OK;
@@ -167,7 +167,7 @@ function targetProblem(
 
 async function runSet(o: QuotaOptions, rawIo: Io): Promise<number> {
   if (o.dailyBytes === undefined && o.hourlyBytes === undefined)
-    throw new UsageError("hapsu quota set needs --quota-daily <size> or --quota-hourly <size>");
+    throw new UsageError("hapsu quota set needs --daily <size> or --hourly <size>");
   if (o.source === undefined) throw new UsageError("internal: hapsu quota set had no source");
   const worker = o.names.worker.ingest;
   const loaded = await loadIngestQuota(o, rawIo);

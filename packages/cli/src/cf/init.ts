@@ -1437,7 +1437,7 @@ async function applyInit(
   ctx.session.syncFromSnapshot(plan.snapshot);
 
   if (plan.quotaKept && hasQuotaFlags(o)) {
-    const note = `--quota-daily / --quota-hourly do not apply: ${o.names.worker.ingest} already exists and keeps its variables; change them with hapsu quota set --name ${o.names.instance}.`;
+    const note = `--quota-daily / --quota-hourly do not apply: ${o.names.worker.ingest} already exists and keeps its variables; change them with hapsu quota set --daily <size> --hourly <size> --name ${o.names.instance}.`;
     if (o.ui) o.ui.warn(note);
     else ctx.session.progressIo.stderr(`note: ${note}\n`);
   }

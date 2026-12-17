@@ -282,7 +282,7 @@ ${EXIT_STATUS_HELP}
 
 export const QUOTA_HELP = `Usage:
   hapsu quota show [--name <instance>] [--json] [--account-id <id>]
-  hapsu quota set [--quota-daily <size>] [--quota-hourly <size>] [--name <instance>]
+  hapsu quota set [--daily <size>] [--hourly <size>] [--name <instance>]
                   [--dry-run] [--json] [--account-id <id>]
 
 Shows or changes the spend bound of <instance>-ingest: the plain-text Worker variables
@@ -305,9 +305,10 @@ once (pre-v0 limit).
 Options:
   --name <instance>        Instance to inspect or change (hapsu-<label>; optional in TTY, and
                            for show when only one instance is found).
-  --quota-daily <size>     set: per-write-key byte budget per UTC day, as in hapsu init.
-  --quota-hourly <size>    set: per-write-key byte budget per UTC hour. Sizes are bytes or
-                           decimal KB/MB/GB/TB, e.g. 50MB.
+  --daily <size>           set: per-write-key byte budget per UTC day (hapsu init's
+                           --quota-daily, same sizes).
+  --hourly <size>          set: per-write-key byte budget per UTC hour (hapsu init's
+                           --quota-hourly). Sizes are bytes or decimal KB/MB/GB/TB, e.g. 50MB.
   --dry-run                set: show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            set: Hapsu checkout whose ingest config to use (or HAPSU_REPO).
@@ -386,6 +387,8 @@ const OPTIONS = {
   "verify-timeout": { type: "string" },
   "quota-daily": { type: "string" },
   "quota-hourly": { type: "string" },
+  daily: { type: "string" },
+  hourly: { type: "string" },
   "ingest-domain": { type: "string" },
   "mcp-domain": { type: "string" },
   "keep-workers-dev": { type: "boolean" },
@@ -450,7 +453,7 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   status: ["name", "hours", "json", "account-id"],
   webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
   keys: ["name", "key", "yes", "dry-run", "json", "repo", "source", "account-id"],
-  quota: ["name", "quota-daily", "quota-hourly", "dry-run", "json", "repo", "source", "account-id"],
+  quota: ["name", "daily", "hourly", "dry-run", "json", "repo", "source", "account-id"],
   instances: ["json", "account-id"],
   teardown: ["name", "yes", "allow-non-disposable", "dry-run", "json", "repo", "account-id"],
 };
@@ -560,12 +563,16 @@ async function runDeployCommand(
     quotaAction = action as QuotaAction;
     if (positionals[1] !== undefined)
       throw new UsageError(`unexpected argument "${positionals[1]}"`);
+    // hapsu init's names; under quota they are --daily and --hourly (#348).
+    for (const f of ["daily", "hourly"] as const)
+      if (flags[`quota-${f}`] !== undefined)
+        throw new UsageError(`--quota-${f} does not apply to hapsu quota; use --${f} <size>`);
     if (quotaAction === "show") {
-      for (const f of ["quota-daily", "quota-hourly", "dry-run", "repo", "source"] as const)
+      for (const f of ["daily", "hourly", "dry-run", "repo", "source"] as const)
         if (flags[f] !== undefined)
           throw new UsageError(`--${f} does not apply to hapsu quota show`);
-    } else if (flags["quota-daily"] === undefined && flags["quota-hourly"] === undefined) {
-      throw new UsageError("hapsu quota set needs --quota-daily <size> or --quota-hourly <size>");
+    } else if (flags.daily === undefined && flags.hourly === undefined) {
+      throw new UsageError("hapsu quota set needs --daily <size> or --hourly <size>");
     }
   } else if (positionals.length > 0) {
     throw new UsageError(`unexpected argument "${positionals[0]}"`);
@@ -618,11 +625,17 @@ async function runDeployCommand(
   }
 
   const quotaDailyBytes =
-    flags["quota-daily"] !== undefined ? parseSize("quota-daily", flags["quota-daily"]) : undefined;
+    flags["quota-daily"] !== undefined
+      ? parseSize("quota-daily", flags["quota-daily"])
+      : flags.daily !== undefined
+        ? parseSize("daily", flags.daily)
+        : undefined;
   const quotaHourlyBytes =
     flags["quota-hourly"] !== undefined
       ? parseSize("quota-hourly", flags["quota-hourly"])
-      : undefined;
+      : flags.hourly !== undefined
+        ? parseSize("hourly", flags.hourly)
+        : undefined;
 
   const ingestDomain =
     flags["ingest-domain"] !== undefined
