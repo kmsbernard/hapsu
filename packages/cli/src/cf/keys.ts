@@ -9,7 +9,7 @@
  * snippets; `remove <key | key_id>` drops one key and refuses to drop the last. Rotation is
  * add, ship the new key, then remove.
  *
- * `hapsu keys import` is the one-time move for instances made before 0.1.0-rc.6, whose map is
+ * `hapsu keys migrate` is the one-time move for instances made before 0.1.0-rc.6, whose map is
  * a Worker secret that cannot be read back: the operator pastes the map they kept (hidden
  * prompt or stdin, never a flag), each pasted key is checked against the live Worker with an
  * empty batch (stores nothing), and the operator confirms the count, because keys left out of
@@ -41,7 +41,7 @@ import {
   writeWriteKeyMap,
 } from "./write-keys.ts";
 
-export const KEYS_ACTIONS = ["list", "add", "remove", "import"] as const;
+export const KEYS_ACTIONS = ["list", "add", "remove", "migrate"] as const;
 export type KeysAction = (typeof KEYS_ACTIONS)[number];
 
 export interface KeysOptions {
@@ -208,13 +208,13 @@ async function readPastedMap(o: KeysOptions, rawIo: Io, ui: WizardUi | undefined
     : await rawIo.readStdin();
   if (raw.trim() === "") {
     throw new UsageError(
-      `no write-key map given: pipe it on stdin, e.g. hapsu keys import --name ${o.names.instance} --yes < keys.json`,
+      `no write-key map given: pipe it on stdin, e.g. hapsu keys migrate --name ${o.names.instance} --yes < keys.json`,
     );
   }
   return parseWriteKeyMap(raw.trim(), "the pasted map");
 }
 
-async function runImport(
+async function runMigrate(
   o: KeysOptions,
   rawIo: Io,
   redactor: Redactor,
@@ -224,7 +224,7 @@ async function runImport(
   const loaded = await loadIngestKeys(o, rawIo);
   if (loaded.state.kind === "unreadable")
     throw new Error(`the settings of ${worker} could not be read; nothing was changed`);
-  ui?.intro("hapsu keys import");
+  ui?.intro("hapsu keys migrate");
   const pasted = await readPastedMap(o, rawIo, ui);
   for (const key of Object.keys(pasted)) redactor.add("write-key", key);
 
@@ -265,7 +265,7 @@ async function runImport(
   });
   const summary = (written: boolean) =>
     [
-      `${written ? "Imported" : "Would import"} ${added.length} key${added.length === 1 ? "" : "s"} into the ${WRITE_KEYS_BINDING} variable on ${worker} (was: ${previous}).`,
+      `${written ? "Migrated" : "Would migrate"} ${added.length} key${added.length === 1 ? "" : "s"} into the ${WRITE_KEYS_BINDING} variable on ${worker} (was: ${previous}).`,
       ...heldLines(worker, next, written ? "now holds" : "would hold"),
     ].join("\n");
 
@@ -273,7 +273,7 @@ async function runImport(
     if (o.json) rawIo.stdout(`${JSON.stringify(report(false), null, 2)}\n`);
     else
       rawIo.stdout(
-        `Every pasted key is already in ${WRITE_KEYS_BINDING} on ${worker}; nothing to import.\n`,
+        `Every pasted key is already in ${WRITE_KEYS_BINDING} on ${worker}; nothing to migrate.\n`,
       );
     return EXIT_OK;
   }
@@ -303,7 +303,7 @@ async function runImport(
         }
       }
     }
-    const warning = `${worker} holds its write keys in a secret, which cannot be read back. The import replaces it with exactly the pasted map: only the ${added.length} pasted key${added.length === 1 ? "" : "s"} work afterwards, and any key left out of the paste stops working. Every pasted key was accepted by the Worker, but that does not prove the paste holds every key the secret had.`;
+    const warning = `${worker} holds its write keys in a secret, which cannot be read back. The migration replaces it with exactly the pasted map: only the ${added.length} pasted key${added.length === 1 ? "" : "s"} work afterwards, and any key left out of the paste stops working. Every pasted key was accepted by the Worker, but that does not prove the paste holds every key the secret had.`;
     rawIo.stderr(`${warning}\n`);
     if (ui) {
       const confirmed = await ui.confirm({
@@ -315,7 +315,7 @@ async function runImport(
         return EXIT_FAILED;
       }
     } else if (!o.yes) {
-      throw new Error("Re-run with --yes to import.");
+      throw new Error("Re-run with --yes to migrate.");
     }
   }
 
@@ -365,7 +365,7 @@ export function editableMap(
       );
     case "secret":
       throw new Error(
-        `${worker} holds its write keys in a secret (an instance made before 0.1.0-rc.6), which cannot be read back. Run hapsu keys import --name ${names.instance} once first; nothing was changed.`,
+        `${worker} holds its write keys in a secret (an instance made before 0.1.0-rc.6), which cannot be read back. Run hapsu keys migrate --name ${names.instance} once first; nothing was changed.`,
       );
     case "unreadable":
       throw new Error(`the settings of ${worker} could not be read; nothing was changed`);
@@ -570,8 +570,8 @@ export async function runKeys(o: KeysOptions, rawIo: Io): Promise<number> {
         return await runAdd(o, rawIo, ui);
       case "remove":
         return await runRemove(o, rawIo, redactor, ui);
-      case "import":
-        return await runImport(o, rawIo, redactor, ui);
+      case "migrate":
+        return await runMigrate(o, rawIo, redactor, ui);
     }
   } catch (err) {
     if (err instanceof CancelledError) {

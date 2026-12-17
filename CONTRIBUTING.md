@@ -21,7 +21,7 @@ No Cloudflare account or vendor credentials are needed to build the repo or pass
 | Path | What lives here |
 |---|---|
 | `apps/ingest/` | Public collector Worker (`hapsu-ingest`): Segment, PostHog, Mixpanel, and RevenueCat adapters, row validation, and `WriteKeyQuota` / `QuarantineCounters` Durable Objects. |
-| `apps/mcp/` | Private Remote MCP Worker (`hapsu-mcp`): 10 read-only MCP tools, SQL static guard, `EXPLAIN` scan ceiling, Basin SQL client, and MCP Apps UI views. |
+| `apps/mcp/` | Private Remote MCP Worker (`hapsu-mcp`): the read-only MCP tools, SQL static guard, `EXPLAIN` scan ceiling, Basin SQL client, and MCP Apps UI views. |
 | `apps/jobs/` | Private scheduled/on-demand Worker (`hapsu-jobs`) + Python PyIceberg container (`apps/jobs/container/`) for weekly TTL, GDPR batch deletion, and remote PostHog history import. |
 | `packages/cli/` | The `hapsu` CLI (`init`, `auth`, `status`, `upgrade`, `webhook`, `import`, `queue-delete-user`, `tool`, `teardown`). |
 | `packages/core/` | Shared normalization, time-invariant, and validation utilities. |

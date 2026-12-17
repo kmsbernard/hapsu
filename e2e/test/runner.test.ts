@@ -37,6 +37,8 @@ interface HarnessOverrides {
   ingestStatus?: number;
   visibilityTimeout?: boolean;
   guardBypassed?: boolean;
+  /** list_projects answers without the run's project. */
+  projectMissing?: boolean;
   ttlTableStatus?: string;
   gdprWorkflowStatus?: "complete" | "errored";
   gdprCompactionRestored?: boolean;
@@ -464,6 +466,22 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             query: { bytes_scanned: 2048, files_scanned: 2, elapsed_ms: 120 },
           });
         }
+        if (tool === "list_projects") {
+          const rows = [
+            ["other", 3, "2026-11-01T00:00:00Z", "2026-11-28T00:00:00Z"],
+            ...(overrides.projectMissing
+              ? []
+              : [["e2e", 7, "2026-11-29T19:17:00Z", "2026-11-29T19:19:00Z"]]),
+          ];
+          return mcpToolRes({
+            ok: true,
+            tool: "list_projects",
+            columns: ["project_id", "approx_rows", "oldest_ingest_ts", "latest_ingest_ts"],
+            rows,
+            row_count: rows.length,
+            query: { bytes_scanned: 1024, files_scanned: 1, elapsed_ms: 60 },
+          });
+        }
         if (tool === "resolve_identity") {
           const id = String(args.id ?? "");
           const linked = id.includes("-seg-")
@@ -867,6 +885,19 @@ describe("runE2e", () => {
     expect(report.failed_stages).toEqual(["mcp_checks"]);
     expect(report.stages.find((s) => s.id === "cleanup_ttl")?.status).toBe("pass");
     expect(report.stages.find((s) => s.id === "cleanup_gdpr")?.status).toBe("pass");
+    expect(report.stages.find((s) => s.id === "cf_teardown")?.status).toBe("pass");
+  });
+
+  it("fails mcp_checks if list_projects does not list the run's project (#334)", async () => {
+    const h = makeHarness({ projectMissing: true });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["mcp_checks"]);
+    const check = report.stages
+      .find((s) => s.id === "mcp_checks")
+      ?.checks.find((c) => c.name === "list_projects_includes_project");
+    expect(check?.ok).toBe(false);
     expect(report.stages.find((s) => s.id === "cf_teardown")?.status).toBe("pass");
   });
 

@@ -69,7 +69,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     run: webhookCommand,
   },
   keys: {
-    summary: "Manage the ingest Worker's write keys (list, add, remove, import)",
+    summary: "Manage the ingest Worker's write keys (list, add, remove, migrate)",
     help: KEYS_HELP,
     run: keysCommand,
   },

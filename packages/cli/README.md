@@ -87,7 +87,7 @@ The Mixpanel importer was measured live on a Mixpanel test project and is tested
 ### Querying & GDPR Deletion
 
 ```bash
-# List or call any of the 10 read-only MCP tools directly from your terminal
+# List or call any of the read-only MCP tools directly from your terminal
 npx @hapsu/cli@next tool list --pretty
 npx @hapsu/cli@next tool call get_schema --pretty
 

@@ -234,7 +234,7 @@ export const KEYS_HELP = `Usage:
   hapsu keys list [--name <instance>] [--json] [--account-id <id>]
   hapsu keys add <project> [--name <instance>] [--key <write key>] [--dry-run] [--json]
   hapsu keys remove <key | key_id> [--name <instance>] [--yes] [--dry-run] [--json]
-  hapsu keys import [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
+  hapsu keys migrate [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
 
 Manages the write keys of <instance>-ingest: the plain-text Worker variable INGEST_WRITE_KEYS,
 a JSON map {"<write key>": "<project id>"}. A write key ships inside client apps, so it is not
@@ -249,7 +249,7 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            more than one key is refused. Apps still sending it are refused (401 for Segment
            and PostHog; Mixpanel answers 200 with status 0, "invalid token"). The last key is
            never removed. Asks first (--yes without a terminal).
-  import   One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
+  migrate  One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
            that cannot be read back. Build the map {"<write key>":"<project>"} from what
            hapsu init printed (the write key and project; credentials.write_key and project
            with --json) and add every other key the secret holds, then paste it (hidden
@@ -258,7 +258,7 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            pasted map replaces the secret: any key left out of the paste stops working, and
            passing checks do not prove the paste is complete. You confirm (--yes without a
            terminal).
-           On an instance that already has the variable, import only adds the pasted keys.
+           On an instance that already has the variable, migrate only adds the pasted keys.
 
 Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
 concurrent changes to the map are not detected (pre-v0 limit).
@@ -271,7 +271,7 @@ Options:
   --key <write key>        add: register this key instead of generating one: 8 to 128
                            characters of A-Z a-z 0-9 . _ ~ + / = - (use --key=-abc for a
                            key that starts with a dash).
-  -y, --yes                Do not prompt (required without a terminal for remove and import).
+  -y, --yes                Do not prompt (required without a terminal for remove and migrate).
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
@@ -548,6 +548,9 @@ export const statusCommand = (args: readonly string[], io: Io): Promise<number> 
   runDeployCommand("status", args, io);
 export const webhookCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("webhook", args, io);
+const KEYS_IMPORT_RENAMED =
+  'unknown hapsu keys action "import" (renamed; use hapsu keys migrate. hapsu import is the history import)';
+
 export const keysCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("keys", args, io);
 export const mcpTokenCommand = (args: readonly string[], io: Io): Promise<number> =>
@@ -566,6 +569,9 @@ async function runDeployCommand(
   args: readonly string[],
   io: Io,
 ): Promise<number> {
+  // The renamed action is refused before argument parsing and help, so `hapsu keys import`
+  // exits 2 naming `hapsu keys migrate` whatever flags follow it (#347).
+  if (sub === "keys" && args[0] === "import") throw new UsageError(KEYS_IMPORT_RENAMED);
   let parsed: ReturnType<
     typeof parseArgs<{ args: string[]; options: typeof OPTIONS; allowPositionals: true }>
   >;
@@ -576,6 +582,7 @@ async function runDeployCommand(
   }
   const { values: flags, positionals } = parsed;
   const helpText = COMMAND_HELP[sub];
+  if (sub === "keys" && positionals[0] === "import") throw new UsageError(KEYS_IMPORT_RENAMED);
   if (flags.help || (positionals.length === 1 && positionals[0] === "help")) {
     io.stdout(helpText);
     return EXIT_OK;
