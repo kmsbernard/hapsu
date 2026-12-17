@@ -110,8 +110,9 @@ Options:
   --disposable             Generate a disposable instance with a random label and mark
                            _hapsu/instance.json disposable: true (for CI / automated runs).
   --project <id>           project_id the first write key maps to (default: default).
-  --single-token           Reuse the deploy token as data and SQL token (stored in the
-                           sinks, MCP and jobs Workers). Without it HAPSU_DATA_TOKEN is
+  --single-token           Reuse the deploy token as data token (stored in the sinks,
+                           catalog maintenance and jobs Worker) and, unless HAPSU_SQL_TOKEN
+                           is set, as SQL token (MCP Worker). Without it HAPSU_DATA_TOKEN is
                            required (or created interactively in a terminal). Replacing
                            it later is a manual update in several places (operations guide).
   --ingest-domain <host>   Attach a Worker Custom Domain to <instance>-ingest (e.g.

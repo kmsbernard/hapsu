@@ -298,7 +298,8 @@ async function verifyAndRecoverStoredToken(opts: {
     : formatShortAccountId(opts.accountId);
   const hasSingleToken = (opts.singleTokenInstances?.length ?? 0) > 0;
   const rotationNote = hasSingleToken
-    ? `Warning: ${opts.singleTokenInstances?.join(", ")} used --single-token, so its Pipelines sinks, catalog maintenance, MCP Worker and jobs Worker hold this same token and are already failing. \`hapsu init\` does not replace it there; see ${SINGLE_TOKEN_RUNBOOK_URL}.`
+    ? // config.json records only the instance names, not which token each one got at init.
+      `Warning: ${opts.singleTokenInstances?.join(", ")} used --single-token. If created with this saved deploy token, its Pipelines sinks, catalog maintenance and jobs Worker hold it (and the MCP Worker, unless a separate SQL token was used) and are already failing. \`hapsu init\` does not replace it there; see ${SINGLE_TOKEN_RUNBOOK_URL}.`
     : "Replacing your deploy token does not interrupt live Workers or data ingestion (separate-token mode).";
 
   if (opts.nonInteractive || !opts.ui) {

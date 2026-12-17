@@ -322,11 +322,11 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
 
 ### 4. R2 Data / Catalog Token (`HAPSU_DATA_TOKEN`) — Multi-Location Update
 
-`hapsu init` stores `HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) in the places below. On an instance made with `--single-token`, the deploy token (`CLOUDFLARE_API_TOKEN`) is that data token, so the deploy token itself is in all of these places:
+`hapsu init` stores `HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) in the places below. On an instance made with `--single-token`, the data token is the deploy token that `hapsu init` ran with: `CLOUDFLARE_API_TOKEN` if it was set, otherwise the token saved by `hapsu auth login`. That deploy token is then in the first three places, and also in the MCP Worker unless a separate `HAPSU_SQL_TOKEN` was set. A deploy token you saved later, or one that differs from the one init used, is not in any of them.
 
 | Where | Set by `hapsu init` as |
 |---|---|
-| Pipelines sinks `<instance>_events_sink` and `<instance>_identity_edges_sink` | `--catalog-token` when the sink is created |
+| Pipelines sinks `<prefix>_events_sink` and `<prefix>_identity_edges_sink`, where `<prefix>` is the instance name with `-` replaced by `_` (for `hapsu-demo`: `hapsu_demo_events_sink`, `hapsu_demo_identity_edges_sink`) | `--catalog-token` when the sink is created |
 | Basin Catalog maintenance (compaction and snapshot expiration) on bucket `<instance>` | `--token` when maintenance is enabled |
 | `HAPSU_CATALOG_TOKEN` on `<instance>-jobs` | Worker secret |
 | `BASIN_SQL_TOKEN` on `<instance>-mcp`, when no separate `HAPSU_SQL_TOKEN` was given at init | Worker secret |

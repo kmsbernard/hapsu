@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { CloudflareApi } from "../src/cf/api.ts";
 import {
@@ -46,11 +47,23 @@ import type { WizardUi } from "../src/cf/ui.ts";
 import { Redactor, UsageError } from "../src/io.ts";
 import {
   CF_ACCOUNT as ACCOUNT,
+  DATA_TOKEN,
   FakeCloudflare,
   S3,
+  SQL_TOKEN,
   DEPLOY_TOKEN as TOKEN,
 } from "./fake-cloudflare.ts";
 import { fakeIo, NOW, run } from "./helpers.ts";
+
+const REPO = fileURLToPath(new URL("../../..", import.meta.url));
+
+/** The B3 warning for a recorded --single-token instance (#331), qualified and with the runbook link. */
+function SINGLE_TOKEN_WARNING(instance: string): string {
+  return (
+    `Warning: ${instance} used --single-token. If created with this saved deploy token, its Pipelines sinks, catalog maintenance and jobs Worker hold it (and the MCP Worker, unless a separate SQL token was used) and are already failing. ` +
+    `\`hapsu init\` does not replace it there; see ${SINGLE_TOKEN_RUNBOOK_URL}.`
+  );
+}
 
 function addBucket(cf: FakeCloudflare, name: string, disposable = false): void {
   cf.buckets.set(name, new Set());
@@ -763,14 +776,69 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("--single-token");
     expect(res.stderr).toContain("hapsu-eval123456");
-    // #331: name every place that holds the token, say init does not replace it, link the runbook.
-    expect(res.stderr).toContain(
-      "hapsu-eval123456 used --single-token, so its Pipelines sinks, catalog maintenance, MCP Worker and jobs Worker hold this same token and are already failing. `hapsu init` does not replace it there; see " +
-        SINGLE_TOKEN_RUNBOOK_URL,
-    );
+    // #331: config.json does not say which token an instance got, so the warning is qualified.
+    expect(res.stderr).toContain(SINGLE_TOKEN_WARNING("hapsu-eval123456"));
     expect(SINGLE_TOKEN_RUNBOOK_URL).toMatch(
       /docs\/guides\/operations\.md#4-r2-data--catalog-token-hapsu_data_token--multi-location-update$/,
     );
+    expect(res.stderr).not.toContain("hapsu init --name");
+  });
+
+  // #331 false positives: init recorded --single-token, but the saved token is not (all) what the
+  // Workers hold. The warning must stay qualified rather than claim every place holds it.
+  it.each([
+    {
+      setup: "saved deploy token with a separate HAPSU_SQL_TOKEN",
+      env: { HAPSU_SQL_TOKEN: SQL_TOKEN },
+      jobs: TOKEN,
+      mcp: SQL_TOKEN,
+    },
+    {
+      setup: "a different CLOUDFLARE_API_TOKEN at init",
+      env: { CLOUDFLARE_API_TOKEN: DATA_TOKEN },
+      jobs: DATA_TOKEN,
+      mcp: DATA_TOKEN,
+    },
+  ])("B3: --single-token warning stays qualified after init with $setup", async (row) => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
+    const cf = new FakeCloudflare();
+    const name = "hapsu-t1abc123";
+    const names = instanceNames(name);
+    let counter = 0;
+    const init = await run(["init", "--name", name, "--single-token"], {
+      env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, ...row.env },
+      fetch: cf.fetch,
+      cf: {
+        keychain: kc,
+        configDir: dir,
+        wrangler: () => cf.wrangler(),
+        dockerAvailable: async () => true,
+        randomBytes: (n) => Uint8Array.from({ length: n }, () => (counter++ * 37 + 11) % 256),
+        cwd: REPO,
+        s3Endpoint: S3,
+      },
+    });
+    expect(init.code, init.stderr).toBe(0);
+    expect(cf.workers.get(names.worker.jobs)?.secrets.HAPSU_CATALOG_TOKEN).toBe(row.jobs);
+    expect(cf.workers.get(names.worker.mcp)?.secrets.BASIN_SQL_TOKEN).toBe(row.mcp);
+    expect(
+      loadConfig({}, { overrideDir: dir }).config.accounts[ACCOUNT]?.singleTokenInstances,
+    ).toEqual([name]);
+
+    const revokedFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ success: true, result: { status: "expired" } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    const res = await run(["status", "--name", name], {
+      fetch: revokedFetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain(SINGLE_TOKEN_WARNING(name));
     expect(res.stderr).not.toContain("hapsu init --name");
   });
 
