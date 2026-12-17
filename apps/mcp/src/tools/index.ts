@@ -3,6 +3,7 @@ import { getSchemaTool } from "./get-schema.ts";
 import { getStatusTool } from "./get-status.ts";
 import { getUserTimelineTool } from "./get-user-timeline.ts";
 import { listEventsTool } from "./list-events.ts";
+import { listProjectsTool } from "./list-projects.ts";
 import { listPropertyKeysTool } from "./list-property-keys.ts";
 import { metricTimeseriesTool } from "./metric-timeseries.ts";
 import { ToolRegistry } from "./registry.ts";
@@ -21,9 +22,13 @@ export const V0_TOOLS: readonly ToolDefinition[] = [
   runSqlTool,
 ];
 
-/** All registered tools (baseline + MCP Apps interactive tools, brief 2026-12-05 amendment). */
+/**
+ * All registered tools: baseline, MCP Apps interactive tools (brief 2026-12-05 amendment) and
+ * list_projects (#334, outside V0_TOOLS: it has no recorded golden).
+ */
 export const ALL_TOOLS: readonly ToolDefinition[] = [
   ...V0_TOOLS,
+  listProjectsTool,
   renderChartTool,
   getUserTimelineTool,
   metricTimeseriesTool,

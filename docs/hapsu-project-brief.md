@@ -97,7 +97,7 @@ hapsu-mcp   private Worker          hapsu-jobs   Cron → Workflows → Containe
 | 6.2 | Adapters: Segment, PostHog, webhook sources, common rules, error responses, contract tests | [spec/6.2-adapter-layer.md](./spec/6.2-adapter-layer.md) |
 | 6.3 | Canonical schema: time decision table, `event_id`, `events` (30 columns + `__ingest_ts`), mapping tables, `identity_edges` (9 columns) | [spec/6.3-event-schema.md](./spec/6.3-event-schema.md) |
 | 6.4 | Storage, `hapsu-jobs` (TTL, GDPR, import), query engine and SQL guardrails | [spec/6.4-storage-jobs-query.md](./spec/6.4-storage-jobs-query.md) |
-| 6.5 | Remote MCP: layering, the 10 tools, MCP Apps views | [spec/6.5-remote-mcp.md](./spec/6.5-remote-mcp.md) |
+| 6.5 | Remote MCP: layering, the 11 tools, MCP Apps views | [spec/6.5-remote-mcp.md](./spec/6.5-remote-mcp.md) |
 | 6.6 | Deployment and upgrade through the `hapsu` CLI | [spec/6.6-deployment.md](./spec/6.6-deployment.md) |
 | 6.7 | Security, privacy settings, observability, portability | [spec/6.7-non-functional.md](./spec/6.7-non-functional.md) |
 | 6.8 | Known risks, monthly cost table, scale triggers, Day 0 and PoC 1–5 criteria | [spec/6.8-cost-and-gates.md](./spec/6.8-cost-and-gates.md) |

@@ -17,6 +17,7 @@ import {
   firstEdgeCte,
   INGEST_LOOKBACK_MS,
   INGEST_TS,
+  noRowsForProjectWarning,
   personRowsSql,
   projectFilter,
   projectIdField,
@@ -288,6 +289,10 @@ export const funnelTool = defineTool({
     // The funnel counts people only; say how many shared-ID step-1 events that left out (#252).
     let sharedEventsExcluded: number | null = null;
     const warnings: Issue[] = [...result.warnings];
+    const project = effectiveProject(input, ctx);
+    if (project !== undefined && (stepStats[0]?.users ?? 0) === 0) {
+      warnings.push(noRowsForProjectWarning(input, project));
+    }
     const shared = await runToolQuery("funnel", ctx, funnelSharedSql(ctx, input));
     if (shared.ok) {
       const at = columnNames(shared.result).indexOf("shared_events");

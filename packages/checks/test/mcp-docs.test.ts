@@ -88,7 +88,7 @@ function operationsCache(): Map<string, number | null> {
 describe("MCP tool names and cache TTLs", () => {
   it("matches spec 6.5 and the operations guide to ALL_TOOLS", () => {
     const code = toolsFromCode();
-    expect(code).toHaveLength(10);
+    expect(code).toHaveLength(11);
     expect(toolsFromSpec()).toEqual(code);
 
     const documented = operationsCache();

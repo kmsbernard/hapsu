@@ -16,6 +16,7 @@ editUrl: false
 | `list_property_keys` | 15 minutes |  |
 | `resolve_identity` | 5 minutes |  |
 | `run_sql` | not cached |  |
+| `list_projects` | 5 minutes |  |
 | `render_chart` | not cached | `chart` |
 | `get_user_timeline` | 5 minutes | `timeline` |
 | `metric_timeseries` | 10 minutes | `timeseries` |
@@ -88,6 +89,14 @@ Runs one read-only SELECT on the events and identity_edges tables (Basin SQL, Da
 |---|---|---|---|
 | `sql` | string | yes | One read-only SELECT or WITH ... SELECT statement. (1-20000 characters) |
 | `format` | `"rows"` \| `"tsv"` | no | rows: columns + JSON row arrays (default). tsv: one tab-separated string, fewer tokens. (default `"rows"`) |
+
+## list_projects
+
+Lists the project_ids that have event rows in the retained range (the last 372 days by __ingest_ts), most recently ingested first, with an approximate row count (COUNT(*), at-least-once duplicates included) and the oldest and latest __ingest_ts. data.default_project_id is the server's DEFAULT_PROJECT_ID (null when unset). Use it to find the project_id to pass to the other tools, or when a filtered result is unexpectedly empty. A project whose write key exists but has never received an event is not listed.
+
+**Cache:** 5 minutes
+
+No input.
 
 ## render_chart
 
