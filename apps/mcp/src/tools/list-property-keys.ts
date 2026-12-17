@@ -9,6 +9,7 @@ import {
   effectiveProject,
   eventKindField,
   INGEST_TS,
+  noRowsForProjectWarning,
   projectFilter,
   projectIdField,
 } from "./common.ts";
@@ -87,6 +88,11 @@ export const listPropertyKeysTool = defineTool({
       input.column,
     );
     const notes: string[] = [];
+    const project = effectiveProject(input, ctx);
+    const warnings =
+      project !== undefined && inference.sampledRows === 0
+        ? [...result.warnings, noRowsForProjectWarning(input, project)]
+        : result.warnings;
     if (inference.sampledRows === 0) {
       notes.push(
         `No ${input.event_name} rows in the last ${input.days} days. Check the spelling with list_events or raise days.`,
@@ -118,7 +124,7 @@ export const listPropertyKeysTool = defineTool({
         unparseable_rows: inference.unparseableRows,
         null_rows: inference.nullRows,
       },
-      warnings: result.warnings,
+      warnings,
       notes,
       query: executedQuery(result),
     });
