@@ -146,6 +146,31 @@ export async function stageMcp(ctx: E2eContext): Promise<boolean> {
       detail: `events=${evStat?.approxRows ?? 0}, identity_edges=${edStat?.approxRows ?? 0}`,
     });
 
+    // 4b'. list_projects lists this run's project (#334)
+    const projectsRes = await callMcpTool(
+      deps.fetch,
+      active.mcpUrl,
+      active.mcpToken,
+      "list_projects",
+      {},
+    );
+    const projectCols = projectsRes.envelope?.columns ?? [];
+    const projectIdx = projectCols.indexOf("project_id");
+    const projectRowsIdx = projectCols.indexOf("approx_rows");
+    const listed = (projectsRes.envelope?.rows ?? []).find(
+      (row) => String(row[projectIdx] ?? "") === active.project,
+    );
+    const listedRows = listed ? (toNumber(listed[projectRowsIdx]) ?? 0) : 0;
+    checks.push({
+      name: "list_projects_includes_project",
+      ok:
+        projectsRes.status === 200 &&
+        projectsRes.envelope?.ok === true &&
+        listed !== undefined &&
+        listedRows >= fixture.expectedEvents.length,
+      detail: `listed=${listed !== undefined}, approx_rows=${listedRows}, projects=${projectsRes.envelope?.rows?.length ?? 0}`,
+    });
+
     // 4c. run_sql verifies every sent event (Segment + PostHog + JSON getters + metrics)
     const eventIdList = fixture.expectedEvents.map((e) => sqlString(e.event_id)).join(", ");
     const querySql =

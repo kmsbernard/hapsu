@@ -23,6 +23,7 @@ import {
   firstEdgeCte,
   INGEST_LOOKBACK_MS,
   INGEST_TS,
+  noRowsForProjectWarning,
   personRowsSql,
   projectFilter,
   projectIdField,
@@ -392,6 +393,10 @@ export const metricTimeseriesTool = defineTool({
     const idxVal = cols.indexOf("value");
 
     const warnings: Issue[] = [...result.warnings];
+    const project = effectiveProject(input, ctx);
+    if (project !== undefined && result.rows.length === 0) {
+      warnings.push(noRowsForProjectWarning(input, project));
+    }
     const notes: string[] = [];
 
     // active_users counts people only; say how many shared-ID events that left out (#252).

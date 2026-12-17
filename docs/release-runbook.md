@@ -218,7 +218,7 @@ Check:
      - Mixpanel, React Native, pure-JS mode (Expo Go): `mixpanel-react-native` 4.1.1
      - RevenueCat webhook: a signed delivery on `POST /webhooks/revenuecat` is stored
      <!-- hapsu:m3-sources:end -->
-   - Query all 10 Remote MCP tools
+   - Query every Remote MCP tool (`hapsu tool list` shows them)
    - `npx @hapsu/cli@0.1.0-rc.5 upgrade --name <instance> --source package`
    - `npx @hapsu/cli@0.1.0-rc.5 teardown --name <instance>` (confirm 0 leftovers)
 4. **Publish stable `v0.1.0` tag**:

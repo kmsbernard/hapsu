@@ -2,7 +2,7 @@
  * The ingest Worker's write-key map (issue #320): `INGEST_WRITE_KEYS`, a JSON object
  * `{"<write key>": "<project id>"}` held as a plain-text Worker variable so the CLI can read
  * it back. Instances made before 0.1.0-rc.6 hold the same JSON in a Worker secret of the same
- * name until `hapsu keys import`; the Worker reads `env.INGEST_WRITE_KEYS` either way.
+ * name until `hapsu keys migrate`; the Worker reads `env.INGEST_WRITE_KEYS` either way.
  *
  * A variable survives `wrangler deploy` only with `--keep-vars`, so every redeploy of an
  * existing ingest Worker passes it (deploy.ts refuses otherwise), and every change to the map

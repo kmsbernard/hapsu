@@ -1,5 +1,5 @@
 // `hapsu keys` (issue #320): list, add and remove on the plain-text INGEST_WRITE_KEYS variable,
-// none of which loses another key; and `import`, the one-time move of a legacy secret to the
+// none of which loses another key; and `migrate`, the one-time move of a legacy secret to the
 // variable, additive on an instance that already has the variable.
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -92,12 +92,12 @@ function expectNoKey(text: string, keys = [MOBILE, WEB, EXTRA]) {
   for (const k of keys) expect(text).not.toContain(k);
 }
 
-describe("hapsu keys import: legacy secret to variable", () => {
+describe("hapsu keys migrate: legacy secret to variable", () => {
   it("replaces the secret with the pasted map, keeps every other binding, and prints no key", async () => {
     const legacy = { [MOBILE]: "app", [WEB]: "web" };
     const fake = await instance("secret", legacy);
     const before = others(fake);
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], {
       stdin: `${JSON.stringify(legacy)}\n`,
     });
     expect(res.code, res.stderr).toBe(0);
@@ -115,7 +115,7 @@ describe("hapsu keys import: legacy secret to variable", () => {
     });
     // Each pasted key was checked with an empty batch: nothing was stored.
     expect(fake.ingestEvents).toEqual([]);
-    expect(res.stdout).toContain("Imported 2 keys");
+    expect(res.stdout).toContain("Migrated 2 keys");
     expect(res.stdout).toContain("(was: secret)");
     expect(res.stdout).toContain(`${N.worker.ingest} now holds 2 keys:`);
     expect(res.stdout).toMatch(new RegExp(`hk_mobi…\\s+app\\s+key_id ${writeKeyId(MOBILE)}`));
@@ -131,7 +131,7 @@ describe("hapsu keys import: legacy secret to variable", () => {
   it("refuses a pasted key the live Worker does not accept, and changes nothing", async () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
     const before = structuredClone(fake.workers.get(N.worker.ingest));
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], {
       stdin: JSON.stringify({ [MOBILE]: "app", [WEB]: "web" }),
     });
     expect(res.code).toBe(1);
@@ -145,7 +145,7 @@ describe("hapsu keys import: legacy secret to variable", () => {
   it("needs --yes without a terminal, because keys left out of the paste stop working", async () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
     const before = structuredClone(fake.workers.get(N.worker.ingest));
-    const res = await cf(fake, ["keys", "import", "--name", NAME], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME], {
       stdin: JSON.stringify({ [MOBILE]: "app" }),
     });
     expect(res.code).toBe(1);
@@ -157,7 +157,7 @@ describe("hapsu keys import: legacy secret to variable", () => {
   it("interactive: hidden prompt, then a declined confirmation changes nothing", async () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
     const before = structuredClone(fake.workers.get(N.worker.ingest));
-    const res = await cf(fake, ["keys", "import", "--name", NAME], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME], {
       interactive: true,
       stderrIsTty: true,
       answers: [JSON.stringify({ [MOBILE]: "app" }), "n"],
@@ -170,7 +170,7 @@ describe("hapsu keys import: legacy secret to variable", () => {
 
   it("interactive: a confirmed import writes the variable", async () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
-    const res = await cf(fake, ["keys", "import", "--name", NAME], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME], {
       interactive: true,
       stderrIsTty: true,
       answers: [JSON.stringify({ [MOBILE]: "app" }), "y"],
@@ -183,7 +183,7 @@ describe("hapsu keys import: legacy secret to variable", () => {
   it("--dry-run writes nothing and sends no probe", async () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
     const before = structuredClone(fake.workers.get(N.worker.ingest));
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--dry-run", "--json"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--dry-run", "--json"], {
       stdin: JSON.stringify({ [MOBILE]: "app" }),
     });
     expect(res.code, res.stderr).toBe(0);
@@ -197,22 +197,23 @@ describe("hapsu keys import: legacy secret to variable", () => {
   });
 
   it.each([
-    ["empty input", "", "no write-key map given"],
-    ["not JSON", "hk_mobile", "is not valid JSON"],
-    ["empty map", "{}", "has no keys"],
-  ])("refuses %s as a usage error", async (_, stdin, message) => {
+    ["empty input (usage error)", "", 2, "no write-key map given"],
+    ["not JSON", "hk_mobile", 1, "is not valid JSON"],
+    ["an empty map", "{}", 1, "has no keys"],
+  ])("refuses %s with exit %i and no write", async (_, stdin, code, message) => {
     const fake = await instance("secret", { [MOBILE]: "app" });
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], { stdin });
-    expect(res.code).not.toBe(0);
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], { stdin });
+    expect(res.code).toBe(code);
+    expect(fake.settingsPatches).toEqual([]);
     expect(res.stderr).toContain(message);
     expect(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS).toBeDefined();
   });
 });
 
-describe("hapsu keys import: instance that already has the variable", () => {
+describe("hapsu keys migrate: instance that already has the variable", () => {
   it("only adds: existing keys stay byte-identical, the pasted new key is added", async () => {
     const fake = await instance("variable", { [MOBILE]: "app", [WEB]: "web" });
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--json"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--json"], {
       stdin: JSON.stringify({ [MOBILE]: "app", [EXTRA]: "web" }),
     });
     expect(res.code, res.stderr).toBe(0);
@@ -237,17 +238,17 @@ describe("hapsu keys import: instance that already has the variable", () => {
 
   it("writes nothing when every pasted key is already there", async () => {
     const fake = await instance("variable", { [MOBILE]: "app" });
-    const res = await cf(fake, ["keys", "import", "--name", NAME], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME], {
       stdin: JSON.stringify({ [MOBILE]: "app" }),
     });
     expect(res.code, res.stderr).toBe(0);
-    expect(res.stdout).toContain("nothing to import");
+    expect(res.stdout).toContain("nothing to migrate");
     expect(fake.settingsPatches).toEqual([]);
   });
 
   it("refuses a key that maps to another project", async () => {
     const fake = await instance("variable", { [MOBILE]: "app" });
-    const res = await cf(fake, ["keys", "import", "--name", NAME], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME], {
       stdin: JSON.stringify({ [MOBILE]: "web" }),
     });
     expect(res.code).toBe(1);
@@ -262,7 +263,7 @@ describe("hapsu keys: guards", () => {
     const fake = await instance("variable", { [MOBILE]: "app" });
     (fake.workers.get(N.worker.ingest)?.config.vars as Record<string, string>).HAPSU_INSTANCE =
       "hapsu-other";
-    const res = await cf(fake, ["keys", "import", "--name", NAME], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME], {
       stdin: JSON.stringify({ [EXTRA]: "app" }),
     });
     expect(res.code).toBe(1);
@@ -276,7 +277,7 @@ describe("hapsu keys: guards", () => {
       fake.namespaces.findIndex((n) => n.class === "QuarantineCounters"),
       1,
     );
-    const res = await cf(fake, ["keys", "import", "--name", NAME], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME], {
       stdin: JSON.stringify({ [EXTRA]: "app" }),
     });
     expect(res.code).toBe(1);
@@ -285,13 +286,13 @@ describe("hapsu keys: guards", () => {
   });
 
   it.each([
-    [["keys"], 2, "hapsu keys import"],
+    [["keys"], 2, "hapsu keys migrate"],
     [["keys", "rotate", "--name", NAME], 2, 'unknown hapsu keys action "rotate"'],
-    [["keys", "import"], 2, "hapsu keys import requires an explicit --name"],
+    [["keys", "migrate"], 2, "hapsu keys migrate requires an explicit --name"],
     [
-      ["keys", "import", "--name", NAME, "--key", "x"],
+      ["keys", "migrate", "--name", NAME, "--key", "x"],
       2,
-      "--key does not apply to hapsu keys import",
+      "--key does not apply to hapsu keys migrate",
     ],
     [["keys", "add", "--name", NAME], 2, "usage: hapsu keys add <project>"],
     [["keys", "remove", "--name", NAME], 2, "usage: hapsu keys remove <key | key_id>"],
@@ -309,10 +310,49 @@ describe("hapsu keys: guards", () => {
   });
 });
 
-describe("hapsu keys import: review fixes (#322)", () => {
+describe("hapsu keys import: renamed to migrate (#347)", () => {
+  it.each([
+    [["keys", "import"]],
+    [["keys", "import", "--name", NAME, "--yes"]],
+    [["keys", "import", "--name", NAME, "--dry-run", "--json"]],
+    [["keys", "import", "--help"]],
+    [["keys", "import", "-h"]],
+    [["keys", "import", "--name", NAME, "--yes", "--help"]],
+    [["keys", "--name", NAME, "import", "--help"]],
+    [["keys", "import", "--name"]],
+    [["keys", "import", "--bogus"]],
+  ])("%j is a usage error naming hapsu keys migrate, before any request", async (argv) => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, argv as string[], { stdin: JSON.stringify({ [EXTRA]: "app" }) });
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain('unknown hapsu keys action "import"');
+    expect(res.stderr).toContain("hapsu keys migrate");
+    expect(fake.api).toEqual([]);
+    expect(fake.settingsPatches).toEqual([]);
+  });
+
+  it("hapsu help keys lists migrate and not import", async () => {
+    const res = await run(["help", "keys"]);
+    expect(res.stdout).toContain("hapsu keys migrate [--name <instance>]");
+    expect(res.stdout).toContain("required without a terminal for remove and migrate");
+    expect(res.stdout).not.toMatch(/\bimport\b/);
+  });
+
+  it.each([
+    [["keys", "--help"]],
+    [["keys", "migrate", "--help"]],
+    [["keys", "add", "import", "--help"]],
+  ])("%j still prints the keys help", async (argv) => {
+    const res = await run(argv as string[]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("hapsu keys migrate [--name <instance>]");
+  });
+});
+
+describe("hapsu keys migrate: review fixes (#322)", () => {
   it("says the import replaces the secret with exactly the pasted map, also with --yes", async () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], {
       stdin: JSON.stringify({ [MOBILE]: "app" }),
     });
     expect(res.code, res.stderr).toBe(0);
@@ -327,7 +367,7 @@ describe("hapsu keys import: review fixes (#322)", () => {
     if (!w) throw new Error("no ingest Worker");
     w.workersDev = false;
     const before = structuredClone(w);
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], {
       stdin: JSON.stringify({ [MOBILE]: "app" }),
     });
     expect(res.code).toBe(1);
@@ -338,7 +378,7 @@ describe("hapsu keys import: review fixes (#322)", () => {
 
   it("probes each key exactly: a pasted key that only extends a live key past a colon is refused", async () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], {
       stdin: JSON.stringify({ [`${MOBILE}:extra`]: "app" }),
     });
     expect(res.code).toBe(1);
@@ -355,7 +395,7 @@ describe("hapsu keys import: review fixes (#322)", () => {
       string
     >;
     const fake = await instance("secret", legacy);
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes", "--json"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes", "--json"], {
       stdin: `{"__proto__":"app",${JSON.stringify(WEB)}:"web"}`,
     });
     expect(res.code, res.stderr).toBe(0);
@@ -368,7 +408,7 @@ describe("hapsu keys import: review fixes (#322)", () => {
 
   it("keeps and adds keys named like inherited properties in an additive import", async () => {
     const fake = await instance("variable", { [MOBILE]: "app" });
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--json"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--json"], {
       stdin: '{"__proto__":"web","constructor":"web"}',
     });
     expect(res.code, res.stderr).toBe(0);
@@ -396,11 +436,11 @@ describe("hapsu keys import: review fixes (#322)", () => {
   });
 });
 
-describe("hapsu keys import: round-2 review fixes (#322)", () => {
+describe("hapsu keys migrate: round-2 review fixes (#322)", () => {
   it("an additive import refuses a map binding whose text is missing: no PATCH, map byte-identical", async () => {
     const fake = await instance("variable", { [MOBILE]: "app", [WEB]: "web" });
     const before = fake.writeKeysText(N.worker.ingest);
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], {
       stdin: JSON.stringify({ [EXTRA]: "app" }),
       fetch: async (input, init) => {
         const u = String(input instanceof Request ? input.url : input);
@@ -436,7 +476,7 @@ describe("hapsu keys import: round-2 review fixes (#322)", () => {
   ])("a probe answered with %s does not count as accepted: no PATCH", async (_, answer) => {
     const fake = await instance("secret", { [MOBILE]: "app" });
     const before = structuredClone(fake.workers.get(N.worker.ingest));
-    const res = await cf(fake, ["keys", "import", "--name", NAME, "--yes"], {
+    const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], {
       stdin: JSON.stringify({ [MOBILE]: "app" }),
       fetch: async (input, init) => {
         const u = String(input instanceof Request ? input.url : input);
@@ -487,11 +527,11 @@ describe("hapsu keys list", () => {
     expect(JSON.parse(res.stdout).keys).toHaveLength(1);
   });
 
-  it("on a legacy secret, says to run hapsu keys import first", async () => {
+  it("on a legacy secret, says to run hapsu keys migrate first", async () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
     const res = await cf(fake, ["keys", "list", "--name", NAME]);
     expect(res.code).toBe(1);
-    expect(res.stderr).toContain(`hapsu keys import --name ${NAME}`);
+    expect(res.stderr).toContain(`hapsu keys migrate --name ${NAME}`);
     expectNoKey(res.stdout + res.stderr);
   });
 });
@@ -606,7 +646,7 @@ describe("hapsu keys add", () => {
     const fake = await instance("secret", { [MOBILE]: "app" });
     const res = await cf(fake, ["keys", "add", "web", "--name", NAME]);
     expect(res.code).toBe(1);
-    expect(res.stderr).toContain(`hapsu keys import --name ${NAME}`);
+    expect(res.stderr).toContain(`hapsu keys migrate --name ${NAME}`);
     expect(fake.settingsPatches).toEqual([]);
     expect(fake.writeKeys(N.worker.ingest)).toEqual({ [MOBILE]: "app" });
   });
@@ -702,7 +742,7 @@ describe("hapsu keys remove", () => {
     const fake = await instance("secret", { [MOBILE]: "app", [WEB]: "web" });
     const res = await cf(fake, ["keys", "remove", writeKeyId(WEB), "--name", NAME, "--yes"]);
     expect(res.code).toBe(1);
-    expect(res.stderr).toContain(`hapsu keys import --name ${NAME}`);
+    expect(res.stderr).toContain(`hapsu keys migrate --name ${NAME}`);
     expect(fake.settingsPatches).toEqual([]);
   });
 });

@@ -8,7 +8,7 @@ import { ConfigError } from "./config.ts";
  * and no Durable Objects for the lookup; work plan 8-2; issue #320). A write key ships inside
  * client apps, so it is not a secret, and a variable can be read back: `hapsu keys` lists,
  * adds and removes keys through the Workers settings API. Instances created before 0.1.0-rc.6
- * hold the same JSON in a Worker secret of the same name until `hapsu keys import`; the Worker
+ * hold the same JSON in a Worker secret of the same name until `hapsu keys migrate`; the Worker
  * reads `env.INGEST_WRITE_KEYS` either way.
  *
  * Format: one JSON object, write key → project ID.

@@ -37,7 +37,7 @@ describe("hapsu (top level)", () => {
     [["init", "--help"], "The ingest Worker never receives a token"],
     [["help", "upgrade"], "hapsu upgrade [--name <instance>]"],
     [["upgrade", "--help"], "--only <app>"],
-    [["help", "keys"], "hapsu keys import [--name <instance>]"],
+    [["help", "keys"], "hapsu keys migrate [--name <instance>]"],
     [["keys", "--help"], "anyone with Workers read access"],
     [["help", "status"], "hapsu status [--name <instance>]"],
     [["status", "--help"], "--hours <n>"],
