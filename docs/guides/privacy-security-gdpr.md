@@ -115,7 +115,7 @@ export CLOUDFLARE_API_TOKEN="<token-with-r2-read-write>"
 # export HAPSU_R2_SECRET_ACCESS_KEY="..."
 
 export CLOUDFLARE_ACCOUNT_ID="<account-id>"
-export HAPSU_INSTANCE="<instance>"   # or pass --name <instance>; --bucket / HAPSU_BUCKET still work
+export HAPSU_INSTANCE="<instance>"   # or pass --name <instance>; --bucket / HAPSU_BUCKET still work and win over it
 
 # Preview without writing
 hapsu queue-delete-user "user-42" --project app-prod --dry-run
@@ -130,7 +130,7 @@ hapsu queue-delete-user "user-42" --project app-prod --yes
 hapsu queue-delete-user -- "-legacy-id-9" --project app-prod --yes
 ```
 
-The instance's bucket is its name, so `--name <instance>` (or `HAPSU_INSTANCE`) is all the CLI needs to find the queue; `--name` together with `--bucket` is refused. Before it reads or writes, `queue-delete-user` checks the bucket's `_hapsu/instance.json` marker and refuses a bucket whose marker names another instance (or is not a valid marker). A bucket with no marker, such as one you named yourself with `--bucket`, is used as given.
+The instance's bucket is its name, so `--name <instance>` is all the CLI needs to find the queue; `--name` together with `--bucket` is refused. `HAPSU_INSTANCE` is used only when no `--name`, `--bucket` or `HAPSU_BUCKET` is given. Before it reads or writes, `queue-delete-user` checks the bucket's `_hapsu/instance.json` marker and refuses a bucket whose marker names another instance (or is not a valid marker). A bucket with no marker, such as one you named yourself with `--bucket`, is used as given.
 
 > [!IMPORTANT]
 > **Exact ID matching:** Pass `<user-id>` **exactly** as stored in `events.user_id` / `distinct_id` and `identity_edges.to_id` (case, leading zeros, and punctuation matter; max 200 chars, no surrounding whitespace).
@@ -162,7 +162,7 @@ b_…        2026-12-13T18:52:10Z  2         1,204           6              no
 Requests of a batch: hapsu queue-delete-user --history --json (request_ids per batch).
 ```
 
-`--history` reads `hapsu-jobs/gdpr/index.json` and each batch's `batches/<batch_id>/report.json`, which the weekly job already writes; nothing new is stored. `EVENTS_DELETED` and `EDGES_DELETED` are `rows_deleted` of `events` and `identity_edges` in the report (tombstones and per-partition counts are in `--json`). A batch the job is still running shows `(running)`, and a batch without a report shows `(no report)` (`"report": null` in JSON). `CARRY_OVER: yes` means matching rows in partitions that were still open are deleted by a following weekly run. Reports carry no user IDs, so the output is safe to keep.
+`--history` reads `hapsu-jobs/gdpr/index.json` and each batch's `batches/<batch_id>/report.json`, which the weekly job already writes; nothing new is stored. `EVENTS_DELETED` and `EDGES_DELETED` are `rows_deleted` of `events` and `identity_edges` in the report (tombstones and per-partition counts are in `--json`). `REQUESTS` counts the requests the batch newly claimed from the queue; requests carried over from an earlier batch are listed in the report's `requests` (`carried_from`), so a carry-only run can show `0` requests next to deleted rows. A batch the job is still claiming or running shows `(running)`, and a batch without a report shows `(no report)` (`"report": null` in JSON). `CARRY_OVER: yes` means matching rows in partitions that were still open are deleted by a following weekly run. A `report.json` that is not JSON fails the command by design, naming the object, so a damaged report is never mistaken for a missing one. The CLI prints a report as stored; reports the job writes carry no user IDs, so that output is safe to keep.
 
 Requests are stored in `r2://<bucket>/hapsu-jobs/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
 

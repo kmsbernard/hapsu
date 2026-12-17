@@ -38,9 +38,7 @@ export interface TargetFlags {
 /**
  * Account and bucket; `extra` names checked first (e.g. the MCP Worker's BASIN_* names).
  *
- * Bucket order: `--name`, `--bucket`, then the environment. `--name` with `--bucket` is a usage
- * error. In the environment, `HAPSU_INSTANCE` and the bucket names count alike; when both are
- * set they must name the same bucket, so a stale variable never picks a bucket silently.
+ * Bucket order: `--name`, `--bucket`, the bucket variables, then `HAPSU_INSTANCE`.
  */
 export function resolveTarget(
   flags: TargetFlags,
@@ -54,8 +52,18 @@ export function resolveTarget(
   const missing: string[] = [];
   if (!accountId) missing.push(`account: --account-id or ${accountNames.join(" / ")}`);
   if (!bucket)
-    missing.push(`bucket: --name, --bucket, ${INSTANCE_ENV} or ${bucketNames.join(" / ")}`);
+    missing.push(`bucket: --name, --bucket, ${bucketNames.join(" / ")} or ${INSTANCE_ENV}`);
   return accountId && bucket ? { target: { accountId, bucket }, missing } : { missing };
+}
+
+/**
+ * `--name` with `--bucket` is a usage error. Checked on presence, not value, so an empty
+ * `--name "$UNSET"` never falls back to another bucket. Commands that need no target (offline
+ * tools) call this alone.
+ */
+export function checkTargetFlags(flags: TargetFlags): void {
+  if (flags.name !== undefined && flags.bucket !== undefined)
+    throw new UsageError("use --name or --bucket, not both");
 }
 
 function resolveBucket(
@@ -63,22 +71,15 @@ function resolveBucket(
   env: Env,
   bucketNames: readonly string[],
 ): string | undefined {
-  const name = flags.name?.trim();
+  checkTargetFlags(flags);
+  if (flags.name !== undefined) return checkInstanceName(flags.name);
   const bucket = flags.bucket?.trim();
-  if (name && bucket) throw new UsageError("use --name or --bucket, not both");
-  if (name) return checkInstanceName(name);
   if (bucket) return bucket;
-  const envInstance = env[INSTANCE_ENV]?.trim();
+  // A bucket variable keeps its precedence; HAPSU_INSTANCE is only the fallback.
   const envBucket = first(env, bucketNames);
-  if (!envInstance) return envBucket;
-  const instance = checkInstanceName(envInstance);
-  if (envBucket && envBucket !== instance) {
-    throw new UsageError(
-      `${INSTANCE_ENV} (${instance}) and ${bucketNames.join(" / ")} (${envBucket}) name different buckets; ` +
-        "pass --name or --bucket",
-    );
-  }
-  return instance;
+  if (envBucket) return envBucket;
+  const envInstance = env[INSTANCE_ENV]?.trim();
+  return envInstance ? checkInstanceName(envInstance) : undefined;
 }
 
 export function resolveToken(env: Env, extra: readonly string[] = []): string | undefined {

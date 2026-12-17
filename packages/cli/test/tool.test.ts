@@ -306,6 +306,33 @@ describe("hapsu tool call: --name (#333)", () => {
     ).toEqual(["basin"]);
   });
 
+  it("--name with --bucket is refused on the offline paths too, before any request", async () => {
+    const both = ["--name", "hapsu-prod", "--bucket", "data"];
+    let calls = 0;
+    const fetch: typeof globalThis.fetch = () => {
+      calls++;
+      return Promise.resolve(new Response(null, { status: 599 }));
+    };
+    for (const argv of [
+      ["tool", "list", ...both],
+      ["tool", "call", "get_schema", ...both],
+    ]) {
+      const res = await run(argv, { fetch });
+      expect(res.code).toBe(2);
+      expect(res.stderr).toContain("use --name or --bucket, not both");
+    }
+    expect(calls).toBe(0);
+  });
+
+  it("offline paths ignore credentials and ambient target variables", async () => {
+    const env = { HAPSU_INSTANCE: "Not-An-Instance", HAPSU_BUCKET: "x" };
+    expect((await run(["tool", "list"], { env })).code).toBe(0);
+    expect((await run(["tool", "call", "get_schema"], { env })).code).toBe(0);
+    expect(
+      (await run(["tool", "call", "get_schema", "--name", "hapsu-prod"], { env: {} })).code,
+    ).toBe(0);
+  });
+
   it("help names --name", async () => {
     const res = await run(["tool", "--help"]);
     expect(res.stdout).toContain(

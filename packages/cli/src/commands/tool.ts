@@ -13,7 +13,7 @@ import {
   type ToolContext,
   type ToolResponse,
 } from "@hapsu/mcp/src/tools/index.ts";
-import { missingError, resolveTarget, resolveToken } from "../config.ts";
+import { checkTargetFlags, missingError, resolveTarget, resolveToken } from "../config.ts";
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, redacting, UsageError } from "../io.ts";
 import {
   backoffDelayMs,
@@ -94,6 +94,7 @@ export async function tool(args: readonly string[], rawIo: Io): Promise<number> 
     rawIo.stdout(TOOL_HELP);
     return flags.help ? EXIT_OK : EXIT_USAGE;
   }
+  checkTargetFlags(flags);
   const registry = createToolRegistry();
 
   if (sub === "list") {

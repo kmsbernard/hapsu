@@ -236,24 +236,36 @@ export interface History {
   readonly total: number;
 }
 
-export function reportKey(batchId: string): string {
-  return `batches/${batchId}/report.json`;
+const reportKey = (batchId: string): string => `batches/${batchId}/report.json`;
+
+// Iceberg snapshot IDs are 64-bit integers: keep every digit (JSON.rawJSON, Node 22+).
+const rawJSON = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
+function lossless(_key: string, value: unknown, context?: { source?: string }): unknown {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    !Number.isSafeInteger(value) &&
+    context?.source !== undefined &&
+    /^-?\d+$/.test(context.source)
+    ? rawJSON(context.source)
+    : value;
+}
+
+/** Parses a report, keeping integers beyond 2^53 exact when it is printed again. */
+export function parseReport(text: string): unknown {
+  return JSON.parse(text, lossless as (key: string, value: unknown) => unknown);
 }
 
 /** The latest batches in index.json (newest first) with each one's final report, if any. */
-export async function listHistory(
-  store: ObjectStore,
-  limit: number = HISTORY_LIMIT,
-): Promise<History> {
+export async function listHistory(store: ObjectStore): Promise<History> {
   const index = await readIndex(store);
-  const latest = index.batches.slice(-limit).reverse();
+  const latest = index.batches.slice(-HISTORY_LIMIT).reverse();
   const batches = await Promise.all(
     latest.map(async (b): Promise<HistoryBatch> => {
       const obj = await store.get(reportKey(b.batch_id));
       let report: unknown = null;
       if (obj !== null) {
         try {
-          report = JSON.parse(new TextDecoder().decode(obj.data));
+          report = parseReport(new TextDecoder().decode(obj.data));
         } catch {
           throw new StoreError(`${store.describe(reportKey(b.batch_id))} is not JSON`);
         }

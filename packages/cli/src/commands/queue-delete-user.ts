@@ -413,10 +413,22 @@ function printList(io: Io, flags: Flags, listing: Listing, store: ObjectStore): 
 
 function printCancel(io: Io, flags: Flags, result: CancelResult, requestId: string): number {
   if (flags.json) {
+    // The batch as before #335: index fields that --history reads stay out of this output.
+    const projected =
+      "batch" in result
+        ? {
+            ...result,
+            batch: {
+              batch_id: result.batch.batch_id,
+              status: result.batch.status,
+              request_ids: result.batch.request_ids,
+            },
+          }
+        : result;
     json(io, {
       ok: result.status === "cancelled" || result.status === "dry_run",
       request_id: requestId,
-      ...result,
+      ...projected,
     });
     return result.status === "cancelled" || result.status === "dry_run" ? EXIT_OK : EXIT_FAILED;
   }
@@ -475,7 +487,8 @@ function printHistory(io: Io, flags: Flags, history: History, store: ObjectStore
     return EXIT_OK;
   }
   const rows = history.batches.map((b) => {
-    const finished = b.finished_at ?? (b.status === "open" ? "(running)" : "-");
+    const running = b.status === "open" || b.status === "claiming";
+    const finished = b.finished_at ?? (running ? "(running)" : "-");
     const events = b.report === null ? "(no report)" : count(rowsDeleted(b.report, "events"));
     const edges = b.report === null ? "-" : count(rowsDeleted(b.report, "identity_edges"));
     const carry = b.carry_over === null ? "-" : b.carry_over ? "yes" : "no";

@@ -416,6 +416,20 @@ describe("queue-delete-user --cancel", () => {
     },
   );
 
+  it("--json for a claimed request prints the batch exactly as before (#335)", async () => {
+    const r2 = new FakeR2();
+    r2.set(QUEUE, renderQueue(existing));
+    r2.set(INDEX, index([{ batch_id: "B1", status: "open", request_ids: ["req-by-hand"] }], "B1"));
+    const res = await runQueue(r2, ["--cancel", "req-by-hand", "--json"]);
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.stdout)).toEqual({
+      ok: false,
+      request_id: "req-by-hand",
+      status: "claimed",
+      batch: { batch_id: "B1", status: "open", request_ids: ["req-by-hand"] },
+    });
+  });
+
   it("refuses a request a finished batch processed (gone from the queue)", async () => {
     const r2 = new FakeR2();
     r2.set(QUEUE, renderQueue([existing[0] as (typeof existing)[0]]));
@@ -457,9 +471,12 @@ describe("queue-delete-user --cancel", () => {
     };
     const res = await runQueue(r2, ["--cancel", "req-by-hand", "--json"]);
     expect(res.code).toBe(1);
-    expect(JSON.parse(res.stdout)).toMatchObject({
+    expect(JSON.parse(res.stdout)).toEqual({
+      ok: false,
+      request_id: "req-by-hand",
       status: "claimed_during_cancel",
-      batch: { status },
+      request: existing[1],
+      batch: { batch_id: "B2", status, request_ids: ["req-by-hand"] },
     });
   });
 
@@ -478,7 +495,7 @@ describe("queue-delete-user: configuration and secrets", () => {
     const res = await run(["queue-delete-user", "--list"], { env: {} });
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("--account-id or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID");
-    expect(res.stderr).toContain("bucket: --name, --bucket, HAPSU_INSTANCE or HAPSU_BUCKET");
+    expect(res.stderr).toContain("bucket: --name, --bucket, HAPSU_BUCKET or HAPSU_INSTANCE");
     expect(res.stderr).toContain("CLOUDFLARE_API_TOKEN / CF_API_TOKEN");
   });
 
@@ -579,6 +596,15 @@ describe("queue-delete-user: --name and the bucket marker (#333)", () => {
   const marker = (instance: string) =>
     `${JSON.stringify({ hapsu: 1, instance, disposable: false, created_at: "2026-12-01T00:00:00Z" })}\n`;
   const envNoBucket = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, CLOUDFLARE_API_TOKEN: TOKEN };
+  /** A fetch that counts every request, token verification included. */
+  const counting = (r2: FakeR2) => {
+    const calls: string[] = [];
+    const f: typeof fetch = (input, init) => {
+      calls.push(new Request(input, init).url);
+      return r2.fetch(input, init);
+    };
+    return { calls, fetch: f };
+  };
 
   it("--name targets the instance's bucket, with no API call to find it", async () => {
     const r2 = new FakeR2(INSTANCE);
@@ -612,26 +638,33 @@ describe("queue-delete-user: --name and the bucket marker (#333)", () => {
     expect(flagWins.stdout).toContain(`r2://${INSTANCE}/`);
   });
 
-  it("--name with --bucket is a usage error, before any request", async () => {
-    const r2 = new FakeR2(INSTANCE);
-    const res = await run(["queue-delete-user", "--list", "--name", INSTANCE, "--bucket", "x"], {
-      env: envNoBucket,
-      fetch: r2.fetch,
-    });
-    expect(res.code).toBe(2);
-    expect(res.stderr).toContain("use --name or --bucket, not both");
-    expect(r2.log).toHaveLength(0);
-  });
+  it.each([
+    [["--list", "--name", INSTANCE, "--bucket", "x"], "use --name or --bucket, not both"],
+    [["u-1", "-p", "app-prod", "-y", "--name", " ", "--bucket", INSTANCE], "not both"],
+    [["--list", "--name", "Prod"], "refusing instance name"],
+    [["u-1", "-p", "app-prod", "-y", "--name", ""], "refusing instance name"],
+    [["u-1", "-p", "app-prod", "-y", "--name", "  "], "refusing instance name"],
+  ])(
+    "%j is a usage error before any request, with a bucket in the environment",
+    async (argv, message) => {
+      const r2 = new FakeR2();
+      const spy = counting(r2);
+      const res = await run(["queue-delete-user", ...argv], {
+        env: r2Env({ HAPSU_INSTANCE: INSTANCE }),
+        fetch: spy.fetch,
+      });
+      expect(res.code).toBe(2);
+      expect(res.stderr).toContain(message);
+      expect(spy.calls).toEqual([]);
+      expect(r2.text(QUEUE)).toBeUndefined();
+    },
+  );
 
-  it("an invalid --name is refused before any request", async () => {
-    const r2 = new FakeR2(INSTANCE);
-    const res = await run(["queue-delete-user", "--list", "--name", "Prod"], {
-      env: envNoBucket,
-      fetch: r2.fetch,
-    });
-    expect(res.code).toBe(2);
-    expect(res.stderr).toContain("refusing instance name");
-    expect(r2.log).toHaveLength(0);
+  it("HAPSU_BUCKET keeps its precedence over HAPSU_INSTANCE", async () => {
+    const r2 = new FakeR2();
+    const res = await runQueue(r2, ["--list"], { env: r2Env({ HAPSU_INSTANCE: INSTANCE }) });
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("r2://data-bucket/");
   });
 
   it("refuses a bucket whose marker names another instance, and writes nothing", async () => {
@@ -663,12 +696,27 @@ describe("queue-delete-user: --name and the bucket marker (#333)", () => {
     expect(res.stderr).toContain("is not a valid Hapsu instance marker");
   });
 
-  it("the marker check also applies to --bucket and HAPSU_BUCKET", async () => {
+  it("the marker check also applies to HAPSU_BUCKET", async () => {
     const r2 = new FakeR2();
     r2.set(MARKER, marker("hapsu-other"));
     const res = await runQueue(r2, ["--list"]);
     expect(res.code).toBe(1);
     expect(res.stderr).toContain('refusing bucket "data-bucket"');
+  });
+
+  it("the marker check applies to an explicit --bucket over another environment target", async () => {
+    const r2 = new FakeR2(INSTANCE);
+    r2.set(MARKER, marker("hapsu-other"));
+    const argv = ["queue-delete-user", "u-1", "-p", "app-prod", "-y", "--bucket", INSTANCE];
+    const env = r2Env({ HAPSU_INSTANCE: "hapsu-dev" });
+    const refused = await run(argv, { env, fetch: r2.fetch });
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain(`refusing bucket "${INSTANCE}"`);
+    expect(puts(r2)).toHaveLength(0);
+    r2.set(MARKER, marker(INSTANCE));
+    const ok = await run(argv, { env, fetch: r2.fetch });
+    expect(ok.code).toBe(0);
+    expect(ok.stdout).toContain(`r2://${INSTANCE}/hapsu-jobs/gdpr/queue.json`);
   });
 
   it("the marker is read at the bucket root, whatever HAPSU_GDPR_PREFIX says", async () => {
@@ -823,6 +871,57 @@ describe("queue-delete-user --history (#335)", () => {
     });
     expect(out.batches[0]).toMatchObject({ status: "open", finished_at: null, report: null });
     expect(puts(r2)).toHaveLength(0);
+  });
+
+  it("--json keeps 64-bit snapshot IDs digit for digit", async () => {
+    const r2 = new FakeR2();
+    r2.set(
+      INDEX,
+      historyIndex([
+        {
+          batch_id: "b_1",
+          status: "done",
+          request_ids: ["r1"],
+          finished_at: null,
+          carry_over: false,
+        },
+      ]),
+    );
+    // snapshot_id from docs/evidence/poc-3.json (beyond 2^53).
+    r2.set(
+      "hapsu-jobs/gdpr/batches/b_1/report.json",
+      '{"batch_id": "b_1", "tables": {"events": {"rows_deleted": 3, "commit": {"snapshot_id": 5710138199425313569, "commit_ms": 516749.1}}}}\n',
+    );
+    const res = await runQueue(r2, ["--history", "--json"]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain('"snapshot_id": 5710138199425313569,');
+    expect(res.stdout).toContain('"commit_ms": 516749.1');
+    expect(res.stdout).toContain('"rows_deleted": 3,');
+  });
+
+  it("a batch the job is claiming shows as running", async () => {
+    const r2 = new FakeR2();
+    r2.set(
+      INDEX,
+      historyIndex([
+        {
+          batch_id: "b_1",
+          status: "claiming",
+          request_ids: ["r1"],
+          finished_at: null,
+          carry_over: false,
+        },
+      ]),
+    );
+    const res = await runQueue(r2, ["--history"]);
+    expect(res.stdout.split("\n")[1]?.split(/\s{2,}/)).toEqual([
+      "b_1",
+      "(running)",
+      "1",
+      "(no report)",
+      "-",
+      "no",
+    ]);
   });
 
   it("shows the latest 20 of more batches", async () => {

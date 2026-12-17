@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { resolveTarget } from "../src/config.ts";
+import { checkTargetFlags, resolveTarget } from "../src/config.ts";
 import { parseIndex } from "../src/gdpr/queue.ts";
 
 const ACCOUNT = { CLOUDFLARE_ACCOUNT_ID: "acct" };
@@ -29,6 +29,30 @@ const ROWS: Row[] = [
     error: /use --name or --bucket, not both/,
   },
   { name: "invalid --name", flags: { name: "prod" }, env: {}, error: /refusing instance name/ },
+  {
+    name: "empty --name never falls back to the environment",
+    flags: { name: "" },
+    env: { HAPSU_BUCKET: "my-data", HAPSU_INSTANCE: "hapsu-dev" },
+    error: /refusing instance name/,
+  },
+  {
+    name: "whitespace --name never falls back to the environment",
+    flags: { name: "  " },
+    env: { HAPSU_BUCKET: "my-data" },
+    error: /refusing instance name/,
+  },
+  {
+    name: "empty --name with --bucket",
+    flags: { name: "", bucket: "my-data" },
+    env: {},
+    error: /use --name or --bucket, not both/,
+  },
+  {
+    name: "whitespace --name with --bucket",
+    flags: { name: " ", bucket: "my-data" },
+    env: {},
+    error: /use --name or --bucket, not both/,
+  },
   { name: "--bucket", flags: { bucket: "my-data" }, env: {}, bucket: "my-data" },
   { name: "HAPSU_BUCKET", flags: {}, env: { HAPSU_BUCKET: "my-data" }, bucket: "my-data" },
   {
@@ -51,17 +75,23 @@ const ROWS: Row[] = [
     bucket: "hapsu-prod",
   },
   {
-    name: "HAPSU_INSTANCE and HAPSU_BUCKET differ",
+    name: "HAPSU_BUCKET keeps its precedence over HAPSU_INSTANCE",
     flags: {},
     env: { HAPSU_INSTANCE: "hapsu-prod", HAPSU_BUCKET: "my-data" },
-    error: /name different buckets; pass --name or --bucket/,
+    bucket: "my-data",
   },
   {
-    name: "HAPSU_INSTANCE and BASIN_BUCKET differ (tool)",
+    name: "BASIN_BUCKET keeps its precedence over HAPSU_INSTANCE (tool)",
     flags: {},
     env: { HAPSU_INSTANCE: "hapsu-prod", BASIN_BUCKET: "my-data" },
     extra: BASIN,
-    error: /BASIN_BUCKET \/ HAPSU_BUCKET \(my-data\)/,
+    bucket: "my-data",
+  },
+  {
+    name: "HAPSU_INSTANCE is not checked when a bucket variable is set",
+    flags: {},
+    env: { HAPSU_INSTANCE: "Prod", HAPSU_BUCKET: "my-data" },
+    bucket: "my-data",
   },
   {
     name: "invalid HAPSU_INSTANCE",
@@ -97,11 +127,18 @@ describe("resolveTarget: bucket", () => {
 
   it("nothing set: the missing list names every source", () => {
     expect(resolveTarget({}, ACCOUNT).missing).toEqual([
-      "bucket: --name, --bucket, HAPSU_INSTANCE or HAPSU_BUCKET",
+      "bucket: --name, --bucket, HAPSU_BUCKET or HAPSU_INSTANCE",
     ]);
     expect(resolveTarget({}, ACCOUNT, BASIN).missing).toEqual([
-      "bucket: --name, --bucket, HAPSU_INSTANCE or BASIN_BUCKET / HAPSU_BUCKET",
+      "bucket: --name, --bucket, BASIN_BUCKET / HAPSU_BUCKET or HAPSU_INSTANCE",
     ]);
+  });
+
+  it("checkTargetFlags: refuses both flags on presence, accepts either alone", () => {
+    expect(() => checkTargetFlags({ name: "", bucket: "" })).toThrow(/not both/);
+    expect(() => checkTargetFlags({ name: "hapsu-prod" })).not.toThrow();
+    expect(() => checkTargetFlags({ bucket: "b" })).not.toThrow();
+    expect(() => checkTargetFlags({})).not.toThrow();
   });
 });
 
