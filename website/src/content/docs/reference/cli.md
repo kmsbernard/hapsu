@@ -22,6 +22,8 @@ Commands:
   status             Inspect health, domains, Access, webhooks, and drop metrics
   webhook            Connect a third-party webhook source (e.g. webhook add revenuecat)
   keys               Manage the ingest Worker's write keys (list, add, remove, import)
+  quota              Show or change the ingest Worker's per-write-key byte quotas (show, set)
+  instances          List the Hapsu instances in your Cloudflare account
   teardown           Permanently remove all Cloudflare resources for an instance
   import             Import stored history from PostHog or Mixpanel into an existing Hapsu instance
   queue-delete-user  Queue, list or cancel a GDPR user deletion for the weekly cleanup
@@ -348,6 +350,72 @@ Options:
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu quota
+
+```text
+Usage:
+  hapsu quota show [--name <instance>] [--json] [--account-id <id>]
+  hapsu quota set [--daily <size>] [--hourly <size>] [--name <instance>]
+                  [--dry-run] [--json] [--account-id <id>]
+
+Shows or changes the spend bound of <instance>-ingest: the plain-text Worker variables
+QUOTA_DAILY_BYTES and QUOTA_HOURLY_BYTES, the byte budget per write key per UTC day and per
+UTC hour (decompressed). Over budget, ingest answers 429 quota_exceeded.
+
+  show     Print the two budgets and where per-key overrides and usage live (the quota
+           Durable Object's tables budget and usage, in the dashboard's Data Studio).
+  set      Change one or both budgets (at least one flag). One Workers settings call that
+           keeps every other binding (the write keys, secrets and HAPSU_INSTANCE marker
+           included), then reads the values back; nothing is redeployed, and new isolates use
+           them within seconds. Lowering asks no confirmation: the change is undone by setting
+           a higher value. Per-key overrides in the quota Durable Object are kept. Refused
+           when the settings read shows no write keys, or a quota name is a secret or any
+           binding but plain text.
+
+Do not run hapsu quota set, hapsu keys or hapsu init against one instance from two places at
+once (pre-v0 limit).
+
+Options:
+  --name <instance>        Instance to inspect or change (hapsu-<label>; optional in TTY, and
+                           for show when only one instance is found).
+  --daily <size>           set: per-write-key byte budget per UTC day (hapsu init's
+                           --quota-daily, same sizes).
+  --hourly <size>          set: per-write-key byte budget per UTC hour (hapsu init's
+                           --quota-hourly). Sizes are bytes or decimal KB/MB/GB/TB, e.g. 50MB.
+  --dry-run                set: show what would change; write nothing.
+  --json                   Print one JSON object on stdout; never prompts.
+  --repo <path>            set: Hapsu checkout whose ingest config to use (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu instances
+
+```text
+Usage:
+  hapsu instances [--json] [--account-id <id>]
+
+Lists the Hapsu instances in one Cloudflare account, read-only: every name with a Worker
+carrying its HAPSU_INSTANCE marker, or a hapsu-<label> R2 bucket. STATE is complete (all three
+Workers and the bucket exist; this is not a health check), partial (with what is missing), or
+bucket only, unverified (no marked Worker yet), plus default for the stored default instance.
+Nothing is kept locally: Cloudflare is the source of truth. If the token may not list the R2
+buckets or read a Worker's settings, the command fails instead of reporting that part missing.
+
+Options:
+  --json                   Print one JSON object on stdout.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Inspect one: hapsu status --name <instance>.
 
 Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
 
