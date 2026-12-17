@@ -463,6 +463,7 @@ export async function runTeardown(
       );
     }
   }
+  const catalogResult = { removed: false };
   if (before.bucket) {
     if (stepFailed || unverifiedImages) {
       warnings.push(
@@ -473,7 +474,7 @@ export async function runTeardown(
       );
     } else {
       await step(`delete bucket ${n.bucket} and its data`, () =>
-        deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry),
+        deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry, catalogResult),
       );
     }
   }
@@ -511,7 +512,7 @@ export async function runTeardown(
   const accessChecked = after?.accessReadable === true;
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ ok: clean, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), deleted: doomed, leftovers: left, access_checked: accessChecked, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
+      `${JSON.stringify({ ok: clean, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), deleted: doomed.filter((l) => catalogResult.removed || !catalogLines.includes(l)), leftovers: left, access_checked: accessChecked, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
     );
   } else if (clean) {
     const certNote =
@@ -541,6 +542,7 @@ async function deleteBucket(
   warnings: string[],
   s3Endpoint: string | undefined,
   retry: RetryDeps,
+  catalogResult: { removed: boolean },
 ): Promise<void> {
   const n = o.names;
   if (before.catalog?.catalogUri && before.catalog.status === "active") {
@@ -557,7 +559,7 @@ async function deleteBucket(
     await api.post(`/r2-catalog/${n.bucket}/disable`).catch((err: unknown) => {
       warnings.push(`catalog disable: ${err instanceof Error ? err.message : String(err)}`);
     });
-    await deleteCatalogRecord(api, n.bucket, warnings);
+    catalogResult.removed = await deleteCatalogRecord(api, n.bucket, warnings);
   }
   const validMarker =
     before.bucketMarker?.kind === "valid" && before.bucketMarker.marker.instance === n.instance
@@ -622,31 +624,31 @@ async function deleteBucket(
  * (seen live, 2026-12-18), which happens when the earlier drop failed (only a warning). The
  * bucket is deleted right after, so force removes nothing a user keeps. A 404 counts as gone;
  * a 409 (busy, protected, over the force limit) or any other error stays a warning and never
- * stops the teardown. A fresh read afterwards reports a record that is still there.
+ * stops the teardown. Exactly one POST per run (no retry). Returns true only when removal is
+ * established: a 2xx answer, or a confirming strict read that answers 404.
  */
 async function deleteCatalogRecord(
   api: CloudflareApi,
   bucket: string,
   warnings: string[],
-): Promise<void> {
+): Promise<boolean> {
   const path = `/basin-catalog/${bucket}/delete?force=true`;
   try {
-    const res = await api.raw("POST", path, undefined, { idempotent: true });
-    if (res.status >= 300 && res.status !== 404) {
+    const res = await api.raw("POST", path, undefined, { maxAttempts: 1 });
+    if (res.status < 300) return true;
+    if (res.status !== 404) {
       const errs = (res.body?.errors ?? []).map((e) => e.message).join("; ");
       warnings.push(`catalog record delete: HTTP ${res.status}${errs ? ` ${errs}` : ""}`);
     }
   } catch (err) {
     warnings.push(`catalog record delete: ${err instanceof Error ? err.message : String(err)}`);
   }
-  try {
-    const left = await api.catalog(bucket);
-    if (left) {
-      warnings.push(`R2 Data Catalog record of ${bucket} is still there (status ${left.status})`);
-    }
-  } catch (err) {
-    warnings.push(
-      `R2 Data Catalog record of ${bucket} could not be checked: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  const left = await api.catalogRecord(bucket);
+  if (left.kind === "absent") return true;
+  warnings.push(
+    left.kind === "present"
+      ? `R2 Data Catalog record of ${bucket} is still there (status ${left.status})`
+      : `could not confirm that the R2 Data Catalog record of ${bucket} is gone: ${left.detail}`,
+  );
+  return false;
 }

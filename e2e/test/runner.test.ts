@@ -52,7 +52,7 @@ interface HarnessOverrides {
   postListingBuckets?: string[];
   postListingFail?: boolean;
   /** The R2 Data Catalog record left after teardown (status), or a failing read. */
-  catalogRecord?: string | "fail";
+  catalogRecord?: string | "fail" | "envelope409" | "envelope200";
   imageListFail?: boolean;
   images?: string[];
   leakSecretInError?: boolean;
@@ -603,6 +603,10 @@ function makeHarness(overrides: HarnessOverrides = {}) {
         if (url.includes(`/r2-catalog/${INSTANCE}`)) {
           if (overrides.catalogRecord === "fail")
             return jsonRes({ success: false, errors: [{ code: 10000, message: "denied" }] }, 403);
+          if (overrides.catalogRecord === "envelope409")
+            return jsonRes({ success: false, errors: [{ code: 1, message: "busy" }] }, 409);
+          if (overrides.catalogRecord === "envelope200")
+            return jsonRes({ success: false, errors: [{ code: 1, message: "busy" }] }, 200);
           return overrides.catalogRecord
             ? jsonRes({ success: true, result: { status: overrides.catalogRecord } })
             : jsonRes({ success: false, errors: [{ code: 404, message: "not found" }] }, 404);
@@ -953,6 +957,8 @@ describe("runE2e", () => {
   it.each([
     ["inactive", "record still there (status inactive)"],
     ["fail", "unverified"],
+    ["envelope409", "unverified (HTTP 409 busy)"],
+    ["envelope200", "unverified (HTTP 200 busy)"],
   ] as const)("fails cf_teardown when the catalog record is %s", async (catalogRecord, detail) => {
     const h = makeHarness({ catalogRecord });
     const report = await runE2e(h.config, h.deps);

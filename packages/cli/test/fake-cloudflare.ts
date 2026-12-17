@@ -119,6 +119,8 @@ export class FakeCloudflare {
   readonly catalogs = new Map<string, Catalog>();
   /** Overrides the answer to deleting a bucket's catalog record (undefined: the default). */
   catalogDelete?: ((bucket: string) => Response | undefined) | undefined;
+  /** Overrides the answer to reading a bucket's catalog (undefined: the default). */
+  catalogRead?: ((bucket: string) => Response | undefined) | undefined;
   readonly streams = new Map<string, string>();
   readonly streamSchemas = new Map<string, unknown>();
   readonly sinks = new Map<string, string>();
@@ -531,6 +533,8 @@ export class FakeCloudflare {
         if (cat) cat.status = "inactive";
         return this.json(null);
       }
+      const readOverride = m === "GET" ? this.catalogRead?.(seg[1]) : undefined;
+      if (readOverride) return readOverride;
       if (!cat) return this.json(null, 404);
       return this.json({
         status: cat.status,

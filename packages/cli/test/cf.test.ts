@@ -1338,8 +1338,9 @@ describe("cf teardown", () => {
     it.each([
       [409, "catalog record delete: HTTP 409 catalog is busy"],
       [500, "catalog record delete: HTTP 500 catalog is busy"],
+      [429, "catalog record delete: HTTP 429 catalog is busy"],
     ])(
-      "a %i stays a warning, the rest of teardown runs, and the record left is reported",
+      "a %i stays a warning after one POST, the rest of teardown runs, and the record left is reported",
       async (status, warning) => {
         const { fake } = await initialized();
         fake.catalogDelete = () =>
@@ -1355,10 +1356,56 @@ describe("cf teardown", () => {
           `R2 Data Catalog record of ${N.bucket} is still there (status inactive)`,
         ]);
         expect(res.stderr).toContain(`is still there`);
+        expect(catalogDeletes(fake)).toHaveLength(1);
+        expect(out.deleted.join("\n")).not.toContain("R2 Data Catalog record");
+        expect(out.deleted).toContain(
+          `bucket      ${N.bucket} (catalog active, tables hapsu.events, hapsu.identity_edges)`,
+        );
         expect(fake.catalogs.get(N.bucket)?.status).toBe("inactive");
         expect(fake.buckets.has(N.bucket)).toBe(false);
       },
     );
+
+    it.each([
+      ["a 409 error envelope", 409],
+      ["a 200 with success false", 200],
+    ])(
+      "a failed confirming read (%s) is reported as could not confirm, never as removed",
+      async (_label, status) => {
+        const { fake } = await initialized();
+        fake.catalogDelete = () =>
+          Response.json({ success: false, result: null, errors: [] }, { status: 500 });
+        let reads = 0;
+        fake.catalogRead = () =>
+          ++reads === 1
+            ? undefined // discovery
+            : Response.json(
+                { success: false, result: null, errors: [{ code: 1, message: "busy" }] },
+                { status },
+              );
+        const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+        expect(res.code, res.stderr).toBe(0);
+        const out = JSON.parse(res.stdout);
+        expect(out.warnings).toEqual([
+          "catalog record delete: HTTP 500",
+          `could not confirm that the R2 Data Catalog record of ${N.bucket} is gone: HTTP ${status} busy`,
+        ]);
+        expect(out.deleted.join("\n")).not.toContain("R2 Data Catalog record");
+        expect(catalogDeletes(fake)).toHaveLength(1);
+      },
+    );
+
+    it("a preserved bucket leaves the record out of the deleted list and makes no catalog call", async () => {
+      const { fake } = await initialized();
+      fake.failWrangler = (args) =>
+        args.slice(0, 3).join(" ") === "containers images list" ? "HTTP 403 forbidden" : undefined;
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+      expect(res.code).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.deleted.join("\n")).not.toContain("R2 Data Catalog record");
+      expect(catalogDeletes(fake)).toEqual([]);
+      expect(fake.catalogs.get(N.bucket)?.status).toBe("active");
+    });
 
     it("makes no delete call when the bucket has no catalog", async () => {
       const { fake } = await initialized();
@@ -1389,14 +1436,16 @@ describe("cf teardown", () => {
       expect(fake.catalogs.get(N.bucket)?.status).toBe("active");
     });
 
-    it("a bucket without a valid ownership marker is refused before any catalog call", async () => {
+    it("a bucket without a valid ownership marker is refused before any catalog change (discovery only reads)", async () => {
       const { fake } = await initialized();
       fake.setBucketObject(N.bucket, "_hapsu/instance.json", "not json");
       const res = await cf(fake, ["teardown", "--name", NAME, "--yes"]);
       expect(res.code).toBe(1);
       expect(res.stderr).toContain(`refusing to tear down ${NAME}`);
-      expect(catalogDeletes(fake)).toEqual([]);
-      expect(fake.api.some((c) => c.path.endsWith("/disable"))).toBe(false);
+      const catalogCalls = fake.api.filter((c) => /\/(r2|basin)-catalog\//.test(c.path));
+      expect(catalogCalls).toEqual([
+        { method: "GET", path: `/accounts/${CF_ACCOUNT}/r2-catalog/${N.bucket}` },
+      ]);
       expect(fake.catalogs.get(N.bucket)?.status).toBe("active");
     });
   });

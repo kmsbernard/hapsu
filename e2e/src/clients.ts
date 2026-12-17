@@ -468,7 +468,7 @@ export async function listRegistryImages(
  */
 /**
  * The R2 Data Catalog record of the instance's bucket, if one is still there (issue #351):
- * its status, or null when Cloudflare answers 404 / no record. Read-only.
+ * its status, or null when Cloudflare answers 404. Any other failed read throws. Read-only.
  */
 export async function catalogRecordLeft(
   fetchImpl: typeof fetch,
@@ -479,12 +479,10 @@ export async function catalogRecordLeft(
   redactor: Redactor,
 ): Promise<string | null> {
   const api = new CloudflareApi(token, accountId, fetchImpl, { sleep });
-  try {
-    const record = await api.catalog(instanceNames(instance).bucket);
-    return record ? record.status : null;
-  } catch (err) {
-    throw new Error(redactor.scrubText(err instanceof Error ? err.message : String(err)));
-  }
+  // Strict: only a 404 proves the record is gone; any other failed read is unverified.
+  const record = await api.catalogRecord(instanceNames(instance).bucket);
+  if (record.kind === "unknown") throw new Error(redactor.scrubText(record.detail));
+  return record.kind === "present" ? record.status : null;
 }
 
 export async function listInstanceResources(
