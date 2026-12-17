@@ -237,6 +237,8 @@ Usage:
 
 Inspects an existing Hapsu deployment: bucket, catalog, streams/sinks/pipelines, Workers,
 Custom Domains, Cloudflare Access, configured webhook sources, and Pipelines drop metrics.
+Shows the deployed Hapsu version beside this CLI's (unknown for an instance deployed before
+the version was recorded; hapsu upgrade records it).
 When --name is omitted, auto-discovers Hapsu instances in your account.
 
 Options:

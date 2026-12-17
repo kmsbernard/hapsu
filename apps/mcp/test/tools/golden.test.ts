@@ -28,6 +28,7 @@ import {
   resetPastRecentSince,
   SENDER_INFERRED_PREDICATE,
   unknownSdkPredicate,
+  ZERO_EVENTS_NOTE,
 } from "../../src/tools/get-status.ts";
 import { createToolRegistry, V0_TOOLS } from "../../src/tools/index.ts";
 import { sqlTimestamp } from "../../src/tools/sql-text.ts";
@@ -117,6 +118,19 @@ function revisedGetStatusSql(sql: string, nowIso: string): string {
     );
 }
 
+/** True when a recorded get_status query result has approx_rows = 0 for both tables. */
+function goldenNoRows(call: GoldenCase["calls"][number] | undefined): boolean {
+  if (!call) return false;
+  const result = call.result as Result<QueryResult, QueryError>;
+  if (!result.ok) return false;
+  const names = result.value.columns.map((col) => col.name);
+  const count = (table: string) =>
+    result.value.rows.find((r) => r[names.indexOf("table_name")] === table)?.[
+      names.indexOf("approx_rows")
+    ];
+  return count("events") === 0 && count("identity_edges") === 0;
+}
+
 function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
   const expected = structuredClone(c.response) as {
     query?: { sql: string; r2_requests_count?: number | null; cache_hits?: number | null } | null;
@@ -167,6 +181,8 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
         `sender_inferred_rows (and sender_inferred_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events with context.hapsu.sender_inferred = true (unlisted/absent sdk_name inferred as a mobile client from payload OS and device fields).`,
         `unknown_sdk_rows (and unknown_sdk_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events with a non-empty sdk_name outside the built-in per-protocol SDK allowlists (NULL sdk_name from direct HTTP calls or Mixpanel /engage and /groups is excluded).`,
         `data.quarantine reports per-reason and per-UTC-day quarantined and intentionally discarded ingest counts over the last ${quarantine.retention_days} UTC days (recent ${quarantine.recent_window_days}d since ${quarantine.recent_since_day}); quarantined events return HTTP 200 and are not stored in Basin.`,
+        // #326: a recorded case with zero rows in both tables also carries the next-step note.
+        ...(goldenNoRows(call) ? [ZERO_EVENTS_NOTE] : []),
       ];
     }
   }
