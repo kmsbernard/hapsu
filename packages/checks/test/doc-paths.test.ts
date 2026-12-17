@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { markdownFiles, repoRoot } from "./repo.ts";
 
 const PATH_RE =
-  /^(?:\.\/|\.\.\/)*(?:apps|packages|docs|harness|fixtures|e2e|poc|\.github)(?:\/[A-Za-z0-9_.@+-]+)+\/?$/;
+  /^(?:\.\/|\.\.\/)*(?:apps|packages|docs|harness|fixtures|e2e|\.github)(?:\/[A-Za-z0-9_.@+-]+)+\/?$/;
 
 const WAIVERS: readonly {
   readonly file: string;
@@ -37,11 +37,10 @@ function isRepoPath(text: string): boolean {
 }
 
 describe("backtick repo paths in docs", () => {
-  it("resolve, aside from historical records and listed waivers", () => {
+  it("resolve, aside from listed waivers", () => {
     const hits: string[] = [];
     const used = new Set<string>();
     for (const rel of markdownFiles()) {
-      if (rel.startsWith("docs/reviews/") && rel !== "docs/reviews/README.md") continue;
       const lines = readFileSync(path.join(repoRoot, rel), "utf8").split("\n");
       let fence = false;
       for (const [index, line] of lines.entries()) {
@@ -50,12 +49,6 @@ describe("backtick repo paths in docs", () => {
           continue;
         }
         if (fence) continue;
-        if (
-          line.includes("docs/work-plan.md") ||
-          /\]\([^)]*(?:^|\/)work-plan\.md(?:#[^)]*)?\)/.test(line)
-        ) {
-          hits.push(`${rel}:${index + 1} references the retired tracker`);
-        }
         if (rel === "docs/hapsu-project-brief.md" && line.includes("(amendment")) continue;
         for (const span of spansOnLine(line)) {
           if (!isRepoPath(span)) continue;

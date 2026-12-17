@@ -5,7 +5,6 @@
 [GitHub issues](https://github.com/kmsbernard/hapsu/issues) are the single source of truth for open work, product decisions, and confirmed defects. There is no committed issue snapshot or work-plan mirror in Git.
 
 - **Product requirements**: [hapsu-project-brief.md](./hapsu-project-brief.md) and [`docs/spec/`](./spec/)
-- **Measurements**: [evidence](./evidence/README.md)
 - **Protected instances**: kept in each operator's local configuration ([operations guide](./guides/operations.md#6-tearing-down-an-instance))
 - **v0 source checklist**: [release-runbook.md](./release-runbook.md#5-production-release-procedure-m3)
 - **Gate decisions**: `docs/gates.json` (G2 authority; [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror)
@@ -89,4 +88,4 @@ node --experimental-strip-types packages/checks/src/issue-audit.ts
 
 `docs/gates.json` is the authoritative record of the G2 production schema-freeze decision (`"G2": "done"` on `main`); [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror. [M3](https://github.com/kmsbernard/hapsu/issues/107) builds on the completed G2, `N1` (`#57`), `D5` (`#68`), Mixpanel, Capture v1, and RevenueCat verification work and awaits human publication approval and the final fresh-account release check.
 
-PRs follow the [independent-review workflow](./reviews/README.md).
+PRs follow the [independent-review workflow](../CONTRIBUTING.md#recording-the-review).

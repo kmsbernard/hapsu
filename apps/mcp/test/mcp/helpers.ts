@@ -1,8 +1,8 @@
 import { SELF } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { vi } from "vitest";
-import day0Report from "../../../../docs/day0-smoke-report.json";
 import { guardSql } from "../../src/sql/guard.ts";
+import day0 from "../fixtures/basin-day0-responses.json";
 
 /** MCP_AUTH_TOKENS in vitest.config.ts: the current token and the one being rotated in. */
 export const TOKEN = "tok-current-6b1f0c9e2d7a4c58b3e91f06a2d4c7e8";
@@ -22,9 +22,7 @@ export function worker(input: string | URL | Request, init?: RequestInit): Promi
   return SELF.fetch(request);
 }
 
-type Day0Result = { id: number; details: Record<string, unknown> };
-const EXPLAIN_SAMPLE = (day0Report.results as unknown as Day0Result[]).find((r) => r.id === 1)
-  ?.details.explain_full_sample;
+const EXPLAIN_SAMPLE = day0.check_1_explain_full_sample;
 
 export interface BasinCall {
   readonly sql: string;

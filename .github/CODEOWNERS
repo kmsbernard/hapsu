@@ -2,7 +2,7 @@
 # The rest of the repository names the role.
 #
 # Component contracts. @kmsbernard is the owner the PM reviews as.
-# Owners identify reviewers; PR review follows docs/reviews/README.md.
+# Owners identify reviewers; PR review follows CONTRIBUTING.md ("Recording the review").
 #
 # packages/schema is the schema source, the whole tree.
 #

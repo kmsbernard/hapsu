@@ -2,7 +2,7 @@
 
 The short PostHog import rehearsal of [#73](https://github.com/kmsbernard/hapsu/issues/73) (task X5), which replaced the planned 365-day run by owner decision on 2026-12-16. `hapsu import posthog` imported 5 consecutive closed UTC days including the busiest (2026-11-05..2026-11-09) of the harness `posthog/sample` project into one disposable Cloudflare instance, verified them, and imported the same window a second time. Synthetic live traffic reached the same instance during both runs. Run on 2026-12-16 from 09:22Z (instance created) to 10:06Z (teardown). The instance was torn down afterwards, and nothing it created is left.
 
-The Mixpanel rehearsals (#244, [report](./mixpanel-import-rehearsal.md)) showed that the defects came from rows per batch and from the number of profiles, not from the number of days. So this run takes the busiest real days of the project instead of a year. What that leaves unconfirmed is listed at the end.
+The Mixpanel rehearsals (#244) showed that the defects came from rows per batch and from the number of profiles, not from the number of days. So this run takes the busiest real days of the project instead of a year. What that leaves unconfirmed is listed at the end.
 
 This report holds counts and shapes only: no credentials, project IDs, user identifiers, property keys or property values.
 

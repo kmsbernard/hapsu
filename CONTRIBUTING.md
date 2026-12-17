@@ -82,4 +82,13 @@ CI (`.github/workflows/ci.yml`) runs `pnpm check`, the analysis quality suite, P
 - Note any intentional deviation from [`docs/spec/`](docs/spec/), or any edge case the spec does not cover, in the PR description.
 - Report the exact checks you ran (and any checks not run). Every PR must pass the full CI `check` job and receive maintainer review before merge.
 
+### Recording the review
+
+Every pull request is also reviewed by an agent or model other than the implementer. Record that review in the PR or in a review note. Include:
+
+- Reviewer and implementer identities, with the reviewer independent of implementation.
+- The scope reviewed, optionally with a commit or diff reference for navigation.
+- Findings, their resolution, and the review verdict.
+- Checks the reviewer ran, checks reported by the implementer, and checks not run.
+
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

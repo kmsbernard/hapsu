@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import day0Report from "../../../../docs/day0-smoke-report.json";
 import {
   BasinSqlClient,
   basinSqlClientFromEnv,
@@ -7,23 +6,18 @@ import {
   estimatePlanBytes,
 } from "../../src/sql/basin.ts";
 import { MAX_QUERY_TIMEOUT_MS } from "../../src/sql/engine.ts";
+import day0 from "../fixtures/basin-day0-responses.json";
 import recorded from "../fixtures/basin-responses.json";
 
 const ACCOUNT = "acc0123456789abcdef";
 const BUCKET = "hapsu-m1-abc123";
 const TOKEN = "tok_SECRET_value-123";
 
-// Real responses measured in Day 0 (docs/day0-smoke-report.json).
-type Day0Result = { id: number; details: Record<string, unknown> };
-const day0 = (id: number) =>
-  (day0Report.results as unknown as Day0Result[]).find((r) => r.id === id)?.details as Record<
-    string,
-    unknown
-  >;
-const QUERY_OK = day0(3).full_response_sample;
-const EXPLAIN_FULL = day0(1).explain_full_sample;
-const EXPLAIN_EMPTY = day0(1).explain_received_at_future_sample;
-const MIN_BY_ERROR = (day0(6).min_by_support as { error: unknown }).error;
+// Real responses measured in Day 0 (test/fixtures/basin-day0-responses.json).
+const QUERY_OK = day0.check_3_full_response_sample;
+const EXPLAIN_FULL = day0.check_1_explain_full_sample;
+const EXPLAIN_EMPTY = day0.check_1_explain_received_at_future_sample;
+const MIN_BY_ERROR = day0.check_6_min_by_support.error;
 // Real budget rejections recorded by PoC 1.
 const BUDGET_C7 = recorded.budget_422.C7_persons_merged_exact;
 const BUDGET_F9 = recorded.budget_422.F9_raw_ordered_single_scan;
