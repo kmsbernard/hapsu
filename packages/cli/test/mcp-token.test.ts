@@ -111,11 +111,13 @@ function protectWithAccess(fake: FakeCloudflare, how: "var" | "app") {
 }
 
 /** The secrets PUT reaches the fake (when `apply`), but its answer is lost to a reset. */
-function dropSecretsAnswer(fake: FakeCloudflare, apply: boolean): typeof fetch {
+function dropSecretsAnswer(fake: FakeCloudflare, apply: boolean, malformed = false): typeof fetch {
   return async (input, init) => {
     const req = new Request(input, init);
     if (req.method === "PUT" && new URL(req.url).pathname.endsWith("/secrets")) {
       if (apply) await fake.fetch(req);
+      // A 200 without Cloudflare's `success: true` (a proxy page, say) acknowledges nothing.
+      if (malformed) return new Response("<html>ok</html>", { status: 200 });
       throw new TypeError("fetch failed: socket hang up");
     }
     return fake.fetch(req);
@@ -295,12 +297,58 @@ describe("hapsu mcp-token rotate", () => {
     },
   );
 
-  it("a blank ACCESS_AUD does not count as Access: the token is checked", async () => {
+  it("a blank ACCESS_AUD on a Custom Domain does not count as Access: the token is checked", async () => {
     const fake = await instance();
+    protectWithAccess(fake, "var");
     (mcpWorker(fake).config.vars as Record<string, string>).ACCESS_AUD = "  ";
     const res = await rotate(fake, ["--name", NAME, "--yes", "--json"]);
     expect(res.code, res.stderr).toBe(0);
-    expect(JSON.parse(res.stdout)).toMatchObject({ verified: true });
+    expect(JSON.parse(res.stdout)).toMatchObject({
+      mcp_url: "https://mcp.example.com/mcp",
+      verified: true,
+    });
+    expect(fake.workerRequests.some((r) => r.url === "https://mcp.example.com/mcp")).toBe(true);
+  });
+
+  it.each([true, false])(
+    "a 200 without success: true is unconfirmed and settled by tools/list (applied: %s)",
+    async (applied) => {
+      const fake = await instance();
+      const old = tokenOf(fake);
+      const res = await cf(
+        fake,
+        ["mcp-token", "rotate", "--name", NAME, "--yes", "--json"],
+        { fetch: dropSecretsAnswer(fake, applied, true) },
+        1000,
+      );
+      if (applied) {
+        expect(res.code, res.stderr).toBe(0);
+        expect(JSON.parse(res.stdout)).toMatchObject({ ok: true, verified: true, replaced: true });
+      } else {
+        expect(res.code).toBe(1);
+        expect(tokenOf(fake)).toBe(old);
+        expect(res.stderr).toContain("whether it is live is unknown");
+        expect(res.stdout).not.toMatch(/[0-9a-f]{64}/);
+      }
+    },
+  );
+
+  it("a tools/list answer whose tools is not a non-empty array does not verify", async () => {
+    const fake = await instance();
+    const notArray: typeof fetch = async (input, init) => {
+      const req = new Request(input, init);
+      if (new URL(req.url).pathname === "/mcp")
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: "run_sql" } });
+      return fake.fetch(req);
+    };
+    const res = await cf(
+      fake,
+      ["mcp-token", "rotate", "--name", NAME, "--yes", "--json"],
+      { fetch: notArray },
+      1000,
+    );
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: false, verified: false, replaced: true });
   });
 
   it.each([false, true])(

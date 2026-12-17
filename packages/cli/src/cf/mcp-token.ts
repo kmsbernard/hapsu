@@ -103,7 +103,8 @@ function checkToken(io: Io, mcpUrl: string, token: string): Promise<number> {
       { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
       { signal: AbortSignal.timeout(10_000), redirect: "manual" },
     );
-    const n = r.rpc?.result?.tools?.length ?? 0;
+    const tools: unknown = r.rpc?.result?.tools;
+    const n = Array.isArray(tools) ? tools.length : 0;
     return r.status === 200 && n > 0
       ? { ok: true, value: n }
       : { ok: false, why: `tools/list with the new token: HTTP ${r.status}` };
@@ -198,7 +199,8 @@ export async function runMcpToken(o: McpTokenOptions, rawIo: Io): Promise<number
   io.stderr(`Replacing ${BINDING} on ${worker} with one new token...\n`);
   let ambiguous: string | undefined;
   try {
-    await api.putWorkerSecret(worker, BINDING, token);
+    if (!(await api.putWorkerSecret(worker, BINDING, token)))
+      ambiguous = "HTTP 2xx without success: true";
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // A 4xx is a definite refusal: nothing was written, and the token is never shown.

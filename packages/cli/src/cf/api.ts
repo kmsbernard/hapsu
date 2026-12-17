@@ -572,14 +572,15 @@ export class CloudflareApi {
    * Adds or updates one Worker secret without redeploying the script bundle
    * (`PUT /accounts/{account_id}/workers/scripts/{script_name}/secrets`).
    * `extraSecrets` may pass individual sensitive values inside `text` so each is redacted
-   * separately from any upstream error message.
+   * separately from any upstream error message. Returns true only when Cloudflare acknowledged
+   * the write (`success: true`); a 2xx without it is an unconfirmed outcome.
    */
   async putWorkerSecret(
     script: string,
     name: string,
     text: string,
     extraSecrets: readonly string[] = [],
-  ): Promise<void> {
+  ): Promise<boolean> {
     const path = `/workers/scripts/${script}/secrets`;
     const extra = [text, ...extraSecrets];
     const callSecrets = [...this.secrets, ...extra];
@@ -596,6 +597,7 @@ export class CloudflareApi {
         ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
       });
     }
+    return body?.success === true;
   }
 
   /** Deletes a secret from a deployed Worker (`DELETE /workers/scripts/{script}/secrets/{name}`). */
