@@ -121,6 +121,14 @@ export function resetPastRecentSince(now: Date): Date {
   return new Date(startOfUtcDay(now).getTime() - (RESET_PAST_RECENT_DAYS - 1) * DAY_MS);
 }
 
+/**
+ * Next step appended to `notes` only when the events table has zero rows in the retained range
+ * (for the selected project), so a new instance's first `get_status` says what to check (#326).
+ */
+export const ZERO_EVENTS_NOTE =
+  `No events yet: new events take about ${EXPECTED_VISIBILITY_SECONDS / 60} minutes to appear. ` +
+  "If none appear after that, check that the sender uses a valid write key and the instance's ingest URL.";
+
 export const getStatusInput = z.strictObject({ project_id: projectIdField });
 
 export function getStatusSql(
@@ -206,6 +214,7 @@ export const getStatusTool = defineTool({
     let senderInferredRows7d: number | null = null;
     let unknownSdkRows: number | null = null;
     let unknownSdkRows7d: number | null = null;
+    let eventRows: number | null = null;
 
     for (const row of result.rows) {
       const table = String(row[at("table_name")]);
@@ -217,6 +226,7 @@ export const getStatusTool = defineTool({
             : Math.max(0, Math.round((now.getTime() - latest.getTime()) / 1000)),
       };
       if (table === EVENTS_TABLE) {
+        eventRows = parseRowCount(row[at("approx_rows")]);
         if (resetPastCol >= 0) resetPastRows = parseRowCount(row[resetPastCol]);
         if (resetPastRecentCol >= 0) resetPastRows7d = parseRowCount(row[resetPastRecentCol]);
         if (senderInferredCol >= 0) senderInferredRows = parseRowCount(row[senderInferredCol]);
@@ -315,6 +325,7 @@ export const getStatusTool = defineTool({
         `sender_inferred_rows (and sender_inferred_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events with context.hapsu.sender_inferred = true (unlisted/absent sdk_name inferred as a mobile client from payload OS and device fields).`,
         `unknown_sdk_rows (and unknown_sdk_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events with a non-empty sdk_name outside the built-in per-protocol SDK allowlists (NULL sdk_name from direct HTTP calls or Mixpanel /engage and /groups is excluded).`,
         `data.quarantine reports per-reason and per-UTC-day quarantined and intentionally discarded ingest counts over the last ${quarantine.retention_days} UTC days (recent ${quarantine.recent_window_days}d since ${quarantine.recent_since_day}); quarantined events return HTTP 200 and are not stored in Basin.`,
+        ...(eventRows === 0 ? [ZERO_EVENTS_NOTE] : []),
       ],
       query: executedQuery(result),
     });
