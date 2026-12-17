@@ -36,15 +36,35 @@ afterEach(() => {
 
 const BYTE_LIMIT_KEY = "FAKE_BYTE_LIMIT_KEY";
 
+/** Period of every limiter in wrangler.jsonc (`simple.period`, 10 s). */
+const LIMITER_PERIOD_MS = 10_000;
+
+function limiterWindow(): number {
+  return Math.floor(Date.now() / LIMITER_PERIOD_MS);
+}
+
 /**
- * Waits for the start of a new limiter window if the current one ends within 5 s. Miniflare's
- * limiter windows are aligned to the wall clock, so a test that counts to a limit must not
- * straddle a rollover. Callers can sleep up to ~5 s here, so they must pass a Vitest timeout
- * above the 5 s default to cover the wait plus the test body.
+ * Runs `run` inside one limiter window. Miniflare's emulated `simple` limiters count in windows
+ * aligned to the wall clock (`floor(Date.now() / period)`) and start every key from zero in a new
+ * one, so a run that crosses a rollover is let through up to twice the limit (#361: a run that
+ * started 5 s before a rollover and took longer admitted 3,001 of 3,001). This waits for the next
+ * window to start, so the run has the whole period, and then checks that it ended in that same
+ * window: the limiter reads the clock between the two readings here, so none of its calls fell
+ * in another window. A run too slow for one window fails with that reason, never with a count
+ * that mixes two windows. Callers sleep up to 10 s here and pass a Vitest timeout that covers it.
  */
-async function freshWindow(periodMs = 10_000): Promise<void> {
-  const left = periodMs - (Date.now() % periodMs);
-  if (left < 5_000) await new Promise((resolve) => setTimeout(resolve, left + 50));
+async function inOneLimiterWindow<T>(run: () => Promise<T>): Promise<T> {
+  const next = (limiterWindow() + 1) * LIMITER_PERIOD_MS;
+  await new Promise((resolve) => setTimeout(resolve, next - Date.now() + 50));
+  const window = limiterWindow();
+  const startedAt = Date.now();
+  const result = await run();
+  if (limiterWindow() !== window) {
+    throw new Error(
+      `the run took ${Date.now() - startedAt} ms and reached the next ${LIMITER_PERIOD_MS} ms limiter window`,
+    );
+  }
+  return result;
 }
 
 function notFoundLines(logs: ReturnType<typeof captureLogs>): unknown[] {
@@ -639,15 +659,21 @@ describe("rate limits", () => {
   it("the emulated binding counts per key and rejects past the configured limit", async () => {
     fakeStreams();
     captureLogs();
-    await freshWindow();
     // Miniflare emulates `simple` limiters; the limit is 3,000 per 10 s (wrangler.jsonc).
     const key = `test:${crypto.randomUUID()}`;
-    let allowed = 0;
-    for (let i = 0; i < 3001; i++) {
-      if ((await env.KEY_RATE_LIMITER.limit({ key })).success) allowed++;
-    }
-    expect(allowed).toBe(3000);
-  }, 20_000);
+    const results = await inOneLimiterWindow(async () => {
+      const successes: boolean[] = [];
+      for (let i = 0; i < 3001; i++) {
+        successes.push((await env.KEY_RATE_LIMITER.limit({ key })).success);
+      }
+      return successes;
+    });
+    // Exactly the first 3,000 are allowed: one more, or one fewer, fails here.
+    expect(results.indexOf(false)).toBe(3000);
+    expect(results.filter(Boolean)).toHaveLength(3000);
+    // Another key has its own count.
+    expect((await env.KEY_RATE_LIMITER.limit({ key: `${key}:other` })).success).toBe(true);
+  }, 30_000);
 
   it.each([
     ["key", "KEY_RATE_LIMITER"],
@@ -711,7 +737,6 @@ describe("byte limit per key", () => {
   it("rejects a key under its request limit once its bytes pass the limit: 429 byte_limited", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
-    await freshWindow();
     // Small gzip bodies that inflate to ~4.99 MB each, from a key no other test uses.
     const head = json({ ...posthogBatch(1), api_key: BYTE_LIMIT_KEY });
     const size = 4_990_000;
@@ -722,15 +747,18 @@ describe("byte limit per key", () => {
     // the limit is still allowed and the next one is not.
     const expectedAllowed = Math.floor((50_000 - 1) / delta) + 1;
 
-    const statuses: number[] = [];
-    for (let i = 0; i <= expectedAllowed; i++) {
-      const res = await post("/batch/", wire, { headers: { "content-encoding": "gzip" } });
-      statuses.push(res.status);
-      if (res.status !== 200) {
-        await expectError(res, "byte_limited");
-        expect(res.headers.get("retry-after")).toBe("10");
+    const statuses = await inOneLimiterWindow(async () => {
+      const seen: number[] = [];
+      for (let i = 0; i <= expectedAllowed; i++) {
+        const res = await post("/batch/", wire, { headers: { "content-encoding": "gzip" } });
+        seen.push(res.status);
+        if (res.status !== 200) {
+          await expectError(res, "byte_limited");
+          expect(res.headers.get("retry-after")).toBe("10");
+        }
       }
-    }
+      return seen;
+    });
     expect(statuses).toEqual([...Array(expectedAllowed).fill(200), 429]);
     expect(streams.eventRows).toHaveLength(expectedAllowed);
     expect(logs.requestLines().at(-1)).toMatchObject({
@@ -741,7 +769,7 @@ describe("byte limit per key", () => {
     });
     // A request-rate rejection is told apart in the log.
     expect(logs.requestLines().filter((l) => l.outcome === "rate_limited")).toEqual([]);
-  }, 20_000);
+  }, 30_000);
 });
 
 describe("byte quota per key (src/quota/)", () => {
