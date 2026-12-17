@@ -31,7 +31,7 @@ No repository clone or local Docker is required when installing from npm — `@h
 ### CLI Invocation
 
 > [!NOTE]
-> **v0 Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is currently available as a public prerelease on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`). Use `@next` for now so npm installs the current release candidate (with its matching public `docker.io/kmsbernard/hapsu-jobs` container image) instead of the `0.1.0-rc.0` bootstrap stub on `latest`; once `0.1.0` GA ships, plain `npx @hapsu/cli init` will become the default.
+> **v0 Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is currently available as a public prerelease on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`), with its matching public `docker.io/kmsbernard/hapsu-jobs` container image. Until stable `0.1.0` GA ships, `latest` follows each prerelease, so plain `npx @hapsu/cli init` installs the same current release candidate; once GA ships, `latest` will track stable releases.
 
 Run any command directly with `npx`:
 
