@@ -1,11 +1,15 @@
 import { AUTH_HELP, authCommand } from "./commands/auth.ts";
 import {
   INIT_HELP,
+  INSTANCES_HELP,
   initCommand,
+  instancesCommand,
   KEYS_HELP,
   keysCommand,
   MCP_TOKEN_HELP,
   mcpTokenCommand,
+  QUOTA_HELP,
+  quotaCommand,
   SNIPPETS_HELP,
   STATUS_HELP,
   snippetsCommand,
@@ -78,6 +82,16 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     summary: "Print the SDK and MCP connection snippets of an instance again",
     help: SNIPPETS_HELP,
     run: snippetsCommand,
+  },
+  quota: {
+    summary: "Show or change the ingest Worker's per-write-key byte quotas (show, set)",
+    help: QUOTA_HELP,
+    run: quotaCommand,
+  },
+  instances: {
+    summary: "List the Hapsu instances in your Cloudflare account",
+    help: INSTANCES_HELP,
+    run: instancesCommand,
   },
   teardown: {
     summary: "Permanently remove all Cloudflare resources for an instance",

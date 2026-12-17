@@ -10,10 +10,13 @@
  *   3. wait_visibility — Poll `run_sql` via deployed MCP Worker until rows land (~2 min)
  *   4. mcp_checks      — `get_schema`, `get_status`, `run_sql` data check, `resolve_identity`,
  *                        and SQL guard rejection when `__ingest_ts` is omitted
- *   5. cleanup_ttl     — Trigger `${instance}-jobs-ttl` and verify clean `noop` completion
- *   6. cleanup_gdpr    — `queue-delete-user` -> trigger `${instance}-jobs-gdpr` -> verify
+ *   5. quota_keys      — `hapsu quota set --hourly <current + 1 GB>` on this run's own
+ *                        instance, then `hapsu keys list` still has the key and one event is
+ *                        still accepted (#332)
+ *   6. cleanup_ttl     — Trigger `${instance}-jobs-ttl` and verify clean `noop` completion
+ *   7. cleanup_gdpr    — `queue-delete-user` -> trigger `${instance}-jobs-gdpr` -> verify
  *                        plan read queue, 0 closed partitions, compaction restored, queue drained
- *   7. cf_teardown     — Always runs in `finally` whenever an instance name exists; confirms
+ *   8. cf_teardown     — Always runs in `finally` whenever an instance name exists; confirms
  *                        0 leftovers
  */
 
@@ -23,6 +26,7 @@ import { stageIngest } from "./stage-ingest.ts";
 import { stageInit } from "./stage-init.ts";
 import { stageMcp } from "./stage-mcp.ts";
 import { stageMcpTokenRotate } from "./stage-mcp-token.ts";
+import { stageQuota } from "./stage-quota.ts";
 import { stageTeardown } from "./stage-teardown.ts";
 import { type E2eReport, evaluateVerdict } from "./types.ts";
 
@@ -43,6 +47,7 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
       (await stageIngest(ctx)) &&
       (await stageMcp(ctx))
     ) {
+      await stageQuota(ctx);
       await stageTtl(ctx);
       await stageGdpr(ctx);
     }

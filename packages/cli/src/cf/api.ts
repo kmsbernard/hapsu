@@ -252,6 +252,14 @@ export interface AccessApp {
   readonly selfHostedDomains: readonly string[];
 }
 
+/** Options of a settings PATCH that sets plain-text variables (`setWorkerPlainVar(s)`). */
+export interface PlainVarsOptions {
+  readonly exports?: Readonly<Record<string, unknown>>;
+  readonly bindings?: readonly WorkerBinding[];
+  readonly idempotent?: boolean;
+  readonly maxAttempts?: number;
+}
+
 export interface WorkerBinding {
   readonly type: string;
   readonly name: string;
@@ -931,22 +939,33 @@ export class CloudflareApi {
     script: string,
     name: string,
     value: string,
-    options: {
-      readonly exports?: Readonly<Record<string, unknown>>;
-      readonly bindings?: readonly WorkerBinding[];
-      readonly idempotent?: boolean;
-      readonly maxAttempts?: number;
-    } = {},
+    options: PlainVarsOptions = {},
   ): Promise<void> {
+    await this.setWorkerPlainVars(script, { [name]: value }, options);
+  }
+
+  /**
+   * `setWorkerPlainVar` for several variables in one PATCH (the ingest quotas, issue #332): the
+   * same request, with one `plain_text` binding per variable and every other binding inherited.
+   */
+  async setWorkerPlainVars(
+    script: string,
+    vars: Readonly<Record<string, string>>,
+    options: PlainVarsOptions = {},
+  ): Promise<void> {
+    const written = (n: string) => Object.hasOwn(vars, n);
     const existingBindings = options.bindings ?? (await this.workerSettingsBindings(script));
     const priorSecrets = existingBindings
-      .filter((b) => (b.type === "secret_text" || b.type === "secret_key") && b.name !== name)
+      .filter((b) => (b.type === "secret_text" || b.type === "secret_key") && !written(b.name))
       .map((b) => b.name);
     const inherited = existingBindings
-      .filter((b) => b.name !== name)
+      .filter((b) => !written(b.name))
       .map((b) => ({ type: "inherit", name: b.name }));
     const settingsPayload = JSON.stringify({
-      bindings: [...inherited, { type: "plain_text", name, text: value }],
+      bindings: [
+        ...inherited,
+        ...Object.entries(vars).map(([name, text]) => ({ type: "plain_text", name, text })),
+      ],
       ...(options.exports && Object.keys(options.exports).length > 0
         ? { exports: options.exports }
         : {}),

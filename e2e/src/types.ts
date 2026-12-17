@@ -9,6 +9,7 @@ export const REQUIRED_STAGES = [
   "ingest",
   "wait_visibility",
   "mcp_checks",
+  "quota_keys",
   "cleanup_ttl",
   "cleanup_gdpr",
   "cf_teardown",
