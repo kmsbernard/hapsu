@@ -13,7 +13,9 @@
  *   default project, namespace, data scope, CACHE_VERSION) travels as ctx.props and its SHA-256
  *   is the path, so both the platform key and the path separate every call. No credential is
  *   part of either: the loopback request carries no Authorization header.
- * - Only successes get `Cache-Control: max-age=<ttl>`; errors get `no-store` and are never stored.
+ * - Only non-empty successes get `Cache-Control: max-age=<ttl>`. Errors and empty successes
+ *   (isEmptyResult) get `no-store` and are never stored, so a first event shows up on the next
+ *   call instead of after the TTL (#325). An empty result costs one small scan per call.
  * - Hit or fresh is decided by a per-call nonce echoed in the body (`filled_by`), not by response
  *   headers, so a hit is recognised even if Cf-Cache-Status does not reach the caller. A fresh
  *   result reports "miss" when Cf-Cache-Status is present and "unavailable" when it is not
@@ -21,7 +23,7 @@
  */
 
 import type { ToolRegistry } from "../tools/registry.ts";
-import type { CacheTtlSeconds, ToolContext, ToolResponse } from "../tools/types.ts";
+import type { CacheTtlSeconds, ToolContext, ToolResponse, ToolSuccess } from "../tools/types.ts";
 
 /** Bump when the envelope shape or a tool's SQL changes, so old entries stop matching. */
 export const CACHE_VERSION = "v2";
@@ -78,6 +80,46 @@ export interface ToolResultCache {
   ): Promise<{ readonly body: unknown; readonly cacheStatus: string | null }>;
 }
 
+/**
+ * Tools whose rows are always present (one per funnel step, time bucket or table) and whose
+ * result is empty when this count column is 0 (or NULL) in every row.
+ */
+const EMPTY_WHEN_ZERO: Readonly<Record<string, string>> = {
+  funnel: "users",
+  metric_timeseries: "value",
+  get_status: "approx_rows",
+};
+
+/** Values of one column of a success envelope, from `rows` or from `tsv` (header line first). */
+function columnValues(response: ToolSuccess, column: string): readonly unknown[] | null {
+  const at = response.columns.indexOf(column);
+  if (at < 0) return null;
+  if (response.rows) return response.rows.map((row) => row[at]);
+  if (response.tsv === undefined) return null;
+  return response.tsv
+    .split("\n")
+    .slice(1)
+    .filter((line) => line !== "")
+    .map((line) => line.split("\t")[at]);
+}
+
+function isZero(value: unknown): boolean {
+  return value === null || value === undefined || value === "\\N" || Number(value) === 0;
+}
+
+/**
+ * The one definition of an empty result (#325): a success with no rows, or, for the tools in
+ * EMPTY_WHEN_ZERO, with 0 in that count column of every row. Empty results are never cached.
+ */
+export function isEmptyResult(response: ToolResponse): boolean {
+  if (!response.ok) return false;
+  if (response.row_count === 0) return true;
+  const column = EMPTY_WHEN_ZERO[response.tool];
+  if (column === undefined) return false;
+  const values = columnValues(response, column);
+  return values !== null && values.every(isZero);
+}
+
 /** JSON with object keys sorted at every level, so equal inputs give equal keys. */
 export function canonicalJson(value: unknown): string {
   if (value === undefined) return "null";
@@ -132,7 +174,8 @@ export async function fillToolResult(
   const body: FilledResult = { stored_at: storedAt, filled_by: callId, response };
   return Response.json(body, {
     headers: {
-      "Cache-Control": response.ok && ttl !== null ? `max-age=${ttl}` : "no-store",
+      "Cache-Control":
+        response.ok && ttl !== null && !isEmptyResult(response) ? `max-age=${ttl}` : "no-store",
     },
   });
 }
@@ -229,7 +272,7 @@ export async function callToolCached(
   }
 
   const ageMs = finished - body.stored_at;
-  if (body.response.ok && ageMs >= 0 && ageMs < ttl * 1000) {
+  if (body.response.ok && !isEmptyResult(body.response) && ageMs >= 0 && ageMs < ttl * 1000) {
     return {
       response: body.response,
       cache: {
@@ -240,7 +283,7 @@ export async function callToolCached(
       },
     };
   }
-  // A stored entry the cache should not have served (expired by our clock, or an error).
+  // A stored entry the cache should not have served (expired by our clock, an error, or empty).
   const rerunStarted = now();
   const response = await registry.call(name, input, ctx, callOpts);
   return {
