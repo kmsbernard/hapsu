@@ -296,12 +296,23 @@ see docs/guides/operations.md, section 3.2.
 Asks first: "Every MCP client using the current token gets 401 until you give it the new one.
 Replace MCP_AUTH_TOKENS on <instance>-mcp?" (--yes without a terminal).
 
+If the answer to the write is lost, the new token is checked with tools/list: accepted, the run
+succeeds as usual; otherwise it fails without printing the token and says the outcome is
+unknown. Running the command again is always safe: it issues another new token.
+
+Results for automation (--json):
+  exit 0, ok true                  replaced; verified false when it could not be checked.
+  exit 1, ok false, mcp_token set  replaced, but the new token was not accepted in time:
+                                   keep this token, old tokens no longer work.
+  exit 1, ok false, error only     nothing written, or the outcome is unknown: run it again.
+
 Options:
-  --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal,
+                           also with --dry-run).
   -y, --yes                Do not prompt (required without a terminal).
   --dry-run                Show what would change; write nothing and issue no token.
   --json                   Print one JSON object on stdout ({ok, instance, mcp_token, mcp_url,
-                           verified, replaced}); never prompts.
+                           verified, replaced}) at the end; never prompts.
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
 Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
@@ -729,14 +740,15 @@ async function runDeployCommand(
     : undefined;
 
   // Non-interactive mutating commands always require an explicit --name before touching the API.
+  // mcp-token rotate needs it even with --dry-run (the approved rule).
   if (
-    (sub === "teardown" ||
-      sub === "upgrade" ||
-      sub === "webhook" ||
-      sub === "mcp-token" ||
-      (sub === "keys" && keysAction !== "list")) &&
+    (sub === "mcp-token" ||
+      ((sub === "teardown" ||
+        sub === "upgrade" ||
+        sub === "webhook" ||
+        (sub === "keys" && keysAction !== "list")) &&
+        !isDryRun)) &&
     nonInteractive &&
-    !isDryRun &&
     explicitName === undefined
   ) {
     throw new UsageError(
@@ -870,10 +882,9 @@ async function runDeployCommand(
       },
       io,
     );
-  if (sub === "mcp-token" && mcpTokenAction !== undefined)
+  if (sub === "mcp-token")
     return runMcpToken(
       {
-        action: mcpTokenAction,
         names,
         tokens,
         accountId,
@@ -881,7 +892,6 @@ async function runDeployCommand(
         yes: flags.yes === true,
         dryRun: isDryRun,
         nonInteractive,
-        authSource,
       },
       io,
     );
@@ -893,7 +903,6 @@ async function runDeployCommand(
         accountId,
         ...(flags.key !== undefined ? { key: flags.key } : {}),
         json: flags.json === true,
-        authSource,
       },
       io,
     );

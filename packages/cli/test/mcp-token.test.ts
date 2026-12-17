@@ -53,6 +53,7 @@ async function instance() {
   expect((await cf(fake, ["init", "--name", NAME])).code).toBe(0);
   fake.calls.length = 0;
   fake.settingsPatches.length = 0;
+  fake.workerRequests.length = 0;
   return fake;
 }
 
@@ -84,6 +85,43 @@ function others(fake: FakeCloudflare) {
 
 const count = (text: string, needle: string) => text.split(needle).length - 1;
 
+/** Puts Access in front of the MCP Worker's Custom Domain, by ACCESS_AUD or by an app alone. */
+function protectWithAccess(fake: FakeCloudflare, how: "var" | "app") {
+  mcpWorker(fake).workersDev = false;
+  fake.domains.push({
+    id: "d1",
+    zone_id: "z1",
+    zone_name: "example.com",
+    hostname: "mcp.example.com",
+    service: N.worker.mcp,
+    environment: "production",
+  } as (typeof fake.domains)[number]);
+  if (how === "var") (mcpWorker(fake).config.vars as Record<string, string>).ACCESS_AUD = "aud-1";
+  else {
+    fake.zeroTrustEnabled = true;
+    fake.accessApps.push({
+      id: "app-1",
+      name: N.worker.mcp,
+      domain: "mcp.example.com",
+      aud: "aud-1",
+      type: "self_hosted",
+      policies: [{ decision: "non_identity" }],
+    } as (typeof fake.accessApps)[number]);
+  }
+}
+
+/** The secrets PUT reaches the fake (when `apply`), but its answer is lost to a reset. */
+function dropSecretsAnswer(fake: FakeCloudflare, apply: boolean): typeof fetch {
+  return async (input, init) => {
+    const req = new Request(input, init);
+    if (req.method === "PUT" && new URL(req.url).pathname.endsWith("/secrets")) {
+      if (apply) await fake.fetch(req);
+      throw new TypeError("fetch failed: socket hang up");
+    }
+    return fake.fetch(req);
+  };
+}
+
 describe("hapsu mcp-token rotate", () => {
   it("replaces the token: the new one gets 200, the old one 401, and nothing else changes", async () => {
     const fake = await instance();
@@ -112,7 +150,7 @@ describe("hapsu mcp-token rotate", () => {
     expect(res.stdout).toContain(`  MCP URL     ${mcpUrl(fake)}\n`);
     expect(res.stdout).toContain("Every previous MCP token stopped working.");
     expect(res.stdout).toContain(
-      `claude mcp add --transport http hapsu ${mcpUrl(fake)} --header "Authorization: Bearer ${next}"`,
+      `claude mcp add --transport http hapsu ${mcpUrl(fake)} --header "Authorization: Bearer <MCP_TOKEN>"`,
     );
     expect(res.stderr).toContain("tools/list with the new token returned 2 tools");
   });
@@ -129,8 +167,7 @@ describe("hapsu mcp-token rotate", () => {
       });
       expect(res.code, res.stderr).toBe(0);
       const token = tokenOf(fake);
-      // The value and the claude mcp add line: the two places the output exists for.
-      expect(count(res.stdout, token)).toBe(2);
+      expect(count(res.stdout, token)).toBe(1);
       expect(res.stderr).not.toContain(token);
       expect(res.prompts.join("\n")).not.toContain(token);
       const files: string[] = [];
@@ -232,29 +269,132 @@ describe("hapsu mcp-token rotate", () => {
     expect(tokenOf(fake)).toBe(old);
   });
 
-  it("behind Cloudflare Access: replaces the token, skips the check, and says so", async () => {
+  it.each([
+    ["ACCESS_AUD only", "var"],
+    ["an Access app only (ACCESS_AUD lost)", "app"],
+  ])(
+    "behind Cloudflare Access (%s): replaces the token, sends no Bearer probe, says so",
+    async (_what, how) => {
+      const fake = await instance();
+      const old = tokenOf(fake);
+      protectWithAccess(fake, how as "var" | "app");
+      const res = await rotate(fake, ["--name", NAME, "--yes", "--json"]);
+      expect(res.code, res.stderr + res.stdout).toBe(0);
+      expect(tokenOf(fake)).not.toBe(old);
+      expect(JSON.parse(res.stdout)).toMatchObject({
+        ok: true,
+        mcp_url: "https://mcp.example.com/mcp",
+        verified: false,
+        replaced: true,
+      });
+      expect(fake.workerRequests.filter((r) => new URL(r.url).pathname === "/mcp")).toEqual([]);
+      expect(res.stderr).toContain("so the new token was not checked");
+      const text = await rotate(fake, ["--name", NAME, "--yes"]);
+      expect(count(text.stdout, tokenOf(fake))).toBe(1);
+      expect(text.stdout).not.toContain("claude mcp add");
+    },
+  );
+
+  it("a blank ACCESS_AUD does not count as Access: the token is checked", async () => {
     const fake = await instance();
-    const old = tokenOf(fake);
-    (mcpWorker(fake).config.vars as Record<string, string>).ACCESS_AUD = "aud-1";
-    mcpWorker(fake).workersDev = false;
-    fake.domains.push({
-      id: "d1",
-      zone_id: "z1",
-      zone_name: "example.com",
-      hostname: "mcp.example.com",
-      service: N.worker.mcp,
-      environment: "production",
-    } as (typeof fake.domains)[number]);
+    (mcpWorker(fake).config.vars as Record<string, string>).ACCESS_AUD = "  ";
     const res = await rotate(fake, ["--name", NAME, "--yes", "--json"]);
     expect(res.code, res.stderr).toBe(0);
-    expect(tokenOf(fake)).not.toBe(old);
-    expect(JSON.parse(res.stdout)).toMatchObject({
-      ok: true,
-      mcp_url: "https://mcp.example.com/mcp",
-      verified: false,
-      replaced: true,
+    expect(JSON.parse(res.stdout)).toMatchObject({ verified: true });
+  });
+
+  it.each([false, true])(
+    "a write applied but answered with a dropped connection: checked, then a normal success (json: %s)",
+    async (json) => {
+      const fake = await instance();
+      const res = await cf(
+        fake,
+        ["mcp-token", "rotate", "--name", NAME, "--yes", ...(json ? ["--json"] : [])],
+        { fetch: dropSecretsAnswer(fake, true) },
+        1000,
+      );
+      expect(res.code, res.stderr).toBe(0);
+      const token = tokenOf(fake);
+      expect(await toolsListStatus(fake, token)).toBe(200);
+      if (json)
+        expect(JSON.parse(res.stdout)).toMatchObject({
+          ok: true,
+          mcp_token: token,
+          verified: true,
+          replaced: true,
+        });
+      else expect(res.stdout).toContain(`  MCP token   ${token}\n`);
+      expect(count(res.stdout, token)).toBe(1);
+      expect(res.stderr).not.toContain(token);
+    },
+  );
+
+  it.each([false, true])(
+    "a dropped answer that cannot be settled: outcome unknown, no token, rerun is safe (json: %s)",
+    async (json) => {
+      const fake = await instance();
+      const old = tokenOf(fake);
+      // Not applied: the new token is never accepted.
+      const res = await cf(
+        fake,
+        ["mcp-token", "rotate", "--name", NAME, "--yes", ...(json ? ["--json"] : [])],
+        { fetch: dropSecretsAnswer(fake, false) },
+        1000,
+      );
+      expect(res.code).toBe(1);
+      expect(tokenOf(fake)).toBe(old);
+      expect(res.stderr).toContain("whether it is live is unknown");
+      expect(res.stderr).toContain("Running hapsu mcp-token rotate again is safe");
+      expect(res.stdout).not.toMatch(/[0-9a-f]{64}/);
+      if (json) expect(JSON.parse(res.stdout)).toMatchObject({ ok: false });
+      // Applied, but without a public URL to check it: still unknown, no token printed.
+      mcpWorker(fake).workersDev = false;
+      const unchecked = await cf(
+        fake,
+        ["mcp-token", "rotate", "--name", NAME, "--yes", ...(json ? ["--json"] : [])],
+        { fetch: dropSecretsAnswer(fake, true) },
+        2000,
+      );
+      expect(unchecked.code).toBe(1);
+      expect(tokenOf(fake)).not.toBe(old);
+      expect(unchecked.stdout + unchecked.stderr).not.toContain(tokenOf(fake));
+      expect(unchecked.stderr).toContain("cannot be checked");
+    },
+  );
+
+  it("a definite refusal (4xx) prints no token and changes nothing", async () => {
+    const fake = await instance();
+    const old = tokenOf(fake);
+    const refusing: typeof fetch = async (input, init) => {
+      const req = new Request(input, init);
+      if (req.method === "PUT" && new URL(req.url).pathname.endsWith("/secrets"))
+        return Response.json(
+          { success: false, errors: [{ code: 10000, message: "no" }] },
+          { status: 403 },
+        );
+      return fake.fetch(req);
+    };
+    const res = await cf(
+      fake,
+      ["mcp-token", "rotate", "--name", NAME, "--yes", "--json"],
+      { fetch: refusing },
+      1000,
+    );
+    expect(res.code).toBe(1);
+    expect(tokenOf(fake)).toBe(old);
+    expect(JSON.parse(res.stdout)).toEqual({
+      ok: false,
+      instance: NAME,
+      error: expect.any(String),
     });
-    expect(res.stderr).toContain("behind Cloudflare Access, so the new token was not checked");
+    expect(res.stderr).not.toContain("unknown");
+  });
+
+  it("--dry-run without a terminal also needs --name", async () => {
+    const fake = await instance();
+    const res = await rotate(fake, ["--dry-run", "--json"]);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("requires an explicit --name <instance>");
   });
 
   it("without a public URL: replaces the token, skips the check, and says so", async () => {

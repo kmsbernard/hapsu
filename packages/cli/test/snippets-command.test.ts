@@ -205,6 +205,43 @@ describe("hapsu snippets", () => {
     expect(res.stdout).not.toContain(mcpToken(fake));
   });
 
+  it("an Access app alone (ACCESS_AUD lost) still counts as Access", async () => {
+    const fake = await instance({ [MOBILE]: "app" });
+    worker(fake, N.worker.mcp).workersDev = false;
+    fake.domains.push({
+      id: "d1",
+      zone_id: "z1",
+      zone_name: "example.com",
+      hostname: "mcp.example.com",
+      service: N.worker.mcp,
+      environment: "production",
+    } as (typeof fake.domains)[number]);
+    fake.zeroTrustEnabled = true;
+    fake.accessApps.push({
+      id: "app-1",
+      name: N.worker.mcp,
+      domain: "mcp.example.com",
+      aud: "aud-1",
+      type: "self_hosted",
+      policies: [],
+    });
+    const res = await cf(fake, ["snippets", "--name", NAME, "--json"]);
+    expect(res.code, res.stderr).toBe(0);
+    const out = JSON.parse(res.stdout);
+    expect(out.access_protected).toBe(true);
+    expect(out.snippets).toContain("CF-Access-Client-Id: <client-id>");
+  });
+
+  it("no public MCP URL: prints the SDK snippets and says the MCP part has no URL", async () => {
+    const fake = await instance({ [MOBILE]: "app" });
+    worker(fake, N.worker.mcp).workersDev = false;
+    const res = await cf(fake, ["snippets", "--name", NAME]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.stdout).toContain(`writeKey: "${MOBILE}"`);
+    expect(res.stdout).toContain(`${N.worker.mcp} has no public URL`);
+    expect(res.stdout).not.toContain("claude mcp add");
+  });
+
   it("refuses an ingest Worker whose marker names another instance", async () => {
     const fake = await instance({ [MOBILE]: "app" });
     (worker(fake, N.worker.ingest).config.vars as Record<string, string>).HAPSU_INSTANCE =

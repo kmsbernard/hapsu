@@ -62,32 +62,48 @@ export interface KeysOptions {
   readonly authSource?: AuthSourceKind;
 }
 
-/** What one `hapsu keys` run reads before it changes anything. */
-interface IngestKeys {
-  readonly api: CloudflareApi;
+/** The ingest Worker's write keys as read, without changing anything (`keys`, `snippets`). */
+export interface IngestKeysRead {
   readonly state: WriteKeysState;
   /** The current map when it is a readable variable, else null. */
   readonly current: WriteKeyMap | null;
-  readonly exports: DurableObjectExports;
   /** Every binding name of this first read (the write refuses a later list that lacks one). */
   readonly priorNames: readonly string[];
   /** The ingest Worker's public URL, or null when it has none. */
   readonly ingestUrl: string | null;
 }
 
+/** What one `hapsu keys` run reads before it changes anything. */
+interface IngestKeys extends IngestKeysRead {
+  readonly api: CloudflareApi;
+  readonly exports: DurableObjectExports;
+}
+
 async function loadIngestKeys(o: KeysOptions, rawIo: Io): Promise<IngestKeys> {
   const retry = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
   const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch, retry);
-  const worker = o.names.worker.ingest;
-  const [workers, subdomain, domains, namespaces] = await Promise.all([
+  const [read, namespaces] = await Promise.all([
+    readIngestKeys(api, o.names, "change write keys on"),
+    api.listDurableObjectNamespaces(),
+  ]);
+  return { ...read, api, exports: ingestDurableObjectExports(o.source, o.names, namespaces) };
+}
+
+/** Reads the ingest Worker's write-key map; refuses a Worker without this instance's marker. */
+export async function readIngestKeys(
+  api: CloudflareApi,
+  names: InstanceNames,
+  what: string,
+): Promise<IngestKeysRead> {
+  const worker = names.worker.ingest;
+  const [workers, subdomain, domains] = await Promise.all([
     api.listWorkers(),
     api.workersSubdomain(),
     api.listWorkerDomains().catch(() => []),
-    api.listDurableObjectNamespaces(),
   ]);
   if (!workers.includes(worker)) {
     throw new Error(
-      `Worker ${worker} does not exist. Check the account and instance name with hapsu status --name ${o.names.instance}.`,
+      `Worker ${worker} does not exist. Check the account and instance name with hapsu status --name ${names.instance}.`,
     );
   }
   const [bindings, secrets, workersDev] = await Promise.all([
@@ -98,11 +114,11 @@ async function loadIngestKeys(o: KeysOptions, rawIo: Io): Promise<IngestKeys> {
   const markerProblem = workerMarkerProblem(
     worker,
     { marker: extractWorkerMarker(bindings), markerReadable: true },
-    o.names.instance,
+    names.instance,
   );
   if (markerProblem) {
     throw new Error(
-      `Refusing to change write keys on ${worker}: ${markerProblem}. Resources without a matching ${WORKER_MARKER_VAR} marker are never modified.`,
+      `Refusing to ${what} ${worker}: ${markerProblem}. Resources without a matching ${WORKER_MARKER_VAR} marker are never ${what === "read" ? "read" : "modified"}.`,
     );
   }
   const state = writeKeysState(bindings, secrets);
@@ -116,7 +132,6 @@ async function loadIngestKeys(o: KeysOptions, rawIo: Io): Promise<IngestKeys> {
       );
     }
   }
-  const exports = ingestDurableObjectExports(o.source, o.names, namespaces);
   // Prefer an attached Custom Domain: production instances turn workers.dev off.
   const custom = domains.find((d) => d.service === worker);
   const ingestUrl = custom
@@ -124,7 +139,7 @@ async function loadIngestKeys(o: KeysOptions, rawIo: Io): Promise<IngestKeys> {
     : workersDev === false
       ? null
       : workerUrl(subdomain, worker);
-  return { api, state, current, exports, priorNames: bindings.map((b) => b.name), ingestUrl };
+  return { state, current, priorNames: bindings.map((b) => b.name), ingestUrl };
 }
 
 /**
@@ -328,20 +343,29 @@ export function generateWriteKey(random: (n: number) => Uint8Array): string {
   return `hk_${Array.from(random(20), (x) => x.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** The current map for add and remove, or an error that says how to get one. */
-function editableMap(o: KeysOptions, loaded: IngestKeys, allowAbsent: boolean): WriteKeyMap {
-  const worker = o.names.worker.ingest;
+/** Keys equal to `target` in full or by key_id (exactly as given: a key may contain spaces). */
+export function matchingKeys(map: WriteKeyMap, target: string): string[] {
+  return Object.keys(map).filter((k) => k === target || writeKeyId(k) === target);
+}
+
+/** The current map for list, add, remove and snippets, or an error that says how to get one. */
+export function editableMap(
+  names: InstanceNames,
+  loaded: IngestKeysRead,
+  allowAbsent: boolean,
+): WriteKeyMap {
+  const worker = names.worker.ingest;
   switch (loaded.state.kind) {
     case "variable":
       return loaded.current ?? {};
     case "absent":
       if (allowAbsent) return {};
       throw new Error(
-        `${worker} has no write keys; add one with hapsu keys add <project> --name ${o.names.instance}`,
+        `${worker} has no write keys; add one with hapsu keys add <project> --name ${names.instance}`,
       );
     case "secret":
       throw new Error(
-        `${worker} holds its write keys in a secret (an instance made before 0.1.0-rc.6), which cannot be read back. Run hapsu keys import --name ${o.names.instance} once first; nothing was changed.`,
+        `${worker} holds its write keys in a secret (an instance made before 0.1.0-rc.6), which cannot be read back. Run hapsu keys import --name ${names.instance} once first; nothing was changed.`,
       );
     case "unreadable":
       throw new Error(`the settings of ${worker} could not be read; nothing was changed`);
@@ -351,7 +375,7 @@ function editableMap(o: KeysOptions, loaded: IngestKeys, allowAbsent: boolean): 
 async function runList(o: KeysOptions, rawIo: Io): Promise<number> {
   const loaded = await loadIngestKeys(o, rawIo);
   const worker = o.names.worker.ingest;
-  const map = editableMap(o, loaded, true);
+  const map = editableMap(o.names, loaded, true);
   const rows = Object.entries(map).map(([key, project]) => ({
     key,
     key_id: writeKeyId(key),
@@ -392,7 +416,7 @@ async function runAdd(o: KeysOptions, rawIo: Io, ui: WizardUi | undefined): Prom
       "--key: 8-128 characters of letters, digits and . _ ~ + / = - (omit it to generate one)",
     );
   const loaded = await loadIngestKeys(o, rawIo);
-  const current = editableMap(o, loaded, true);
+  const current = editableMap(o.names, loaded, true);
   const key = o.key ?? generateWriteKey(deps(rawIo).randomBytes);
   if (Object.hasOwn(current, key)) {
     throw new Error(
@@ -453,8 +477,8 @@ async function runRemove(
   if (target.trim() === "")
     throw new UsageError("usage: hapsu keys remove <key | key_id> --name <instance>");
   const loaded = await loadIngestKeys(o, rawIo);
-  const current = editableMap(o, loaded, false);
-  const matches = Object.keys(current).filter((k) => k === target || writeKeyId(k) === target);
+  const current = editableMap(o.names, loaded, false);
+  const matches = matchingKeys(current, target);
   const key = matches[0];
   if (key === undefined) {
     throw new Error(

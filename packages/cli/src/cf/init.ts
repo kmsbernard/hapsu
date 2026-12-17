@@ -704,8 +704,16 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
 
 // --- Verification ----------------------------------------------------------------------------
 
-async function rpc(io: Io, url: string, token: string | undefined, body: unknown) {
+/** One MCP JSON-RPC call (JSON or SSE answer); `request` adds e.g. a timeout signal. */
+export async function rpc(
+  io: Io,
+  url: string,
+  token: string | undefined,
+  body: unknown,
+  request: Pick<RequestInit, "signal" | "redirect"> = {},
+) {
   const res = await io.fetch(url, {
+    ...request,
     method: "POST",
     headers: {
       "content-type": "application/json",

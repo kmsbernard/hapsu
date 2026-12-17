@@ -308,7 +308,15 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
 hapsu mcp-token rotate --name <instance>
 ```
 
-It replaces `MCP_AUTH_TOKENS` with one new token (no redeploy), checks it with an authenticated MCP `tools/list`, and prints it once; save it in your secret manager. Every previous token stops working at once: MCP clients get `401` until you give them the new token. It asks first (`--yes` without a terminal, where `--name` is also required). Behind Cloudflare Access, or when the MCP Worker has no public URL, it still replaces the token but skips the check and says so. `--json` prints `{ok, instance, mcp_token, mcp_url, verified, replaced}`; `--dry-run` changes nothing and issues no token.
+It replaces `MCP_AUTH_TOKENS` with one new token (no redeploy), checks it with an authenticated MCP `tools/list`, and prints it once; save it in your secret manager. Every previous token stops working at once: MCP clients get `401` until you give them the new token. It asks first (`--yes` without a terminal, where `--name` is also required, even with `--dry-run`). Behind Cloudflare Access (an Access application or `ACCESS_AUD` on its Custom Domain), or when the MCP Worker has no public URL, it still replaces the token but skips the check and says so. `--dry-run` changes nothing and issues no token. If the answer to the write is lost, the new token is checked with `tools/list`: accepted, the run succeeds as usual; otherwise the outcome is unknown, no token is printed, and running the command again is safe (it issues another token).
+
+`--json` prints `{ok, instance, mcp_token, mcp_url, verified, replaced}` at the end. For automation:
+
+| Exit | JSON | Meaning |
+|---|---|---|
+| 0 | `ok: true` | Replaced; `verified: false` when it could not be checked (Access or no public URL). |
+| 1 | `ok: false`, `mcp_token` set, `replaced: true` | Replaced, but the new token was not accepted in time. Keep it: the old tokens no longer work. |
+| 1 | `ok: false`, `error` only | Nothing was written, or the outcome is unknown. Run it again. |
 
 **Zero downtime, with Wrangler** (old and new token accepted together while you update clients):
 

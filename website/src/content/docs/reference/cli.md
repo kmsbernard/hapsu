@@ -375,12 +375,23 @@ see docs/guides/operations.md, section 3.2.
 Asks first: "Every MCP client using the current token gets 401 until you give it the new one.
 Replace MCP_AUTH_TOKENS on <instance>-mcp?" (--yes without a terminal).
 
+If the answer to the write is lost, the new token is checked with tools/list: accepted, the run
+succeeds as usual; otherwise it fails without printing the token and says the outcome is
+unknown. Running the command again is always safe: it issues another new token.
+
+Results for automation (--json):
+  exit 0, ok true                  replaced; verified false when it could not be checked.
+  exit 1, ok false, mcp_token set  replaced, but the new token was not accepted in time:
+                                   keep this token, old tokens no longer work.
+  exit 1, ok false, error only     nothing written, or the outcome is unknown: run it again.
+
 Options:
-  --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal,
+                           also with --dry-run).
   -y, --yes                Do not prompt (required without a terminal).
   --dry-run                Show what would change; write nothing and issue no token.
   --json                   Print one JSON object on stdout ({ok, instance, mcp_token, mcp_url,
-                           verified, replaced}); never prompts.
+                           verified, replaced}) at the end; never prompts.
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
 Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
