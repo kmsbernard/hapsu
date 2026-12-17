@@ -5,7 +5,7 @@
  *   Authorization: Bearer <token>
  *   {"query": "..."}
  *
- * Response shape measured in Day 0 (docs/day0-smoke-report.json, checks 1, 3, 6):
+ * Response shape measured in Day 0 (checks 1, 3, 6; samples in test/fixtures/basin-day0-responses.json):
  *   {"result": {"request_id", "schema": [{"name", "descriptor"}], "rows": [{col: value}],
  *    "metrics": {"bytes_scanned", "files_scanned", "r2_requests_count", "cache_hits"}},
  *    "success": true, "errors": [], "messages": []}
@@ -13,7 +13,7 @@
  * query: ..."}]} with HTTP 400. EXPLAIN FORMAT JSON returns one row whose "plan" column is a
  * JSON string of the physical plan; scan nodes carry "table", "files" and "bytes".
  *
- * Error statuses observed so far (Day 0, PoC 1 docs/evidence/poc-1.json):
+ * Error statuses observed so far (Day 0, PoC 1):
  *   400 code 40004 "invalid query: ..."          unsupported or invalid SQL (MIN_BY)
  *   404 code 40010 "iceberg table not found"     wrong table or namespace
  *   422 code 40015 "scan budget exceeded: ..."   pre-execution budget rejection, about 1 s, no

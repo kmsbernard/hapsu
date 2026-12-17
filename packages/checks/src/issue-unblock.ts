@@ -5,7 +5,7 @@
  * a 6-hourly safety-net schedule, and `workflow_dispatch`.
  *
  * Rules (docs/issue-tracking.md):
- * - An open blocker (or local G2 `#52` while `docs/gates.json` records G2 as open) adds `blocked`.
+ * - An open blocker adds `blocked`.
  * - When an issue labelled `blocked` has no open blocker left and every blocker closed as
  *   `COMPLETED`, `blocked` is removed. A `kind:decision` issue gets `needs-owner` instead.
  * - When an issue labelled `blocked` has no open blocker left but a blocker closed as
@@ -15,20 +15,16 @@
  *   unrelated labels added concurrently are never erased.
  */
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createGraphQLRunner,
-  GATES_REL,
   type GraphQLRunner,
   paginateConnection,
-  parseGates,
   resolveGitHubToken,
   resolveRepository,
 } from "./issue-audit.ts";
 
-export const G2_ISSUE_NUMBER = 52;
 export const BLOCKED_LABEL = "blocked";
 export const NEEDS_OWNER_LABEL = "needs-owner";
 const AUTOMATED_ALERT_LABELS = new Set(["ci-failure", "sdk-drift"]);
@@ -84,15 +80,11 @@ export function computeReconcileActions(
   issues: readonly BoardIssue[],
   options: {
     readonly expectedRepo: string;
-    readonly gates: { readonly G2: "open" | "done" };
     readonly triggerIssue?: number;
   },
 ): ReconcileAction[] {
   const expectedLower = options.expectedRepo.toLowerCase();
   const actions: ReconcileAction[] = [];
-
-  const isLocalG2 = (b: BlockerNode): boolean =>
-    b.number === G2_ISSUE_NUMBER && b.repository.toLowerCase() === expectedLower;
 
   for (const issue of issues) {
     if (issue.state !== "OPEN") continue;
@@ -104,25 +96,20 @@ export function computeReconcileActions(
     const isBlocked = issue.labels.includes(BLOCKED_LABEL);
     const hasNeedsOwner = issue.labels.includes(NEEDS_OWNER_LABEL);
     const openBlockers = issue.blockedBy
-      .filter((b) => b.state === "OPEN" || (isLocalG2(b) && options.gates.G2 !== "done"))
+      .filter((b) => b.state === "OPEN")
       .map((b) => b.number)
       .sort((a, b) => a - b);
 
-    // Case 1: open blocker(s) (or local G2 still open in docs/gates.json) -> blocked
+    // Case 1: open blocker(s) -> blocked
     if (openBlockers.length > 0) {
       if (isBlocked) continue;
       const blockerText = openBlockers.map((n) => `#${n}`).join(", ");
-      const g2Note =
-        openBlockers.includes(G2_ISSUE_NUMBER) &&
-        issue.blockedBy.some((b) => isLocalG2(b) && b.state === "CLOSED")
-          ? ` (G2 is still \`open\` in \`${GATES_REL}\`)`
-          : "";
       actions.push({
         issue: issue.number,
         reason: "reblocked",
         add: [BLOCKED_LABEL],
         remove: [],
-        comment: `Blocked by open prerequisite(s) ${blockerText}${g2Note}. Added \`${BLOCKED_LABEL}\`.`,
+        comment: `Blocked by open prerequisite(s) ${blockerText}. Added \`${BLOCKED_LABEL}\`.`,
       });
       continue;
     }
@@ -390,7 +377,6 @@ async function run(): Promise<void> {
     throw new Error(`Invalid UNBLOCK_TRIGGER_ISSUE: ${rawTrigger}`);
   }
 
-  const gates = parseGates(readFileSync(path.join(repoRoot, GATES_REL), "utf8"));
   const runQuery = createGraphQLRunner(token, apiUrl);
   if (triggerIssue !== undefined) {
     await assertTriggerExists(owner, name, triggerIssue, runQuery);
@@ -399,7 +385,6 @@ async function run(): Promise<void> {
   const board = await fetchOpenBoardIssues(owner, name, runQuery);
   const actions = computeReconcileActions(board, {
     expectedRepo: `${owner}/${name}`,
-    gates,
     ...(triggerIssue === undefined ? {} : { triggerIssue }),
   });
 

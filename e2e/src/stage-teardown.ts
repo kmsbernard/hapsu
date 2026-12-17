@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import { createNodeCliRunner, listInstanceResources, listRegistryImages } from "./clients.ts";
+import {
+  catalogRecordLeft,
+  createNodeCliRunner,
+  listInstanceResources,
+  listRegistryImages,
+} from "./clients.ts";
 import { type E2eContext, skippedStage } from "./context.ts";
 import { parseJsonObject } from "./stage-utils.ts";
 
@@ -123,6 +128,36 @@ export async function stageTeardown(ctx: E2eContext): Promise<void> {
             ? `leftovers=${finalLeftovers.length}`
             : `unverified (${postListingError ?? "no JSON output"})`,
         });
+      }
+
+      // Issue #351: teardown deletes the bucket's R2 Data Catalog record too. Confirm with a
+      // read-only GET on this run's own instance that the record is gone.
+      let catalogRecord: string | null | undefined;
+      if (verifiedClean) {
+        try {
+          catalogRecord = await catalogRecordLeft(
+            deps.fetch,
+            config.accountId,
+            config.apiToken,
+            targetInstance,
+            deps.sleep,
+            redactor,
+          );
+          checks.push({
+            name: "catalog_record_removed",
+            ok: catalogRecord === null,
+            detail:
+              catalogRecord === null
+                ? "GET r2-catalog/<bucket>: no record"
+                : `record still there (status ${catalogRecord})`,
+          });
+        } catch (err) {
+          checks.push({
+            name: "catalog_record_removed",
+            ok: false,
+            detail: `unverified (${redactor.scrubText(err instanceof Error ? err.message : String(err))})`,
+          });
+        }
       }
 
       if (config.statePath) {

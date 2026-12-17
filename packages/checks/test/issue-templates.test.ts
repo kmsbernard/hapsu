@@ -73,7 +73,7 @@ describe("external bug-report intake", () => {
           blockedBy: blockers.map((b, i) => ({ number: 400 + i, repository: REPO, ...b })),
         },
       ],
-      { expectedRepo: REPO, gates: { G2: "done" } },
+      { expectedRepo: REPO },
     );
     expect(actions).toEqual([]);
   });
@@ -89,7 +89,7 @@ describe("external bug-report intake", () => {
           blockedBy: [{ number: 400, repository: REPO, state: "CLOSED", stateReason: "COMPLETED" }],
         },
       ],
-      { expectedRepo: REPO, gates: { G2: "done" } },
+      { expectedRepo: REPO },
     );
     expect(actions.map((a) => [a.add, a.remove])).toEqual([[[], ["blocked"]]]);
   });

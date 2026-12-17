@@ -12,9 +12,11 @@
  *    ingest Worker's per-key quota counters and the jobs Worker's container objects;
  * 4. the Workflow, and the instance's images in Cloudflare's container registry;
  * 5. pipelines, then sinks, then streams;
- * 6. the bucket: drop the Iceberg tables, disable the catalog, delete every object (deleting
- *    `_hapsu/instance.json` last so an interrupted teardown stays resumable) and abort
- *    incomplete multipart uploads, then delete the bucket (retried while R2 says not empty).
+ * 6. the bucket: drop the Iceberg tables and the `hapsu` namespace, disable the catalog, delete
+ *    its R2 Data Catalog record (with force: a 404 counts as gone, any other answer stays a
+ *    warning), delete every object (deleting `_hapsu/instance.json` last so an interrupted
+ *    teardown stays resumable) and abort incomplete multipart uploads, then delete the bucket
+ *    (retried while R2 says not empty).
  *
  * Then a fresh listing proves nothing belonging to the instance is left, Durable Object
  * namespaces included (the API has no call to delete one on its own: a namespace left after
@@ -249,7 +251,21 @@ export async function runTeardown(
         i.tags.length ? i.tags.map((t) => `image       ${i.name}:${t}`) : [`image       ${i.name}`],
       )
     : [];
-  const doomed = [...existing(before, n), ...imageLines];
+  // Discovery reads several failed answers as "no catalog": re-read strictly, so only a 404
+  // skips the record delete (issue #351).
+  const catalogProbe =
+    before.bucket && !before.catalog ? await api.catalogRecord(n.bucket) : undefined;
+  const catalogResult = {
+    removed: false,
+    unsure: catalogProbe !== undefined && catalogProbe.kind !== "absent",
+    // A recovered strict read keeps its URI and warehouse so the usual table drop runs.
+    recovered: catalogProbe?.kind === "present" ? catalogProbe : undefined,
+  };
+  const catalogLines =
+    before.bucket && (before.catalog || catalogResult.unsure)
+      ? [`catalog     ${n.bucket} (R2 Data Catalog record)`]
+      : [];
+  const doomed = [...existing(before, n), ...catalogLines, ...imageLines];
   const accessUnchecked = !before.accessReadable && !before.zeroTrustOff;
   const accessWarning = accessUncheckedWarning(before, n);
 
@@ -356,7 +372,8 @@ export async function runTeardown(
     }
   }
 
-  const warnings: string[] = [];
+  const warnings: string[] =
+    catalogProbe?.kind === "unknown" ? [`catalog read: ${catalogProbe.detail}`] : [];
   const timings: { step: string; seconds: number }[] = [];
   let stepFailed = false;
   const step = async (label: string, fn: () => Promise<void>) => {
@@ -469,7 +486,7 @@ export async function runTeardown(
       );
     } else {
       await step(`delete bucket ${n.bucket} and its data`, () =>
-        deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry),
+        deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry, catalogResult),
       );
     }
   }
@@ -507,7 +524,7 @@ export async function runTeardown(
   const accessChecked = after?.accessReadable === true;
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ ok: clean, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), deleted: doomed, leftovers: left, access_checked: accessChecked, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
+      `${JSON.stringify({ ok: clean, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), deleted: doomed.filter((l) => catalogResult.removed || !catalogLines.includes(l)), leftovers: left, access_checked: accessChecked, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
     );
   } else if (clean) {
     const certNote =
@@ -537,22 +554,29 @@ async function deleteBucket(
   warnings: string[],
   s3Endpoint: string | undefined,
   retry: RetryDeps,
+  catalogResult: {
+    removed: boolean;
+    unsure: boolean;
+    recovered: { status: string; catalogUri: string; warehouse: string } | undefined;
+  },
 ): Promise<void> {
   const n = o.names;
-  if (before.catalog?.catalogUri && before.catalog.status === "active") {
+  const catalog = before.catalog ?? catalogResult.recovered;
+  if (catalog?.catalogUri && catalog.status === "active") {
     const r = await dropTables(
-      before.catalog.catalogUri,
-      before.catalog.warehouse,
+      catalog.catalogUri,
+      catalog.warehouse,
       o.tokens.data,
       io.fetch,
       retry,
     );
     warnings.push(...r.warnings);
   }
-  if (before.catalog) {
+  if (before.catalog || catalogResult.unsure) {
     await api.post(`/r2-catalog/${n.bucket}/disable`).catch((err: unknown) => {
       warnings.push(`catalog disable: ${err instanceof Error ? err.message : String(err)}`);
     });
+    catalogResult.removed = await deleteCatalogRecord(api, n.bucket, warnings);
   }
   const validMarker =
     before.bucketMarker?.kind === "valid" && before.bucketMarker.marker.instance === n.instance
@@ -609,4 +633,39 @@ async function deleteBucket(
     // The catalog may still be purging dropped tables: wait and empty again.
     await io.sleep(5000);
   }
+}
+
+/**
+ * Deletes the bucket's R2 Data Catalog record (issue #351) with `force=true`. Without force,
+ * Cloudflare answers 409 WarehouseNotEmpty while any namespace or table is still registered
+ * (seen live, 2026-12-18), which happens when the earlier drop failed (only a warning). The
+ * bucket is deleted right after, so force removes nothing a user keeps. A 404 counts as gone;
+ * a 409 (busy, protected, over the force limit) or any other error stays a warning and never
+ * stops the teardown. Exactly one POST per run (no retry). Returns true only when removal is
+ * established: a 2xx answer that is not `success: false`, or a strict read that answers 404.
+ */
+async function deleteCatalogRecord(
+  api: CloudflareApi,
+  bucket: string,
+  warnings: string[],
+): Promise<boolean> {
+  const path = `/basin-catalog/${bucket}/delete?force=true`;
+  try {
+    const res = await api.raw("POST", path, undefined, { maxAttempts: 1 });
+    if (res.status < 300 && res.body?.success !== false) return true;
+    if (res.status !== 404) {
+      const errs = (res.body?.errors ?? []).map((e) => e.message).join("; ");
+      warnings.push(`catalog record delete: HTTP ${res.status}${errs ? ` ${errs}` : ""}`);
+    }
+  } catch (err) {
+    warnings.push(`catalog record delete: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const left = await api.catalogRecord(bucket);
+  if (left.kind === "absent") return true;
+  warnings.push(
+    left.kind === "present"
+      ? `R2 Data Catalog record of ${bucket} is still there (status ${left.status})`
+      : `could not confirm that the R2 Data Catalog record of ${bucket} is gone: ${left.detail}`,
+  );
+  return false;
 }

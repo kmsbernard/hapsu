@@ -8,8 +8,6 @@
  *   closed (or is being closed by the current PR via `closingIssuesReferences`).
  * - packages/checks/known-defects.json: every pinned issue must exist and remain
  *   open (not already closed and not being closed by the current PR).
- * - docs/gates.json: valid JSON (`{ "G2": "open" | "done" }`), authoritative on
- *   its own without coupling PRs to GitHub issue close timing.
  */
 
 import { execFileSync } from "node:child_process";
@@ -25,7 +23,6 @@ import {
   type Waiver,
 } from "./spec-trace.ts";
 
-export const GATES_REL = "docs/gates.json";
 export const KNOWN_DEFECTS_REL = "packages/checks/known-defects.json";
 const MAX_GRAPHQL_PAGES = 50;
 
@@ -42,18 +39,6 @@ export interface IssueAuditInput {
   readonly issues: ReadonlyMap<number, LiveIssueSummary>;
   /** Same-repo issue numbers GitHub will close when the current PR merges. */
   readonly closingIssues?: ReadonlySet<number>;
-}
-
-export function parseGates(body: string): { G2: "open" | "done" } {
-  const data = JSON.parse(body) as unknown;
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    throw new Error("G2 could not be parsed (expected an object)");
-  }
-  const record = data as Record<string, unknown>;
-  if (Object.keys(record).length !== 1 || (record.G2 !== "open" && record.G2 !== "done")) {
-    throw new Error("G2 could not be parsed (expected open or done)");
-  }
-  return { G2: record.G2 };
 }
 
 export function auditReferencedIssues(input: IssueAuditInput): string[] {
@@ -309,7 +294,6 @@ export async function runLiveIssueAudit(
     readFileSync(path.join(repoRoot, KNOWN_DEFECTS_REL), "utf8"),
   ) as unknown;
   const pinParse = parsePins(pinsRaw);
-  parseGates(readFileSync(path.join(repoRoot, GATES_REL), "utf8"));
 
   const parseProblems = [
     ...waiverParse.problems.map((p) => p.detail),

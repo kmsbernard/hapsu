@@ -139,7 +139,7 @@ With only the setup above, Access answers a client that has no credentials with 
     }
   }
   ```
-  **Tested live on 2026-12-10** with the API method and the Claude Desktop app on macOS: the login worked and all four MCP Apps tools showed interactive views ([details](../evidence/mcp-apps-managed-oauth.md)). **NOT OBSERVED**: renewing the login after the access token expires.
+  **Tested live on 2026-12-10** with the API method and the Claude Desktop app on macOS: the login worked and all four MCP Apps tools showed interactive views. **NOT OBSERVED**: renewing the login after the access token expires.
 
   > **Fixed ([#192](https://github.com/kmsbernard/hapsu/issues/192), [PR #195](https://github.com/kmsbernard/hapsu/pull/195)):** With Managed OAuth on, Access answers requests without credentials with HTTP `401` instead of `302`. `hapsu init`, `hapsu status` and `hapsu upgrade` now recognize that `401` when its `WWW-Authenticate` header has a `Bearer` challenge whose `resource_metadata` URL is Access's own and on the probed hostname. `hapsu status` then shows `HTTP 401 (Access-protected)`. CLI builds without this fix show a plain `/healthz HTTP 401` for `<instance>-mcp` even though the instance is healthy. The fix was tested offline only; it has **not** been re-run against a live instance with Managed OAuth.
 - **Option C — Cloudflare Zero Trust MCP Server Portal (NOT OBSERVED):**
@@ -513,7 +513,9 @@ hapsu status --name <instance> --json
 
 ## 6. Tearing Down an Instance
 
-`hapsu teardown` permanently deletes every resource belonging to an instance: container applications, Cloudflare Access applications, Custom Domains, Workers (including their Durable Object namespaces), Workflows, registry images, pipelines, sinks, streams, Iceberg tables, **every object in the R2 bucket** (deleting `_hapsu/instance.json` last), and the R2 bucket itself, then re-lists the account to confirm nothing remains. (Cloudflare does not auto-delete Advanced Certificates on your zone.)
+`hapsu teardown` permanently deletes every resource belonging to an instance: container applications, Cloudflare Access applications, Custom Domains, Workers (including their Durable Object namespaces), Workflows, registry images, pipelines, sinks, streams, Iceberg tables, the bucket's R2 Data Catalog record, **every object in the R2 bucket** (deleting `_hapsu/instance.json` last), and the R2 bucket itself, then re-lists the account to confirm nothing remains. (Cloudflare does not auto-delete Advanced Certificates on your zone.)
+
+The catalog record is deleted (with `force=true`, so it goes even if a table drop failed; the bucket is deleted right after) after the tables and the `hapsu` namespace are dropped and the catalog is disabled, before the bucket is emptied. If Cloudflare refuses the delete (for example HTTP 409 while the catalog is busy), teardown carries on and warns that the record is still there; it needs the deploy token's `Workers R2 Data Catalog > Edit` permission.
 
 > [!WARNING]
 > Teardown deletes all collected event data and cannot be undone.

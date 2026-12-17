@@ -6,7 +6,6 @@ import {
   type BoardIssue,
   computeReconcileActions,
   createRestClient,
-  G2_ISSUE_NUMBER,
   labelsAfterUnblock,
   NEEDS_OWNER_LABEL,
   type ReconcileAction,
@@ -32,8 +31,8 @@ function boardIssue(
   return { number, repository: REPO, state: "OPEN", labels, blockedBy, ...overrides };
 }
 
-function plan(issue: BoardIssue, gates: { G2: "open" | "done" } = { G2: "done" }) {
-  return computeReconcileActions([issue], { expectedRepo: REPO, gates }).map((a) => ({
+function plan(issue: BoardIssue) {
+  return computeReconcileActions([issue], { expectedRepo: REPO }).map((a) => ({
     reason: a.reason,
     add: a.add,
     remove: a.remove,
@@ -140,32 +139,6 @@ describe("issue board reconciliation decision table", () => {
     expect(plan(boardIssue(70, labels, blockers))).toEqual(expected);
   });
 
-  it("keeps an issue blocked by local G2 while docs/gates.json says open, and releases it when done", () => {
-    const issue = boardIssue(107, ["kind:task", "blocked"], [blocker(G2_ISSUE_NUMBER, "CLOSED")]);
-    expect(plan(issue, { G2: "open" })).toEqual([]);
-    expect(plan(issue, { G2: "done" })).toEqual([
-      { reason: "completed", add: [], remove: [BLOCKED_LABEL] },
-    ]);
-    const unlabelled = boardIssue(108, ["kind:task"], [blocker(G2_ISSUE_NUMBER, "CLOSED")]);
-    const [action] = computeReconcileActions([unlabelled], {
-      expectedRepo: REPO,
-      gates: { G2: "open" },
-    });
-    expect(action?.add).toEqual([BLOCKED_LABEL]);
-    expect(action?.comment).toContain("G2 is still `open`");
-  });
-
-  it("does not treat a foreign-repo #52 as G2", () => {
-    const issue = boardIssue(
-      205,
-      ["kind:task", "blocked"],
-      [blocker(G2_ISSUE_NUMBER, "CLOSED", "COMPLETED", "other/repo")],
-    );
-    expect(plan(issue, { G2: "open" })).toEqual([
-      { reason: "completed", add: [], remove: [BLOCKED_LABEL] },
-    ]);
-  });
-
   it("skips closed and foreign-repo issues and sorts actions by issue number", () => {
     const actions = computeReconcileActions(
       [
@@ -174,7 +147,7 @@ describe("issue board reconciliation decision table", () => {
         boardIssue(81, ["kind:task", "blocked"], [], { state: "CLOSED" }),
         boardIssue(82, ["kind:task", "blocked"], [], { repository: "other/repo" }),
       ],
-      { expectedRepo: REPO, gates: { G2: "done" } },
+      { expectedRepo: REPO },
     );
     expect(actions.map((a) => a.issue)).toEqual([80, 90]);
   });
@@ -182,7 +155,7 @@ describe("issue board reconciliation decision table", () => {
   it("names the trigger blocker in the comment", () => {
     const [action] = computeReconcileActions(
       [boardIssue(60, ["kind:decision", "blocked"], [blocker(58, "CLOSED")])],
-      { expectedRepo: REPO, gates: { G2: "done" }, triggerIssue: 58 },
+      { expectedRepo: REPO, triggerIssue: 58 },
     );
     expect(action?.comment).toBe(
       "Blocker #58 closed and no open blockers remain. Added `needs-owner` and removed `blocked`.",

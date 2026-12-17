@@ -19,7 +19,7 @@ function makeH5SimulatedOracle(now: Date) {
       return { ok: true, verdict: "PASS" as const, detail: "mocked scratch ready" };
     },
     async send(requests: readonly RawRequest[]) {
-      // Exact observed vendor responses from H5 run `l3-mxamycy3` (`h5-observe-report.md`).
+      // Exact observed vendor responses from H5 run `l3-mxamycy3`.
       return requests.map((_, idx) => {
         if (idx === 4) {
           // time-old-6-days: HTTP 200 with status: 0

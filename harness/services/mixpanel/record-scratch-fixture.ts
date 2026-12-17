@@ -17,7 +17,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { consumeProjectBudget } from "../../cli/ledger.ts";
-import { IPV6 as MEASURE_IPV6 } from "../../cli/measure-mixpanel.ts";
 import { inspectStateDir } from "../../cli/state-dir.ts";
 import { bytesToUtf8, type RawRequest } from "../../core/index.ts";
 import { mixpanelManifest } from "../../protocols/index.ts";
@@ -44,8 +43,13 @@ export const LOCATION_KEYS = [
 ];
 
 const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
-/** The measure scrubber's IPv6 pattern, without its global flag so `test` keeps no state. */
-const IPV6 = new RegExp(MEASURE_IPV6.source, "i");
+/**
+ * IPv6 in full (8 groups) or compressed (`::`) form, not inside a longer word: `12:00:00` and
+ * `std::string` are not addresses, `2001:db8::1`, `fe80::1` and `::ffff:192.0.2.1` are. No global
+ * flag, so `test` keeps no state.
+ */
+const IPV6 =
+  /(?<![\w:.])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?::\d{1,3}(?:\.\d{1,3}){3})?(?![\w:])/i;
 
 export class CaptureRefused extends Error {}
 
