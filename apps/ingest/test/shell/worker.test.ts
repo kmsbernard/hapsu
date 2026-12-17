@@ -121,7 +121,7 @@ describe("error response policy (brief 6.2 rule 2)", () => {
     expect(logs.text()).not.toContain("phc_unknown_key_456");
   });
 
-  // `hapsu keys import` checks each pasted key this way before it replaces the legacy secret
+  // `hapsu keys migrate` checks each pasted key this way before it replaces the legacy secret
   // (packages/cli/src/cf/keys.ts, issue #320): the answer tells a live key from an unknown one,
   // and nothing reaches a stream.
   it("an empty Segment batch checks the key and sends nothing: 200 known, 401 unknown", async () => {
@@ -140,7 +140,7 @@ describe("error response policy (brief 6.2 rule 2)", () => {
     expect(streams.edges).toEqual([]);
   });
 
-  it("an empty batch with the body writeKey matches the key exactly (hapsu keys import probe)", async () => {
+  it("an empty batch with the body writeKey matches the key exactly (hapsu keys migrate probe)", async () => {
     const streams = fakeStreams();
     captureLogs();
     const exact = await post("/v1/batch", json({ batch: [], writeKey: SEGMENT_KEY }));

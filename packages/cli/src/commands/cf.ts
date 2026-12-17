@@ -230,7 +230,7 @@ export const KEYS_HELP = `Usage:
   hapsu keys list [--name <instance>] [--json] [--account-id <id>]
   hapsu keys add <project> [--name <instance>] [--key <write key>] [--dry-run] [--json]
   hapsu keys remove <key | key_id> [--name <instance>] [--yes] [--dry-run] [--json]
-  hapsu keys import [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
+  hapsu keys migrate [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
 
 Manages the write keys of <instance>-ingest: the plain-text Worker variable INGEST_WRITE_KEYS,
 a JSON map {"<write key>": "<project id>"}. A write key ships inside client apps, so it is not
@@ -245,7 +245,7 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            more than one key is refused. Apps still sending it are refused (401 for Segment
            and PostHog; Mixpanel answers 200 with status 0, "invalid token"). The last key is
            never removed. Asks first (--yes without a terminal).
-  import   One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
+  migrate  One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
            that cannot be read back. Build the map {"<write key>":"<project>"} from what
            hapsu init printed (the write key and project; credentials.write_key and project
            with --json) and add every other key the secret holds, then paste it (hidden
@@ -254,7 +254,7 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            pasted map replaces the secret: any key left out of the paste stops working, and
            passing checks do not prove the paste is complete. You confirm (--yes without a
            terminal).
-           On an instance that already has the variable, import only adds the pasted keys.
+           On an instance that already has the variable, migrate only adds the pasted keys.
 
 Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
 concurrent changes to the map are not detected (pre-v0 limit).
@@ -454,6 +454,10 @@ async function runDeployCommand(
       io.stderr(helpText);
       return EXIT_USAGE;
     }
+    if (action === "import")
+      throw new UsageError(
+        'unknown hapsu keys action "import" (renamed; use hapsu keys migrate. hapsu import is the history import)',
+      );
     if (!(KEYS_ACTIONS as readonly string[]).includes(action))
       throw new UsageError(`unknown hapsu keys action "${action}" (${KEYS_ACTIONS.join(", ")})`);
     keysAction = action as KeysAction;
