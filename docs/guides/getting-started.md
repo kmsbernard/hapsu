@@ -160,6 +160,7 @@ At the end of a successful `hapsu init`, Hapsu prints:
 - The initial **Write key** (`hk_...`) and **MCP token**, along with copy-paste snippets for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor.
   - The **MCP token is shown once**: save it in your secret manager immediately. Hapsu stores no local copy, and the Worker keeps it as a secret that cannot be read back. If lost, replace it with `npx wrangler secret put MCP_AUTH_TOKENS` ([Credential Rotation Runbook](./operations.md#3-credential-rotation-runbook)).
   - The **write key** can be shown again any time with `hapsu keys list --name <instance>`. Write keys ship inside your apps and are not secret: anyone with Workers read access on the account can see them. Add more keys (one per app or environment) with `hapsu keys add <project>`, and rotate with `add` then `remove` ([Connecting SDKs](./sdks.md#5-write-keys--multi-project-routing)).
+- Later, `hapsu instances` lists every Hapsu instance in the account (read-only; inspect one with `hapsu status --name <instance>`), and `hapsu quota show` / `hapsu quota set --name <instance>` show or change the spend bound per write key without redeploying ([Costs & Spend Bounds](./costs-and-quotas.md#how-to-tune-write-key-budgets)).
 
 ### `hapsu init` Options Reference
 
@@ -173,7 +174,7 @@ At the end of a successful `hapsu init`, Hapsu prints:
 | `--disposable` | off | Generate a disposable instance with a random label and mark `_hapsu/instance.json` `disposable: true` (for CI / automated runs). |
 | `--project <id>` | `default` | `project_id` mapped to the initial write key (1–64 chars: `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`). |
 | `--quota-daily <size>` | `100GB` | Per-write-key UTC daily output byte cap (decimal `B`/`KB`/`MB`/`GB`/`TB`; worst case ~$6/day at default). See [Costs & Spend Bounds](./costs-and-quotas.md). |
-| `--quota-hourly <size>` | `12GB` | Per-write-key UTC hourly output byte cap. |
+| `--quota-hourly <size>` | `12GB` | Per-write-key UTC hourly output byte cap. On an existing instance whose ingest Worker init does not redeploy (for example a complete one), both flags do not apply: change the caps with `hapsu quota set --daily <size> --hourly <size> --name <instance>`. |
 | `--single-token` | off | Reuse `CLOUDFLARE_API_TOKEN` as data and SQL token (evaluation/staging only). |
 | `--ingest-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-ingest` (e.g. `events.example.com`), wait for public DNS, verify `/healthz`, and disable `workers.dev` unless `--keep-workers-dev` is set. |
 | `--mcp-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-mcp` (e.g. `mcp.example.com`). Must differ from `--ingest-domain`. |

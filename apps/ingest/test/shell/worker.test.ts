@@ -7,8 +7,14 @@ import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizePostHog } from "../../src/adapters/posthog/normalize.ts";
 import { SEGMENT_SETTINGS_RESPONSE } from "../../src/adapters/segment/index.ts";
-import app from "../../src/index.ts";
+import app, { ADAPTERS, ROUTE_TEMPLATES } from "../../src/index.ts";
 import { DEFAULT_SHELL_LIMITS } from "../../src/shell/config.ts";
+import {
+  MAX_METHOD_CHARS,
+  MAX_PATH_CHARS,
+  notFoundLogRecord,
+  routeTemplates,
+} from "../../src/shell/not-found.ts";
 import { ERROR_STATUS, type ErrorCode } from "../../src/shell/responses.ts";
 import {
   basic,
@@ -39,6 +45,10 @@ const BYTE_LIMIT_KEY = "FAKE_BYTE_LIMIT_KEY";
 async function freshWindow(periodMs = 10_000): Promise<void> {
   const left = periodMs - (Date.now() % periodMs);
   if (left < 5_000) await new Promise((resolve) => setTimeout(resolve, left + 50));
+}
+
+function notFoundLines(logs: ReturnType<typeof captureLogs>): unknown[] {
+  return logs.calls.flat().filter((a) => (a as { msg?: string }).msg === "ingest.not_found");
 }
 
 async function expectError(res: Response, code: ErrorCode): Promise<void> {
@@ -1299,6 +1309,187 @@ describe("routing", () => {
     await expectError(await SELF.fetch(`${ORIGIN}/v1/batch`), "not_found");
     expect(limit).not.toHaveBeenCalled();
     expect(streams.events).toEqual([]);
+  });
+
+  it("unknown path: the same 404, and one warn ingest.not_found line with no secrets", async () => {
+    const logs = captureLogs();
+    // A warning, not info: the capture helper merges levels, so read the warn spy itself.
+    const warn = vi.spyOn(console, "warn");
+    // Built at run time so the secret scan does not see a token-shaped literal.
+    const key = ["phc", "k".repeat(43)].join("_");
+    const auth = basic(SEGMENT_KEY);
+    const res = await SELF.fetch(`${ORIGIN}/v1/wrong/${key}/x?api_key=${SEGMENT_KEY}#frag`, {
+      method: "POST",
+      headers: { authorization: auth, "x-write-key": SEGMENT_KEY },
+      body: JSON.stringify({ writeKey: SEGMENT_KEY, event: "Order Completed" }),
+    });
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('{"error":"not_found"}');
+    const line = {
+      msg: "ingest.not_found",
+      v: 1,
+      method: "POST",
+      path: `/<2 chars>/<5 chars>/<${String(key.length)} chars>/<1 chars>`,
+      path_truncated: false,
+    };
+    expect(notFoundLines(logs)).toEqual([line]);
+    expect(warn.mock.calls).toEqual([[line]]);
+    const text = logs.text();
+    for (const secret of [
+      key,
+      SEGMENT_KEY,
+      auth,
+      auth.slice(6),
+      "api_key",
+      "frag",
+      "Order Completed",
+    ]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it.each([
+    [
+      "/wrong/v1/projects/demoKey8/settings",
+      "/<5 chars>/v1/projects/<8 chars>/settings",
+      ["demoKey8", "wrong"],
+    ],
+    [
+      "/wrong/v1/projects/aaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbb/settings",
+      "/<5 chars>/<2 chars>/<8 chars>/<16 chars>/<16 chars>/settings",
+      ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"],
+    ],
+    [
+      "/prefix/array/demo%4Bey8/config",
+      "/<6 chars>/array/<10 chars>/config",
+      ["demo%4Bey8", "demoKey8", "prefix"],
+    ],
+    ["/webhooks/revenuecat/demoToken8", "/webhooks/revenuecat/<10 chars>", ["demoToken8"]],
+    // A key or token that spells a route word is still masked in its slot.
+    [
+      "/wrong/v1/projects/webhooks/settings",
+      "/<5 chars>/v1/projects/<8 chars>/settings",
+      ["webhooks"],
+    ],
+    ["/array/webhooks/config", "/array/<8 chars>/config", ["webhooks"]],
+    ["/webhooks/revenuecat/identify", "/webhooks/revenuecat/<8 chars>", ["identify"]],
+    // A token after a webhook endpoint is masked even when it spells a route.
+    ["/webhooks/revenuecat/settings", "/webhooks/revenuecat/<8 chars>", ["settings"]],
+    [
+      "/x/webhooks/revenuecat/i/v1/analytics/events/",
+      "/<1 chars>/webhooks/revenuecat/<1 chars>/<2 chars>/<9 chars>/<6 chars>/",
+      ["analytics", "events"],
+    ],
+    [
+      "/wrong/v1/projects/projects/settings/settings",
+      "/<5 chars>/<2 chars>/<8 chars>/<8 chars>/<8 chars>/settings",
+      ["projects"],
+    ],
+    // A prefixed URL and a doubled /v1 show the route; anything else is lengths only.
+    ["/proxy/v1/batch", "/<5 chars>/v1/batch", ["proxy"]],
+    ["/v1/v1/batch/", "/<2 chars>/v1/batch/", []],
+    ["/v1/batch/extra", "/<2 chars>/<5 chars>/<5 chars>", ["batch", "extra"]],
+    [
+      "/users/a%40example.org/192.0.2.1",
+      "/<5 chars>/<15 chars>/<9 chars>",
+      ["example.org", "a%40", "a@", "192.0.2.1", "users"],
+    ],
+  ])("ingest.not_found masks every non-literal segment: %s", async (path, template, hidden) => {
+    const logs = captureLogs();
+    const res = await SELF.fetch(`${ORIGIN}${path}`, { method: "POST", body: "{}" });
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('{"error":"not_found"}');
+    expect(notFoundLines(logs)).toEqual([
+      { msg: "ingest.not_found", v: 1, method: "POST", path: template, path_truncated: false },
+    ]);
+    const text = logs.text();
+    for (const value of hidden) expect(text).not.toContain(value);
+  });
+
+  it("matched routes, refusals and preflights write no ingest.not_found line", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    expect((await SELF.fetch(`${ORIGIN}/healthz`)).status).toBe(200);
+    expect((await post("/v1/batch", json(segmentBatch(1)))).status).toBe(401);
+    const preflight = await SELF.fetch(`${ORIGIN}/v1/batch`, {
+      method: "OPTIONS",
+      headers: { origin: "https://app.example", "access-control-request-method": "POST" },
+    });
+    expect(preflight.status).toBeLessThan(300);
+    expect((await SELF.fetch(`${ORIGIN}/array/phc_x/config`)).status).toBe(200);
+    expect(notFoundLines(logs)).toEqual([]);
+  });
+
+  it("ingest.not_found caps a long path", async () => {
+    const logs = captureLogs();
+    const path = `/${"v1/".repeat(500)}`;
+    const res = await SELF.fetch(`${ORIGIN}${path}`, { method: "PUT" });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+    expect(notFoundLines(logs)).toEqual([
+      {
+        msg: "ingest.not_found",
+        v: 1,
+        method: "PUT",
+        path: `/${"<2 chars>/".repeat(500)}`.slice(0, MAX_PATH_CHARS),
+        path_truncated: true,
+      },
+    ]);
+  });
+
+  it("ingest.not_found caps the method", () => {
+    // workerd refuses unknown methods before the Worker runs; the cap is a backstop.
+    expect(notFoundLogRecord("X".repeat(100), `${ORIGIN}/v1/batch`, ROUTE_TEMPLATES)).toEqual({
+      msg: "ingest.not_found",
+      v: 1,
+      method: "X".repeat(MAX_METHOD_CHARS),
+      path: "/v1/batch",
+      path_truncated: false,
+    });
+  });
+
+  it("a wrong method on a route logs the route", async () => {
+    const logs = captureLogs();
+    const res = await SELF.fetch(`${ORIGIN}/v1/batch`, { method: "GET" });
+    expect(await res.json()).toEqual({ error: "not_found" });
+    expect(notFoundLines(logs)).toEqual([
+      { msg: "ingest.not_found", v: 1, method: "GET", path: "/v1/batch", path_truncated: false },
+    ]);
+  });
+
+  it("two equally long matching patterns: lengths only (spec 6.7 tie rule)", () => {
+    const tie = routeTemplates(["/a/:x", "/:y/b"]);
+    expect(notFoundLogRecord("GET", `${ORIGIN}/p/a/b`, tie).path).toBe(
+      "/<1 chars>/<1 chars>/<1 chars>",
+    );
+    // Without the tie the longest pattern shows.
+    expect(notFoundLogRecord("GET", `${ORIGIN}/p/a/b`, routeTemplates(["/a/:x"])).path).toBe(
+      "/<1 chars>/a/<1 chars>",
+    );
+  });
+
+  it("every registered route shows its fixed segments and masks its slots, whatever fills them", () => {
+    const patterns = [
+      "/healthz",
+      ...ADAPTERS.flatMap((a) => [...a.ingestRoutes, ...a.auxRoutes].map((r) => r.path)),
+    ];
+    expect(patterns.length).toBeGreaterThan(20);
+    const words = new Set(
+      ROUTE_TEMPLATES.flat().filter((s): s is string => s !== null && s.length >= 8),
+    );
+    expect(words).toContain("webhooks");
+    for (const word of ["paramval", ...words]) {
+      for (const pattern of patterns) {
+        const filled = pattern.replace(/:[A-Za-z0-9_]+/g, word);
+        const expected = pattern.replace(/:[A-Za-z0-9_]+/g, `<${String(word.length)} chars>`);
+        const got = notFoundLogRecord("GET", `${ORIGIN}${filled}`, ROUTE_TEMPLATES).path;
+        expect(got, `${pattern} with ${word}`).toBe(expected);
+        expect(
+          notFoundLogRecord("GET", `${ORIGIN}/prefix${filled}`, ROUTE_TEMPLATES).path,
+          `/prefix${pattern} with ${word}`,
+        ).toBe(`/<6 chars>${expected}`);
+      }
+    }
   });
 
   it("/healthz still answers", async () => {

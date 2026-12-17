@@ -14,6 +14,7 @@ import {
   parseSize,
 } from "../cf/init-args.ts";
 import { runGuidedInit } from "../cf/init-wizard.ts";
+import { runInstances } from "../cf/instances.ts";
 import { KEYS_ACTIONS, type KeysAction, runKeys } from "../cf/keys.ts";
 import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
 import {
@@ -25,6 +26,7 @@ import {
   instanceNames,
   NAMING_RULE,
 } from "../cf/naming.ts";
+import { QUOTA_ACTIONS, type QuotaAction, runQuota } from "../cf/quota.ts";
 import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
 import { runTeardown } from "../cf/teardown.ts";
@@ -278,6 +280,66 @@ Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth l
 ${EXIT_STATUS_HELP}
 `;
 
+export const QUOTA_HELP = `Usage:
+  hapsu quota show [--name <instance>] [--json] [--account-id <id>]
+  hapsu quota set [--daily <size>] [--hourly <size>] [--name <instance>]
+                  [--dry-run] [--json] [--account-id <id>]
+
+Shows or changes the spend bound of <instance>-ingest: the plain-text Worker variables
+QUOTA_DAILY_BYTES and QUOTA_HOURLY_BYTES, the byte budget per write key per UTC day and per
+UTC hour (decompressed). Over budget, ingest answers 429 quota_exceeded.
+
+  show     Print the two budgets and where per-key overrides and usage live (the quota
+           Durable Object's tables budget and usage, in the dashboard's Data Studio).
+  set      Change one or both budgets (at least one flag). One Workers settings call that
+           keeps every other binding (the write keys, secrets and HAPSU_INSTANCE marker
+           included), then reads the values back; nothing is redeployed, and new isolates use
+           them within seconds. Lowering asks no confirmation: the change is undone by setting
+           a higher value. Per-key overrides in the quota Durable Object are kept. Refused
+           when the settings read shows no write keys, or a quota name is a secret or any
+           binding but plain text.
+
+Do not run hapsu quota set, hapsu keys or hapsu init against one instance from two places at
+once (pre-v0 limit).
+
+Options:
+  --name <instance>        Instance to inspect or change (hapsu-<label>; optional in TTY, and
+                           for show when only one instance is found).
+  --daily <size>           set: per-write-key byte budget per UTC day (hapsu init's
+                           --quota-daily, same sizes).
+  --hourly <size>          set: per-write-key byte budget per UTC hour (hapsu init's
+                           --quota-hourly). Sizes are bytes or decimal KB/MB/GB/TB, e.g. 50MB.
+  --dry-run                set: show what would change; write nothing.
+  --json                   Print one JSON object on stdout; never prompts.
+  --repo <path>            set: Hapsu checkout whose ingest config to use (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
+export const INSTANCES_HELP = `Usage:
+  hapsu instances [--json] [--account-id <id>]
+
+Lists the Hapsu instances in one Cloudflare account, read-only: every name with a Worker
+carrying its HAPSU_INSTANCE marker, or a hapsu-<label> R2 bucket. STATE is complete (all three
+Workers and the bucket exist; this is not a health check), partial (with what is missing), or
+bucket only, unverified (no marked Worker yet), plus default for the stored default instance.
+Nothing is kept locally: Cloudflare is the source of truth. If the token may not list the R2
+buckets or read a Worker's settings, the command fails instead of reporting that part missing.
+
+Options:
+  --json                   Print one JSON object on stdout.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Inspect one: hapsu status --name <instance>.
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
 export const TEARDOWN_HELP = `Usage:
   hapsu teardown [--name <instance>] [--yes] [--allow-non-disposable] [--dry-run] [--json] [--account-id <id>]
 
@@ -325,6 +387,8 @@ const OPTIONS = {
   "verify-timeout": { type: "string" },
   "quota-daily": { type: "string" },
   "quota-hourly": { type: "string" },
+  daily: { type: "string" },
+  hourly: { type: "string" },
   "ingest-domain": { type: "string" },
   "mcp-domain": { type: "string" },
   "keep-workers-dev": { type: "boolean" },
@@ -342,7 +406,15 @@ const OPTIONS = {
   help: { type: "boolean", short: "h" },
 } as const;
 
-type DeployCommand = "init" | "upgrade" | "status" | "webhook" | "keys" | "teardown";
+type DeployCommand =
+  | "init"
+  | "upgrade"
+  | "status"
+  | "webhook"
+  | "keys"
+  | "quota"
+  | "instances"
+  | "teardown";
 
 const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   init: [
@@ -381,6 +453,8 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   status: ["name", "hours", "json", "account-id"],
   webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
   keys: ["name", "key", "yes", "dry-run", "json", "repo", "source", "account-id"],
+  quota: ["name", "daily", "hourly", "dry-run", "json", "repo", "source", "account-id"],
+  instances: ["json", "account-id"],
   teardown: ["name", "yes", "allow-non-disposable", "dry-run", "json", "repo", "account-id"],
 };
 
@@ -390,6 +464,8 @@ const COMMAND_HELP: Readonly<Record<DeployCommand, string>> = {
   status: STATUS_HELP,
   webhook: WEBHOOK_HELP,
   keys: KEYS_HELP,
+  quota: QUOTA_HELP,
+  instances: INSTANCES_HELP,
   teardown: TEARDOWN_HELP,
 };
 
@@ -406,6 +482,10 @@ const KEYS_IMPORT_RENAMED =
 
 export const keysCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("keys", args, io);
+export const quotaCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("quota", args, io);
+export const instancesCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("instances", args, io);
 export const teardownCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("teardown", args, io);
 
@@ -436,6 +516,7 @@ async function runDeployCommand(
   let webhookSource: WebhookSource | undefined;
   let keysAction: KeysAction | undefined;
   let keysTarget: string | undefined;
+  let quotaAction: QuotaAction | undefined;
   if (sub === "webhook") {
     if (positionals.length === 0) {
       io.stderr(helpText);
@@ -478,6 +559,28 @@ async function runDeployCommand(
     if (extra !== undefined) throw new UsageError(`unexpected argument "${extra}"`);
     if (flags.key !== undefined && keysAction !== "add")
       throw new UsageError(`--key does not apply to hapsu keys ${keysAction}`);
+  } else if (sub === "quota") {
+    const action = positionals[0];
+    if (action === undefined) {
+      io.stderr(helpText);
+      return EXIT_USAGE;
+    }
+    if (!(QUOTA_ACTIONS as readonly string[]).includes(action))
+      throw new UsageError(`unknown hapsu quota action "${action}" (${QUOTA_ACTIONS.join(", ")})`);
+    quotaAction = action as QuotaAction;
+    if (positionals[1] !== undefined)
+      throw new UsageError(`unexpected argument "${positionals[1]}"`);
+    // hapsu init's names; under quota they are --daily and --hourly (#348).
+    for (const f of ["daily", "hourly"] as const)
+      if (flags[`quota-${f}`] !== undefined)
+        throw new UsageError(`--quota-${f} does not apply to hapsu quota; use --${f} <size>`);
+    if (quotaAction === "show") {
+      for (const f of ["daily", "hourly", "dry-run", "repo", "source"] as const)
+        if (flags[f] !== undefined)
+          throw new UsageError(`--${f} does not apply to hapsu quota show`);
+    } else if (flags.daily === undefined && flags.hourly === undefined) {
+      throw new UsageError("hapsu quota set needs --daily <size> or --hourly <size>");
+    }
   } else if (positionals.length > 0) {
     throw new UsageError(`unexpected argument "${positionals[0]}"`);
   }
@@ -529,11 +632,17 @@ async function runDeployCommand(
   }
 
   const quotaDailyBytes =
-    flags["quota-daily"] !== undefined ? parseSize("quota-daily", flags["quota-daily"]) : undefined;
+    flags["quota-daily"] !== undefined
+      ? parseSize("quota-daily", flags["quota-daily"])
+      : flags.daily !== undefined
+        ? parseSize("daily", flags.daily)
+        : undefined;
   const quotaHourlyBytes =
     flags["quota-hourly"] !== undefined
       ? parseSize("quota-hourly", flags["quota-hourly"])
-      : undefined;
+      : flags.hourly !== undefined
+        ? parseSize("hourly", flags.hourly)
+        : undefined;
 
   const ingestDomain =
     flags["ingest-domain"] !== undefined
@@ -643,7 +752,9 @@ async function runDeployCommand(
       ? "hapsu webhook add"
       : sub === "keys"
         ? `hapsu keys ${keysAction}`
-        : `hapsu ${sub}`;
+        : sub === "quota"
+          ? `hapsu quota ${quotaAction}`
+          : `hapsu ${sub}`;
   const isDryRun = flags["dry-run"] === true;
   const ui = !nonInteractive
     ? deps(io).ui(io, { scrub: (t) => io.redactor?.scrub(t) ?? t })
@@ -654,7 +765,8 @@ async function runDeployCommand(
     (sub === "teardown" ||
       sub === "upgrade" ||
       sub === "webhook" ||
-      (sub === "keys" && keysAction !== "list")) &&
+      (sub === "keys" && keysAction !== "list") ||
+      (sub === "quota" && quotaAction === "set")) &&
     nonInteractive &&
     !isDryRun &&
     explicitName === undefined
@@ -686,6 +798,19 @@ async function runDeployCommand(
 
   const { tokens, accountId, authSource } = auth;
 
+  // Lists every instance of the account, so it needs no --name and resolves none.
+  if (sub === "instances")
+    return runInstances(
+      {
+        tokens,
+        accountId,
+        ...(auth.accountName ? { accountName: auth.accountName } : {}),
+        ...(auth.defaultInstance ? { defaultInstance: auth.defaultInstance } : {}),
+        json: flags.json === true,
+      },
+      io,
+    );
+
   let name: string;
   if (sub === "init") {
     const chosen = explicitName ?? generatedInitName;
@@ -701,11 +826,14 @@ async function runDeployCommand(
     const eligibility: InstanceEligibility =
       sub === "upgrade"
         ? { kind: "workers", required: only ? [only] : ["ingest", "mcp", "jobs"] }
-        : sub === "webhook" || sub === "keys"
+        : sub === "webhook" || sub === "keys" || sub === "quota"
           ? { kind: "workers", required: ["ingest"] }
           : { kind: "any" };
     const allowNonInteractiveAutoSelect =
-      sub === "status" || (sub === "keys" && keysAction === "list") || isDryRun;
+      sub === "status" ||
+      (sub === "keys" && keysAction === "list") ||
+      (sub === "quota" && quotaAction === "show") ||
+      isDryRun;
     const allowDefaultPreselect = sub !== "teardown";
     try {
       const resolvedInst = await resolveInstance({
@@ -780,6 +908,23 @@ async function runDeployCommand(
         dryRun: isDryRun,
         nonInteractive,
         authSource,
+      },
+      io,
+    );
+  if (sub === "quota" && quotaAction !== undefined)
+    return runQuota(
+      {
+        action: quotaAction,
+        names,
+        tokens,
+        accountId,
+        ...(quotaAction === "set"
+          ? { source: resolveSource(flags.repo, io.env, cwd, sourceKind) }
+          : {}),
+        ...(quotaDailyBytes !== undefined ? { dailyBytes: quotaDailyBytes } : {}),
+        ...(quotaHourlyBytes !== undefined ? { hourlyBytes: quotaHourlyBytes } : {}),
+        json: flags.json === true,
+        dryRun: isDryRun,
       },
       io,
     );

@@ -1,9 +1,13 @@
 import { AUTH_HELP, authCommand } from "./commands/auth.ts";
 import {
   INIT_HELP,
+  INSTANCES_HELP,
   initCommand,
+  instancesCommand,
   KEYS_HELP,
   keysCommand,
+  QUOTA_HELP,
+  quotaCommand,
   STATUS_HELP,
   statusCommand,
   TEARDOWN_HELP,
@@ -64,6 +68,16 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     summary: "Manage the ingest Worker's write keys (list, add, remove, migrate)",
     help: KEYS_HELP,
     run: keysCommand,
+  },
+  quota: {
+    summary: "Show or change the ingest Worker's per-write-key byte quotas (show, set)",
+    help: QUOTA_HELP,
+    run: quotaCommand,
+  },
+  instances: {
+    summary: "List the Hapsu instances in your Cloudflare account",
+    help: INSTANCES_HELP,
+    run: instancesCommand,
   },
   teardown: {
     summary: "Permanently remove all Cloudflare resources for an instance",
