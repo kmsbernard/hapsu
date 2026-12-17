@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -53,4 +54,33 @@ describe("harness test suite state isolation", () => {
     expect(state.projects).toBeNull();
     expect(state.credentialsFilePresent).toBe(false);
   });
+
+  it("clears exported vendor credentials, so they never reach a fixture or the test output", () => {
+    // Synthetic values only. Run a fixture-based test file in a child Vitest whose shell exports
+    // credentials that differ from the fixture's: it must pass and never print them.
+    const sentinel = "SYNTHETIC-EXPORTED-SENTINEL-355";
+    const harnessDir = path.resolve(import.meta.dirname, "..");
+    const res = spawnSync(
+      process.execPath,
+      [
+        path.join(harnessDir, "node_modules", "vitest", "vitest.mjs"),
+        "run",
+        "test/mixpanel-import-spec.test.ts",
+      ],
+      {
+        cwd: harnessDir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          HAPSU_VITEST_REPORT_DIR: "",
+          HAPSU_HARNESS_MIXPANEL_SEEDED_TOKEN: `${sentinel}-token`,
+          HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER: `${sentinel}-user`,
+          HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET: `${sentinel}-secret`,
+        },
+      },
+    );
+    const output = `${res.stdout}${res.stderr}`;
+    expect(output).not.toContain(sentinel);
+    expect(res.status, "child Vitest run of mixpanel-import-spec.test.ts failed").toBe(0);
+  }, 60_000);
 });
