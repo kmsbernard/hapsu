@@ -115,7 +115,7 @@ describe("hapsu keys migrate: legacy secret to variable", () => {
     });
     // Each pasted key was checked with an empty batch: nothing was stored.
     expect(fake.ingestEvents).toEqual([]);
-    expect(res.stdout).toContain("Imported 2 keys");
+    expect(res.stdout).toContain("Migrated 2 keys");
     expect(res.stdout).toContain("(was: secret)");
     expect(res.stdout).toContain(`${N.worker.ingest} now holds 2 keys:`);
     expect(res.stdout).toMatch(new RegExp(`hk_mobi…\\s+app\\s+key_id ${writeKeyId(MOBILE)}`));
@@ -197,13 +197,14 @@ describe("hapsu keys migrate: legacy secret to variable", () => {
   });
 
   it.each([
-    ["empty input", "", "no write-key map given"],
-    ["not JSON", "hk_mobile", "is not valid JSON"],
-    ["empty map", "{}", "has no keys"],
-  ])("refuses %s as a usage error", async (_, stdin, message) => {
+    ["empty input (usage error)", "", 2, "no write-key map given"],
+    ["not JSON", "hk_mobile", 1, "is not valid JSON"],
+    ["an empty map", "{}", 1, "has no keys"],
+  ])("refuses %s with exit %i and no write", async (_, stdin, code, message) => {
     const fake = await instance("secret", { [MOBILE]: "app" });
     const res = await cf(fake, ["keys", "migrate", "--name", NAME, "--yes"], { stdin });
-    expect(res.code).not.toBe(0);
+    expect(res.code).toBe(code);
+    expect(fake.settingsPatches).toEqual([]);
     expect(res.stderr).toContain(message);
     expect(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS).toBeDefined();
   });
@@ -241,7 +242,7 @@ describe("hapsu keys migrate: instance that already has the variable", () => {
       stdin: JSON.stringify({ [MOBILE]: "app" }),
     });
     expect(res.code, res.stderr).toBe(0);
-    expect(res.stdout).toContain("nothing to import");
+    expect(res.stdout).toContain("nothing to migrate");
     expect(fake.settingsPatches).toEqual([]);
   });
 
@@ -314,6 +315,12 @@ describe("hapsu keys import: renamed to migrate (#347)", () => {
     [["keys", "import"]],
     [["keys", "import", "--name", NAME, "--yes"]],
     [["keys", "import", "--name", NAME, "--dry-run", "--json"]],
+    [["keys", "import", "--help"]],
+    [["keys", "import", "-h"]],
+    [["keys", "import", "--name", NAME, "--yes", "--help"]],
+    [["keys", "--name", NAME, "import", "--help"]],
+    [["keys", "import", "--name"]],
+    [["keys", "import", "--bogus"]],
   ])("%j is a usage error naming hapsu keys migrate, before any request", async (argv) => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, argv as string[], { stdin: JSON.stringify({ [EXTRA]: "app" }) });
@@ -327,7 +334,18 @@ describe("hapsu keys import: renamed to migrate (#347)", () => {
   it("hapsu help keys lists migrate and not import", async () => {
     const res = await run(["help", "keys"]);
     expect(res.stdout).toContain("hapsu keys migrate [--name <instance>]");
-    expect(res.stdout).not.toContain("keys import");
+    expect(res.stdout).toContain("required without a terminal for remove and migrate");
+    expect(res.stdout).not.toMatch(/\bimport\b/);
+  });
+
+  it.each([
+    [["keys", "--help"]],
+    [["keys", "migrate", "--help"]],
+    [["keys", "add", "import", "--help"]],
+  ])("%j still prints the keys help", async (argv) => {
+    const res = await run(argv as string[]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("hapsu keys migrate [--name <instance>]");
   });
 });
 

@@ -267,7 +267,7 @@ Options:
   --key <write key>        add: register this key instead of generating one: 8 to 128
                            characters of A-Z a-z 0-9 . _ ~ + / = - (use --key=-abc for a
                            key that starts with a dash).
-  -y, --yes                Do not prompt (required without a terminal for remove and import).
+  -y, --yes                Do not prompt (required without a terminal for remove and migrate).
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
@@ -401,6 +401,9 @@ export const statusCommand = (args: readonly string[], io: Io): Promise<number> 
   runDeployCommand("status", args, io);
 export const webhookCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("webhook", args, io);
+const KEYS_IMPORT_RENAMED =
+  'unknown hapsu keys action "import" (renamed; use hapsu keys migrate. hapsu import is the history import)';
+
 export const keysCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("keys", args, io);
 export const teardownCommand = (args: readonly string[], io: Io): Promise<number> =>
@@ -411,6 +414,9 @@ async function runDeployCommand(
   args: readonly string[],
   io: Io,
 ): Promise<number> {
+  // The renamed action is refused before argument parsing and help, so `hapsu keys import`
+  // exits 2 naming `hapsu keys migrate` whatever flags follow it (#347).
+  if (sub === "keys" && args[0] === "import") throw new UsageError(KEYS_IMPORT_RENAMED);
   let parsed: ReturnType<
     typeof parseArgs<{ args: string[]; options: typeof OPTIONS; allowPositionals: true }>
   >;
@@ -421,6 +427,7 @@ async function runDeployCommand(
   }
   const { values: flags, positionals } = parsed;
   const helpText = COMMAND_HELP[sub];
+  if (sub === "keys" && positionals[0] === "import") throw new UsageError(KEYS_IMPORT_RENAMED);
   if (flags.help || (positionals.length === 1 && positionals[0] === "help")) {
     io.stdout(helpText);
     return EXIT_OK;
@@ -454,10 +461,6 @@ async function runDeployCommand(
       io.stderr(helpText);
       return EXIT_USAGE;
     }
-    if (action === "import")
-      throw new UsageError(
-        'unknown hapsu keys action "import" (renamed; use hapsu keys migrate. hapsu import is the history import)',
-      );
     if (!(KEYS_ACTIONS as readonly string[]).includes(action))
       throw new UsageError(`unknown hapsu keys action "${action}" (${KEYS_ACTIONS.join(", ")})`);
     keysAction = action as KeysAction;

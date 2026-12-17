@@ -250,7 +250,7 @@ async function runMigrate(
   });
   const summary = (written: boolean) =>
     [
-      `${written ? "Imported" : "Would import"} ${added.length} key${added.length === 1 ? "" : "s"} into the ${WRITE_KEYS_BINDING} variable on ${worker} (was: ${previous}).`,
+      `${written ? "Migrated" : "Would migrate"} ${added.length} key${added.length === 1 ? "" : "s"} into the ${WRITE_KEYS_BINDING} variable on ${worker} (was: ${previous}).`,
       ...heldLines(worker, next, written ? "now holds" : "would hold"),
     ].join("\n");
 
@@ -258,7 +258,7 @@ async function runMigrate(
     if (o.json) rawIo.stdout(`${JSON.stringify(report(false), null, 2)}\n`);
     else
       rawIo.stdout(
-        `Every pasted key is already in ${WRITE_KEYS_BINDING} on ${worker}; nothing to import.\n`,
+        `Every pasted key is already in ${WRITE_KEYS_BINDING} on ${worker}; nothing to migrate.\n`,
       );
     return EXIT_OK;
   }
@@ -288,7 +288,7 @@ async function runMigrate(
         }
       }
     }
-    const warning = `${worker} holds its write keys in a secret, which cannot be read back. The import replaces it with exactly the pasted map: only the ${added.length} pasted key${added.length === 1 ? "" : "s"} work afterwards, and any key left out of the paste stops working. Every pasted key was accepted by the Worker, but that does not prove the paste holds every key the secret had.`;
+    const warning = `${worker} holds its write keys in a secret, which cannot be read back. The migration replaces it with exactly the pasted map: only the ${added.length} pasted key${added.length === 1 ? "" : "s"} work afterwards, and any key left out of the paste stops working. Every pasted key was accepted by the Worker, but that does not prove the paste holds every key the secret had.`;
     rawIo.stderr(`${warning}\n`);
     if (ui) {
       const confirmed = await ui.confirm({
@@ -300,7 +300,7 @@ async function runMigrate(
         return EXIT_FAILED;
       }
     } else if (!o.yes) {
-      throw new Error("Re-run with --yes to import.");
+      throw new Error("Re-run with --yes to migrate.");
     }
   }
 

@@ -343,7 +343,7 @@ Options:
   --key <write key>        add: register this key instead of generating one: 8 to 128
                            characters of A-Z a-z 0-9 . _ ~ + / = - (use --key=-abc for a
                            key that starts with a dash).
-  -y, --yes                Do not prompt (required without a terminal for remove and import).
+  -y, --yes                Do not prompt (required without a terminal for remove and migrate).
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
