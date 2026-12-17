@@ -36,7 +36,7 @@ export async function runInstances(o: InstancesOptions, rawIo: Io): Promise<numb
       sleep: rawIo.sleep,
       now: () => rawIo.now().getTime(),
     });
-    const found = await discoverAccountInstances(api);
+    const found = await discoverAccountInstances(api, { strict: true });
     const rows = found.map((c) => ({ ...c, default: c.name === o.defaultInstance }));
     if (o.json) {
       io.stdout(

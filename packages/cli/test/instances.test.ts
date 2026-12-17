@@ -163,6 +163,40 @@ describe("hapsu instances", () => {
   });
 
   it.each([
+    ["bucket listing denied", "/r2/buckets", "may not list R2 buckets"],
+    [
+      "a Worker's settings denied",
+      "/workers/scripts/hapsu-prod-ingest/settings",
+      "the settings of Worker hapsu-prod-ingest could not be read",
+    ],
+  ])("fails instead of reporting unreadable parts as missing (%s)", async (_, path, message) => {
+    const fake = account();
+    fake.deny.add(path);
+    const res = await cf(fake, ["instances", "--json"]);
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: false });
+    expect(res.stderr).toContain(message);
+    expect(res.stdout).not.toContain("partial");
+  });
+
+  it("R2 not enabled on the account still lists the Workers (there are no buckets)", async () => {
+    const fake = account();
+    fake.r2Enabled = false;
+    const res = await cf(fake, ["instances"]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.stdout).toContain("hapsu-prod      partial — missing bucket");
+  });
+
+  it("the instance picker keeps tolerating a token that may not list buckets", async () => {
+    const fake = account();
+    fake.deny.add("/r2/buckets");
+    const res = await cf(fake, ["status"]);
+    // Discovery still ran (and found the several instances) instead of failing.
+    expect(res.stderr).toContain("multiple Hapsu instances found");
+    expect(res.stderr).not.toContain("may not list R2 buckets");
+  });
+
+  it.each([
     [["instances", "--name", "hapsu-prod"], "--name does not apply to hapsu instances"],
     [["instances", "extra"], 'unexpected argument "extra"'],
   ])("%j exits 2", async (argv, message) => {

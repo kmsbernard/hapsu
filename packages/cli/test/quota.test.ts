@@ -41,6 +41,12 @@ function cf(fake: FakeCloudflare, argv: string[], options: FakeIoOptions = {}) {
   });
 }
 
+const OTHER_BINDINGS = [
+  { type: "pipelines", name: "EVENTS_PIPELINE" },
+  { type: "ratelimit", name: "INGEST_LIMITER" },
+  { type: "durable_object_namespace", name: "WRITE_KEY_QUOTA" },
+];
+
 /** A complete instance with one write key, a webhook secret and the default budgets. */
 async function instance() {
   const fake = new FakeCloudflare();
@@ -52,6 +58,8 @@ async function instance() {
   vars.QUOTA_DAILY_BYTES = "100000000000";
   vars.QUOTA_HOURLY_BYTES = "12000000000";
   w.secrets.INGEST_WEBHOOK_REVENUECAT = "[]";
+  // Bindings the fake's deploy does not model: each must be inherited by the PATCH.
+  w.others = [...OTHER_BINDINGS];
   fake.settingsPatches.length = 0;
   fake.calls.length = 0;
   return fake;
@@ -67,14 +75,18 @@ function liveVars(fake: FakeCloudflare): Record<string, string> {
 function ingest(fake: FakeCloudflare) {
   const w = fake.workers.get(N.worker.ingest);
   if (!w) throw new Error("no ingest Worker");
-  return structuredClone({ vars: w.config.vars as Record<string, string>, secrets: w.secrets });
+  return structuredClone({
+    vars: w.config.vars as Record<string, string>,
+    secrets: w.secrets,
+    others: w.others,
+  });
 }
 
 /** Everything of the ingest Worker except the two quota variables. */
 function others(fake: FakeCloudflare) {
-  const { vars, secrets } = ingest(fake);
+  const { vars, secrets, others } = ingest(fake);
   const { QUOTA_DAILY_BYTES: _d, QUOTA_HOURLY_BYTES: _h, ...rest } = vars;
-  return { vars: rest, secrets };
+  return { vars: rest, secrets, others };
 }
 
 const isPatch = (input: string | URL | Request, init?: RequestInit) =>
@@ -117,7 +129,10 @@ describe("hapsu quota set", () => {
       { type: "plain_text", name: "QUOTA_HOURLY_BYTES", text: "13000000000" },
     ]);
     expect(payload.bindings.map((b) => b.name)).toContain("INGEST_WRITE_KEYS");
-    expect(payload.bindings.map((b) => b.name)).toContain("HAPSU_INSTANCE");
+    const inherited = payload.bindings.filter((b) => b.type === "inherit").map((b) => b.name);
+    for (const name of ["HAPSU_INSTANCE", "INGEST_WRITE_KEYS", "INGEST_WEBHOOK_REVENUECAT"])
+      expect(inherited).toContain(name);
+    for (const b of OTHER_BINDINGS) expect(inherited).toContain(b.name);
   });
 
   it("--json reports before, after and dry_run; both flags in one PATCH", async () => {
@@ -278,7 +293,7 @@ describe("hapsu quota set: the shared #320 guard", () => {
     });
     expect(res.code).toBe(1);
     expect(patches).toBe(1);
-    expect(res.stderr).toContain("QUOTA_DAILY_BYTES does not hold the new value");
+    expect(res.stderr).toContain("do not hold the new values with the write keys kept");
     expect(res.stderr).toContain(`hapsu quota show --name ${NAME}`);
     expect(ingest(fake).vars.QUOTA_DAILY_BYTES).toBe("100000000000");
   });
@@ -293,6 +308,131 @@ describe("hapsu quota set: the shared #320 guard", () => {
     });
     expect(res.code).toBe(1);
     expect(res.stderr).toContain("do not hold the values that were just written");
+  });
+
+  /** Serves settings GETs of the ingest Worker without the write-key map from GET `from` on. */
+  const withoutMap = (fake: FakeCloudflare, from: number, until = Number.POSITIVE_INFINITY) => {
+    let gets = 0;
+    return async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await fake.fetch(input, init);
+      if (!isSettingsGet(input, init)) return res;
+      gets++;
+      if (gets < from || gets > until) return res;
+      const body = (await res.json()) as { result: { bindings: { name: string }[] } };
+      body.result.bindings = body.result.bindings.filter((b) => b.name !== "INGEST_WRITE_KEYS");
+      return Response.json(body);
+    };
+  };
+
+  it("refuses when both reads before the write lack the write-key map: no PATCH, keys kept", async () => {
+    const fake = await instance();
+    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+      fetch: withoutMap(fake, 1, 2),
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("no readable INGEST_WRITE_KEYS; nothing was written");
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.writeKeys(N.worker.ingest)).toEqual({ [KEY]: "app" });
+    expect(res.stdout + res.stderr).not.toContain(KEY);
+  });
+
+  it("refuses when only the fresh read before the write lacks the map: no PATCH", async () => {
+    const fake = await instance();
+    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+      fetch: withoutMap(fake, 2, 2),
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("nothing was written");
+    expect(fake.settingsPatches).toEqual([]);
+  });
+
+  it("fails when the read-back after the write lacks the map (partial read-back)", async () => {
+    const fake = await instance();
+    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+      fetch: withoutMap(fake, 3),
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("do not hold the values that were just written");
+    expect(res.stderr).toContain(`hapsu keys list --name ${NAME}`);
+    expect(res.stdout + res.stderr).not.toContain(KEY);
+  });
+
+  it.each([
+    ["the map", (v: Record<string, string>) => delete v.INGEST_WRITE_KEYS],
+    ["the marker", (v: Record<string, string>) => delete v.HAPSU_INSTANCE],
+  ])(
+    "an ambiguous 503 whose PATCH lost %s fails, even though the quota landed",
+    async (_, lose) => {
+      const fake = await instance();
+      const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+        fetch: async (input, init) => {
+          if (!isPatch(input, init)) return fake.fetch(input, init);
+          await fake.fetch(input, init);
+          lose(liveVars(fake));
+          return Response.json(
+            { success: false, errors: [{ code: 10013, message: "x" }] },
+            { status: 503 },
+          );
+        },
+      });
+      expect(res.code).toBe(1);
+      expect(liveVars(fake).QUOTA_DAILY_BYTES).toBe("1000000000");
+      expect(res.stderr).toContain("do not hold the new values with the write keys kept");
+    },
+  );
+
+  it("a successful PATCH that lost the map fails the read-back", async () => {
+    const fake = await instance();
+    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME], {
+      fetch: async (input, init) => {
+        const r = await fake.fetch(input, init);
+        if (isPatch(input, init)) delete liveVars(fake).INGEST_WRITE_KEYS;
+        return r;
+      },
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("do not hold the values that were just written");
+  });
+
+  it("works with a legacy write-key secret, which it keeps", async () => {
+    const fake = await instance();
+    const w = fake.workers.get(N.worker.ingest);
+    if (!w) throw new Error("no ingest Worker");
+    w.secrets.INGEST_WRITE_KEYS = liveVars(fake).INGEST_WRITE_KEYS as string;
+    delete liveVars(fake).INGEST_WRITE_KEYS;
+    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(w.secrets.INGEST_WRITE_KEYS).toBe(JSON.stringify({ [KEY]: "app" }));
+  });
+
+  it.each([
+    [
+      "a secret",
+      (fake: FakeCloudflare) => {
+        const w = fake.workers.get(N.worker.ingest);
+        if (!w) throw new Error("no ingest Worker");
+        delete liveVars(fake).QUOTA_DAILY_BYTES;
+        w.secrets.QUOTA_DAILY_BYTES = "9000000000";
+      },
+    ],
+    [
+      "a JSON binding",
+      (fake: FakeCloudflare) => {
+        const w = fake.workers.get(N.worker.ingest);
+        if (!w) throw new Error("no ingest Worker");
+        delete liveVars(fake).QUOTA_DAILY_BYTES;
+        w.others = [...(w.others ?? []), { type: "json", name: "QUOTA_DAILY_BYTES" }];
+      },
+    ],
+  ])("refuses a quota target bound as %s, before any PATCH", async (_, bind) => {
+    const fake = await instance();
+    bind(fake);
+    const before = structuredClone(fake.workers.get(N.worker.ingest));
+    const res = await cf(fake, ["quota", "set", "--quota-daily", "1GB", "--name", NAME]);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("not a plain-text variable; nothing was written");
+    expect(fake.settingsPatches).toEqual([]);
+    expect(fake.workers.get(N.worker.ingest)).toEqual(before);
   });
 });
 
@@ -325,6 +465,7 @@ describe("hapsu quota show", () => {
   it("hapsu status does not show the quotas", async () => {
     const fake = await instance();
     const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code, res.stderr).toBe(0);
     expect(res.stdout).not.toContain("QUOTA_DAILY_BYTES");
     expect(res.stdout).not.toContain("Spend bound");
   });
@@ -350,6 +491,15 @@ describe("hapsu quota: usage", () => {
 });
 
 describe("hapsu init on an existing instance", () => {
+  it("a complete instance also gets the note, and nothing changes", async () => {
+    const fake = await instance();
+    const before = ingest(fake);
+    const res = await cf(fake, ["init", "--name", NAME, "--quota-daily", "1GB"]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.stderr).toContain(`change them with hapsu quota set --name ${NAME}.`);
+    expect(ingest(fake)).toEqual(before);
+  });
+
   it("the quota-flags note points to hapsu quota set", async () => {
     const fake = await instance();
     // An incomplete instance (the jobs container is gone): init resumes it and keeps the

@@ -188,7 +188,6 @@ export interface WriteMapOptions {
 export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
   const worker = o.names.worker.ingest;
   const text = serializeWriteKeyMap(o.next);
-  const check = `hapsu keys list --name ${o.names.instance}`;
   await writeIngestVars({
     api: o.api,
     names: o.names,
@@ -204,13 +203,12 @@ export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
       return state.kind === "variable" && state.text === text;
     },
     text: {
-      held: `${WRITE_KEYS_BINDING} holds the new map`,
+      what: WRITE_KEYS_BINDING,
+      value: "the new map",
+      written: "the map that was just written",
+      check: `hapsu keys list --name ${o.names.instance}`,
       unchanged: "the write keys need no change",
-      notHeld: `${WRITE_KEYS_BINDING} does not hold the new map`,
-      unreadable: `${WRITE_KEYS_BINDING} could not be read back`,
-      check,
-      mismatch: (bindings, secrets) =>
-        `${WRITE_KEYS_BINDING} on ${worker} does not hold the map that was just written (read back: ${writeKeysState(bindings, secrets).kind}). Check it with ${check}.`,
+      detail: (bindings, secrets) => ` (read back: ${writeKeysState(bindings, secrets).kind})`,
     },
   });
 }
@@ -227,20 +225,19 @@ export interface IngestVarsWrite {
   readonly stale: (bindings: readonly WorkerBinding[], secrets: readonly string[]) => string | null;
   /** True when a read-back holds every value written. */
   readonly holds: (bindings: readonly WorkerBinding[], secrets: readonly string[]) => boolean;
-  /** The command's own wording for the failure messages. */
+  /**
+   * The command's own wording for the failure messages: "<what> holds <value>", "<what> on
+   * <worker> does not hold <written><detail>. Check it with <check>." (plural: hold, them).
+   */
   readonly text: {
-    /** "<what> holds the new value(s)". */
-    readonly held: string;
+    readonly what: string;
+    readonly plural?: boolean;
+    readonly value: string;
+    readonly written: string;
+    readonly check: string;
     /** What the operator need not redo when only a secret was lost. */
     readonly unchanged: string;
-    /** "<what> does not hold the new value(s)". */
-    readonly notHeld: string;
-    /** "<what> could not be read back". */
-    readonly unreadable: string;
-    /** The command that shows the current values. */
-    readonly check: string;
-    /** The error when a read-back after a successful PATCH does not hold the values. */
-    readonly mismatch: (bindings: readonly WorkerBinding[], secrets: readonly string[]) => string;
+    readonly detail?: (bindings: readonly WorkerBinding[], secrets: readonly string[]) => string;
   };
 }
 
@@ -277,13 +274,16 @@ export async function writeIngestVars(o: IngestVarsWrite): Promise<void> {
   const priorSecrets = secrets.filter((n) => !written(n));
   const stale = o.stale(bindings, secrets);
   if (stale !== null) throw new Error(stale);
+  const t = o.text;
+  const [holds, doesNot, it] = t.plural ? ["hold", "do not", "them"] : ["holds", "does not", "it"];
   const readBack = async () => {
     const [after, afterSecrets] = await Promise.all([
       o.api.workerSettingsBindings(worker),
       o.api.workerSecretNames(worker),
     ]);
     return {
-      held: o.holds(after, afterSecrets),
+      // The marker must survive too: a read-back without it is not this instance's Worker.
+      held: extractWorkerMarker(after) === o.names.instance && o.holds(after, afterSecrets),
       after,
       afterSecrets,
       lostSecrets: priorSecrets.filter((n) => !afterSecrets.includes(n)),
@@ -303,18 +303,21 @@ export async function writeIngestVars(o: IngestVarsWrite): Promise<void> {
     const reason = err instanceof Error ? err.message : String(err);
     if (now?.held) {
       throw new Error(
-        `the settings write to ${worker} failed (${reason}). ${o.text.held}, but ${worker} no longer has the secret${now.lostSecrets.length === 1 ? "" : "s"} ${now.lostSecrets.join(", ")}. Set ${now.lostSecrets.length === 1 ? "it" : "each"} again from your secret manager with npx wrangler secret put <NAME> --name ${worker}; ${o.text.unchanged}.`,
+        `the settings write to ${worker} failed (${reason}). ${t.what} ${holds} ${t.value}, but ${worker} no longer has the secret${now.lostSecrets.length === 1 ? "" : "s"} ${now.lostSecrets.join(", ")}. Set ${now.lostSecrets.length === 1 ? "it" : "each"} again from your secret manager with npx wrangler secret put <NAME> --name ${worker}; ${t.unchanged}.`,
       );
     }
     throw new Error(
-      `the settings write to ${worker} failed (${reason}), and ${now ? o.text.notHeld : o.text.unreadable}. Check it with ${o.text.check}, then run the command again.`,
+      `the settings write to ${worker} failed (${reason}), and ${t.what} ${now ? `${doesNot} hold ${t.value}` : "could not be read back"}. Check ${it} with ${t.check}, then run the command again.`,
     );
   }
   const now = await readBack();
-  if (!now.held) throw new Error(o.text.mismatch(now.after, now.afterSecrets));
+  if (!now.held)
+    throw new Error(
+      `${t.what} on ${worker} ${doesNot} hold ${t.written}${t.detail?.(now.after, now.afterSecrets) ?? ""}. Check ${it} with ${t.check}.`,
+    );
 }
 
-function sameState(a: WriteKeysState, b: WriteKeysState): boolean {
+export function sameState(a: WriteKeysState, b: WriteKeysState): boolean {
   if (a.kind !== b.kind) return false;
   return a.kind !== "variable" || a.text === (b as { text: string }).text;
 }

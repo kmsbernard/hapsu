@@ -174,7 +174,7 @@ At the end of a successful `hapsu init`, Hapsu prints:
 | `--disposable` | off | Generate a disposable instance with a random label and mark `_hapsu/instance.json` `disposable: true` (for CI / automated runs). |
 | `--project <id>` | `default` | `project_id` mapped to the initial write key (1–64 chars: `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`). |
 | `--quota-daily <size>` | `100GB` | Per-write-key UTC daily output byte cap (decimal `B`/`KB`/`MB`/`GB`/`TB`; worst case ~$6/day at default). See [Costs & Spend Bounds](./costs-and-quotas.md). |
-| `--quota-hourly <size>` | `12GB` | Per-write-key UTC hourly output byte cap. On an existing instance both flags do not apply: change the caps with `hapsu quota set --name <instance>`. |
+| `--quota-hourly <size>` | `12GB` | Per-write-key UTC hourly output byte cap. On an existing instance whose ingest Worker init does not redeploy (for example a complete one), both flags do not apply: change the caps with `hapsu quota set --name <instance>`. |
 | `--single-token` | off | Reuse `CLOUDFLARE_API_TOKEN` as data and SQL token (evaluation/staging only). |
 | `--ingest-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-ingest` (e.g. `events.example.com`), wait for public DNS, verify `/healthz`, and disable `workers.dev` unless `--keep-workers-dev` is set. |
 | `--mcp-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-mcp` (e.g. `mcp.example.com`). Must differ from `--ingest-domain`. |

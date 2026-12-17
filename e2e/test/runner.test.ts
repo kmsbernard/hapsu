@@ -42,6 +42,7 @@ interface HarnessOverrides {
   gdprQueueRemaining?: number;
   quotaSetFail?: boolean;
   keysListWithoutKey?: boolean;
+  quotaEventStatus?: number;
   teardownLeftovers?: string[];
   teardownExitCode?: number;
   teardownEmptyStdout?: boolean;
@@ -57,6 +58,7 @@ interface HarnessOverrides {
 function makeHarness(overrides: HarnessOverrides = {}) {
   let clockMs = Date.parse("2026-11-29T19:17:00.000Z");
   const cliCalls: string[][] = [];
+  const quotaEvents: unknown[] = [];
   const stateWrites: InstanceStateFile[] = [];
   let stateRemoved = false;
   let writtenReport: E2eReport | null = null;
@@ -340,6 +342,20 @@ function makeHarness(overrides: HarnessOverrides = {}) {
 
       // Ingest endpoints
       if (url.endsWith("/v1/batch")) {
+        // The quota_keys event: exactly one track, sent with the run's own write key.
+        const sent = JSON.parse(String(init?.body ?? "{}")) as {
+          writeKey?: string;
+          batch?: { type?: string; event?: string }[];
+        };
+        if (sent.batch?.some((e) => e.event === "e2e_quota_check")) {
+          quotaEvents.push(sent);
+          const ok =
+            sent.writeKey === SECRETS.writeKey &&
+            sent.batch.length === 1 &&
+            sent.batch[0]?.type === "track";
+          const status = ok ? (overrides.quotaEventStatus ?? 200) : 401;
+          return jsonRes(status === 200 ? { success: true } : { error: "bad" }, status);
+        }
         const status = overrides.ingestStatus ?? 200;
         if (overrides.leakSecretInError && status !== 200) {
           throw new Error(
@@ -603,6 +619,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
     config,
     deps,
     cliCalls,
+    quotaEvents,
     stateWrites,
     getStateRemoved: () => stateRemoved,
     getWrittenReport: () => writtenReport,
@@ -665,6 +682,11 @@ describe("runE2e", () => {
     expect(h.cliCalls.some((c) => c[0] === "keys" && c[1] === "list" && c.includes(INSTANCE))).toBe(
       true,
     );
+    expect(h.quotaEvents).toHaveLength(1);
+    expect(h.quotaEvents[0]).toMatchObject({
+      writeKey: SECRETS.writeKey,
+      batch: [{ type: "track", event: "e2e_quota_check" }],
+    });
 
     assertNoSecrets(report);
     const md = formatSummaryMarkdown(report);
@@ -675,6 +697,7 @@ describe("runE2e", () => {
   it.each([
     [{ quotaSetFail: true }, "quota_set_raised_hourly"],
     [{ keysListWithoutKey: true }, "keys_list_still_has_key"],
+    [{ quotaEventStatus: 429 }, "event_still_accepted"],
   ] as const)("fails quota_keys (%j) but still runs cleanup and teardown", async (o, check) => {
     const h = makeHarness(o);
     const report = await runE2e(h.config, h.deps);

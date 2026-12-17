@@ -1436,14 +1436,14 @@ async function applyInit(
   ctx.snapshot = plan.snapshot;
   ctx.session.syncFromSnapshot(plan.snapshot);
 
-  if (plan.alreadyComplete && !o.dryRun) {
-    return { kind: "complete", instance: o.names.instance, snapshot: plan.snapshot };
-  }
-
   if (plan.quotaKept && hasQuotaFlags(o)) {
     const note = `--quota-daily / --quota-hourly do not apply: ${o.names.worker.ingest} already exists and keeps its variables; change them with hapsu quota set --name ${o.names.instance}.`;
     if (o.ui) o.ui.warn(note);
     else ctx.session.progressIo.stderr(`note: ${note}\n`);
+  }
+
+  if (plan.alreadyComplete && !o.dryRun) {
+    return { kind: "complete", instance: o.names.instance, snapshot: plan.snapshot };
   }
 
   const records: StepRecord[] = [];

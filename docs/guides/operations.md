@@ -363,7 +363,7 @@ hapsu instances                 # every Hapsu instance in the account, read-only
 hapsu instances --json
 ```
 
-It lists each name with Workers carrying its `HAPSU_INSTANCE` marker, or a `hapsu-<label>` R2 bucket, and its state: `complete` (the three Workers and the bucket exist; not a health check), `partial — missing <part>`, or `partial — bucket only, unverified` (for example a half-finished `hapsu init` or a `provision.py` stack). `default` marks the default instance stored by `hapsu init`. Nothing is kept locally, and the full account ID is never printed (`--json` gives `account_id_short`). Inspect one with `hapsu status --name <instance>`.
+It lists each name with Workers carrying its `HAPSU_INSTANCE` marker, or a `hapsu-<label>` R2 bucket, and its state: `complete` (the three Workers and the bucket exist; not a health check), `partial — missing <part>`, or `partial — bucket only, unverified` (for example a half-finished `hapsu init` or a `provision.py` stack). `default` marks the default instance stored by `hapsu init`. If the token may not list the R2 buckets or read a Worker's settings, the command fails rather than report that part as missing (R2 not enabled on the account counts as no buckets). Nothing is kept locally, and the full account ID is never printed (`--json` gives `account_id_short`). Inspect one with `hapsu status --name <instance>`.
 
 ### Instance Health & Pipelines Drop Metrics (`hapsu status`)
 
