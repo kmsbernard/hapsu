@@ -362,6 +362,7 @@ hapsu status --name <instance> --json
 - R2 bucket, Basin Catalog, compaction & snapshot expiration (`1d`) settings.
 - Both streams, sinks, and pipelines (`events`, `identity_edges`).
 - All three Workers, attached Custom Domains, Cloudflare Access status, configured webhook source names, and all `hapsu-jobs` Workflows (TTL, GDPR, and `ImportWorkflow` — including live batch progress while a PostHog import is running, the latest watermark day when complete, and a reminder if temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`).
+- **Deployed version**: the line `Version     deployed <version>, CLI <version>` shows the Hapsu release `<instance>-mcp` was deployed from (its `HAPSU_VERSION` variable) beside the running CLI's version, so a mismatch is visible; `--json` has it as `version: {"deployed": ..., "cli": ...}`. An instance deployed before the version was recorded shows `deployed unknown` (`null` in JSON) and status still succeeds; `hapsu upgrade` records it.
 - **Pipelines drop metrics** (`pipelinesOperatorAdaptiveGroups` + `pipelinesUserErrorsAdaptiveGroups`): `records_in`, `decode_errors`, `dropped`, and per-`errorFamily/errorType` breakdown. Cloudflare samples these counts, so they are estimates and may read `0` at low volume even when every event was stored.
 
 ### Runtime Signals
