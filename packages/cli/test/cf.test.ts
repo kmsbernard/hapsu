@@ -2385,7 +2385,7 @@ describe("write keys survive every ingest deploy path (#320)", () => {
     }
   });
 
-  it("init repair keeps a map that appears after discovery (hapsu keys import ran meanwhile) and issues no key", async () => {
+  it("init repair keeps a map that appears after discovery (hapsu keys migrate ran meanwhile) and issues no key", async () => {
     const { fake } = await live("variable");
     dropMap(fake);
     let settingsGets = 0;
@@ -2462,7 +2462,7 @@ describe("write keys survive every ingest deploy path (#320)", () => {
 
   it.each([
     ["variable", "2 keys (app: 1, web: 1)", { location: "variable", count: 2 }],
-    ["secret", "stored as a secret (not readable; run hapsu keys import", { location: "secret" }],
+    ["secret", "stored as a secret (not readable; run hapsu keys migrate", { location: "secret" }],
   ] as const)("status shows the %s map as a count, never a key", async (where, text, json) => {
     const { fake } = await live(where);
     const plain = await cf(fake, ["status", "--name", NAME]);

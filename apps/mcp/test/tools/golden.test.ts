@@ -23,6 +23,7 @@ import type {
   QueryResult,
   Result,
 } from "../../src/sql/engine.ts";
+import { noRowsForProjectWarning, unknownProjectWarning } from "../../src/tools/common.ts";
 import {
   RESET_PAST_RECENT_DAYS,
   resetPastRecentSince,
@@ -137,6 +138,7 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
     data?: Record<string, unknown>;
     notes?: string[];
     rows?: unknown[][];
+    warnings?: unknown[];
   };
   const call = c.calls.find((call) => call.kind === "query");
   if (call && expected.query) {
@@ -212,7 +214,30 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
       }
     }
   }
+  // #334: a recorded empty result with a project in effect also carries a project warning.
+  const projectWarning = goldenProjectWarning(file, c);
+  if (projectWarning) expected.warnings = [...(expected.warnings ?? []), projectWarning];
   return expected;
+}
+
+/** The #334 warning a recorded case gets: none, unknown_project or no_rows_for_project. */
+function goldenProjectWarning(file: GoldenFile, c: GoldenCase): unknown {
+  const input = c.input as { project_id?: string };
+  const project = input.project_id ?? file.context.defaultProjectId;
+  const call = c.calls.find((call) => call.kind === "query");
+  const result = call?.result as Result<QueryResult, QueryError> | undefined;
+  if (!result?.ok) return undefined;
+  const { columns, rows } = result.value;
+  if (file.tool === "get_status") {
+    const at = columns.map((col) => col.name).indexOf("approx_rows");
+    return rows.length > 0 && rows.every((row) => row[at] === 0)
+      ? unknownProjectWarning(input, project)
+      : undefined;
+  }
+  if (file.tool === "list_events" || file.tool === "list_property_keys") {
+    return rows.length === 0 ? noRowsForProjectWarning(input, project) : undefined;
+  }
+  return undefined;
 }
 
 /** Answers the recorded calls in order; anything else is a changed query. */

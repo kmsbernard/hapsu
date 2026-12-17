@@ -21,7 +21,7 @@ Commands:
   upgrade            Redeploy Workers of an existing Hapsu deployment
   status             Inspect health, domains, Access, webhooks, and drop metrics
   webhook            Connect a third-party webhook source (e.g. webhook add revenuecat)
-  keys               Manage the ingest Worker's write keys (list, add, remove, import)
+  keys               Manage the ingest Worker's write keys (list, add, remove, migrate)
   quota              Show or change the ingest Worker's per-write-key byte quotas (show, set)
   instances          List the Hapsu instances in your Cloudflare account
   teardown           Permanently remove all Cloudflare resources for an instance
@@ -308,7 +308,7 @@ Usage:
   hapsu keys list [--name <instance>] [--json] [--account-id <id>]
   hapsu keys add <project> [--name <instance>] [--key <write key>] [--dry-run] [--json]
   hapsu keys remove <key | key_id> [--name <instance>] [--yes] [--dry-run] [--json]
-  hapsu keys import [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
+  hapsu keys migrate [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
 
 Manages the write keys of <instance>-ingest: the plain-text Worker variable INGEST_WRITE_KEYS,
 a JSON map {"<write key>": "<project id>"}. A write key ships inside client apps, so it is not
@@ -323,7 +323,7 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            more than one key is refused. Apps still sending it are refused (401 for Segment
            and PostHog; Mixpanel answers 200 with status 0, "invalid token"). The last key is
            never removed. Asks first (--yes without a terminal).
-  import   One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
+  migrate  One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret
            that cannot be read back. Build the map {"<write key>":"<project>"} from what
            hapsu init printed (the write key and project; credentials.write_key and project
            with --json) and add every other key the secret holds, then paste it (hidden
@@ -332,7 +332,7 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            pasted map replaces the secret: any key left out of the paste stops working, and
            passing checks do not prove the paste is complete. You confirm (--yes without a
            terminal).
-           On an instance that already has the variable, import only adds the pasted keys.
+           On an instance that already has the variable, migrate only adds the pasted keys.
 
 Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
 concurrent changes to the map are not detected (pre-v0 limit).
@@ -345,7 +345,7 @@ Options:
   --key <write key>        add: register this key instead of generating one: 8 to 128
                            characters of A-Z a-z 0-9 . _ ~ + / = - (use --key=-abc for a
                            key that starts with a dash).
-  -y, --yes                Do not prompt (required without a terminal for remove and import).
+  -y, --yes                Do not prompt (required without a terminal for remove and migrate).
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
@@ -623,7 +623,8 @@ Usage:
   hapsu tool call <tool> [<json-args> | -] [options]
 
 Runs the hapsu-mcp tools (get_schema, run_sql, list_events, list_property_keys,
-resolve_identity, get_user_timeline, get_status, render_chart, metric_timeseries, funnel)
+resolve_identity, get_user_timeline, get_status, list_projects, render_chart,
+metric_timeseries, funnel)
 against your data with the Worker's registry, SQL guard and scan-byte limit. Prints the
 tool's result envelope as JSON; --pretty prints it as text.
 

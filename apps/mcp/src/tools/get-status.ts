@@ -21,8 +21,10 @@ import {
   INGEST_TS,
   projectFilter,
   projectIdField,
+  retainedSince,
   TTL_DAYS,
   TTL_JOB_INTERVAL_DAYS,
+  unknownProjectWarning,
 } from "./common.ts";
 import { columnNames, executedQuery, runToolQuery, success } from "./respond.ts";
 import {
@@ -136,10 +138,7 @@ export function getStatusSql(
   project: string | undefined,
   now: Date = ctx.now(),
 ): string {
-  // Whole UTC days back to the oldest partition the weekly TTL job may not have dropped yet.
-  const since = sqlTimestamp(
-    new Date(startOfUtcDay(now).getTime() - (TTL_DAYS + TTL_JOB_INTERVAL_DAYS) * DAY_MS),
-  );
+  const since = sqlTimestamp(retainedSince(now));
   const recentSince = sqlTimestamp(resetPastRecentSince(now));
   const filter = projectFilter(project);
   const unknownSdk = unknownSdkPredicate();
@@ -268,6 +267,11 @@ export const getStatusTool = defineTool({
           "carry an unlisted sdk_name (outside the built-in Segment, PostHog, Mixpanel, and RevenueCat SDK allowlists). " +
           "Unlisted libraries without mobile device proof receive no request.cf Geo and emit no observed edges; inspect sdk_name values via run_sql (GROUP BY source_protocol, sdk_name, platform).",
       });
+    }
+
+    // A project is in effect and neither table has a row in the retained range (#334).
+    if (project !== undefined && noRetainedRows) {
+      warnings.push(unknownProjectWarning(input, project));
     }
 
     const quarantine = quarantineResult.status;

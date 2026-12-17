@@ -1,8 +1,8 @@
 import { SHARED_DISTINCT_IDS } from "@hapsu/core";
 import { TABLES } from "@hapsu/schema";
 import { z } from "zod";
-import { qualifiedTable, sqlString, sqlValue } from "./sql-text.ts";
-import type { ToolContext } from "./types.ts";
+import { DAY_MS, qualifiedTable, sqlString, sqlValue, startOfUtcDay } from "./sql-text.ts";
+import type { Issue, ToolContext } from "./types.ts";
 
 export const EVENTS_TABLE = TABLES.events.table;
 export const EDGES_TABLE = TABLES.identity_edges.table;
@@ -30,6 +30,58 @@ export function effectiveProject(
   ctx: ToolContext,
 ): string | undefined {
   return input.project_id ?? ctx.defaultProjectId;
+}
+
+/**
+ * Start of the retained range: whole UTC days back to the oldest partition the weekly TTL job
+ * may not have dropped yet. Shared by get_status and list_projects.
+ */
+export function retainedSince(now: Date): Date {
+  return new Date(startOfUtcDay(now).getTime() - (TTL_DAYS + TTL_JOB_INTERVAL_DAYS) * DAY_MS);
+}
+
+/** How a tool names the project in effect: the caller's input, or the server default. */
+function projectLabel(input: { project_id?: string | undefined }, project: string): string {
+  return input.project_id === undefined
+    ? `the server's DEFAULT_PROJECT_ID ${JSON.stringify(project)}`
+    : `project_id ${JSON.stringify(project)}`;
+}
+
+/**
+ * get_status (#334): a project is in effect and both tables have zero rows in the whole
+ * retained range, so the project has no data at all.
+ */
+export function unknownProjectWarning(
+  input: { project_id?: string | undefined },
+  project: string,
+): Issue {
+  return {
+    code: "unknown_project",
+    message:
+      `No rows for ${projectLabel(input, project)} in the retained range (the last ` +
+      `${TTL_DAYS + TTL_JOB_INTERVAL_DAYS} days by ${INGEST_TS}). The project_id may be misspelled, or its ` +
+      `first events have not arrived yet (new events take about ${EXPECTED_VISIBILITY_SECONDS} s to become ` +
+      "queryable). " +
+      (input.project_id === undefined
+        ? "Call list_projects, or pass project_id explicitly."
+        : "Call list_projects for the project_ids that have data."),
+  };
+}
+
+/**
+ * Windowed tools (#334): a project is in effect and the result is empty. Not proof the project
+ * is unknown (it may have no rows in this window), so it points at list_projects.
+ */
+export function noRowsForProjectWarning(
+  input: { project_id?: string | undefined },
+  project: string,
+): Issue {
+  return {
+    code: "no_rows_for_project",
+    message:
+      `No rows matched ${projectLabel(input, project)} in this window. If the project_id may be wrong, ` +
+      "call list_projects (or get_status, which checks the whole retained range).",
+  };
 }
 
 /** `AND <qualifier>project_id = '...'`, or "" for every project. */

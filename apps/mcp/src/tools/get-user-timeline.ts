@@ -13,6 +13,7 @@ import {
   INGEST_LOOKAHEAD_MS,
   INGEST_LOOKBACK_MS,
   INGEST_TS,
+  noRowsForProjectWarning,
   personRowsSql,
   projectFilter,
   projectIdField,
@@ -443,6 +444,9 @@ export const getUserTimelineTool = defineTool({
     const kept = deduped.slice(0, input.limit);
 
     warnings.push(...evResult.warnings);
+    if (requestedProject !== undefined && kept.length === 0) {
+      warnings.push(noRowsForProjectWarning(input, requestedProject));
+    }
     if (duplicatesRemoved > 0) {
       notes.push(
         `Removed ${duplicatesRemoved} at-least-once duplicate row(s) by (project_id, event_id).`,
