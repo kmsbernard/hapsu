@@ -69,7 +69,7 @@ Because the runner invokes `hapsu init --disposable --label e2e --single-token` 
   - Segment/PostHog ingest adapters, ~2-minute Pipelines visibility, Remote MCP Streamable HTTP (Bearer), Basin SQL queries, JSON getters, `result.metrics`, and static SQL guardrails (mandatory `__ingest_ts`)
   - Cold-start end-to-end execution of `hapsu-jobs` TTL/GDPR Workflows and PyIceberg containers on a live account, including GDPR `plan` reading and claiming a queue entry written by `queue-delete-user add`, toggling/restoring compaction, and finalizing
 - **Not covered**:
-  - **Actual TTL partition drops, GDPR row rewrites, concurrent commit conflicts (`snap_changed=True`), and post-expiration R2 object disappearance**: A newly provisioned instance has neither >365-day partitions nor >48-hour closed partitions, so Nightly E2E verifies clean completion with no eligible closed partitions (`noop` / `units: 0`). Actual deletion, non-resurrection, and orphan cleanup are verified by **PoC 3** (`docs/evidence/poc-3.json`).
+  - **Actual TTL partition drops, GDPR row rewrites, concurrent commit conflicts (`snap_changed=True`), and post-expiration R2 object disappearance**: A newly provisioned instance has neither >365-day partitions nor >48-hour closed partitions, so Nightly E2E verifies clean completion with no eligible closed partitions (`noop` / `units: 0`). Actual deletion, non-resurrection, and orphan cleanup are verified by **PoC 3**.
   - **Workers Cache API hit verification**: Requires a custom domain rather than `workers.dev`; covered by `apps/mcp/scripts/staging-cache-check.mjs` and PoC 4.
   - **Long soaks, large-scale cost, and real-device RN contracts**: Covered by PoCs 1, 2, and 5.
 

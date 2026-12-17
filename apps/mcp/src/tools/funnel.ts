@@ -92,7 +92,7 @@ function stepPredicate(
 }
 
 /**
- * Generates the verified 2-scan ordered funnel SQL for 2 or 3 steps (docs/evidence/poc-1.json).
+ * Generates the 2-scan ordered funnel SQL for 2 or 3 steps, verified in PoC 1.
  * No window functions over `events` and no `COUNT(DISTINCT)` on the identity join.
  */
 export function funnelSql(ctx: ToolContext, input: FunnelInput): string {

@@ -1,18 +1,13 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   auditReferencedIssues,
   fetchPrClosingIssues,
-  GATES_REL,
   type GraphQLRunner,
   type LiveIssueSummary,
   paginateConnection,
-  parseGates,
 } from "../src/issue-audit.ts";
 import type { KnownDefectPin } from "../src/known-defects.ts";
 import type { Waiver } from "../src/spec-trace.ts";
-import { repoRoot } from "./repo.ts";
 
 function makeIssue(number: number, overrides: Partial<LiveIssueSummary> = {}): LiveIssueSummary {
   return {
@@ -26,24 +21,6 @@ function makeIssue(number: number, overrides: Partial<LiveIssueSummary> = {}): L
 function issueMap(list: readonly LiveIssueSummary[]): Map<number, LiveIssueSummary> {
   return new Map(list.map((item) => [item.number, item]));
 }
-
-describe("docs/gates.json parser", () => {
-  it("parses the committed docs/gates.json file", () => {
-    const raw = readFileSync(path.join(repoRoot, GATES_REL), "utf8");
-    expect(["open", "done"]).toContain(parseGates(raw).G2);
-  });
-
-  it.each(["open", "done"] as const)("accepts G2=%s", (state) => {
-    expect(parseGates(JSON.stringify({ G2: state }))).toEqual({ G2: state });
-  });
-
-  it.each(["{}", "null", "[]", '{"G2":"planned"}', "broken", '{"G2":"open","extra":true}'])(
-    "rejects %s",
-    (raw) => {
-      expect(() => parseGates(raw)).toThrow();
-    },
-  );
-});
 
 describe("auditReferencedIssues", () => {
   const sampleWaiver: Waiver = {

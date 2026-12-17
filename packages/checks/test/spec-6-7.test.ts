@@ -7,99 +7,10 @@ import { privacyDefaultProblems, r2TokenBindings } from "../src/safety.ts";
 import { tagsInSource } from "../src/spec-trace.ts";
 import { repoRoot, splitTableRow } from "./repo.ts";
 
-interface Poc5CostTier {
-  readonly monthly_events: number;
-  readonly workers_paid_base_usd: number;
-  readonly workers_extra_requests_usd: number;
-  readonly pipelines_sink_low_usd: number;
-  readonly pipelines_sink_high_usd: number;
-  readonly r2_storage_usd: number;
-  readonly basin_catalog_ops_usd: number;
-  readonly basin_sql_usd: number;
-  readonly cleanup_ttl_usd: number;
-  readonly total_low_usd: number;
-  readonly total_high_usd: number;
-}
-
-interface Poc5Report {
-  readonly verdict: string;
-  readonly criteria: {
-    readonly empirical_cost_and_reconciliation: {
-      readonly status: string;
-      readonly details: {
-        readonly cost_model: {
-          readonly tiers: readonly Poc5CostTier[];
-        };
-      };
-    };
-    readonly leaked_key_attack: {
-      readonly status: string;
-      readonly details: {
-        readonly flood: {
-          readonly accepted_output_bytes: number;
-          readonly overshoot_bytes: number;
-          readonly quota_exceeded_429: number;
-          readonly max_observed_retry_after_s: number;
-        };
-        readonly unaffected_second_key: {
-          readonly requests: number;
-          readonly ok_200: number;
-        };
-      };
-    };
-  };
-}
-
-interface Day0Report {
-  readonly verdict: { readonly code: string };
-  readonly bootstrap: { readonly latency_sec: number };
-  readonly results: readonly {
-    readonly id: number;
-    readonly status: string;
-    readonly details: Readonly<Record<string, unknown>>;
-  }[];
-}
-
-interface Poc1Report {
-  readonly verdict: { readonly code: string };
-  readonly dataset: {
-    readonly events_rows: number;
-    readonly loaded_layout: {
-      readonly events_x6: { readonly rows: number };
-    };
-  };
-  readonly criteria: readonly {
-    readonly id: string;
-    readonly measured: Readonly<Record<string, unknown>>;
-  }[];
-}
-
-interface Poc2Report {
-  readonly freshness: {
-    readonly events: {
-      readonly probes: number;
-      readonly seen: number;
-      readonly upper: { readonly p95: number };
-    };
-  };
-}
-
-interface Poc3Report {
-  readonly followup_status: {
-    readonly a_expiry_and_recheck: string;
-    readonly b_pipelines_rewrite: string;
-  };
-  readonly criteria: readonly {
-    readonly id: string;
-    readonly verdict?: string;
-    readonly measured?: Readonly<Record<string, unknown>>;
-  }[];
-}
-
 /**
  * Complete 9/9 row-to-behavioral-test traceability map for `docs/spec/6.7-non-functional.md`.
  * Every row in the spec table must appear here and link to real behavioral tests (traced with
- * `// spec: 6.7.requirements` or `# spec: 6.7.requirements`) plus frozen PoC / manifest checks.
+ * `// spec: 6.7.requirements` or `# spec: 6.7.requirements`) plus config and doc agreement checks.
  */
 const ROW_COVERAGE: Readonly<Record<string, readonly string[]>> = {
   "Language & License": [
@@ -153,14 +64,6 @@ const ROW_COVERAGE: Readonly<Record<string, readonly string[]>> = {
 
 function read(rel: string): string {
   return readFileSync(path.join(repoRoot, rel), "utf8");
-}
-
-function usd(value: number): string {
-  return `$${value.toFixed(2)}`;
-}
-
-function usdRange(low: number, high: number, sep: string): string {
-  return low === high ? usd(low) : `${usd(low)}${sep}${usd(high)}`;
 }
 
 function parseRequirementsRows(markdown: string): Map<string, string> {
@@ -265,108 +168,46 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     }
   });
 
-  it("row 3 (Minimum Spec & Cost): aligns spec 6.7, costs-and-quotas.md, and README.md with docs/evidence/poc-5.json", () => {
-    const report = JSON.parse(read("docs/evidence/poc-5.json")) as Poc5Report;
-    expect(report.verdict).toBe("PASS");
-    const tiers = report.criteria.empirical_cost_and_reconciliation.details.cost_model.tiers;
-    const t10 = tiers.find((tier) => tier.monthly_events === 10_000_000);
-    const t50 = tiers.find((tier) => tier.monthly_events === 50_000_000);
-    const t100 = tiers.find((tier) => tier.monthly_events === 100_000_000);
-    expect(t10).toBeDefined();
-    expect(t50).toBeDefined();
-    expect(t100).toBeDefined();
-    if (!t10 || !t50 || !t100) return;
-
+  it("row 3 (Minimum Spec & Cost): spec 6.7, costs-and-quotas.md, and README.md state the same monthly figures", () => {
     const costRow = rows.get("Minimum Spec & Cost") ?? "";
     expect(costRow).toContain("Workers Paid ($5/month)");
-    expect(costRow).toContain(`${usd(t10.total_low_usd)}/month at 10M`);
-    expect(costRow).toContain(
-      `${usdRange(t50.total_low_usd, t50.total_high_usd, "–")}/month at 50M`,
-    );
-    expect(costRow).toContain(
-      `${usdRange(t100.total_low_usd, t100.total_high_usd, "–")}/month at 100M`,
-    );
     expect(costRow).not.toContain("$15–$44");
+    const tiers = ["10M", "50M", "100M"].map((tier) => {
+      const hit = new RegExp(`(\\$[\\d.]+(?:–\\$[\\d.]+)?)/month at ${tier} events/month`).exec(
+        costRow,
+      );
+      expect(hit, `spec 6.7 row 3 figure at ${tier}`).not.toBeNull();
+      return { tier, figure: hit?.[1] ?? "" };
+    });
 
     const readme = read("README.md");
     expect(readme).toContain("modeled monthly cost at the six-month midpoint");
-    expect(readme).toContain(`**${usd(t10.total_low_usd)}/month** at 10M`);
-    expect(readme).toContain(
-      `**${usdRange(t50.total_low_usd, t50.total_high_usd, "–")}/month** at 50M`,
-    );
-    expect(readme).toContain(
-      `**${usdRange(t100.total_low_usd, t100.total_high_usd, "–")}/month** at 100M`,
-    );
     expect(readme).not.toContain("$15–$44");
-
     const costsGuide = read("docs/guides/costs-and-quotas.md");
-    expect(costsGuide).toContain(`**\`${usd(t10.total_low_usd)} / mo\`**`);
-    expect(costsGuide).toContain(
-      `**\`${usdRange(t50.total_low_usd, t50.total_high_usd, " – ")} / mo\`**`,
-    );
-    expect(costsGuide).toContain(
-      `**\`${usdRange(t100.total_low_usd, t100.total_high_usd, " – ")} / mo\`**`,
-    );
     expect(costsGuide).not.toContain("$15 – $44");
     expect(costsGuide).not.toContain("TBD (PoC 5)");
+    for (const { tier, figure } of tiers) {
+      expect(readme).toContain(`**${figure}/month** at ${tier}`);
+      expect(costsGuide).toContain(`**\`${figure.replace("–", " – ")} / mo\`**`);
+    }
   });
 
-  it("row 4 (Target Scale & Growth Path): backed by PoC 1 100M/600M-row evidence and documented v1+ scale triggers", () => {
+  it("row 4 (Target Scale & Growth Path): documents the v0 growth path and v1+ scale triggers", () => {
     const scaleRow = rows.get("Target Scale & Growth Path") ?? "";
     expect(scaleRow).toContain("v0 (Lean Basin)");
     expect(scaleRow).toContain("without modifying the ingest path");
-
-    const poc1 = JSON.parse(read("docs/evidence/poc-1.json")) as Poc1Report;
-    expect(poc1.verdict.code).toBe("PASS");
-    expect(poc1.dataset.events_rows).toBeGreaterThanOrEqual(100_000_000);
-    expect(poc1.dataset.loaded_layout.events_x6.rows).toBeGreaterThanOrEqual(600_000_000);
-
-    const t7 = poc1.criteria.find((c) => c.id === "timeline_7d_p95");
-    const t30 = poc1.criteria.find((c) => c.id === "timeline_30d_p95");
-    const funnelCost = poc1.criteria.find((c) => c.id === "funnel_cost_600m");
-    expect(Number(t7?.measured.p95_two_step_s)).toBeLessThan(10);
-    expect(Number(t30?.measured.p95_two_step_s)).toBeLessThan(30);
-    expect(Number(funnelCost?.measured.usd_600m)).toBeLessThanOrEqual(0.15);
 
     const costsGuide = read("docs/guides/costs-and-quotas.md");
     expect(costsGuide).toContain("Scale-up triggers for a v1+ curated/sorted module");
     expect(costsGuide).toContain("with zero changes to `hapsu-ingest`");
   });
 
-  it("row 5 (Ingest Latency & Duplicates): backed by Day 0 110–135 s latency, PoC 2 freshness, 365d TTL, and PoC 3 1d physical GDPR deletion", () => {
+  it("row 5 (Ingest Latency & Duplicates): states the measured latency and schedules the 365-day TTL job", () => {
     const latencyRow = rows.get("Ingest Latency & Duplicates") ?? "";
     expect(latencyRow).toContain("110–135 s");
     expect(latencyRow).toContain("at-least-once");
     expect(latencyRow).toContain("365-day TTL");
     expect(latencyRow).toContain("1d");
-
-    // Day 0 measured ingest visibility latency (110-135 s), at-least-once revenue dedup, and 1d snapshot minimum.
-    const day0 = JSON.parse(read("docs/day0-smoke-report.json")) as Day0Report;
-    expect(day0.verdict.code).toBe("GO_POC1");
-    expect(day0.bootstrap.latency_sec).toBeGreaterThanOrEqual(110);
-    expect(day0.bootstrap.latency_sec).toBeLessThanOrEqual(135);
-    const check6 = day0.results.find((r) => r.id === 6);
-    const check7 = day0.results.find((r) => r.id === 7);
-    expect(check6?.details.revenue_exact_38).toBe(true);
-    expect(check7?.details.min_snapshot_days_confirmed).toBe(1);
-
-    // PoC 2 24h soak freshness p95 < 150 s with all probes seen.
-    const poc2 = JSON.parse(read("docs/evidence/poc-2.json")) as Poc2Report;
-    expect(poc2.freshness.events.seen).toBe(poc2.freshness.events.probes);
-    expect(poc2.freshness.events.probes).toBeGreaterThan(4000);
-    expect(poc2.freshness.events.upper.p95).toBeLessThan(150);
-
-    // PoC 3 Follow-up Check A confirms physical file removal from R2 after 1d snapshot expiry with zero resurrection.
-    const poc3 = JSON.parse(read("docs/evidence/poc-3.json")) as Poc3Report;
-    expect(poc3.followup_status.a_expiry_and_recheck).toBe("PASS");
-    expect(poc3.followup_status.b_pipelines_rewrite).toBe("PASS");
-    const expiry = poc3.criteria.find((c) => c.id === "old_files_gone_after_expiry");
-    const recheck = poc3.criteria.find((c) => c.id === "recheck_no_resurrection");
-    expect(expiry?.verdict).toBe("PASS");
-    expect(Number(expiry?.measured?.removed_by_jobs)).toBeGreaterThan(0);
-    expect(expiry?.measured?.still_in_r2).toBe(0);
-    expect(recheck?.verdict).toBe("PASS");
-    expect(recheck?.measured?.target_rows_left).toBe(0);
 
     // Scheduled weekly TTL (365-day default) configured in jobs Worker + container.
     expect(read("apps/jobs/wrangler.jsonc")).toContain('"37 18 * * SUN"');
@@ -375,7 +216,7 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     );
   });
 
-  it("row 6 (Network, Keys & Abuse Defense): isolates Workers/credentials/webhooks and verifies PoC 5 leaked-key defense", () => {
+  it("row 6 (Network, Keys & Abuse Defense): isolates Workers/credentials/webhooks and configures the leaked-key defense", () => {
     const netRow = rows.get("Network, Keys & Abuse Defense") ?? "";
     expect(netRow).toContain("`hapsu-ingest`");
     expect(netRow).toContain("`hapsu-mcp`");
@@ -408,22 +249,6 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     expect(jobsWrangler).toContain('"workers_dev": false');
     expect(jobsWrangler).toContain('"preview_urls": false');
     expect(jobsWrangler).toContain('"HAPSU_CATALOG_TOKEN"');
-
-    // Leaked-key attack simulation results in costs-and-quotas.md match docs/evidence/poc-5.json.
-    const report = JSON.parse(read("docs/evidence/poc-5.json")) as Poc5Report;
-    const attack = report.criteria.leaked_key_attack;
-    expect(attack.status).toBe("PASS");
-    const costsGuide = read("docs/guides/costs-and-quotas.md");
-    expect(costsGuide).toContain(
-      attack.details.flood.accepted_output_bytes.toLocaleString("en-US"),
-    );
-    expect(costsGuide).toContain(`${attack.details.flood.overshoot_bytes} B\` overshoot`);
-    expect(costsGuide).toContain(
-      `${attack.details.flood.quota_exceeded_429}\` HTTP \`429\` (\`quota_exceeded\`)`,
-    );
-    expect(costsGuide).toContain(
-      `${attack.details.unaffected_second_key.ok_200}/${attack.details.unaffected_second_key.requests}`,
-    );
   });
 
   it("row 7 (Security, Privacy & Multi-Project): aligns PRIVACY_* defaults, 503 fail-closed rule, and multi-project scope", () => {
@@ -464,13 +289,6 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     const portRow = rows.get("Data Portability") ?? "";
     expect(portRow).toContain("Apache Iceberg + R2 (zero egress)");
     expect(portRow).toContain("DuckDB");
-
-    // Frozen Day 0 verification of standard Apache Iceberg v2 format and day(__ingest_ts) partitioning.
-    const day0 = JSON.parse(read("docs/day0-smoke-report.json")) as Day0Report;
-    const check1 = day0.results.find((r) => r.id === 1);
-    expect(check1?.status).toBe("PASS");
-    expect(check1?.details.format_version).toBe(2);
-    expect(check1?.details.partition_field_names).toEqual(["__ingest_ts_day"]);
 
     // Official guides document zero-egress R2 Iceberg portability and direct DuckDB SQL access.
     const sqlGuide = read("docs/guides/sql-guide.md");

@@ -484,7 +484,7 @@ export function buildSyntheticPostHogExportLines(options: {
         $plugins_succeeded: ["GeoIP"],
         $group_0: "synthetic-group-slot",
       };
-      // Mirrors the exact 10-column export shape measured in H0 (`h0-report.md` row 7).
+      // Mirrors the exact 10-column export shape measured by the H0 vendor probe (2026-12-06).
       lines.push(
         JSON.stringify({
           uuid: ev.uuid,

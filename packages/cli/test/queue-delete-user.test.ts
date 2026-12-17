@@ -920,7 +920,7 @@ describe("queue-delete-user history (#335)", () => {
         },
       ]),
     );
-    // snapshot_id from docs/evidence/poc-3.json (beyond 2^53).
+    // snapshot_id measured in PoC 3 (beyond 2^53).
     r2.set(
       "hapsu-jobs/gdpr/batches/b_1/report.json",
       '{"batch_id": "b_1", "tables": {"events": {"rows_deleted": 3, "commit": {"snapshot_id": 5710138199425313569, "commit_ms": 516749.1}}}}\n',

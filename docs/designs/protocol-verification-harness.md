@@ -557,7 +557,7 @@ A PostHog import cannot read what was seeded a moment ago:
 - It selects rows by PostHog's receive time (`created_at`), so back-dated timestamps do not create earlier days. A project gains one day of history per day it is seeded.
 - It accepts only closed days: `latestClosedDay = (now − 48 h).date() − 1 day` (`packages/cli/src/import/window.ts`), about three days back.
 
-So seeding is not a daily job (human decision 2026-12-06, B4, recorded in `harness/import/h0-report.md`): checks reuse the latest closed seeded day, and `pnpm harness seed <service>` is run by hand only for a new generator version or a new seeded day. Checking stays a separate command.
+So seeding is not a daily job (human decision 2026-12-06, B4): checks reuse the latest closed seeded day, and `pnpm harness seed <service>` is run by hand only for a new generator version or a new seeded day. Checking stays a separate command.
 
 - **A slice is a list of calls, a function of `(generator version, seed, UTC day)`.** The generator is in the repository, so the expected contents of a day are computed locally and never derived from what the export returns. The calls are the same neutral calls scenarios use; `render` turns them into requests for whichever service is being seeded.
 - **Seeding leaves a marker.** Each run also sends a marker event with the generator version and seed. A check requires the marker of every day it reads. A missing marker, or a version the checker cannot reproduce, ends in `BLOCKED_STALE_SEED`.

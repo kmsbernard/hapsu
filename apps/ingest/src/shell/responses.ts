@@ -2,11 +2,13 @@
  * Error response policy (brief 6.2 rule 2).
  *
  * The Python contracts are in apps/ingest/contract/results/. RN measurements are from the
- * Android emulator (13/13 scenarios) and iOS simulator (12/12 required),
- * summarized in docs/evidence/rn-error-retries.md. iOS confirms the
- * RN 400/401/413/429/503 behavior below; its optional long 401 run was not performed.
- * The PostHog RN column was measured on 4.87.3 and re-measured unchanged on 4.90.1
- * (7 retry scenarios on each platform, #276).
+ * Android emulator (13/13 scenarios) and iOS simulator (12/12 required), with the native
+ * SDKs in a sample app, a local recorder and a local hapsu-ingest (2026-11-29/30). iOS
+ * confirms the RN 400/401/413/429/503 behavior below; its optional long 401 run was not
+ * performed. The PostHog RN column was measured on 4.87.3 and re-measured unchanged on
+ * 4.90.1 (7 retry scenarios on each platform, #276). No event was delivered twice in any
+ * scenario. On a network disconnect both RN SDKs keep the events across an app restart
+ * and deliver them after recovery.
  *
  * | Status | Segment RN 2.24.2              | segment-analytics-python 2.4.0           | posthog-react-native 4.90.1 (@posthog/core 1.69) | posthog (Python) 7.91          |
  * |--------|--------------------------------|------------------------------------------|--------------------------------------------------|--------------------------------|
@@ -31,7 +33,7 @@
  *     apart. On 413 the batch halves and a single event that is still refused is dropped.
  *     4.87.3: the first batch shrank 8 → 4 → 2 → 1; six of eight original events reached the
  *     Worker once after recovery. 4.90.1: it shrank 9 → 4 → 2 → 1; seven of eight reached
- *     the local stub once (docs/evidence/rn-error-retries.md).
+ *     the local stub once.
  * (6) Segment RN survived restart and delivered without duplicates on 429 and 503. Typical
  *     429 intervals were 60 s without Retry-After and 30 s with Retry-After: 10. Persistent
  *     429 is bounded by SDK defaults (100 retries or 12 h, source-based).

@@ -114,7 +114,7 @@ Your data is standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress**, 
 <details>
 <summary>How these numbers were measured</summary>
 
-- **Cost model:** Cloudflare list prices as of December 2026 applied to measured inputs in [`docs/evidence/poc-5.json`](../../docs/evidence/poc-5.json): `750` to `3,214` bytes per event depending on SDK (`1,502` blended), 10 events per request, `8.56×` Parquet compression, and 365-day retention at the 6-month midpoint.
+- **Cost model:** Cloudflare list prices as of December 2026 applied to inputs measured during v0 validation (PoC 5): `750` to `3,214` bytes per event depending on SDK (`1,502` blended), 10 events per request, `8.56×` Parquet compression, and 365-day retention at the 6-month midpoint.
 - **One-week live run:** `1,400,020` events sent, `0` dropped, `$0` billed (inside free tiers).
 - **Leaked-key flood test** (`2 GB/day`, `400 MB/hour` budget): accepted output stopped at `309,336,776 B`, inside the hourly budget (`0 B` overshoot). The flood got `55` HTTP `429` (`quota_exceeded`) responses, and a second key kept working (`20/20` HTTP `200`).
 - **Why not Workers Rate Limiting alone:** it counts per Cloudflare location and let 10 to 14 times its limit through in live tests, so the real cap is the `WriteKeyQuota` Durable Object, which counts bytes per key.

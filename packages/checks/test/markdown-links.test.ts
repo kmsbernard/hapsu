@@ -131,12 +131,6 @@ describe("internal markdown links", () => {
         const filePart = hashAt === -1 ? decoded : decoded.slice(0, hashAt);
         const anchor = hashAt === -1 ? "" : decoded.slice(hashAt + 1);
         const target = filePart.length === 0 ? abs : path.resolve(path.dirname(abs), filePart);
-        if (
-          target === path.join(repoRoot, "docs/work-plan.md") &&
-          rel.startsWith("docs/reviews/") &&
-          rel !== "docs/reviews/README.md"
-        )
-          continue;
         if (!existsSync(target)) {
           broken.push(`${rel} -> ${dest}`);
           continue;
