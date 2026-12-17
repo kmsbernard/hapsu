@@ -59,7 +59,7 @@ See [example prompts](./docs/guides/getting-started.md#see-charts-funnels--timel
 **Prerequisites:** **Node.js `>= 22.12`** (Node 24 recommended) and a Cloudflare **Workers Paid** account ($5/mo, includes Pipelines & Containers) with **R2** enabled and a `workers.dev` subdomain. No repository clone or local Docker required.
 
 > [!TIP]
-> **v0 Prerelease (`@next`):** Hapsu v0 is currently available as a **public prerelease** on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`). Use `@next` for now so npm installs the current release candidate (with its matching public `docker.io/kmsbernard/hapsu-jobs` container image) instead of the `0.1.0-rc.0` bootstrap stub on `latest`; once `0.1.0` GA ships, plain `npx @hapsu/cli init` will become the default.
+> **v0 Prerelease (`@next`):** Hapsu v0 is currently available as a **public prerelease** on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`), with its matching public `docker.io/kmsbernard/hapsu-jobs` container image. Until stable `0.1.0` GA ships, `latest` follows each prerelease, so plain `npx @hapsu/cli init` installs the same current release candidate; once GA ships, `latest` will track stable releases.
 
 ### 1. Run the guided setup
 

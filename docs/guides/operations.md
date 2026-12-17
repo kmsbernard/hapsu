@@ -258,7 +258,7 @@ jobs:
 ```
 
 > [!NOTE]
-> During the v0 prerelease, use the `next` dist-tag (or pin an exact prerelease version from [`@hapsu/cli` on npm](https://www.npmjs.com/package/@hapsu/cli)) rather than `latest`, which still points to the `0.1.0-rc.0` bootstrap stub without a matching container image. For reproducible production CI upgrades, pin an exact published version rather than a moving dist-tag. To deploy unreleased commits from a local checkout instead, run `node packages/cli/dist/hapsu.js` with `--source repo`.
+> During the v0 prerelease, both `next` and `latest` track the current release candidate on [`@hapsu/cli` on npm](https://www.npmjs.com/package/@hapsu/cli) (until stable `0.1.0` GA ships, when `latest` will track stable releases); the template above defaults to `next` to keep the prerelease channel explicit. For reproducible production CI upgrades, pin an exact published version rather than a moving dist-tag. To deploy unreleased commits from a local checkout instead, run `node packages/cli/dist/hapsu.js` with `--source repo`.
 
 </details>
 
