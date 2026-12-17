@@ -223,10 +223,20 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
     expect(parseVerifyArgs(["revenuecat", "ingest", "--level=9"]).ok).toBe(false);
 
     // Blocked / unavailable cells exit 2 with BOTH `--level=2` and `--level 2`.
-    expect(await runVerify(["revenuecat", "ingest", "--level=2"])).toBe(2);
-    expect(await runVerify(["mixpanel", "import", "--level=2"])).toBe(2);
-    expect(await runVerify(["segment", "import", "--level=1"])).toBe(2);
-    expect(await runVerify(["revenuecat", "ingest", "--level"])).toBe(1);
+    // Its own empty state directory, so `mixpanel import` can never reach a live project (#355).
+    const emptyState = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-verify-state-"));
+    const prevStateDir = process.env.HAPSU_HARNESS_STATE_DIR;
+    process.env.HAPSU_HARNESS_STATE_DIR = emptyState;
+    try {
+      expect(await runVerify(["revenuecat", "ingest", "--level=2"])).toBe(2);
+      expect(await runVerify(["mixpanel", "import", "--level=2"])).toBe(2);
+      expect(await runVerify(["segment", "import", "--level=1"])).toBe(2);
+      expect(await runVerify(["revenuecat", "ingest", "--level"])).toBe(1);
+    } finally {
+      if (prevStateDir === undefined) delete process.env.HAPSU_HARNESS_STATE_DIR;
+      else process.env.HAPSU_HARNESS_STATE_DIR = prevStateDir;
+      fs.rmSync(emptyState, { recursive: true, force: true });
+    }
 
     // Top-level CLI `--help` / `-h` exits 0; unknown command exits 1.
     const cliEntry = path.resolve(import.meta.dirname, "../cli/index.ts");

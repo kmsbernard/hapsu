@@ -103,6 +103,8 @@ Offline Level 1 checks (`check`, `verify ... --level 1`, `inventory`) need no st
 2. `$XDG_STATE_HOME/hapsu-harness` (if `XDG_STATE_HOME` is set)
 3. `~/.local/state/hapsu-harness` (default)
 
+Unit tests never see this directory: the `harness` and `e2e` Vitest setup points `HAPSU_HARNESS_STATE_DIR` at a fresh empty temp directory for every test file, so `pnpm test` cannot reach a vendor whatever is on the machine.
+
 Print starter templates and initialize the directory:
 
 ```bash
