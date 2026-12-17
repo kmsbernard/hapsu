@@ -313,6 +313,8 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
 
 ### 3. Basin SQL Read Token (`HAPSU_SQL_TOKEN` → `BASIN_SQL_TOKEN`) — Zero Downtime
 
+These steps apply only when `BASIN_SQL_TOKEN` holds a token of its own (`HAPSU_SQL_TOKEN` was set at init). Without one, `BASIN_SQL_TOKEN` holds the data token, and on a shared-token instance (see §4 below) that is also the deploy token. Replacing only the MCP secret and then revoking that token breaks the sinks, catalog maintenance and the jobs Worker, so follow §4 below (R2 Data / Catalog Token) instead.
+
 1. Create a new token with **Basin SQL Read**, **Basin Catalog Read**, and **R2 Storage Read**.
 2. Update the secret on `<instance>-mcp`:
    ```bash
@@ -320,11 +322,9 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
    ```
 3. Verify a query (`get_status` via MCP or `hapsu tool call get_status`), then revoke the old token in the Cloudflare Dashboard.
 
-This applies only when `BASIN_SQL_TOKEN` holds a token of its own (`HAPSU_SQL_TOKEN` was set at init). Without one, `BASIN_SQL_TOKEN` holds the data token, which on a `--single-token` instance is also the deploy token: replacing only the MCP secret and revoking that token breaks the sinks, catalog maintenance and the jobs Worker. Follow §4 below (R2 Data / Catalog Token) instead.
-
 ### 4. R2 Data / Catalog Token (`HAPSU_DATA_TOKEN`) — Multi-Location Update
 
-`hapsu init` stores `HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) in the places below. An explicit `HAPSU_DATA_TOKEN` always wins: if it is set, it is the data token, even with `--single-token`. On an instance made with `--single-token` and no `HAPSU_DATA_TOKEN`, the data token is the deploy token that `hapsu init` ran with: `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) if set, otherwise the token pasted in the guided setup or saved by `hapsu auth login`. That deploy token is then in the first three places, and also in the MCP Worker unless a separate `HAPSU_SQL_TOKEN` was set. A deploy token you saved later, or one that differs from the one init used, is not in any of them.
+`hapsu init` stores `HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) in the places below. An explicit `HAPSU_DATA_TOKEN` always wins: if it is set, it is the data token, even with `--single-token`. `hapsu init` reuses the deploy token as the data token (a **shared-token instance**) when no `HAPSU_DATA_TOKEN` was set and either `--single-token` was passed or the guided setup's "Reuse the deploy token" choice was picked, or when `HAPSU_DATA_TOKEN` was set to the deploy token itself. The data token is then the deploy token that `hapsu init` ran with: `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) if set, otherwise the token pasted in the guided setup or saved by `hapsu auth login`. That deploy token is then in the first three places, and also in the MCP Worker unless a separate `HAPSU_SQL_TOKEN` was set. A deploy token you saved later, or one that differs from the one init used, is not in any of them.
 
 | Where | Set by `hapsu init` as |
 |---|---|
@@ -335,13 +335,19 @@ This applies only when `BASIN_SQL_TOKEN` holds a token of its own (`HAPSU_SQL_TO
 
 No `hapsu` command replaces this token. `hapsu init --name <instance>` on an existing instance leaves sinks, maintenance credentials and Worker secrets unchanged, and `hapsu upgrade` preserves secrets. Replace it by hand with the steps below. Every step changes the existing resource in place: nothing is deleted or recreated, and no stored data is touched.
 
-> **Verified on 2026-12-17 on a `--single-token` instance only** (rc.5, Wrangler 4.169.0). Steps 1 to 7 ran in the order below with the new token as the deploy token, while the old token was still valid. Then the old token was deleted and step 9 ran with the new token alone. 255 track and 12 identify events were sent before, during and after steps 5 and 6 (about one per second for six and a half minutes), and 5 track and 2 identify events after the old token was deleted. Every one landed exactly once, `hapsu status` showed 0 Pipelines drops, and data stored before the change stayed queryable. On an instance with a separate `HAPSU_DATA_TOKEN` the same places and commands apply, but that case was not run.
+> **Verified on 2026-12-17 on one `--single-token` instance only** (rc.5, Wrangler 4.169.0). What that run did and saw, and nothing more:
+> - With the new token as the deploy token and the old token still valid, it ran the commands of steps 1, 2 and 3, then the two calls of step 5, then the two calls of step 6, in that order. Every call succeeded and nothing had to be recreated. Both sinks went from version 1 to 2, and each `update_tables` response showed `"outdated": false`.
+> - It read the sink and pipeline IDs from the API listings (`GET .../pipelines/v1/sinks` and `GET .../pipelines/v1/pipelines`). It also confirmed that the `wrangler ... get` commands of step 4 print the same IDs.
+> - 255 track and 12 identify events were sent before, during and after steps 5 and 6, about one per second for six and a half minutes. Every one landed exactly once, and data stored before the change stayed queryable.
+> - It then deleted the old token. With the new token alone, it confirmed: 5 track and 2 identify events were accepted and landed; an MCP `run_sql` query worked; a TTL dry run completed with exit code 0; the credential status probe answered `valid`; and `hapsu status` showed 0 Pipelines drops on both pipelines.
 >
 > **Not tested:**
+> - An instance with a separate `HAPSU_DATA_TOKEN`. The same places and commands apply, but that case was not run.
 > - Recovering after the old token has already expired or been revoked. The steps are the same, but what the sinks do with records that arrive while their token is invalid was not observed, so those records may be lost. Finish the steps as soon as you can.
 > - An actual compaction run and an actual snapshot-expiration run with the new credential. Only the stored credential was probed (step 9).
+> - Repeating a step after a failed check: in the verified run no step and no check failed.
 
-**The replacement token.** On a `--single-token` instance the new token replaces the old one everywhere: it becomes the deploy token you run these steps with and the token stored in all four places. The verified run gave it these permissions, all on the account:
+**The replacement token.** On a shared-token instance the new token replaces the old one everywhere: it becomes the deploy token you run these steps with and the token stored in all four places. The verified run gave it these permissions, all on the account:
 
 - Workers Scripts Write
 - Workers R2 Storage Write
@@ -370,7 +376,7 @@ Set `CLOUDFLARE_API_TOKEN` (the token the steps run with) and `CLOUDFLARE_ACCOUN
    npx wrangler basin catalog snapshot-expiration enable <instance> --older-than-days 1 --retain-last 5 --token "<new-data-token>"
    ```
    Wrangler prints no credential field. The catalog details API (`GET /accounts/{account_id}/r2-catalog/<instance>`) reports `credential_status: "present"` both before and after, so it does not show which token is stored. Step 9 checks that.
-4. **Look up the sink and pipeline IDs.** Wrangler has no sink update command, but `get` prints each `ID`. `<prefix>` is the instance name with `-` replaced by `_`. The verified run read the IDs from the API listings (`GET .../pipelines/v1/sinks` and `GET .../pipelines/v1/pipelines`), and these commands print the same IDs on the same instance:
+4. **Look up the sink and pipeline IDs.** Wrangler has no sink update command, but `get` prints each `ID`. `<prefix>` is the instance name with `-` replaced by `_`. The API listings `GET .../pipelines/v1/sinks` and `GET .../pipelines/v1/pipelines` give the same IDs:
    ```bash
    npx wrangler basin pipelines sinks get <prefix>_events_sink            # ID:
    npx wrangler basin pipelines get <prefix>_events_pipeline              # ID:
@@ -388,11 +394,11 @@ Set `CLOUDFLARE_API_TOKEN` (the token the steps run with) and `CLOUDFLARE_ACCOUN
      -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
    # response: "outdated": false, the sink at the new version, "status": "running"
    ```
-   In the verified run the pipeline stayed `running`, ingest kept answering `200`, and no record was lost or duplicated.
+   In the verified run the events pipeline still showed `running` in the two minutes it was polled after `update_tables`, ingest kept answering `200`, and no record was lost or duplicated.
 6. **Identity_edges sink: the same two calls** with `<identity-edges-sink-id>` and `<identity-edges-pipeline-id>`.
-7. **Optional check before revoking.** `GET .../pipelines/v1/pipelines/<pipeline-id>` should show `"outdated": false` for both pipelines. These checks still pass while the old token is valid, so they cannot show that a place was missed. Step 9 can.
+7. **Optional check before revoking (not part of the verified run).** `GET .../pipelines/v1/pipelines/<pipeline-id>` should show `"outdated": false` for both pipelines. The verified run saw this only in the `update_tables` responses. Checks made while the old token is still valid cannot show that a place was missed; step 9 can.
 8. **Revoke or delete the old token.**
-9. **Check with the new token only.** Do this after step 8: a place still holding the old token fails only now. The verified run checked these:
+9. **Check with the new token only.** Do this after step 8: a place still holding the old token fails only now. The verified run made each check below after deleting the old token:
    - `hapsu status --name <instance>`: Pipelines drops stay `0` for both pipelines.
    - Ingest: send a test event (track and identify); ingest answers `200`.
    - MCP: about two minutes later, query the event through MCP (for example `run_sql`). This exercises `BASIN_SQL_TOKEN` and the sinks.
@@ -401,18 +407,22 @@ Set `CLOUDFLARE_API_TOKEN` (the token the steps run with) and `CLOUDFLARE_ACCOUN
      npx wrangler workflows trigger <instance>-jobs-ttl '{"dryRun":true}'
      npx wrangler workflows instances describe <instance>-jobs-ttl latest   # Status: Completed, Success: Yes
      ```
+     The verified run read the result through the Workflows API (`status: complete`, exit code 0). `instances describe` is another way to read it.
    - Catalog maintenance credential: the [credential status probe](https://developers.cloudflare.com/api/basin-catalog/credentials/methods/status/) tests the stored credential against the catalog:
      ```bash
      curl "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/basin-catalog/<instance>/credential/status" \
        -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"   # "result": {"status": "valid"}
      ```
-   If a check fails, the place behind it still holds the old token: repeat its step with the new token.
+   If a check fails, read its error and when it started before changing anything. A place still holding the old token is one possible cause; others include the ones under [Troubleshooting FAQ](#5-troubleshooting-faq). Note the limits of the checks:
+   - `hapsu status` counts drops over the last 24 hours, so drops from before the fix still show after it.
+   - Repeating a sink PATCH creates another sink version and needs `update_tables` again.
+   - Re-running a step after a failed check was not tested.
 
 ### 5. Deploy & Analytics Tokens (`CLOUDFLARE_API_TOKEN`, `HAPSU_ANALYTICS_TOKEN`)
 
-On an instance made without `--single-token`, neither token is stored inside any Worker, sink or catalog setting. Create a replacement token with the same permissions in the Cloudflare Dashboard, update your local keychain (`hapsu auth login`) or shell / CI secrets, verify with `hapsu status --name <instance>`, and revoke the old token.
+On an instance where `hapsu init` did not reuse the deploy token as the data token, neither token is stored inside any Worker, sink or catalog setting. Create a replacement token with the same permissions in the Cloudflare Dashboard, update your local keychain (`hapsu auth login`) or shell / CI secrets, verify with `hapsu status --name <instance>`, and revoke the old token.
 
-On an instance made with `--single-token`, the deploy token `hapsu init` ran with is also the data token. It is stored in the sinks, the catalog maintenance credential and the jobs Worker, and in the MCP Worker unless `HAPSU_SQL_TOKEN` was set. Revoking it after only the steps above breaks ingestion into the tables, MCP queries and jobs. Replace it in every place with §4 above (R2 Data / Catalog Token) before revoking it. A separate `HAPSU_ANALYTICS_TOKEN` is never stored in the instance.
+On a shared-token instance (`hapsu init` reused the deploy token as the data token; see §4 above), the deploy token `hapsu init` ran with is also the data token. It is stored in the sinks, the catalog maintenance credential and the jobs Worker, and in the MCP Worker unless `HAPSU_SQL_TOKEN` was set. Revoking it after only the steps above breaks ingestion into the tables, MCP queries and jobs. Replace it in every place with §4 above (R2 Data / Catalog Token) before revoking it. A separate `HAPSU_ANALYTICS_TOKEN` is never stored in the instance.
 
 ---
 
