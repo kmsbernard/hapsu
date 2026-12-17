@@ -353,7 +353,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
         };
       }
       if (args[0] === "queue-delete-user") {
-        if (args.includes("--list")) {
+        if (args[1] === "list") {
           const remaining = overrides.gdprQueueRemaining ?? 0;
           return {
             code: 0,
@@ -365,6 +365,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             stderr: "",
           };
         }
+        if (args[1] !== "add") throw new Error(`unexpected CLI call: ${args.join(" ")}`);
         return {
           code: 0,
           stdout: JSON.stringify({

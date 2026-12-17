@@ -142,7 +142,7 @@ Two more differences come from Mixpanel itself, and the import keeps what Mixpan
 Deleting a user in Hapsu does not delete them in Mixpanel. A later import would bring their events and profile back. While you are still importing:
 
 1. Delete the user in Mixpanel first (Mixpanel's GDPR deletion API or UI).
-2. Then run `hapsu queue-delete-user` in Hapsu (see [Privacy, Security & GDPR](./privacy-security-gdpr.md)).
+2. Then run `hapsu queue-delete-user add <user-id> --project <id>` in Hapsu (see [Privacy, Security & GDPR](./privacy-security-gdpr.md)).
 
 Imported rows match the same deletion predicate as live rows. The import never loads while a GDPR deletion batch is open.
 

@@ -91,8 +91,8 @@ The Mixpanel importer was measured live on a Mixpanel test project and is tested
 npx @hapsu/cli@next tool list --pretty
 npx @hapsu/cli@next tool call get_schema --pretty
 
-# Queue a GDPR user deletion for the next weekly batch (--bucket is your instance name)
-npx @hapsu/cli@next queue-delete-user <user-id> --project <project-id> --bucket <instance>
+# Queue a GDPR user deletion for the next weekly batch
+npx @hapsu/cli@next queue-delete-user add <user-id> --project <project-id> --name <instance>
 ```
 
 Run `npx @hapsu/cli@next --help` or `npx @hapsu/cli@next help <command>` (or `hapsu --help` if installed globally) for every flag and environment variable.

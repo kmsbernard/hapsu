@@ -304,7 +304,7 @@ You can also call every read-only MCP tool directly from a shell through the exa
 ```bash
 export BASIN_SQL_TOKEN="<basin-sql-read-token>"   # or CLOUDFLARE_API_TOKEN
 export CLOUDFLARE_ACCOUNT_ID="<account-id>"
-export HAPSU_BUCKET="<instance>"
+export HAPSU_INSTANCE="<instance>"                # or pass --name <instance>; --bucket / HAPSU_BUCKET win over it
 
 hapsu tool list --pretty
 hapsu tool call get_schema --pretty               # offline, no credentials required
