@@ -271,6 +271,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             stderr: "",
           };
         }
+        if (args[1] !== "add") throw new Error(`unexpected CLI call: ${args.join(" ")}`);
         return {
           code: 0,
           stdout: JSON.stringify({

@@ -1131,3 +1131,80 @@ describe("queue-delete-user: subcommands (#346)", () => {
     expect(res.stderr).toContain(message);
   });
 });
+
+describe("queue-delete-user: subcommand parsing edge cases (#346 review)", () => {
+  const counting = () => {
+    let calls = 0;
+    const f: typeof fetch = () => {
+      calls++;
+      return Promise.resolve(new Response(null, { status: 599 }));
+    };
+    return { fetch: f, calls: () => calls };
+  };
+
+  it.each(["constructor", "toString", "__proto__", "valueOf=abc", "hasOwnProperty"])(
+    "add accepts the user ID %j (no inherited-key lookups)",
+    async (id) => {
+      const r2 = new FakeR2();
+      const res = await runQueue(r2, ["add", id, "-p", "p", "-y"]);
+      expect(res.stderr).toBe("");
+      expect(res.code).toBe(0);
+      expect(parseQueue(r2.text(QUEUE) as string).map((r) => r.user_id)).toEqual([id]);
+    },
+  );
+
+  it("add accepts a project named constructor", async () => {
+    const r2 = new FakeR2();
+    const res = await runQueue(r2, ["add", "u-1", "-p", "constructor", "-y"]);
+    expect(res.code).toBe(0);
+    expect(parseQueue(r2.text(QUEUE) as string)[0]?.project_id).toBe("constructor");
+  });
+
+  it.each(["constructor", "toString", "__proto__"])(
+    "the legacy bare ID %j is refused without echoing it",
+    async (id) => {
+      const spy = counting();
+      const res = await run(["queue-delete-user", id, "-p", "p", "-y"], {
+        env: r2Env(),
+        fetch: spy.fetch,
+      });
+      expect(res.code).toBe(2);
+      expect(res.stderr).toContain("hapsu queue-delete-user add <user-id> --project <project-id>");
+      expect(res.stderr).not.toContain(id);
+      expect(res.stderr).not.toContain("native code");
+      expect(spy.calls()).toBe(0);
+    },
+  );
+
+  it.each([["list"], ["history"], ["secret-user-77"]])(
+    "the legacy `--project p -- %s` form is refused before any request, without echoing the ID",
+    async (id) => {
+      const r2 = new FakeR2();
+      r2.set(QUEUE, renderQueue(existing));
+      const spy = counting();
+      const res = await run(["queue-delete-user", "--project", "p", "--json", "--", id], {
+        env: r2Env(),
+        fetch: spy.fetch,
+      });
+      expect(res.code).toBe(2);
+      expect(res.stdout).toBe("");
+      expect(res.stderr).toContain('a subcommand must come before "--"');
+      expect(res.stderr).toContain("hapsu queue-delete-user add <user-id> --project <project-id>");
+      expect(res.stderr).not.toContain(id === "list" || id === "history" ? "사용자-7" : id);
+      expect(spy.calls()).toBe(0);
+    },
+  );
+
+  it("the runbook order for a leading-dash ID queues it", async () => {
+    const r2 = new FakeR2();
+    const res = await runQueue(r2, ["add", "--project", "app-prod", "--yes", "--", "-legacy-id-9"]);
+    expect(res.code).toBe(0);
+    expect(parseQueue(r2.text(QUEUE) as string)[0]?.user_id).toBe("-legacy-id-9");
+  });
+
+  it("list --project p and add list still work", async () => {
+    const r2 = new FakeR2();
+    expect((await runQueue(r2, ["add", "list", "-p", "p", "-y"])).code).toBe(0);
+    expect((await runQueue(r2, ["list", "--project", "p"])).code).toBe(0);
+  });
+});

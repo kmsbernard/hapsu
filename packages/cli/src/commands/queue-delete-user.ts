@@ -56,7 +56,8 @@ Subcommands:
 Arguments:
   <user-id>              The user ID exactly as your app sent it (events.user_id). Case,
                          leading zeros and characters matter. Put -- before an ID that
-                         starts with "-" (add -- -legacy-id).
+                         starts with "-", after the options:
+                         add --project <id> --yes -- -legacy-id
 
 Options:
   -p, --project <id>     Project the user's events carry (required for add; filters list).
@@ -97,49 +98,61 @@ type Flags = ReturnType<typeof parse>["values"];
 
 function parse(args: readonly string[]) {
   try {
-    return parseArgs({ args: [...args], options: OPTIONS, allowPositionals: true, strict: true });
+    return parseArgs({
+      args: [...args],
+      options: OPTIONS,
+      allowPositionals: true,
+      strict: true,
+      tokens: true,
+    });
   } catch (err) {
     throw new UsageError(err instanceof Error ? err.message : String(err));
   }
 }
 
-const SUBCOMMANDS = ["add", "list", "cancel", "history"] as const;
-type Mode = (typeof SUBCOMMANDS)[number];
+const SUBCOMMANDS: ReadonlySet<string> = new Set(["add", "list", "cancel", "history"]);
+type Mode = "add" | "list" | "cancel" | "history";
 
 /** The mode flags before #346, refused with the subcommand that replaced each. */
-const REMOVED_FLAGS: Readonly<Record<string, string>> = {
-  "--list": "hapsu queue-delete-user list",
-  "--cancel": "hapsu queue-delete-user cancel <request-id>",
-  "--history": "hapsu queue-delete-user history",
-};
+const REMOVED_FLAGS: ReadonlyMap<string, string> = new Map([
+  ["--list", "hapsu queue-delete-user list"],
+  ["--cancel", "hapsu queue-delete-user cancel <request-id>"],
+  ["--history", "hapsu queue-delete-user history"],
+]);
+
+const ADD_HINT =
+  "to queue a deletion use hapsu queue-delete-user add <user-id> --project <project-id>";
 
 function refuseRemovedForms(args: readonly string[]): void {
   const end = args.indexOf("--");
   for (const arg of end === -1 ? args : args.slice(0, end)) {
     const flag = arg.split("=")[0] as string;
-    const replacement = REMOVED_FLAGS[flag];
+    const replacement = REMOVED_FLAGS.get(flag);
     if (replacement) throw new UsageError(`${flag} was removed; use ${replacement}`);
   }
 }
 
 export async function queueDeleteUser(args: readonly string[], rawIo: Io): Promise<number> {
   refuseRemovedForms(args);
-  const { values: flags, positionals: all } = parse(args);
+  const { values: flags, positionals: all, tokens } = parse(args);
   if (flags.help) {
     rawIo.stdout(QUEUE_HELP);
     return EXIT_OK;
   }
+  // The subcommand comes before any "--": after it, an argument is always a user ID (the old
+  // `--project p -- <user-id>` form), never a subcommand. Never echo it.
+  const first = tokens.find((t) => t.kind === "positional" || t.kind === "option-terminator");
+  if (first?.kind === "option-terminator")
+    throw new UsageError(
+      `a subcommand must come before "--" (a bare user ID was removed); ${ADD_HINT}`,
+    );
   const [sub, ...positionals] = all;
   if (sub === undefined)
     throw new UsageError(
       "missing subcommand: add, list, cancel or history (see: hapsu queue-delete-user --help)",
     );
-  if (!(SUBCOMMANDS as readonly string[]).includes(sub)) {
-    // Never echo the argument: before #346 it was a user ID.
-    throw new UsageError(
-      "unknown subcommand (a bare user ID was removed); to queue a deletion use " +
-        "hapsu queue-delete-user add <user-id> --project <project-id>",
-    );
+  if (!SUBCOMMANDS.has(sub)) {
+    throw new UsageError(`unknown subcommand (a bare user ID was removed); ${ADD_HINT}`);
   }
   const mode = sub as Mode;
 
@@ -435,7 +448,7 @@ function printList(io: Io, flags: Flags, listing: Listing, store: ObjectStore): 
 
 function printCancel(io: Io, flags: Flags, result: CancelResult, requestId: string): number {
   if (flags.json) {
-    // The batch as before #335: index fields that --history reads stay out of this output.
+    // The batch as before #335: index fields that history reads stay out of this output.
     const projected =
       "batch" in result
         ? {

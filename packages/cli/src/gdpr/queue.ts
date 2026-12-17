@@ -161,7 +161,7 @@ export interface IndexBatch {
   readonly batch_id: string;
   readonly status: string;
   readonly request_ids: readonly string[];
-  /** Kept when the job wrote them (the job always does); `--history` shows them. */
+  /** Kept when the job wrote them (the job always does); `queue-delete-user history` shows them. */
   readonly created_at?: string;
   readonly finished_at?: string | null;
   readonly carry_over?: boolean;

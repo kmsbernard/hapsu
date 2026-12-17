@@ -215,7 +215,7 @@ export async function listRequests(store: ObjectStore, projectId?: string): Prom
 
 // --- history -------------------------------------------------------------------------------------
 
-/** Batches `--history` shows: the latest ones in index.json. */
+/** Batches `history` shows: the latest ones in index.json. */
 export const HISTORY_LIMIT = 20;
 
 export interface HistoryBatch {

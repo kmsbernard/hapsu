@@ -126,8 +126,8 @@ hapsu queue-delete-user add "user-42" --project app-prod
 # Non-interactive (scripts / automation)
 hapsu queue-delete-user add "user-42" --project app-prod --yes
 
-# If a user ID starts with "-", put "--" before it
-hapsu queue-delete-user add -- "-legacy-id-9" --project app-prod --yes
+# If a user ID starts with "-", put the options first and "--" right before the ID
+hapsu queue-delete-user add --project app-prod --yes -- "-legacy-id-9"
 ```
 
 The instance's bucket is its name, so `--name <instance>` is all the CLI needs to find the queue; `--name` together with `--bucket` is refused. `HAPSU_INSTANCE` is used only when no `--name`, `--bucket` or `HAPSU_BUCKET` is given. Before it reads or writes, `queue-delete-user` checks the bucket's `_hapsu/instance.json` marker and refuses a bucket whose marker names another instance (or is not a valid marker). A bucket with no marker, such as one you named yourself with `--bucket`, is used as given.

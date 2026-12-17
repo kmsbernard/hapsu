@@ -531,7 +531,8 @@ Subcommands:
 Arguments:
   <user-id>              The user ID exactly as your app sent it (events.user_id). Case,
                          leading zeros and characters matter. Put -- before an ID that
-                         starts with "-" (add -- -legacy-id).
+                         starts with "-", after the options:
+                         add --project <id> --yes -- -legacy-id
 
 Options:
   -p, --project <id>     Project the user's events carry (required for add; filters list).
