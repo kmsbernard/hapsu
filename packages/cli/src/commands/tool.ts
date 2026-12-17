@@ -47,6 +47,8 @@ Options:
       --now <iso>        Fix the clock for time windows (reproducible output).
       --account-id <id>  Cloudflare account ID (or BASIN_ACCOUNT_ID / CLOUDFLARE_ACCOUNT_ID /
                          CF_ACCOUNT_ID).
+      --name <instance>  Hapsu instance (its bucket; or --bucket / BASIN_BUCKET / HAPSU_BUCKET;
+                         or HAPSU_INSTANCE).
       --bucket <name>    R2 bucket with the catalog (or BASIN_BUCKET / HAPSU_BUCKET).
   -h, --help             Show this help.
 
@@ -65,6 +67,7 @@ const OPTIONS = {
   now: { type: "string" },
   "account-id": { type: "string" },
   bucket: { type: "string" },
+  name: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
 

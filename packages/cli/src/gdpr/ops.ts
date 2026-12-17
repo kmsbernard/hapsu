@@ -212,3 +212,62 @@ export async function listRequests(store: ObjectStore, projectId?: string): Prom
     openBatch: index.batches.find((b) => b.batch_id === index.open_batch) ?? null,
   };
 }
+
+// --- history -------------------------------------------------------------------------------------
+
+/** Batches `--history` shows: the latest ones in index.json. */
+export const HISTORY_LIMIT = 20;
+
+export interface HistoryBatch {
+  readonly batch_id: string;
+  readonly status: string;
+  readonly created_at: string | null;
+  readonly finished_at: string | null;
+  readonly carry_over: boolean | null;
+  readonly request_ids: readonly string[];
+  /** batches/<batch_id>/report.json as the job stored it (identifier-free), or null. */
+  readonly report: unknown;
+}
+
+export interface History {
+  /** Newest first. */
+  readonly batches: HistoryBatch[];
+  /** Batches in index.json, including those beyond the limit. */
+  readonly total: number;
+}
+
+export function reportKey(batchId: string): string {
+  return `batches/${batchId}/report.json`;
+}
+
+/** The latest batches in index.json (newest first) with each one's final report, if any. */
+export async function listHistory(
+  store: ObjectStore,
+  limit: number = HISTORY_LIMIT,
+): Promise<History> {
+  const index = await readIndex(store);
+  const latest = index.batches.slice(-limit).reverse();
+  const batches = await Promise.all(
+    latest.map(async (b): Promise<HistoryBatch> => {
+      const obj = await store.get(reportKey(b.batch_id));
+      let report: unknown = null;
+      if (obj !== null) {
+        try {
+          report = JSON.parse(new TextDecoder().decode(obj.data));
+        } catch {
+          throw new StoreError(`${store.describe(reportKey(b.batch_id))} is not JSON`);
+        }
+      }
+      return {
+        batch_id: b.batch_id,
+        status: b.status,
+        created_at: b.created_at ?? null,
+        finished_at: b.finished_at ?? null,
+        carry_over: b.carry_over ?? null,
+        request_ids: b.request_ids,
+        report,
+      };
+    }),
+  );
+  return { batches, total: index.batches.length };
+}

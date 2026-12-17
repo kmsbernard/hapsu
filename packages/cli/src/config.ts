@@ -1,9 +1,10 @@
 /**
  * Where a command finds its Cloudflare target and credentials: flags for the account and the
- * bucket, the environment for everything. The API token is read only from the environment, never
+ * bucket (or the instance, whose bucket has the instance's name), the environment for everything. The API token is read only from the environment, never
  * from a flag (flags end up in shell history and process listings) or a file.
  */
 
+import { checkInstanceName } from "./cf/naming.ts";
 import { UsageError } from "./io.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -19,6 +20,8 @@ function first(env: Env, names: readonly string[]): string | undefined {
 export const ACCOUNT_ENV = ["CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID"] as const;
 export const TOKEN_ENV = ["CLOUDFLARE_API_TOKEN", "CF_API_TOKEN"] as const;
 export const BUCKET_ENV = ["HAPSU_BUCKET"] as const;
+/** The instance name from the environment, as `hapsu import` reads it. */
+export const INSTANCE_ENV = "HAPSU_INSTANCE";
 
 export interface Target {
   readonly accountId: string;
@@ -28,9 +31,17 @@ export interface Target {
 export interface TargetFlags {
   readonly "account-id"?: string | undefined;
   readonly bucket?: string | undefined;
+  /** Hapsu instance: its bucket is the instance name (no API call). */
+  readonly name?: string | undefined;
 }
 
-/** Account and bucket; `extra` names checked first (e.g. the MCP Worker's BASIN_* names). */
+/**
+ * Account and bucket; `extra` names checked first (e.g. the MCP Worker's BASIN_* names).
+ *
+ * Bucket order: `--name`, `--bucket`, then the environment. `--name` with `--bucket` is a usage
+ * error. In the environment, `HAPSU_INSTANCE` and the bucket names count alike; when both are
+ * set they must name the same bucket, so a stale variable never picks a bucket silently.
+ */
 export function resolveTarget(
   flags: TargetFlags,
   env: Env,
@@ -39,11 +50,35 @@ export function resolveTarget(
   const accountNames = [...(extra.account ?? []), ...ACCOUNT_ENV];
   const bucketNames = [...(extra.bucket ?? []), ...BUCKET_ENV];
   const accountId = flags["account-id"]?.trim() || first(env, accountNames);
-  const bucket = flags.bucket?.trim() || first(env, bucketNames);
+  const bucket = resolveBucket(flags, env, bucketNames);
   const missing: string[] = [];
   if (!accountId) missing.push(`account: --account-id or ${accountNames.join(" / ")}`);
-  if (!bucket) missing.push(`bucket: --bucket or ${bucketNames.join(" / ")}`);
+  if (!bucket)
+    missing.push(`bucket: --name, --bucket, ${INSTANCE_ENV} or ${bucketNames.join(" / ")}`);
   return accountId && bucket ? { target: { accountId, bucket }, missing } : { missing };
+}
+
+function resolveBucket(
+  flags: TargetFlags,
+  env: Env,
+  bucketNames: readonly string[],
+): string | undefined {
+  const name = flags.name?.trim();
+  const bucket = flags.bucket?.trim();
+  if (name && bucket) throw new UsageError("use --name or --bucket, not both");
+  if (name) return checkInstanceName(name);
+  if (bucket) return bucket;
+  const envInstance = env[INSTANCE_ENV]?.trim();
+  const envBucket = first(env, bucketNames);
+  if (!envInstance) return envBucket;
+  const instance = checkInstanceName(envInstance);
+  if (envBucket && envBucket !== instance) {
+    throw new UsageError(
+      `${INSTANCE_ENV} (${instance}) and ${bucketNames.join(" / ")} (${envBucket}) name different buckets; ` +
+        "pass --name or --bucket",
+    );
+  }
+  return instance;
 }
 
 export function resolveToken(env: Env, extra: readonly string[] = []): string | undefined {

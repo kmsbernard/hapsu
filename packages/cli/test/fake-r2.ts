@@ -32,6 +32,9 @@ export class FakeR2 {
   alwaysWeakEtag = false;
   private puts = 0;
 
+  /** The one bucket this fake serves; any other bucket is 404. */
+  constructor(readonly bucket: string = BUCKET) {}
+
   static etagOf(data: Uint8Array): string {
     return `"${createHash("md5").update(data).digest("hex")}"`;
   }
@@ -74,7 +77,7 @@ export class FakeR2 {
       this.log.push({ method: request.method, key, headers, status });
       return new Response(body, { status, headers: extra });
     };
-    if (bucket !== BUCKET) return respond(404);
+    if (bucket !== this.bucket) return respond(404);
     if (!headers.authorization?.startsWith(`AWS4-HMAC-SHA256 Credential=${TOKEN_ID}/`))
       return respond(403);
 

@@ -47,7 +47,7 @@ Six core MCP tools cover a 4-step exploration loop that keeps query costs low an
 
 ## 2. MCP Tools Reference
 
-`hapsu-mcp` (and `hapsu tool call`) provides ten read-only tools. The first six are core discovery and query tools; the last four render interactive views in MCP Apps hosts (and still return structured data in text-only clients).
+`hapsu-mcp` (and `hapsu tool call --name <instance>` in a terminal, with the account ID and an R2 SQL read token in the environment; see [Getting Started](./getting-started.md)) provides ten read-only tools. The first six are core discovery and query tools; the last four render interactive views in MCP Apps hosts (and still return structured data in text-only clients).
 
 | Tool | Key parameters | Cache TTL (Workers Caching) | Role |
 |---|---|---|---|

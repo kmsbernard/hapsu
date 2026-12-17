@@ -161,9 +161,13 @@ export interface IndexBatch {
   readonly batch_id: string;
   readonly status: string;
   readonly request_ids: readonly string[];
+  /** Kept when the job wrote them (the job always does); `--history` shows them. */
+  readonly created_at?: string;
+  readonly finished_at?: string | null;
+  readonly carry_over?: boolean;
 }
 
-/** The job's index.json, reduced to what cancel and list need: which batch claimed what. */
+/** The job's index.json, reduced to what cancel, list and history need. */
 export interface QueueIndex {
   readonly open_batch: string | null;
   readonly batches: readonly IndexBatch[];
@@ -199,6 +203,11 @@ export function parseIndex(data: Uint8Array | string): QueueIndex {
         batch_id: b.batch_id,
         status: typeof b.status === "string" ? b.status : "unknown",
         request_ids: b.request_ids as string[],
+        ...(typeof b.created_at === "string" ? { created_at: b.created_at } : {}),
+        ...(typeof b.finished_at === "string" || b.finished_at === null
+          ? { finished_at: b.finished_at }
+          : {}),
+        ...(typeof b.carry_over === "boolean" ? { carry_over: b.carry_over } : {}),
       };
     }),
   };

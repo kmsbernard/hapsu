@@ -115,7 +115,7 @@ export CLOUDFLARE_API_TOKEN="<token-with-r2-read-write>"
 # export HAPSU_R2_SECRET_ACCESS_KEY="..."
 
 export CLOUDFLARE_ACCOUNT_ID="<account-id>"
-export HAPSU_BUCKET="<instance>"
+export HAPSU_INSTANCE="<instance>"   # or pass --name <instance>; --bucket / HAPSU_BUCKET still work
 
 # Preview without writing
 hapsu queue-delete-user "user-42" --project app-prod --dry-run
@@ -130,6 +130,8 @@ hapsu queue-delete-user "user-42" --project app-prod --yes
 hapsu queue-delete-user -- "-legacy-id-9" --project app-prod --yes
 ```
 
+The instance's bucket is its name, so `--name <instance>` (or `HAPSU_INSTANCE`) is all the CLI needs to find the queue; `--name` together with `--bucket` is refused. Before it reads or writes, `queue-delete-user` checks the bucket's `_hapsu/instance.json` marker and refuses a bucket whose marker names another instance (or is not a valid marker). A bucket with no marker, such as one you named yourself with `--bucket`, is used as given.
+
 > [!IMPORTANT]
 > **Exact ID matching:** Pass `<user-id>` **exactly** as stored in `events.user_id` / `distinct_id` and `identity_edges.to_id` (case, leading zeros, and punctuation matter; max 200 chars, no surrounding whitespace).
 
@@ -143,6 +145,24 @@ hapsu queue-delete-user --list --project app-prod --json
 # Cancel a pending request (only possible before the weekly job claims it)
 hapsu queue-delete-user --cancel req_01J...
 ```
+
+### Viewing Past Deletion Batches
+
+```bash
+# The latest 20 batches, newest first
+hapsu queue-delete-user --history
+
+# Each batch's request IDs and its full identifier-free report
+hapsu queue-delete-user --history --json
+```
+
+```text
+BATCH_ID   FINISHED_AT           REQUESTS  EVENTS_DELETED  EDGES_DELETED  CARRY_OVER
+b_…        2026-12-13T18:52:10Z  2         1,204           6              no
+Requests of a batch: hapsu queue-delete-user --history --json (request_ids per batch).
+```
+
+`--history` reads `hapsu-jobs/gdpr/index.json` and each batch's `batches/<batch_id>/report.json`, which the weekly job already writes; nothing new is stored. `EVENTS_DELETED` and `EDGES_DELETED` are `rows_deleted` of `events` and `identity_edges` in the report (tombstones and per-partition counts are in `--json`). A batch the job is still running shows `(running)`, and a batch without a report shows `(no report)` (`"report": null` in JSON). `CARRY_OVER: yes` means matching rows in partitions that were still open are deleted by a following weekly run. Reports carry no user IDs, so the output is safe to keep.
 
 Requests are stored in `r2://<bucket>/hapsu-jobs/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
 
