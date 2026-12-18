@@ -25,7 +25,7 @@ hapsu init
 ```
 
 > [!NOTE]
-> **v0 prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is published under the `@next` dist-tag. Until stable `0.1.0` ships, `latest` tracks the same prerelease; after GA, `latest` will track stable releases.
+> **Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is published as a prerelease under the `@next` dist-tag; `latest` points to the same release candidate.
 
 In an interactive terminal, `hapsu init` guides you through every step:
 
@@ -138,7 +138,7 @@ claude mcp add --transport http hapsu "<MCP_URL>" \
 
 </details>
 
-For team access or web connectors protected by Cloudflare Access (Service Tokens or Managed OAuth), see [Production hardening](./operations.md#1-production-hardening-checklist). Native OAuth on the Worker is out of scope in v0.
+For team access or web connectors protected by Cloudflare Access (Service Tokens or Managed OAuth), see [Production hardening](./operations.md#1-production-hardening-checklist). Native OAuth on the Worker is not supported.
 
 ### Run your first prompt
 

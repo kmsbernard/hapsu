@@ -116,7 +116,7 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
     slug: "send/supported-versions",
     title: "Supported SDK versions",
     description:
-      "Contract-tested v0 versions for Segment, PostHog, and Mixpanel SDKs across mobile, web, and server.",
+      "Contract-tested versions for Segment, PostHog, and Mixpanel SDKs across mobile, web, and server.",
     source: SDKS,
     from: SDKS_VERSIONS,
     until: SDKS_SEGMENT,
@@ -254,7 +254,7 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
     slug: "operate/costs-and-quotas",
     title: "Costs & quotas",
     description:
-      "Monthly cost model, per-write-key ingest quota, query scan ceiling and when to scale beyond v0.",
+      "Monthly cost model, per-write-key ingest quota, query scan ceiling, and scaling limits.",
     source: "docs/guides/costs-and-quotas.md",
   },
   {
