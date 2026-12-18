@@ -6,8 +6,6 @@ editUrl: false
 
 <!-- Generated from packages/cli/src by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->
 
-Run commands without installing using `npx @hapsu/cli@next <command>`, or install globally with `npm install -g @hapsu/cli@next` and run `hapsu <command>`. Each section below is generated from `hapsu help <command>`.
-
 | Command | Purpose |
 |---|---|
 | [`hapsu auth`](#hapsu-auth) | Manage local Cloudflare deploy-token authentication (login, status, logout) |

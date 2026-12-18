@@ -283,6 +283,7 @@ h1#_top:not([data-hp-hero]) {
   border: none;
   border-bottom: 1px solid var(--hp-border);
   padding: 0.55rem 0.85rem;
+  vertical-align: top;
 }
 
 .sl-markdown-content tr:last-child td:not(:where(.not-content *)) {
@@ -319,6 +320,11 @@ h1#_top:not([data-hp-hero]) {
   border-radius: var(--hp-radius);
   padding: 0.75rem 1rem;
   background-color: var(--hp-surface);
+}
+
+.sl-markdown-content details > summary:not(:where(.not-content *)) {
+  cursor: pointer;
+  font-weight: 600;
 }
 
 /* ---------- Cards and link cards ---------- */

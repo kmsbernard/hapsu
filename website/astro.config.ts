@@ -20,6 +20,10 @@ export default defineConfig({
   site: SITE_URL,
   base: BASE,
   trailingSlash: "always",
+  markdown: {
+    // Keep CLI flags (--yes), JSON ("key"), and SQL ('value') literal in built HTML.
+    smartypants: false,
+  },
   integrations: [
     starlight({
       title: SITE_TITLE,
