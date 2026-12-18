@@ -115,7 +115,7 @@ Two Mixpanel export behaviors are preserved as exported:
 |---|---|---|
 | Event volume | Up to **50M/month** (~1.6M/day) | Use `--batch-days 1` near 1.6M/day; default `--batch-days 5` fits up to ~620k/day. Not yet run live at 1.6M distinct events/day. |
 | Stage step time limit | 30 minutes per batch | Not retried on `step_timeout`. Re-run with the smaller `--batch-days` printed in the error (earlier batches stay saved via watermark). If a smaller batch size exceeds the 6,000-step cap, split the range with `--from` and `--to`. If a step times out at `--batch-days 1`, no smaller batch setting can fix it. |
-| User profiles | Up to **1,000,000** per run | Not a hard cutoff; CLI warns above 100k. Fetched in Workflow steps of at most 5 pages (~5 min each, counting toward the 6,000-step cap alongside event batches). ~1 h 45 min and ~$0.10 per 100k profiles (~17–18 h and ~$1 for 1M, paced at 1 page/61 s above 50k). |
+| User profiles | Up to **1,000,000** per run | Not a hard cutoff; CLI warns above 100k. Fetched in steps of at most 5 pages (~5 min each). When profiles are enabled, the pre-run step estimate reserves a fixed **653-step** allowance against the 6,000-step Workflow cap regardless of snapshot size — so a long `--batch-days 1` window that fits events-only can be refused with profiles on (split the range with `--from`/`--to` or pass `--no-profiles`). ~1 h 45 min and ~$0.10 per 100k profiles (~17–18 h and ~$1 for 1M, paced at 1 page/61 s above 50k). |
 | Mixpanel API rate limit | 60 export requests / hour | On HTTP `429`, the Workflow waits 15 minutes and retries up to 8 times. `401`/`403` stop immediately (`mixpanel_auth`). |
 
 <details>

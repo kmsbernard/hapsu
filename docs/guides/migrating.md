@@ -65,7 +65,7 @@ today(UTC) - retention_days  <=  day(__ingest_ts)  <=  eligible_through(now)
 While you are still running incremental imports:
 
 1. **Delete the user in PostHog or Mixpanel first** and wait for that deletion to finish (otherwise a later import re-imports their rows).
-2. Queue the deletion in Hapsu (`hapsu queue-delete-user add <user-id> --project <id>`; see [GDPR user deletion](./privacy-security-gdpr.md#gdpr-user-deletion-runbook)).
+2. Queue the deletion in Hapsu (`hapsu queue-delete-user add <user-id> --project <id> --name <instance>`; see [GDPR user deletion](./privacy-security-gdpr.md#gdpr-user-deletion-runbook)).
 
 Imports share the same R2 lease as `GdprWorkflow`, so an import and a GDPR rewrite never overlap. Ephemeral staging files under `import/staging/` are deleted automatically after each batch loads or rolls back.
 

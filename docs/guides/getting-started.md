@@ -53,7 +53,7 @@ When provisioning finishes, save the output:
 - **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
 - **Write key** (`<WRITE_KEY>`, prefixed `hk_...`). Write keys ship in client apps and are not secret; anyone with Workers read access on your account can view them. List them again anytime with `hapsu keys list --name <instance>`.
 - **MCP token** (`<MCP_TOKEN>`). **Shown once only.** Save it in your secret manager immediately. Hapsu keeps no local copy and the Worker cannot read the secret back. If you lose it, issue a replacement with `hapsu mcp-token rotate --name <instance>` (see [Credential rotation](./operations.md#3-credential-rotation-runbook)).
-- **Copy-paste snippets** for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor. Reprint them anytime with `hapsu snippets --name <instance>` (pass `--key <key_id>` when the instance has more than one write key; the MCP token always appears as `<MCP_TOKEN>`).
+- **Copy-paste snippets** for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor. Reprint them anytime with `hapsu snippets --name <instance>` (pass `--key <key_id>` when the instance has more than one write key; for bearer-auth MCP endpoints the token appears as `<MCP_TOKEN>`, while Access-protected endpoints print Cloudflare Access client ID and secret placeholders instead).
 
 ## Send a test event (optional)
 
@@ -226,7 +226,7 @@ Hapsu separates tokens by blast radius. Tokens are never passed as CLI flags and
 | `HAPSU_DATA_TOKEN` | `init` (unless `--single-token`) | Yes (sinks, catalog maintenance, `hapsu-jobs`) | R2 Object Storage → Manage R2 API Tokens → Account API Token |
 | `HAPSU_SQL_TOKEN` | Optional (recommended for production) | Yes (`hapsu-mcp`) | Account API Tokens → Custom Token (defaults to `HAPSU_DATA_TOKEN`) |
 | `HAPSU_ANALYTICS_TOKEN` | Optional (`status` drop metrics) | No | Account API Tokens → Custom Token (defaults to `CLOUDFLARE_API_TOKEN`) |
-| `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Required in non-interactive runs if your token can access more than one account (unless `--account-id` is passed); optional otherwise | No | Account Overview (interactive runs show an account picker) |
+| `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | **Always required** for SQL-backed `hapsu tool call` (accepts `BASIN_ACCOUNT_ID`, `CLOUDFLARE_ACCOUNT_ID`, `CF_ACCOUNT_ID`, or `--account-id`) and `hapsu queue-delete-user` (even with one account in a terminal). For commands with account discovery (`init`, `upgrade`, `status`, `keys`, `import`, `teardown`, etc.), required in non-interactive runs if your token sees multiple accounts (unless `--account-id` is passed); optional otherwise. | No | Account Overview (interactive discovery commands show an account picker) |
 
 **Required permissions:**
 

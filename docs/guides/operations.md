@@ -252,7 +252,7 @@ Rotate credentials without downtime using the procedures below. Never commit tok
 
 Each webhook source uses a JSON-array Worker secret (such as `INGEST_WEBHOOK_REVENUECAT`, holding `[{"project":"...","token":"...","signing_secret":"..."}]`).
 
-- **Zero-downtime token rotation:** Worker secrets cannot be read back, so keep the token and signing secret printed by `hapsu webhook add` in a secret manager. To rotate without downtime, write both old and new entries with `npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
+- **Zero-downtime token rotation:** Worker secrets cannot be read back, so save the generated bearer token printed by `hapsu webhook add` — and, if you enabled HMAC signing, save the signing secret when RevenueCat reveals it (the CLI reads it via hidden prompt or env var and never prints it back) — in a secret manager. To rotate without downtime, write both old and new entries with `npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
 - **HMAC signing secret rotation:** RevenueCat invalidates the previous signing secret immediately; deliveries return `401` until you update `INGEST_WEBHOOK_REVENUECAT`, and RevenueCat retries recover them (up to ~80 minutes).
 
 ### MCP bearer tokens (`MCP_AUTH_TOKENS`)
@@ -395,11 +395,11 @@ hapsu status --name <instance> --json
 
 What `hapsu status` prints:
 
-- A resource table covering the R2 bucket, Basin Catalog, streams, sinks, pipelines, all three Workers (with attached Custom Domains, Access status, and configured webhook names), and the `import` row (showing live batch progress while running or `<status> (watermark YYYY-MM-DD)` when idle).
-- `Ingest URL` and `MCP URL` lines, plus `Version     deployed <version>, CLI <version>` so version mismatches stand out (`deployed unknown` on older instances until `hapsu upgrade` runs).
+- A resource table covering the R2 bucket, Basin Catalog, streams, sinks, pipelines, all three Workers (with attached Custom Domains, Access status, and configured webhook names), and an `import` row: `none` on a fresh instance, live progress (or the run ID) while active, and `<status> (watermark YYYY-MM-DD)` (or `<status> (<run-id>)` when no watermark is readable) after a run.
+- `Ingest URL` and `MCP URL` lines when public URLs are present, plus `Version     deployed <version>, CLI <version>` (`deployed unknown` on older instances until `hapsu upgrade` runs).
 - An `Import key` reminder line whenever temporary `POSTHOG_API_KEY` or `MIXPANEL_SERVICE_ACCOUNT` is still stored on `<instance>-jobs`.
 - `Pipeline drops (24h): events 0 (records_in ..., decode_errors ...); identity_edges 0 (records_in ..., decode_errors ...)` followed by Cloudflare's sampling note (counts are sampled estimates and may read `0` at low volume; shows `unavailable` if your token lacks `Account Analytics Read`).
-- `Config: complete` (or `incomplete` with guidance if any resource or ownership marker has an issue).
+- `Config: complete` when all required core resources and ownership markers pass (`incomplete` when a required resource is missing or an ownership marker problem is found). Advisory diagnostics — such as a non-default catalog compaction target size (for example 512 MB instead of 128 MB) or an `ACCESS_AUD` mismatch row — appear in the table or warnings without marking `Config` incomplete.
 
 ### Runtime signals
 
