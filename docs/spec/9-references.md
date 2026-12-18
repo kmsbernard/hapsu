@@ -13,7 +13,7 @@
 - PostHog File Download Exports (source of `hapsu import posthog`): https://posthog.com/docs/data-pipelines/file-download-exports
 
 **Mixpanel (v0 contract)**
-- The row contract is spec 6.2 ("Mixpanel Adapter") and spec 6.3 ("Mixpanel Mapping Table"). Setup is in [Connecting SDKs](../guides/sdks.md#mixpanel--react-native-mixpanel-react-native-411). Official ingestion docs were read for that contract from `docs.mixpanel.com`.
+- The row contract is spec 6.2 ("Mixpanel Adapter") and spec 6.3 ("Mixpanel Mapping Table"). Setup is in [Connecting SDKs](../guides/sdks.md#mixpanel-sdks). Official ingestion docs were read for that contract from `docs.mixpanel.com`.
 
 **RevenueCat (v0 Webhook Source)**
 - Webhooks (authorization header, HMAC signing, response and retry rules): https://www.revenuecat.com/docs/integrations/webhooks

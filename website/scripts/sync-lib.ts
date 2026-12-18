@@ -17,7 +17,7 @@
 
 import path from "node:path";
 import GithubSlugger from "github-slugger";
-import { BASE, REPO_URL, type SyncedPage } from "./pages.ts";
+import { BASE, REPO_URL, SITE_URL, type SyncedPage } from "./pages.ts";
 
 const RAW_URL = "https://raw.githubusercontent.com/kmsbernard/hapsu/main";
 /** Indent, fence run and the rest of the line. A backtick fence has no backtick in its info string. */
@@ -171,6 +171,10 @@ export function indexSource(markdown: string, pages: readonly SyncedPage[]): Sou
     const slugger = new GithubSlugger();
     for (const h of headings) {
       if (h.line < range.start || h.line >= range.end) continue;
+      if (range.page.dropFirstHeading && h.line === range.start) {
+        anchors.set(h.sourceSlug, { page: range.page.slug, anchor: "" });
+        continue;
+      }
       anchors.set(h.sourceSlug, {
         page: range.page.slug,
         anchor: slugger.slug(siteHeading(h.text)),
@@ -202,6 +206,7 @@ function isImage(repoPath: string): boolean {
 
 /** Rewrites one link destination written in `ctx.source` for the site. */
 export function rewriteDestination(dest: string, ctx: LinkContext, image = false): string {
+  if (dest.startsWith(`${SITE_URL}${BASE}/`)) return dest.slice(SITE_URL.length);
   if (isExternal(dest)) return dest;
   const hashAt = dest.indexOf("#");
   const filePart = hashAt === -1 ? dest : dest.slice(0, hashAt);
@@ -221,8 +226,10 @@ export function rewriteDestination(dest: string, ctx: LinkContext, image = false
       if (top) return top.page.slug === ctx.page ? "#_top" : `${BASE}/${top.page.slug}/`;
     } else {
       const hit = index.anchors.get(anchor);
-      if (hit)
+      if (hit) {
+        if (hit.anchor === "") return hit.page === ctx.page ? "#_top" : `${BASE}/${hit.page}/`;
         return hit.page === ctx.page ? `#${hit.anchor}` : `${BASE}/${hit.page}/#${hit.anchor}`;
+      }
       if (!index.headings.some((h) => h.sourceSlug === anchor)) {
         throw new Error(`${ctx.source}: no heading for anchor in ${dest}`);
       }
@@ -296,11 +303,24 @@ export function frontmatter(fields: Readonly<Record<string, string | false>>): s
   return `---\n${body}\n---\n`;
 }
 
+function promoteAtxHeadings(lines: readonly string[]): string[] {
+  const fenced = fencedLines(lines);
+  return lines.map((line, i) => {
+    if (fenced[i]) return line;
+    return line.replace(
+      /^(#{3,6})(\s+)/,
+      (_m, hashes: string, space: string) => `${hashes.slice(1)}${space}`,
+    );
+  });
+}
+
 /** Builds the Markdown file for one synced page. */
 export function renderPage(range: PageRange, index: SourceIndex, ctx: LinkContext): string {
-  const body = index.lines.slice(range.start, range.end);
+  const start = range.page.dropFirstHeading ? range.start + 1 : range.start;
+  let body = index.lines.slice(start, range.end);
   while (body.length > 0 && (body[0] ?? "").trim() === "") body.shift();
   while (body.length > 0 && /^(?:\s*|---)$/.test(body.at(-1) ?? "")) body.pop();
+  if (range.page.promoteHeadings) body = promoteAtxHeadings(body);
   const content = convertAlerts(rewriteLinks(body, ctx));
   return `${frontmatter({
     title: range.page.title,

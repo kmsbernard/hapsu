@@ -371,3 +371,46 @@ describe("siteHeading", () => {
     expect(siteHeading(raw)).toBe(expected);
   });
 });
+
+describe("dropFirstHeading, promoteHeadings, and same-site URL rewriting", () => {
+  it("drops the splitting heading, maps its anchor to the page top, and promotes subheadings", () => {
+    const pages: SyncedPage[] = [
+      {
+        slug: "start/install",
+        title: "Install",
+        description: "d",
+        source: "docs/guides/guide.md",
+        until: "## 2. Connect",
+      },
+      {
+        slug: "start/connect",
+        title: "Connect",
+        description: "d",
+        source: "docs/guides/guide.md",
+        from: "## 2. Connect",
+        dropFirstHeading: true,
+        promoteHeadings: true,
+      },
+    ];
+    const index = indexSource(GUIDE, pages);
+    expect(index.anchors.get("2-connect")).toEqual({ page: "start/connect", anchor: "" });
+    const indexes = new Map([["docs/guides/guide.md", index]]);
+    const context: LinkContext = {
+      source: "docs/guides/guide.md",
+      page: "start/install",
+      indexes,
+      exists: () => true,
+      isDirectory: () => false,
+    };
+    expect(rewriteDestination("#2-connect", context)).toBe("/hapsu/start/connect/");
+    expect(
+      rewriteDestination("https://kmsbernard.github.io/hapsu/reference/cli/#hapsu-init", context),
+    ).toBe("/hapsu/reference/cli/#hapsu-init");
+    const rendered = renderPage(index.ranges[1] as SourceIndex["ranges"][number], index, {
+      ...context,
+      page: "start/connect",
+    });
+    expect(rendered).not.toContain("## 2. Connect");
+    expect(rendered).toContain("## Details");
+  });
+});

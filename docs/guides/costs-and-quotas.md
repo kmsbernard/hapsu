@@ -1,6 +1,4 @@
-# Costs, Spend Bounds & Scaling
-
-**Guides (in order):** [1. Getting Started](./getting-started.md) · [2. Connecting SDKs & Webhooks](./sdks.md) · [3. Agent & Analyst SQL Guide](./sql-guide.md) · [4. Production Operations](./operations.md) · **5. Costs & Spend Bounds** · [6. Privacy, Security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md) · [8. Migrating from Mixpanel](./migrating-from-mixpanel.md)
+# Costs and quotas
 
 Hapsu costs about **$5 to $35 a month** to run, depending on how many events you send. The $5 is the Cloudflare Workers Paid plan. There is no server to keep running.
 
@@ -67,7 +65,12 @@ hapsu quota show --name hapsu-prod
 hapsu quota set --daily 50GB --name hapsu-prod
 ```
 
-`hapsu quota set` sets the plain-text variables `QUOTA_DAILY_BYTES` and `QUOTA_HOURLY_BYTES` on `<instance>-ingest` in one Workers settings call. That call keeps every other binding, including the write keys, the secrets and the `HAPSU_INSTANCE` marker. It then reads the values back. Nothing is redeployed, and new Worker isolates use the new budget within seconds. Lowering it asks no confirmation: traffic over the new budget gets `429`, and setting a higher value undoes it. It refuses, before writing, when it cannot see the write keys in the settings it read or a quota name is a secret or another kind of binding, and it fails if the read-back no longer shows the write keys. `hapsu init --name <instance>` keeps the budgets of an existing ingest Worker it does not redeploy (for example a complete instance) and points you to `hapsu quota set`; the flags apply only when init redeploys an incomplete ingest Worker. `hapsu upgrade` keeps your values. Do not run `hapsu quota set`, `hapsu keys` or `hapsu init` against one instance from two places at once.
+`hapsu quota set` updates the plain-text variables `QUOTA_DAILY_BYTES` and `QUOTA_HOURLY_BYTES` on `<instance>-ingest` in one Workers settings call without redeploying, keeping every other binding (write keys, secrets, and `HAPSU_INSTANCE`).
+
+- New Worker isolates pick up the new budget within seconds. Lowering it does not prompt; traffic over the new cap gets `429`, and raising the cap reverses it.
+- Before writing, the CLI verifies it can see your write keys and that neither quota variable is a secret or other binding type; it also reads back the settings after writing and fails if the write keys are missing.
+- `hapsu init --name <instance>` keeps existing budgets on an ingest Worker it does not redeploy (use `hapsu quota set` instead). `hapsu upgrade` also preserves your values.
+- Do not run `hapsu quota set`, `hapsu keys`, or `hapsu init` concurrently against the same instance.
 
 Per-key overrides and per-key usage stay in the quota Durable Object, which `hapsu quota` does not change. To see one key's usage, or to change or block one key without redeploying, open **Cloudflare Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio**. Pick the object named after the key's `key_id` (from `hapsu keys list`), and run:
 
@@ -109,7 +112,7 @@ v0 comfortably handles millions to tens of millions of events per month.
 
 The fix is a daily job that sorts and deduplicates into a curated table, with zero changes to `hapsu-ingest` or your SDKs.
 
-Your data is standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress**, so you can also query it from [DuckDB](./sql-guide.md#8-querying-directly-with-external-engines-duckdb), ClickHouse, Trino or Spark, or move it out of Cloudflare at no cost.
+Your data is standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress**, so you can also query it from [DuckDB](./sql-guide.md#querying-directly-with-external-engines-duckdb), ClickHouse, Trino or Spark, or move it out of Cloudflare at no cost.
 
 <details>
 <summary>How these numbers were measured</summary>
@@ -124,4 +127,4 @@ Your data is standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress**, 
 
 ---
 
-**Next:** Review [Privacy, Security, TTL & GDPR](./privacy-security-gdpr.md) for IP/Geo defaults, PII hygiene, 365-day retention, and the GDPR user deletion runbook.
+**Next:** Review [Privacy, security & retention](./privacy-security-gdpr.md) for IP/Geo defaults, PII hygiene, 365-day retention, and the [GDPR user deletion runbook](./privacy-security-gdpr.md#gdpr-user-deletion-runbook).

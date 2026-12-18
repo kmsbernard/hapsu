@@ -36,10 +36,35 @@ export interface SyncedPage {
   readonly from?: string;
   /** First line after the part (a heading), exactly as written. Default: end of file. */
   readonly until?: string;
+  /** Drop the opening `from` heading line (since Starlight renders `title` as H1). */
+  readonly dropFirstHeading?: boolean;
+  /** Promote `###`..`######` headings by one level so Starlight's table of contents stays flat. */
+  readonly promoteHeadings?: boolean;
 }
 
 const GS = "docs/guides/getting-started.md";
-const GS_AGENT = "## 5. Connect Your MCP Client & Run Your First Query";
+const GS_AGENT = "## Connect your agent";
+const GS_MANUAL = "## Manual and CI setup";
+
+const SDKS = "docs/guides/sdks.md";
+const SDKS_VERSIONS = "## 1. Supported SDK versions";
+const SDKS_SEGMENT = "## 2. Segment SDKs";
+const SDKS_POSTHOG = "## PostHog SDKs";
+const SDKS_MIXPANEL = "## Mixpanel SDKs";
+const SDKS_REVENUECAT = "## RevenueCat webhooks";
+const SDKS_REF = "## Ingest reference";
+
+const SQL = "docs/guides/sql-guide.md";
+const SQL_RULES = "## Mandatory query rules";
+const SQL_RECIPES = "## SQL recipes";
+const SQL_PERF = "## Query performance, limits, and DuckDB";
+
+const OPS = "docs/guides/operations.md";
+const OPS_UPGRADE = "## 2. Upgrading Workers and CI/CD";
+const OPS_MONITOR = "## 4. Monitoring, troubleshooting, and teardown";
+
+const PRIVACY = "docs/guides/privacy-security-gdpr.md";
+const PRIVACY_GDPR = "## GDPR user deletion runbook";
 
 export const SYNCED_PAGES: readonly SyncedPage[] = [
   {
@@ -54,9 +79,22 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
     slug: "start/connect-agent",
     title: "Connect your agent",
     description:
-      "Connect Claude Code, Cursor or any MCP client to Hapsu, run a first query and see charts in the chat.",
+      "Connect Claude Code, Cursor, or Claude Desktop to Hapsu, run a first query, and see charts in the chat.",
     source: GS,
     from: GS_AGENT,
+    until: GS_MANUAL,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "start/manual-and-ci-setup",
+    title: "Manual & CI setup",
+    description:
+      "Non-interactive deployment, Cloudflare API token permissions, instance naming, failure recovery, and local checkout deploys.",
+    source: GS,
+    from: GS_MANUAL,
+    dropFirstHeading: true,
+    promoteHeadings: true,
   },
   {
     slug: "start/how-it-works",
@@ -69,10 +107,74 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
   },
   {
     slug: "send/sdks",
-    title: "Connect SDKs & webhooks",
+    title: "SDK overview & write keys",
+    description: "Choose your SDK or webhook, manage write keys, and verify events end-to-end.",
+    source: SDKS,
+    until: SDKS_VERSIONS,
+  },
+  {
+    slug: "send/supported-versions",
+    title: "Supported SDK versions",
     description:
-      "Point Segment, PostHog and Mixpanel SDKs and RevenueCat webhooks at Hapsu: pinned versions, setup snippets, routes, limits and errors.",
-    source: "docs/guides/sdks.md",
+      "Contract-tested v0 versions for Segment, PostHog, and Mixpanel SDKs across mobile, web, and server.",
+    source: SDKS,
+    from: SDKS_VERSIONS,
+    until: SDKS_SEGMENT,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "send/segment",
+    title: "Segment SDKs",
+    description: "Point Segment React Native, Web, Python, and /v1/import SDKs at Hapsu.",
+    source: SDKS,
+    from: SDKS_SEGMENT,
+    until: SDKS_POSTHOG,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "send/posthog",
+    title: "PostHog SDKs",
+    description:
+      "Point PostHog React Native, Web, Python, and Node SDKs (legacy v0 and Capture v1) at Hapsu.",
+    source: SDKS,
+    from: SDKS_POSTHOG,
+    until: SDKS_MIXPANEL,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "send/mixpanel",
+    title: "Mixpanel SDKs",
+    description:
+      "Point Mixpanel React Native (native and Expo Go), Web, Python, and Swift/Android SDKs at Hapsu.",
+    source: SDKS,
+    from: SDKS_MIXPANEL,
+    until: SDKS_REVENUECAT,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "send/revenuecat",
+    title: "RevenueCat webhooks",
+    description:
+      "Connect RevenueCat subscription and purchase webhooks to Hapsu with a dedicated webhook secret and optional HMAC.",
+    source: SDKS,
+    from: SDKS_REVENUECAT,
+    until: SDKS_REF,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "send/ingest-reference",
+    title: "Ingest reference",
+    description:
+      "Instrumentation checklist, sender classification, cookieless modes, HTTP routes, normalization, payload limits, and retry matrices.",
+    source: SDKS,
+    from: SDKS_REF,
+    dropFirstHeading: true,
+    promoteHeadings: true,
   },
   {
     slug: "analyze/visualizations",
@@ -87,15 +189,66 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
     slug: "analyze/sql-guide",
     title: "Agent & SQL guide",
     description:
-      "How agents analyze Hapsu data: MCP tools, canonical tables, mandatory query rules, SQL recipes, cost optimization and DuckDB.",
-    source: "docs/guides/sql-guide.md",
+      "How AI agents explore Hapsu over MCP: four-step workflow, example prompts, and a CLAUDE.md template.",
+    source: SQL,
+    until: SQL_RULES,
+  },
+  {
+    slug: "analyze/query-rules",
+    title: "Query rules & identity merging",
+    description:
+      "Mandatory Basin SQL rules: __ingest_ts pruning, distinct_id and person rows, deduplication, first_edge identity merging, and typed JSON getters.",
+    source: SQL,
+    from: SQL_RULES,
+    until: SQL_RECIPES,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "analyze/sql-recipes",
+    title: "SQL recipes",
+    description:
+      "Ready-to-run Basin SQL queries for DAU/MAU, funnels, cohort retention, web traffic, attribution, sessions, traits, RevenueCat, and Mixpanel.",
+    source: SQL,
+    from: SQL_RECIPES,
+    until: SQL_PERF,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "analyze/cost-and-duckdb",
+    title: "Performance, limits & DuckDB",
+    description:
+      "Basin SQL cost optimization, MCP server guardrails, and querying Iceberg tables directly with DuckDB.",
+    source: SQL,
+    from: SQL_PERF,
+    dropFirstHeading: true,
+    promoteHeadings: true,
   },
   {
     slug: "operate/operations",
-    title: "Production operations",
+    title: "Production hardening",
     description:
-      "Custom domains, Cloudflare Access, upgrades and CI/CD, credential rotation, monitoring, troubleshooting and teardown.",
-    source: "docs/guides/operations.md",
+      "Attach Custom Domains, protect hapsu-mcp with Cloudflare Access, disable workers.dev, and tune production settings.",
+    source: OPS,
+    until: OPS_UPGRADE,
+  },
+  {
+    slug: "operate/upgrades-and-rotation",
+    title: "Upgrades & credential rotation",
+    description:
+      "Upgrade Workers with hapsu upgrade, automate ops in CI, and rotate write keys, MCP tokens, and Cloudflare API tokens.",
+    source: OPS,
+    from: OPS_UPGRADE,
+    until: OPS_MONITOR,
+  },
+  {
+    slug: "operate/monitoring-and-teardown",
+    title: "Monitoring, troubleshooting & teardown",
+    description:
+      "Check instance health and drop metrics, understand MCP caching, diagnose common errors, and safely tear down an instance.",
+    source: OPS,
+    from: OPS_MONITOR,
   },
   {
     slug: "operate/costs-and-quotas",
@@ -106,10 +259,28 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
   },
   {
     slug: "operate/privacy-security-gdpr",
-    title: "Privacy, TTL & GDPR",
+    title: "Privacy, security & retention",
     description:
-      "IP and geolocation policy, PII hygiene, isolation boundaries, the 365-day TTL and the GDPR deletion runbook.",
-    source: "docs/guides/privacy-security-gdpr.md",
+      "IP and geolocation defaults, PII hygiene, Worker isolation boundaries, and 365-day automatic retention.",
+    source: PRIVACY,
+    until: PRIVACY_GDPR,
+  },
+  {
+    slug: "operate/gdpr-deletion",
+    title: "GDPR user deletion",
+    description:
+      "Queue, monitor, and verify weekly GDPR user erasures, physical R2 removal timelines, and shared-device tombstone rules.",
+    source: PRIVACY,
+    from: PRIVACY_GDPR,
+    dropFirstHeading: true,
+    promoteHeadings: true,
+  },
+  {
+    slug: "operate/migrating-overview",
+    title: "Migrating to Hapsu",
+    description:
+      "Shared migration cutover sequence, why not to dual-send, closed-partition windows, GDPR ordering, and import management.",
+    source: "docs/guides/migrating.md",
   },
   {
     slug: "operate/migrating-from-posthog",
@@ -147,16 +318,45 @@ const page = (slug: string) => ({ slug });
 export const SIDEBAR: readonly SidebarGroup[] = [
   {
     label: "Start here",
-    items: [page("start/quick-start"), page("start/connect-agent"), page("start/how-it-works")],
+    items: [
+      page("start/quick-start"),
+      page("start/connect-agent"),
+      page("start/manual-and-ci-setup"),
+      page("start/how-it-works"),
+    ],
   },
-  { label: "Send data", items: [page("send/sdks")] },
-  { label: "Analyze", items: [page("analyze/visualizations"), page("analyze/sql-guide")] },
+  {
+    label: "Send data",
+    items: [
+      page("send/sdks"),
+      page("send/supported-versions"),
+      page("send/segment"),
+      page("send/posthog"),
+      page("send/mixpanel"),
+      page("send/revenuecat"),
+      page("send/ingest-reference"),
+    ],
+  },
+  {
+    label: "Analyze",
+    items: [
+      page("analyze/visualizations"),
+      page("analyze/sql-guide"),
+      page("analyze/query-rules"),
+      page("analyze/sql-recipes"),
+      page("analyze/cost-and-duckdb"),
+    ],
+  },
   {
     label: "Operate",
     items: [
       page("operate/operations"),
+      page("operate/upgrades-and-rotation"),
+      page("operate/monitoring-and-teardown"),
       page("operate/costs-and-quotas"),
       page("operate/privacy-security-gdpr"),
+      page("operate/gdpr-deletion"),
+      page("operate/migrating-overview"),
       page("operate/migrating-from-posthog"),
       page("operate/migrating-from-mixpanel"),
     ],

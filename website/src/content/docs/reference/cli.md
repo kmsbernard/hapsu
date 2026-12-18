@@ -6,7 +6,24 @@ editUrl: false
 
 <!-- Generated from packages/cli/src by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->
 
-Run the CLI without installing it as `npx @hapsu/cli@next <command>`, or install it globally with `npm install -g @hapsu/cli@next` and run `hapsu <command>`. This page is the output of `hapsu help <command>` for the current source.
+Run commands without installing using `npx @hapsu/cli@next <command>`, or install globally with `npm install -g @hapsu/cli@next` and run `hapsu <command>`. Each section below is generated from `hapsu help <command>`.
+
+| Command | Purpose |
+|---|---|
+| [`hapsu auth`](#hapsu-auth) | Manage local Cloudflare deploy-token authentication (login, status, logout) |
+| [`hapsu init`](#hapsu-init) | Create or resume a Hapsu deployment in your Cloudflare account |
+| [`hapsu upgrade`](#hapsu-upgrade) | Redeploy Workers of an existing Hapsu deployment |
+| [`hapsu status`](#hapsu-status) | Inspect health, domains, Access, webhooks, and drop metrics |
+| [`hapsu webhook`](#hapsu-webhook) | Connect a third-party webhook source (e.g. webhook add revenuecat) |
+| [`hapsu keys`](#hapsu-keys) | Manage the ingest Worker's write keys (list, add, remove, migrate) |
+| [`hapsu mcp-token`](#hapsu-mcp-token) | Replace the MCP token with a new one and print it once (mcp-token rotate) |
+| [`hapsu snippets`](#hapsu-snippets) | Print the SDK and MCP connection snippets of an instance again |
+| [`hapsu quota`](#hapsu-quota) | Show or change the ingest Worker's per-write-key byte quotas (show, set) |
+| [`hapsu instances`](#hapsu-instances) | List the Hapsu instances in your Cloudflare account |
+| [`hapsu teardown`](#hapsu-teardown) | Permanently remove all Cloudflare resources for an instance |
+| [`hapsu import`](#hapsu-import) | Import stored history from PostHog or Mixpanel into an existing Hapsu instance |
+| [`hapsu queue-delete-user`](#hapsu-queue-delete-user) | GDPR user deletion: add, list, cancel, or view the history of the weekly cleanup |
+| [`hapsu tool`](#hapsu-tool) | List or call the MCP tools against your data (same registry as hapsu-mcp) |
 
 ```text
 hapsu: command-line tool for self-hosted Hapsu on Cloudflare
