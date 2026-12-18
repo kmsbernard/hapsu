@@ -384,7 +384,7 @@ async function resolveCredential(
       report.profile_fetch_seconds = seconds;
       if (total > MEASURED_PROFILES) {
         warnings.push(
-          `This project has ${total.toLocaleString("en-US")} profiles. Imports of more than ${MEASURED_PROFILES.toLocaleString("en-US")} have not been measured yet and may run out of memory. Use --detach: the download alone takes ${formatDuration(seconds)}.`,
+          `This project has ${total.toLocaleString("en-US")} profiles. Imports of more than ${MEASURED_PROFILES.toLocaleString("en-US")} have not been measured and may run out of memory. Use --detach: the download alone takes ${formatDuration(seconds)}.`,
         );
       } else if (seconds >= LONG_FETCH_SECONDS) {
         warnings.push(

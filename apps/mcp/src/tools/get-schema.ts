@@ -868,7 +868,7 @@ ORDER BY revenue DESC`,
         "(distinct_id_kind = 'unknown'), else app_user_id (or transferred_to[0] / redeemed_by[0]; " +
         "distinct_id_kind is 'shared' for a shared ID, 'anonymous' if it starts with '$RCAnonymousID:', " +
         "else 'user'). Regardless of which value became distinct_id, the RevenueCat ID is always stored " +
-        "in anonymous_id (when '$RCAnonymousID:') or user_id (otherwise), except a shared ID; no identity_edges are emitted for RevenueCat in v0. traits holds flattened " +
+        "in anonymous_id (when '$RCAnonymousID:') or user_id (otherwise), except a shared ID; no identity_edges are emitted for RevenueCat. traits holds flattened " +
         "subscriber_attributes ({name: value}) without $ip (context.ip only when IP collection is on) or " +
         "push tokens ($apnsTokens, $fcmTokens); country_code is the store account's country.",
       sql: [
