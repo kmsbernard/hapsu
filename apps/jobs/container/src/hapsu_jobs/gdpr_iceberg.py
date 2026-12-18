@@ -125,7 +125,7 @@ def live_files_by_day(table: Table) -> dict[date, list[DataFile]]:
         for entry in entries:
             df = entry.data_file
             if manifest.content != ManifestContent.DATA:
-                raise GdprError(f"delete file {df.file_path}: v0 tables are copy-on-write and should have none")
+                raise GdprError(f"delete file {df.file_path}: Hapsu tables are copy-on-write and should have none")
             if df.spec_id != default_spec:
                 raise GdprError(f"{df.file_path} uses partition spec {df.spec_id}, not the current spec {default_spec}")
             ordinal = df.partition[pos]

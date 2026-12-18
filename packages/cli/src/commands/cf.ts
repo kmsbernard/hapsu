@@ -261,7 +261,7 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            On an instance that already has the variable, migrate only adds the pasted keys.
 
 Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
-concurrent changes to the map are not detected (pre-v0 limit).
+concurrent changes to the map are not detected.
 
 Rotate a key: hapsu keys add <project>, ship the new key in your apps, then hapsu keys remove
 <old key> once the old app versions are gone.
@@ -342,7 +342,7 @@ UTC hour (decompressed). Over budget, ingest answers 429 quota_exceeded.
            binding but plain text.
 
 Do not run hapsu quota set, hapsu keys or hapsu init against one instance from two places at
-once (pre-v0 limit).
+once.
 
 Options:
   --name <instance>        Instance to inspect or change (hapsu-<label>; optional in TTY, and

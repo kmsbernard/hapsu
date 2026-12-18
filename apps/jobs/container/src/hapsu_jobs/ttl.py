@@ -302,7 +302,7 @@ def plan_expired(table: Table, cutoff: date) -> TablePlan:
             if manifest.content != ManifestContent.DATA:
                 if expired:
                     raise TtlError(
-                        f"delete file {data_file.file_path} in partition {day.isoformat()}: v0 tables are "
+                        f"delete file {data_file.file_path} in partition {day.isoformat()}: Hapsu tables are "
                         "copy-on-write and should have none; refusing to drop around it"
                     )
                 continue
