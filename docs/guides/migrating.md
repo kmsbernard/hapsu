@@ -7,7 +7,7 @@ Choose your source:
 - **[Migrating from PostHog](./migrating-from-posthog.md)** — historical events and `identity_edges` from PostHog Cloud (US/EU) or public self-hosted PostHog.
 - **[Migrating from Mixpanel](./migrating-from-mixpanel.md)** — historical events, `observed` identity links, and optional user profile snapshots from Mixpanel (US, EU, or India).
 
-Segment has no historical importer in v0; do not replay events older than 30 days through live ingest endpoints.
+Segment has no historical importer; do not replay events older than 30 days through live ingest endpoints.
 
 ## Recommended cutover sequence
 

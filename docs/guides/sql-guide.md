@@ -134,7 +134,7 @@ Sample output:
 
 To attribute pre-login anonymous events to a user's account ID, join `events` to `first_edge`:
 
-- Keep only `edge_type IN ('identify', 'observed')` (`alias` is stored for audit only, not merged in v0).
+- Keep only `edge_type IN ('identify', 'observed')` (`alias` is stored for audit only and not merged).
 - Skip any edge carrying a shared ID on either side (`from_id` or `to_id`).
 - Drop any `from_id` that also appears as a `to_id` of an `identify`/`observed` edge (`NOT EXISTS`) to block user-to-user cycles.
 - Pick the earliest link per `(project_id, from_id)` by `received_at`, ranking GDPR tombstones (`hapsu:erased:%`) first on ties, then `to_id`.
@@ -244,7 +244,7 @@ RevenueCat webhooks land with `source_protocol = 'revenuecat'`, `event_kind = 't
 - **Filter `json_get_str(properties, 'environment') = 'PRODUCTION'`** to exclude sandbox purchases.
 - **Deduplicate by `(project_id, event_id)` before summing `price`:** `price` is USD before commission and tax (`0` for trials, negative for refunds, `NULL` if unknown). `price_in_purchased_currency`, `currency`, `commission_percentage`, and `tax_percentage` are also in `properties`.
 - **Event names:** `rc_initial_purchase_event`, `rc_trial_started_event`, `rc_renewal_event`, `rc_trial_converted_event`, `rc_cancellation_event` (refunds have `cancel_reason = 'CUSTOMER_SUPPORT'` and negative `price`), `rc_trial_cancelled_event`, `rc_non_subscription_purchase_event`, and `rc_<type_lowercase>_event` for other types (`properties.type` keeps the raw RevenueCat type). Dashboard `TEST` events are discarded.
-- **Identity & attributes:** `distinct_id` uses `subscriber_attributes.$posthogUserId` when valid and non-shared (`distinct_id_kind = 'unknown'`), else `app_user_id` (`transferred_to[0]` / `redeemed_by[0]`; `$RCAnonymousID:` → `'anonymous'`, shared → `'shared'`, else `'user'`). `traits` holds flattened `subscriber_attributes` minus `$ip` and push tokens. No `identity_edges` are emitted in v0.
+- **Identity & attributes:** `distinct_id` uses `subscriber_attributes.$posthogUserId` when valid and non-shared (`distinct_id_kind = 'unknown'`), else `app_user_id` (`transferred_to[0]` / `redeemed_by[0]`; `$RCAnonymousID:` → `'anonymous'`, shared → `'shared'`, else `'user'`). `traits` holds flattened `subscriber_attributes` minus `$ip` and push tokens. No `identity_edges` are emitted.
 
 ```sql
 -- Trusted RevenueCat gross, refunds, and net USD revenue (last 30 days, production only)

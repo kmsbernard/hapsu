@@ -8,7 +8,7 @@ Choose your integration:
 - **[PostHog SDKs](#posthog-sdks)** — React Native (v0 & Capture v1), Web, Python, Node
 - **[Mixpanel SDKs](#mixpanel-sdks)** — React Native (native & Expo Go), Web, Python, standalone Swift/Android
 - **[RevenueCat webhooks](#revenuecat-webhooks)** — authenticated subscription and revenue events
-- **[Supported SDK versions](#1-supported-sdk-versions)** — pinned v0 versions and verification scope
+- **[Supported SDK versions](#1-supported-sdk-versions)** — pinned versions and verification coverage
 - **[Ingest reference](#ingest-reference)** — instrumentation checklist, cookieless modes, HTTP routes, normalization, limits, and retry matrices
 
 ## Write keys and multi-project routing
@@ -108,13 +108,13 @@ curl -i -H "content-type: application/json" \
 
 Pin your SDKs to the contract-tested versions below.
 
-| Protocol | Platform | Package | Supported v0 version | Key notes |
+| Protocol | Platform | Package | Supported version | Key notes |
 |---|---|---|---|---|
 | **Segment** | React Native | `@segment/analytics-react-native` | `2.24.x` (tested `2.24.2`) | iOS & Android; Expo Go not supported. Avoid `<= 2.22.x` (infinite `401` retries). |
 | **Segment** | Web | `@segment/analytics-next` | recorded with `1.84.4` | Single-event and batched transports supported; sends no `session_id`. |
 | **Segment** | Python server | `segment-analytics-python` | `2.4.x` (tested `2.4.0`) | Supports `gzip=True`; numeric `user_id` stringified losslessly. |
-| **PostHog** | React Native (Legacy v0) | `posthog-react-native` | `4.x` (tested `4.90.1`) | iOS & Android bare/dev builds (`/batch/`); Expo Go out of scope. |
-| **PostHog** | React Native (Capture v1) | `posthog-react-native` | `5.x` (tested `5.2.4`) | iOS & Android (`/i/v1/analytics/events`); honors `Retry-After`, halves on `413`; Expo Go out of scope. |
+| **PostHog** | React Native (Legacy v0) | `posthog-react-native` | `4.x` (tested `4.90.1`) | iOS & Android bare/dev builds (`/batch/`); Expo Go not supported. |
+| **PostHog** | React Native (Capture v1) | `posthog-react-native` | `5.x` (tested `5.2.4`) | iOS & Android (`/i/v1/analytics/events`); honors `Retry-After`, halves on `413`; Expo Go not supported. |
 | **PostHog** | Web | `posthog-js` | recorded with `1.462.0` | Default `/e/` headerless gzip transport; flags, replay, and surveys disabled. |
 | **PostHog** | Python server (Legacy v0) | `posthog` | `7.x` (tested `7.91.4`) | Legacy `/batch/` and `/i/v0/ai/batch/` (`api_key` in body). |
 | **PostHog** | Python server (Capture v1) | `posthog` | `8.x` (tested `8.17.4`) | Capture v1 (`Authorization: Bearer`); supports `capture_compression="gzip"`. |
@@ -123,8 +123,8 @@ Pin your SDKs to the contract-tested versions below.
 | **Mixpanel** | Web | `mixpanel-browser` | recorded with `2.87.0` | Batched and unbatched transports, including `sendBeacon`; no `sent_at` or `session_id`. |
 | **Mixpanel** | Python server | `mixpanel` | `5.x` (tested `5.6.0`) | Bare `api_host` over HTTPS; `alias()` and `import_data()` unsupported. |
 
-- **Web SDK verification scope:** ordinary journeys for `@segment/analytics-next` (`1.84.4`), `posthog-js` (`1.462.0`), and `mixpanel-browser` (`2.87.0`) were verified via Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact wire requests. Cookieless and no-persistence browser modes were recorded separately on Desktop Chromium only using `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`. Direct browser-to-deployed-Worker E2E and physical mobile browser tests have not run yet.
-- **Additional Segment SDKs:** `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` post to `POST /v1/import`, which Hapsu serves as an alias of `POST /v1/batch`. These SDKs are accepted but not verified by live recording in v0.
+- **Web SDK verification coverage:** ordinary journeys for `@segment/analytics-next` (`1.84.4`), `posthog-js` (`1.462.0`), and `mixpanel-browser` (`2.87.0`) were verified via Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact wire requests. Cookieless and no-persistence browser modes were recorded separately on Desktop Chromium only using `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`. Direct browser-to-deployed-Worker E2E and physical mobile browser tests have not been run.
+- **Additional Segment SDKs:** `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` post to `POST /v1/import`, which Hapsu serves as an alias of `POST /v1/batch`. These SDKs are accepted, not verified by live recording.
 - **Standalone Mixpanel native apps:** standalone `mixpanel-swift` and `mixpanel-android` apps are supported under the same contract as Mixpanel React Native native mode.
 
 ---
@@ -200,8 +200,8 @@ analytics.flush()
 
 ### Segment-specific notes
 
-- **No historical importer in v0:** do not replay events older than 30 days through `/v1/batch` or `/v1/import`. Older timestamps clamp `occurred_at` to `received_at` (`time_basis = 'reset_past'`, `original_at` preserved), which `get_status` flags with a warning.
-- **`POST /v1/import`:** served as an alias of `POST /v1/batch` for `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` (accepted, not verified by live recording in v0).
+- **No historical importer:** do not replay events older than 30 days through `/v1/batch` or `/v1/import`. Older timestamps clamp `occurred_at` to `received_at` (`time_basis = 'reset_past'`, `original_at` preserved), which `get_status` flags with a warning.
+- **`POST /v1/import`:** served as an alias of `POST /v1/batch` for `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` (accepted, not verified by live recording).
 - **`analytics-kotlin`:** classified as a client SDK (`platform = 'android'`, with Cloudflare Geo) only when `context.os.name` is Android (case-insensitive). On JVM servers or without an Android OS name, it is treated as `unknown` (no Geo, no `observed` edges).
 - **Repeated `context.traits` dropped:** Segment React Native attaches cached traits to every event under `context.traits`. Hapsu always drops `context.traits` (with no setting) so user PII lands only on explicit `identify`/`group` calls.
 
@@ -213,7 +213,7 @@ Current PostHog server and React Native SDKs (`posthog` 8.x, `posthog-node` 6.x,
 
 ### React Native (`posthog-react-native` 4.x / 5.x)
 
-Expo Go is out of scope in v0 (use bare or dev builds on iOS and Android).
+Expo Go is not supported; use bare or dev builds on iOS and Android.
 
 ```ts
 import PostHog from "posthog-react-native";
@@ -437,7 +437,7 @@ Hapsu classifies each event as a client, server, or unknown sender to decide whe
 - **Known client SDKs:** receive Cloudflare Geo (unless PostHog `$geoip_disable: true` or Mixpanel `ip=0`). Mixpanel `/engage` and `/groups` have no sender marker and always store `platform = 'unknown'`, `sdk_name = NULL`, and no Geo.
 - **Segment `analytics-kotlin`:** treated as a client SDK (`platform = 'android'`, with Geo) only when `context.os.name` is Android; otherwise treated as `unknown` (no Geo, no `observed` edges).
 - **Unlisted SDKs:** never inferred as server SDKs, and HTTP `User-Agent` is never used for classification. Hapsu infers a client sender **only** when a Segment or PostHog payload proves a mobile device (iOS/iPadOS/Android OS plus a non-empty device model or device ID, and not `$geoip_disable: true`), stamping `context.hapsu.sender_inferred = true`. All other unlisted payloads stay `unknown` (no Geo).
-- **Monitoring:** MCP `get_status` reports retained and 7-day counts (with warnings when non-zero) for both `sender_inferred` rows and unlisted `sdk_name` values. Custom runtime allowlist overrides are out of scope in v0 so ingest, MCP, and imports stay consistent.
+- **Monitoring:** MCP `get_status` reports retained and 7-day counts (with warnings when non-zero) for both `sender_inferred` rows and unlisted `sdk_name` values. Custom runtime allowlist overrides are not supported so ingest, MCP, and imports stay consistent.
 
 ### Modes that keep no visitor ID
 

@@ -95,7 +95,7 @@ Without client credentials, Access answers with a login redirect (`302`), `403` 
   - *Verification limits:* live login and all four MCP Apps views were tested on macOS Claude Desktop; renewing a session after access-token expiry has not been observed, and CLI detection of Managed OAuth `401` responses in `hapsu status`/`upgrade` has been tested offline only.
 - **Bearer tokens only (solo / small team):** leave `ACCESS_AUD` unset and authenticate with `MCP_AUTH_TOKENS`.
 
-Native OAuth on the Worker is out of scope in v0.
+Native OAuth on the Worker is not supported.
 
 <details>
 <summary>Manual Dashboard Access setup, Managed OAuth API payload, and untested MCP Server Portal</summary>
@@ -170,10 +170,10 @@ In an interactive terminal, `--name` is optional when Hapsu can auto-discover yo
 - **Stream schema guard (no bypass):** Pipelines stream schemas are immutable after creation. Before deploying, `hapsu upgrade` checks both remote stream schemas (`events`, `identity_edges`) against the target release and stops on any mismatch or unreadable schema. Instances created on an older incompatible schema cannot be upgraded in place — deploy matching assets or provision a new instance with `hapsu init`.
 
 <details>
-<summary>Upgrading from earlier v0 prereleases (rc.2, rc.4, rc.5)</summary>
+<summary>Upgrading from earlier prereleases (rc.2, rc.4, rc.5)</summary>
 
 - **From `0.1.0-rc.5` or earlier (`INGEST_WRITE_KEYS` migration):** earlier releases stored write keys as a Worker secret. Existing keys keep working, but `hapsu keys list|add|remove` refuse until you run `hapsu keys migrate --name <instance>` once. Paste the full `{"<write-key>":"<project>"}` map — it replaces the secret with exactly what you paste, so any omitted key stops working. Each pasted key is checked against the live Worker (refuses if the Worker has no public URL), though passing checks cannot prove no secret key was omitted.
-- **From `0.1.0-rc.2` or earlier (GDPR shared-ID rules):** verify no GDPR run is active (`npx wrangler workflows instances list <instance>-jobs-gdpr`) and that `open_batch` is `null` in the job's `status` action before upgrading; older planned batches are not migrated. Downgrading is not supported before 1.0.
+- **From `0.1.0-rc.2` or earlier (GDPR shared-ID rules):** verify no GDPR run is active (`npx wrangler workflows instances list <instance>-jobs-gdpr`) and that `open_batch` is `null` in the job's `status` action before upgrading; older planned batches are not migrated. Downgrading is not supported.
 - **From `0.1.0-rc.4` or earlier (history imports):** the import stager now deduplicates identical rows within a batch. Re-running a previously imported Mixpanel day with repeated rows reloads changed chunks once; queries collapse duplicates by `event_id`.
 
 </details>

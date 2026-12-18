@@ -99,25 +99,25 @@ Changes take effect within 10 seconds. If you set one key far below the deployme
 
 ---
 
-## 3. When to scale beyond v0
+## 3. Scaling limits and external engines
 
-v0 comfortably handles millions to tens of millions of events per month.
+Hapsu comfortably handles millions to tens of millions of events per month on unsorted Iceberg tables queried through Basin SQL.
 
-**Scale-up triggers for a v1+ curated/sorted module** (any one is enough):
+**Signs your workload has outgrown direct Basin SQL queries** (any one is enough):
 
 1. 7-day user timeline p95 over 30 seconds.
 2. SDK duplicate rate over 1%, and you need exact counts without `COUNT(DISTINCT)`.
 3. Basin SQL scan bill over $20 a month.
 4. Basin SQL `HTTP 422` (`40015`) budget errors on multi-month funnels you need.
 
-The fix is a daily job that sorts and deduplicates into a curated table, with zero changes to `hapsu-ingest` or your SDKs.
+Hapsu does not provide a sorted or deduplicated table layer. When you hit any of these signs, query the R2 Iceberg tables directly with an external engine or load them into your own warehouse, with zero changes to `hapsu-ingest` or your SDKs.
 
-Your data is standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress**, so you can also query it from [DuckDB](./sql-guide.md#querying-directly-with-external-engines-duckdb), ClickHouse, Trino or Spark, or move it out of Cloudflare at no cost.
+Your data is standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress**, so you can query it from [DuckDB](./sql-guide.md#querying-directly-with-external-engines-duckdb), ClickHouse, Trino or Spark, or move it out of Cloudflare at no cost.
 
 <details>
 <summary>How these numbers were measured</summary>
 
-- **Cost model:** Cloudflare list prices as of December 2026 applied to inputs measured during v0 validation (PoC 5): `750` to `3,214` bytes per event depending on SDK (`1,502` blended), 10 events per request, `8.56×` Parquet compression, and 365-day retention at the 6-month midpoint.
+- **Cost model:** Cloudflare list prices as of December 2026 applied to inputs measured during benchmark validation (PoC 5): `750` to `3,214` bytes per event depending on SDK (`1,502` blended), 10 events per request, `8.56×` Parquet compression, and 365-day retention at the 6-month midpoint.
 - **One-week live run:** `1,400,020` events sent, `0` dropped, `$0` billed (inside free tiers).
 - **Leaked-key flood test** (`2 GB/day`, `400 MB/hour` budget): accepted output stopped at `309,336,776 B`, inside the hourly budget (`0 B` overshoot). The flood got `55` HTTP `429` (`quota_exceeded`) responses, and a second key kept working (`20/20` HTTP `200`).
 - **Why not Workers Rate Limiting alone:** it counts per Cloudflare location and let 10 to 14 times its limit through in live tests, so the real cap is the `WriteKeyQuota` Durable Object, which counts bytes per key.

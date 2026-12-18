@@ -119,7 +119,7 @@ Once traffic from old builds is negligible (an incremental run with 0 rows notes
 - **Stripped server keys:** `$ip` populates `context.ip` only on client SDK events when IP collection is on, then is dropped. PostHog server-enrichment keys (`$sent_at`, `$geoip_*` except `$geoip_disable`, `$initial_geoip_*`, `$plugins_*`, `$plugin_time_*`, `$transformations_*`, `$group_0..4`, duplicate `$os`, and server-lifted `$set`/`$set_once` keys) are removed.
 - **Geo:** client SDK events fill `country_code` and `context.hapsu.geo` from `$geoip_*` fields; server SDK events stay `NULL`.
 - **Three irreducible differences:**
-  1. **`$autocapture` elements:** PostHog deletes `properties.$elements` on ingest; v0 import ignores `elements_chain`.
+  1. **`$autocapture` elements:** PostHog deletes `properties.$elements` on ingest; the importer ignores `elements_chain`.
   2. **Server-SDK `$ip`:** stored `$ip` on a server or unknown-`$lib` event cannot distinguish a forwarded user IP from a datacenter IP, so `context.ip` stays `NULL` even with `--collect-ip`.
   3. **`posthog-js` `$set_once.$initial_*`:** values identical to the event's own property (e.g. `$initial_current_url === $current_url`) cannot be distinguished from PostHog's server lift and are stripped.
 

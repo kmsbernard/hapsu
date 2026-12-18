@@ -198,7 +198,7 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     expect(scaleRow).toContain("without modifying the ingest path");
 
     const costsGuide = read("docs/guides/costs-and-quotas.md");
-    expect(costsGuide).toContain("Scale-up triggers for a v1+ curated/sorted module");
+    expect(costsGuide).toContain("Signs your workload has outgrown direct Basin SQL queries");
     expect(costsGuide).toContain("with zero changes to `hapsu-ingest`");
   });
 

@@ -170,7 +170,7 @@ npx wrangler workflows trigger <instance>-jobs-gdpr '{}'
 4. **`commit`:** verifies unchanged closed-partition files and commits an atomic Iceberg overwrite — **`events` first, then `identity_edges`** (so identity links outlive the `events` rewrite). Cleans up orphan files on failure.
 5. **`finalize`:** removes claimed requests from `queue.json`, scrubs IDs from `state.json`, restores saved compaction settings (also self-healed on the next `plan` if a run crashed), and writes an identifier-free `report.json`.
 
-*Verification note:* a streaming Parquet rewrite reduced container peak memory substantially in local benchmarks and passed a sparse 75-day live rehearsal, but dense 365-day scale has not yet been re-measured live after that rewrite.
+*Verification note:* a streaming Parquet rewrite reduced container peak memory substantially in local benchmarks and passed a sparse 75-day live rehearsal; dense 365-day scale has not been re-measured live after that rewrite.
 
 #### Which rows are deleted
 
@@ -200,9 +200,9 @@ AND (
 </details>
 
 <details>
-<summary>Upgrading from earlier v0 prereleases (rc.2 and rc.5)</summary>
+<summary>Upgrading from earlier prereleases (rc.2 and rc.5)</summary>
 
 - **From `0.1.0-rc.5` or earlier:** `queue-delete-user` now uses subcommands (`add <user-id>`, `list`, `cancel <id>`, `history`). Old flag forms (`--list`, `--cancel`, `--history`) exit 2 with the updated command.
-- **From `0.1.0-rc.2` or earlier:** ensure no GDPR Workflow instance is running (`npx wrangler workflows instances list <instance>-jobs-gdpr`) and that `open_batch` is `null` in the job's `status` action (`npx wrangler workflows trigger <instance>-jobs-gdpr '{"action":"status"}'`) before upgrading; older planned batches are not migrated to shared-ID rules. Downgrading is not supported before 1.0.
+- **From `0.1.0-rc.2` or earlier:** ensure no GDPR Workflow instance is running (`npx wrangler workflows instances list <instance>-jobs-gdpr`) and that `open_batch` is `null` in the job's `status` action (`npx wrangler workflows trigger <instance>-jobs-gdpr '{"action":"status"}'`) before upgrading; older planned batches are not migrated to shared-ID rules. Downgrading is not supported.
 
 </details>

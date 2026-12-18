@@ -22,7 +22,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 -->
 
 > [!NOTE]
-> **v0 Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is available on npm under the **`next`** dist-tag, with its matching versioned public `docker.io/kmsbernard/hapsu-jobs` container image on Docker Hub. Try Hapsu now with `npx @hapsu/cli@next init` — no repository clone or local Docker required. See [5-Minute Quickstart](#5-minute-quickstart) for details and [GitHub Issues](https://github.com/kmsbernard/hapsu/issues) for GA release tracking.
+> **Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is available on npm under the **`next`** dist-tag, with its matching versioned public `docker.io/kmsbernard/hapsu-jobs` container image on Docker Hub. Try Hapsu with `npx @hapsu/cli@next init` — no repository clone or local Docker required. See [5-Minute Quickstart](#5-minute-quickstart) for details.
 
 ---
 
@@ -59,7 +59,7 @@ See [example prompts](./docs/guides/getting-started.md#see-charts-funnels-and-ti
 **Prerequisites:** **Node.js `>= 22.12`** (Node 24 recommended) and a Cloudflare **Workers Paid** account ($5/mo, includes Pipelines & Containers) with **R2** enabled and a `workers.dev` subdomain. No repository clone or local Docker required.
 
 > [!TIP]
-> **v0 Prerelease (`@next`):** Hapsu v0 is currently available as a **public prerelease** on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`), with its matching public `docker.io/kmsbernard/hapsu-jobs` container image. Until stable `0.1.0` GA ships, `latest` follows each prerelease, so plain `npx @hapsu/cli init` installs the same current release candidate; once GA ships, `latest` will track stable releases.
+> **Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is published as a **public prerelease** on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`), with its matching public `docker.io/kmsbernard/hapsu-jobs` container image. The `latest` dist-tag points to the same release candidate, so plain `npx @hapsu/cli init` installs the same version.
 
 ### 1. Run the guided setup
 
@@ -147,20 +147,20 @@ See [Getting Started](./docs/guides/getting-started.md) for Cursor / `mcp-remote
 
 ---
 
-## Supported Sources & Capabilities (v0)
+## Supported Sources & Capabilities
 
 ### Ingestion Sources
 
 | Source | Supported SDKs / Endpoints | Notes |
 |---|---|---|
 | **Segment** | `@segment/analytics-react-native` `2.24.x` (iOS & Android), `@segment/analytics-next` (Web), `segment-analytics-python` `2.4.x` | Also accepts `POST /v1/import` (`analytics-ruby`, `analytics-java`, `Analytics.NET`, classic `analytics-android`). Expo Go not supported. |
-| **PostHog (Legacy & Capture v1)** | `posthog-react-native` `4.x` & `5.x` (iOS & Android), `posthog-js` (Web), `posthog` `7.x` & `8.x` (Python), `posthog-node` `6.x` | Supports both legacy (`/batch/`, `/capture/`, `/e/`) and Capture v1 (`/i/v1/analytics/events`, `/i/v1/ai/events`). Current server and React Native SDKs send Capture v1; the V0 `/batch/` path is kept for older SDK versions (`posthog` 7.x, `posthog-react-native` 4.x and earlier). Expo Go is out of scope in v0. |
+| **PostHog (Legacy & Capture v1)** | `posthog-react-native` `4.x` & `5.x` (iOS & Android), `posthog-js` (Web), `posthog` `7.x` & `8.x` (Python), `posthog-node` `6.x` | Supports both legacy (`/batch/`, `/capture/`, `/e/`) and Capture v1 (`/i/v1/analytics/events`, `/i/v1/ai/events`). Current server and React Native SDKs send Capture v1; the V0 `/batch/` path is kept for older SDK versions (`posthog` 7.x, `posthog-react-native` 4.x and earlier). Expo Go is not supported. |
 | **Mixpanel** | `mixpanel-react-native` `4.x` (iOS native, Android native, & pure-JS / Expo Go), `mixpanel-browser` `2.87.x` (Web), `mixpanel` `5.6.x` (Python) | Stores `/track`, `/engage`, and `/groups` as rows. Standalone `mixpanel-swift` and `mixpanel-android` apps are also supported. |
 | **RevenueCat** | Webhook (`POST /webhooks/revenuecat`) | Authenticated by a dedicated webhook secret (`INGEST_WEBHOOK_REVENUECAT`) + optional HMAC-SHA256 signature verification. |
 
 ### Platform Capabilities
 
-| Area | What ships in v0 |
+| Area | Capabilities |
 |---|---|
 | **Canonical storage** | Two Apache Iceberg v2 tables on R2 + Basin Catalog: `events` (30 columns + `__ingest_ts`) and `identity_edges` (9 columns + `__ingest_ts`). |
 | **Identity merging** | Records anonymous → account links at `identify` time in `identity_edges` for cross-login funnels, retention, and user timelines. |
@@ -170,7 +170,7 @@ See [Getting Started](./docs/guides/getting-started.md) for Cursor / `mcp-remote
 | **Mixpanel migration** | `hapsu import mixpanel` imports raw events and a user profile snapshot (`--no-profiles` to skip) on the same remote pipeline, for US, EU and India residency. Measured live on a Mixpanel test project and tested offline against sanitized live recordings; the live end-to-end import checks on a seeded day passed on 2026-12-15 ([#246](https://github.com/kmsbernard/hapsu/issues/246)). |
 | **Spend bounds** | Per-write-key Durable Object byte quota (`WriteKeyQuota`, default 100 GB/day) on ingest and per-query `EXPLAIN` scan ceiling (default 200 GB) on MCP. |
 
-**Out of scope in v0:** standalone web dashboards, feature flags, session replay, surveys, CDP routing, historical imports from sources other than PostHog and Mixpanel, group analytics, and multi-tenant security isolation between projects.
+**Not included:** standalone web dashboards, feature flags, session replay, surveys, CDP routing, historical imports from sources other than PostHog and Mixpanel, group analytics, and multi-tenant security isolation between projects.
 
 ---
 
@@ -209,11 +209,11 @@ Four Cloudflare managed services run continuously, plus one private `hapsu-jobs`
 
 Hapsu stays lean and serverless by making a few explicit trade-offs:
 
-- **~2-minute ingestion lag.** Basin Pipelines rolls files every 60 seconds plus commit propagation, so sub-second real-time analytics is out of scope.
+- **~2-minute ingestion lag.** Basin Pipelines rolls files every 60 seconds plus commit propagation, so sub-second real-time analytics is not supported.
 - **At-least-once delivery.** Unique-user metrics (DAU, funnels, retention) stay accurate; use `COUNT(DISTINCT event_id)` for event counts and deduplicate per `(project_id, event_id)` before summing revenue.
 - **One canonical event schema across SDKs.** Events from Segment, PostHog, Mixpanel, and RevenueCat land in the same two tables, keyed by `distinct_id` (see [Query rules](./docs/guides/sql-guide.md#mandatory-query-rules)).
-- **Cloudflare-native.** Built specifically on Workers, Durable Objects, Workflows, Containers, and Basin; vendor-neutral on-prem deployment is not a goal.
-- **Pay-as-you-go with no Cloudflare platform spending cap.** Hapsu bounds spend per write key (default 100 GB/day ≈ `$6/day` worst case) and per query (default 200 GB ≈ `$0.50` worst case). The partial modeled monthly cost at the six-month midpoint (as of December 2026, excluding automatic R2 Data Catalog compaction and GDPR rewrites) is **$5.51/month** at 10M events, **$8.07–$14.71/month** at 50M events, and **$17.86–$32.65/month** at 100M events. Those figures apply Cloudflare list prices to measured event sizes and Parquet compression measured during v0 validation; a 1-week live test stayed within Cloudflare's free allowances (`$0` billed), so no invoice confirms the modeled amounts. See [Costs & Quotas](./docs/guides/costs-and-quotas.md) for the full breakdown, automatic compaction pricing, and Cloudflare's announced 2027 R2 storage rate update.
+- **Cloudflare-native.** Built specifically on Workers, Durable Objects, Workflows, Containers, and Basin; it does not run on other clouds or on-premises.
+- **Pay-as-you-go with no Cloudflare platform spending cap.** Hapsu bounds spend per write key (default 100 GB/day ≈ `$6/day` worst case) and per query (default 200 GB ≈ `$0.50` worst case). The partial modeled monthly cost at the six-month midpoint (as of December 2026, excluding automatic R2 Data Catalog compaction and GDPR rewrites) is **$5.51/month** at 10M events, **$8.07–$14.71/month** at 50M events, and **$17.86–$32.65/month** at 100M events. Those figures apply Cloudflare list prices to measured event sizes and Parquet compression from benchmark validation; a 1-week live test stayed within Cloudflare's free allowances (`$0` billed), so no invoice confirms the modeled amounts. See [Costs & Quotas](./docs/guides/costs-and-quotas.md) for the full breakdown, automatic compaction pricing, and Cloudflare's announced 2027 R2 storage rate update.
 
 ---
 
@@ -229,7 +229,7 @@ Browse the live documentation site at **[kmsbernard.github.io/hapsu](https://kms
 | **2** | [Connecting SDKs & Webhooks](./docs/guides/sdks.md) | Pinned setup for Segment, PostHog (legacy & Capture v1), Mixpanel (RN, Web, Python, Node), and RevenueCat webhooks, plus instrumentation best practices, normalization, limits, and retry behavior. |
 | **3** | [Agent & Analyst SQL Guide](./docs/guides/sql-guide.md) | AI agent workflow & `CLAUDE.md` template, MCP tool reference, canonical schema, production SQL recipes (DAU/MAU, funnels, retention, web traffic, attribution, sessions, revenue), Basin SQL cost optimization, and DuckDB queries. |
 | **4** | [Production Operations](./docs/guides/operations.md) | Custom Domains, Cloudflare Access + Service Tokens / MCP Portal, disabling `workers.dev`, `hapsu upgrade` & CI/CD, zero-downtime credential rotation, `hapsu status`, troubleshooting, and `hapsu teardown`. |
-| **5** | [Costs, Spend Bounds & Scaling](./docs/guides/costs-and-quotas.md) | Rough monthly cost, unit prices, per-key and per-query spend caps, Data Studio SQL, and scaling beyond v0. |
+| **5** | [Costs, Spend Bounds & Scaling](./docs/guides/costs-and-quotas.md) | Rough monthly cost, unit prices, per-key and per-query spend caps, Data Studio SQL, and scaling limits. |
 | **6** | [Privacy, Security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md) | Privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR runbook. |
 | **7** | [Migrating from PostHog](./docs/guides/migrating-from-posthog.md) | Remote historical backfill (`hapsu import posthog`), zero-loss SDK cutover, incremental imports, remote `--verify`, and credential cleanup. |
 | **8** | [Migrating from Mixpanel](./docs/guides/migrating-from-mixpanel.md) | `hapsu import mixpanel`: Service Account setup, EU/IN residency, pre-2023 project timezones, user profiles (`--no-profiles`), cutover with `--to`, and GDPR ordering. |

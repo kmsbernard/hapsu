@@ -14,8 +14,8 @@ Read [Migrating to Hapsu](./migrating.md) first for the shared cutover sequence,
 | Raw events (`/export`) | Yes | Every event Mixpanel's Raw Data Export returns within your retention window (365 days by default, through `eligible_through(now)`). |
 | Device-to-user links (`identity_edges`) | Yes (`observed`) | Mixpanel exports omit `$identify`; Hapsu adds the earliest `$device:<$device_id>` → `$user_id` edge per pair per UTC day from events carrying both IDs. |
 | User profiles (`/engage`) | Yes (default) | Current profile properties imported as `$identify` rows in `traits`. Pass `--no-profiles` to skip. |
-| Profile history (`$set_once`/`$add`/`$append`), group profiles, cohorts, lookup tables, reports, replay | No | Mixpanel's API returns current profile values only; group profiles and cohorts are out of scope in v0. |
-| Live `POST /import` replays or local files | No | `hapsu-ingest` refuses `POST /import`; v0 imports only via Mixpanel's API. |
+| Profile history (`$set_once`/`$add`/`$append`), group profiles, cohorts, lookup tables, reports, replay | No | Mixpanel's API returns current profile values only; group profiles and cohorts are not imported. |
+| Live `POST /import` replays or local files | No | `hapsu-ingest` refuses `POST /import`; imports read only from Mixpanel's API. |
 
 ## Step 1: Create a Mixpanel service account
 
@@ -78,7 +78,7 @@ The pre-run check downloads the 2 UTC dates ending yesterday and samples up to 1
    ```
    Then revoke the service account in Mixpanel.
 
-`--verify` needs no Mixpanel credentials and works after `--cleanup-secret`. For events, it compares distinct counts recorded during staging (after counted rejections/discards) against `COUNT(DISTINCT event_id)` in Hapsu with zero tolerance for missing distinct counts — this checks that staged distinct counts reached Hapsu, not that every raw exported row landed or that Mixpanel exported everything. It fails if any imported `event_id` is stored more than once on a day (for events or profiles); extra distinct `event_id`s from older profile versions are reported without failing. Note that `--verify` profile reconciliation has not yet been confirmed live.
+`--verify` needs no Mixpanel credentials and works after `--cleanup-secret`. For events, it compares distinct counts recorded during staging (after counted rejections/discards) against `COUNT(DISTINCT event_id)` in Hapsu with zero tolerance for missing distinct counts — this checks that staged distinct counts reached Hapsu, not that every raw exported row landed or that Mixpanel exported everything. It fails if any imported `event_id` is stored more than once on a day (for events or profiles); extra distinct `event_id`s from older profile versions are reported without failing. Note that `--verify` profile reconciliation has not been confirmed live.
 
 ## User profiles
 
@@ -88,7 +88,7 @@ By default, each run imports a current snapshot of Mixpanel user profiles onto *
 - `$ip`, `ip`, push tokens (`$ios_devices`, `$android_devices`), and server-added `$user_id`/`$device_id` are always stripped.
 - **PII opt-out (`--no-profiles`):** profiles usually contain names and emails. Pass `--no-profiles` on **every** events-only run, including automated `--yes` reruns. If an earlier run used `--no-profiles` and a later run omits it, the CLI only prints a warning in the plan — with `--yes` (non-interactive), there is no confirmation prompt and the run imports profiles.
 - **Timestamps:** `received_at` and `__ingest_ts` are `S 00:00 UTC`; `occurred_at` is `$last_seen`, clamped to `[S - 30 days, S]`. Because `/engage` returns `$last_seen` in project time without an offset (even on post-2023 UTC projects), `occurred_at` can be off from UTC by up to your project's UTC offset (±14 hours) when using the default `UTC` timezone; the raw value stays in `traits.$last_seen`.
-- **Changed profiles & reading traits:** unchanged profiles keep the same `event_id` and are skipped on same-day reruns (this deduplication fix has not yet been rerun live); changed profiles get a new `event_id`, so both versions can exist on day `S`. Duplicate profile copies already stored by earlier prereleases are not removed — they stay until weekly TTL drops day `S` (~1 year later) and fail `--verify` on that day. Read traits by taking the latest row per person over the full 365-day retention window (not 30 days, so profiles clamped to `S - 30 days` stay visible; see [Latest user traits](./sql-guide.md#latest-user-traits-per-user)).
+- **Changed profiles & reading traits:** unchanged profiles keep the same `event_id` and are skipped on same-day reruns (this deduplication fix has not been rerun live); changed profiles get a new `event_id`, so both versions can exist on day `S`. Duplicate profile copies already stored by earlier prereleases are not removed — they stay until weekly TTL drops day `S` (~1 year later) and fail `--verify` on that day. Read traits by taking the latest row per person over the full 365-day retention window (not 30 days, so profiles clamped to `S - 30 days` stay visible; see [Latest user traits](./sql-guide.md#latest-user-traits-per-user)).
 - **Incremental profile runs:** subsequent runs filter for profiles with `$last_seen` within 2 days of the previous snapshot (profiles updated server-side without changing `$last_seen` are skipped). Because `$last_seen` filtering has not been fully verified live on all projects, pass `--no-watermark` or explicit `--from` whenever you need a guaranteed full snapshot.
 
 ## How imported rows compare to live rows
@@ -111,9 +111,9 @@ Two Mixpanel export behaviors are preserved as exported:
 
 ## Volume, profile, and rate limits
 
-| Dimension | Supported target (v0) | Notes |
+| Dimension | Supported target | Notes |
 |---|---|---|
-| Event volume | Up to **50M/month** (~1.6M/day) | Use `--batch-days 1` near 1.6M/day; default `--batch-days 5` fits up to ~620k/day. Not yet run live at 1.6M distinct events/day. |
+| Event volume | Up to **50M/month** (~1.6M/day) | Use `--batch-days 1` near 1.6M/day; default `--batch-days 5` fits up to ~620k/day. Not run live at 1.6M distinct events/day. |
 | Stage step time limit | 30 minutes per batch | Not retried on `step_timeout`. Re-run with the smaller `--batch-days` printed in the error (earlier batches stay saved via watermark). If a smaller batch size exceeds the 6,000-step cap, split the range with `--from` and `--to`. If a step times out at `--batch-days 1`, no smaller batch setting can fix it. |
 | User profiles | Up to **1,000,000** per run | Not a hard cutoff; CLI warns above 100k. Fetched in steps of at most 5 pages (~5 min each). When profiles are enabled, the pre-run step estimate reserves a fixed **653-step** allowance against the 6,000-step Workflow cap regardless of snapshot size — so a long `--batch-days 1` window that fits events-only can be refused with profiles on (split the range with `--from`/`--to` or pass `--no-profiles`). ~1 h 45 min and ~$0.10 per 100k profiles (~17–18 h and ~$1 for 1M, paced at 1 page/61 s above 50k). |
 | Mixpanel API rate limit | 60 export requests / hour | On HTTP `429`, the Workflow waits 15 minutes and retries up to 8 times. `401`/`403` stop immediately (`mixpanel_auth`). |
