@@ -6,7 +6,12 @@ editUrl: false
 
 <!-- Generated from apps/mcp/src/tools by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->
 
-`hapsu-mcp` offers these tools to any MCP client. The descriptions are the ones agents see in `tools/list`. You can also call them from a terminal with `hapsu tool call <name>` (see the CLI reference). Results of cached tools are reused for the time shown when metadata caching is on.
+`hapsu-mcp` offers these read-only tools to any MCP client. The descriptions below come directly from `tools/list` (the text agents receive). You can also invoke any tool from a terminal with `hapsu tool call <name>` (see the [CLI reference](/hapsu/reference/cli/)). Cached tools reuse non-empty responses for the duration shown.
+
+```bash
+# Example terminal call (needs CLOUDFLARE_ACCOUNT_ID, BASIN_SQL_TOKEN, and --name)
+hapsu tool call list_events '{"days": 7, "limit": 10}' --name hapsu-prod --pretty
+```
 
 | Tool | Cache | MCP Apps view |
 |---|---|---|
@@ -48,9 +53,9 @@ Lists the event names that occurred in the last N days (default 30) with their e
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `days` | integer | no | Look back this many days of occurred_at (1-365, default 30). (1-365; default `30`) |
+| `days` | integer | no | Look back this many days of occurred_at (1-365, default 30). |
 | `event_kind` | `"track"` \| `"screen"` \| `"page"` \| `"identify"` \| `"group"` \| `"alias"` | no | Only this event_kind. |
-| `limit` | integer | no | Most event names to return, most frequent first (1-1000, default 200). (1-1000; default `200`) |
+| `limit` | integer | no | Most event names to return, most frequent first (1-1000, default 200). |
 | `project_id` | string | no | Only this project_id. Defaults to the server's configured project, or every project when none is configured. (1-128 characters) |
 
 ## list_property_keys
@@ -63,9 +68,9 @@ Shows which JSON keys an event carries, so you can read them with the right gett
 |---|---|---|---|
 | `event_name` | string | yes | Exact event_name to sample (see list_events). (1-200 characters) |
 | `event_kind` | `"track"` \| `"screen"` \| `"page"` \| `"identify"` \| `"group"` \| `"alias"` | no | Only this event_kind. |
-| `column` | `"properties"` \| `"traits"` \| `"context"` | no | JSON column to inspect (default properties). (default `"properties"`) |
-| `sample_size` | integer | no | Most recent rows to sample (1-1000, default 200). (1-1000; default `200`) |
-| `days` | integer | no | Sample only rows ingested in the last N days (1-30, default 7). (1-30; default `7`) |
+| `column` | `"properties"` \| `"traits"` \| `"context"` | no | JSON column to inspect (default properties). |
+| `sample_size` | integer | no | Most recent rows to sample (1-1000, default 200). |
+| `days` | integer | no | Sample only rows ingested in the last N days (1-30, default 7). |
 | `project_id` | string | no | Only this project_id. Defaults to the server's configured project, or every project when none is configured. (1-128 characters) |
 
 ## resolve_identity
@@ -88,7 +93,7 @@ Runs one read-only SELECT on the events and identity_edges tables (Basin SQL, Da
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `sql` | string | yes | One read-only SELECT or WITH ... SELECT statement. (1-20000 characters) |
-| `format` | `"rows"` \| `"tsv"` | no | rows: columns + JSON row arrays (default). tsv: one tab-separated string, fewer tokens. (default `"rows"`) |
+| `format` | `"rows"` \| `"tsv"` | no | rows: columns + JSON row arrays (default). tsv: one tab-separated string, fewer tokens. |
 
 ## list_projects
 
@@ -132,11 +137,11 @@ Fetches one person's chronological event timeline (newest first) in one call: re
 |---|---|---|---|
 | `id` | string | yes | Any ID for the person: account ID (user_id), anonymous ID (anonymous_id), or distinct_id. (1-256 characters) |
 | `project_id` | string | no | Only this project_id. Defaults to the server's configured project, or every project when none is configured. (1-128 characters) |
-| `days` | integer | no | Lookback window in days (1–30, default 7). (1-30; default `7`) |
+| `days` | integer | no | Lookback window in days (1–30, default 7). |
 | `before` | string | no | Optional pagination cursor from data.next_before (ISO-8601 UTC timestamp with Z/offset, optionally `&lt;iso>\|&lt;event_id>` for tie-free paging). (1-256 characters) |
 | `event_names` | array of string | no | Optional allowlist of up to 20 event_name values. (1-20 items) |
-| `limit` | integer | no | Maximum deduplicated events returned (1–500, default 200). (1-500; default `200`) |
-| `include_properties` | boolean | no | Include properties and context JSON in the text TSV response (default false to save tokens; the UI inspector always receives them). (default `false`) |
+| `limit` | integer | no | Maximum deduplicated events returned (1–500, default 200). |
+| `include_properties` | boolean | no | Include properties and context JSON in the text TSV response (default false to save tokens; the UI inspector always receives them). |
 
 ## metric_timeseries
 
@@ -147,13 +152,13 @@ Computes a UTC time-series for active_users (approx_distinct over person kinds o
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `metric` | `"active_users"` \| `"events"` \| `"revenue"` | yes | Metric to plot: active_users (approx_distinct), events (approx_distinct event_id), or revenue (RevenueCat USD). |
-| `interval` | `"hour"` \| `"day"` \| `"week"` | no | UTC bucket size: hour (max 14 days), day (default), or week (ISO Monday UTC). (default `"day"`) |
-| `days` | integer | no | Lookback window in UTC days (1–180, default 30; max 14 for hour). (1-180; default `30`) |
+| `interval` | `"hour"` \| `"day"` \| `"week"` | no | UTC bucket size: hour (max 14 days), day (default), or week (ISO Monday UTC). |
+| `days` | integer | no | Lookback window in UTC days (1–180, default 30; max 14 for hour). |
 | `event_name` | string | no | Optional event_name filter (for active_users or events; not combined with revenue). (1-200 characters) |
 | `event_kind` | `"track"` \| `"screen"` \| `"page"` \| `"identify"` \| `"group"` \| `"alias"` | no | Optional event_kind filter (for active_users or events; active_users defaults to track/screen/page when omitted). |
 | `breakdown_by` | `"platform"` \| `"country_code"` \| `"os_name"` \| `"app_version"` \| `"event_name"` | no | Optional promoted-column breakdown (top 8 series ranked in SQL). |
-| `merge_identity` | boolean | no | For active_users: merge anonymous_id → account via identity_edges (default false). (default `false`) |
-| `include_sandbox` | boolean | no | For revenue: include RevenueCat SANDBOX deliveries (default false, PRODUCTION only). (default `false`) |
+| `merge_identity` | boolean | no | For active_users: merge anonymous_id → account via identity_edges (default false). |
+| `include_sandbox` | boolean | no | For revenue: include RevenueCat SANDBOX deliveries (default false, PRODUCTION only). |
 | `project_id` | string | no | Only this project_id. Defaults to the server's configured project, or every project when none is configured. (1-128 characters) |
 
 ## funnel
@@ -168,7 +173,7 @@ Computes an ordered 2- or 3-step conversion funnel using a verified 2-scan Basin
 | `steps[].event_name` | string | yes | Exact event_name for this step. (1-200 characters) |
 | `steps[].event_kind` | `"track"` \| `"screen"` \| `"page"` \| `"identify"` \| `"group"` \| `"alias"` | no | Optional event_kind filter for this step. |
 | `steps[].label` | string | no | Optional human-readable label for display. (1-80 characters) |
-| `days` | integer | no | Lookback window in UTC days (1–180, default 30). (1-180; default `30`) |
-| `conversion_window_hours` | integer | no | Optional maximum hours after each person's first step-1 event in the range for downstream steps to count (1–720). (1-720) |
-| `merge_identity` | boolean | no | Merge anonymous_id → account via identity_edges (default true). (default `true`) |
+| `days` | integer | no | Lookback window in UTC days (1–180, default 30). |
+| `conversion_window_hours` | integer | no | Optional maximum hours after each person's first step-1 event in the range for downstream steps to count (1–720). |
+| `merge_identity` | boolean | no | Merge anonymous_id → account via identity_edges (default true). |
 | `project_id` | string | no | Only this project_id. Defaults to the server's configured project, or every project when none is configured. (1-128 characters) |

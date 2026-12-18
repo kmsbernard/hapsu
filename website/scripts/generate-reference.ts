@@ -109,7 +109,7 @@ export function renderSchemaPage(tables: readonly SchemaTable[]): string {
     }),
     NOTICE("packages/schema/tables/*.json"),
     "",
-    "Hapsu stores data in two Apache Iceberg tables in the `hapsu` namespace. The MCP tool `get_schema` returns the same information to agents. The Agent & SQL guide explains how to query them correctly.",
+    'Hapsu stores data in two Apache Iceberg tables in the `hapsu` namespace. The MCP tool `get_schema` returns the same information to agents. See the [Agent & SQL guide](/hapsu/analyze/sql-guide/) for query rules and recipes; notes referencing "the source\'s guide topic" refer to the protocol sections under [Connect SDKs & webhooks](/hapsu/send/sdks/) and the SQL guide.',
   ];
   for (const table of tables) {
     out.push("", `## ${code(table.table)} table`, "", cell(table.description), "");
@@ -198,21 +198,39 @@ function bounds(schema: JsonSchema): string {
     .join(", ");
 }
 
+function alreadyStatesRange(description: string, lo?: number, hi?: number): boolean {
+  if (lo !== undefined && hi !== undefined) {
+    return new RegExp(`\\b${lo}\\s*[-–]\\s*${hi}\\b`).test(description);
+  }
+  if (hi !== undefined) {
+    return new RegExp(`\\b(?:up to|at most|max(?:imum)?)\\s+${hi}\\b`, "i").test(description);
+  }
+  return false;
+}
+
+function alreadyStatesDefault(description: string, value: unknown): boolean {
+  const raw = typeof value === "string" ? value : JSON.stringify(value);
+  const escaped = raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return (
+    new RegExp(`\\bdefault\\s+["'\`]?${escaped}["'\`]?\\b`, "i").test(description) ||
+    new RegExp(`\\b["'\`]?${escaped}["'\`]?\\b[^.;]*\\(default\\)`, "i").test(description)
+  );
+}
+
 /** Flattens object properties (and arrays of objects, as `name[].field`) into table rows. */
 export function parameterRows(schema: JsonSchema, prefix = ""): string[] {
   const rows: string[] = [];
   const required = new Set(schema.required ?? []);
   for (const [name, prop] of Object.entries(schema.properties ?? {})) {
     const full = `${prefix}${name}`;
-    const notes = [
-      bounds(prop),
-      prop.default !== undefined ? `default ${code(JSON.stringify(prop.default))}` : "",
-    ]
-      .filter(Boolean)
-      .join("; ");
-    const description = [prop.description ?? "", notes ? `(${notes})` : ""]
-      .filter(Boolean)
-      .join(" ");
+    const desc = prop.description ?? "";
+    const bound = alreadyStatesRange(desc, prop.minimum, prop.maximum) ? "" : bounds(prop);
+    const def =
+      prop.default !== undefined && !alreadyStatesDefault(desc, prop.default)
+        ? `default ${code(JSON.stringify(prop.default))}`
+        : "";
+    const notes = [bound, def].filter(Boolean).join("; ");
+    const description = [desc, notes ? `(${notes})` : ""].filter(Boolean).join(" ");
     rows.push(
       `| ${code(full)} | ${typeOf(prop)} | ${required.has(name) ? "yes" : "no"} | ${cell(description)} |`,
     );
@@ -237,7 +255,12 @@ export function renderToolsPage(tools: readonly ToolListing[]): string {
     }),
     NOTICE("apps/mcp/src/tools"),
     "",
-    "`hapsu-mcp` offers these tools to any MCP client. The descriptions are the ones agents see in `tools/list`. You can also call them from a terminal with `hapsu tool call <name>` (see the CLI reference). Results of cached tools are reused for the time shown when metadata caching is on.",
+    "`hapsu-mcp` offers these read-only tools to any MCP client. The descriptions below come directly from `tools/list` (the text agents receive). You can also invoke any tool from a terminal with `hapsu tool call <name>` (see the [CLI reference](/hapsu/reference/cli/)). Cached tools reuse non-empty responses for the duration shown.",
+    "",
+    "```bash",
+    "# Example terminal call (needs CLOUDFLARE_ACCOUNT_ID, BASIN_SQL_TOKEN, and --name)",
+    'hapsu tool call list_events \'{"days": 7, "limit": 10}\' --name hapsu-prod --pretty',
+    "```",
     "",
     "| Tool | Cache | MCP Apps view |",
     "|---|---|---|",
@@ -278,9 +301,20 @@ export function commandNames(overview: string): string[] {
     .filter((name): name is string => name !== undefined);
 }
 
+function commandSummaries(overview: string): Map<string, string> {
+  const block = overview.split(/\nCommands:\n/)[1]?.split(/\n\n/)[0] ?? "";
+  const map = new Map<string, string>();
+  for (const line of block.split("\n")) {
+    const hit = /^\s{2}(\S+)\s+(.+)$/.exec(line);
+    if (hit?.[1] && hit[2]) map.set(hit[1], hit[2].trim());
+  }
+  return map;
+}
+
 export function renderCliPage(cli: CliHelp): string {
   const fence = (text: string) => ["```text", text.trimEnd(), "```"];
   const overview = cli.overview.replace(/^hapsu \S+: /, "hapsu: ");
+  const summaries = commandSummaries(overview);
   const out: string[] = [
     frontmatter({
       title: "CLI",
@@ -289,7 +323,13 @@ export function renderCliPage(cli: CliHelp): string {
     }),
     NOTICE("packages/cli/src"),
     "",
-    "Run the CLI without installing it as `npx @hapsu/cli@next <command>`, or install it globally with `npm install -g @hapsu/cli@next` and run `hapsu <command>`. This page is the output of `hapsu help <command>` for the current source.",
+    "Run commands without installing using `npx @hapsu/cli@next <command>`, or install globally with `npm install -g @hapsu/cli@next` and run `hapsu <command>`. Each section below is generated from `hapsu help <command>`.",
+    "",
+    "| Command | Purpose |",
+    "|---|---|",
+    ...cli.commands.map(
+      (c) => `| [\`hapsu ${c.name}\`](#hapsu-${c.name}) | ${cell(summaries.get(c.name) ?? "")} |`,
+    ),
     "",
     ...fence(overview),
   ];

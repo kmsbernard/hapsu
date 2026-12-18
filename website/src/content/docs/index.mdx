@@ -39,8 +39,8 @@ import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
     fees. Read them with DuckDB or Spark, or take them with you, at any time.
   </Card>
   <Card title="Nothing to run, low monthly cost" icon="rocket">
-    No servers or databases to keep alive. At 10 million events a month the modeled cost is about
-    $5.50, not counting storage compaction, and most of that is Cloudflare's $5 Workers Paid plan.
+    No servers or databases to keep alive. At 10 million events a month the modeled cost is
+    $5.51, not counting storage compaction, and most of that is Cloudflare's $5 Workers Paid plan.
     [See how costs add up](/hapsu/operate/costs-and-quotas/).
   </Card>
 </CardGrid>
@@ -57,22 +57,22 @@ npx @hapsu/cli@next init
 <CardGrid>
   <LinkCard
     title="Quick start"
-    description="Create tokens, run hapsu init and send a test event."
+    description="Run hapsu init, deploy in ~5 minutes, and send a test event."
     href="/hapsu/start/quick-start/"
   />
   <LinkCard
     title="Connect your agent"
-    description="Add Hapsu to Claude Code, Cursor or another MCP client and run a first query."
+    description="Add Hapsu to Claude Code, Cursor, or Claude Desktop and run your first query."
     href="/hapsu/start/connect-agent/"
   />
   <LinkCard
     title="Agent & SQL guide"
-    description="Query rules, recipes for DAU, funnels, retention and revenue, and cost tips."
+    description="Agent workflow, query rules, SQL recipes, and DuckDB access."
     href="/hapsu/analyze/sql-guide/"
   />
   <LinkCard
     title="Costs & quotas"
-    description="What Hapsu costs on Cloudflare and how spend is bounded."
+    description="Monthly cost model, spend bounds, and scaling triggers."
     href="/hapsu/operate/costs-and-quotas/"
   />
 </CardGrid>
