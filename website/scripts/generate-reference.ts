@@ -189,12 +189,8 @@ export function builtReferenceHtmlProblems(pages: ReadonlyMap<string, string>): 
         problems.push(`${slug}: hidden style attribute forbidden in reference body`);
       }
     }
-    // Strip only Starlight's heading-anchor and code-frame screen-reader labels; forbid any other `.sr-only`.
-    for (const sr of root.querySelectorAll(
-      ".sl-anchor-link > .sr-only, .expressive-code .sr-only",
-    )) {
-      sr.remove();
-    }
+    // Strip only Starlight's heading-anchor screen-reader labels; forbid any other `.sr-only`.
+    for (const sr of root.querySelectorAll(".sl-anchor-link > .sr-only")) sr.remove();
     if (root.querySelector(".sr-only")) {
       problems.push(`${slug}: unexpected .sr-only element in reference body`);
     }

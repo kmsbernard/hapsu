@@ -20,23 +20,54 @@ import {
   typeOf,
 } from "../scripts/generate-reference.ts";
 
-/** Normalizes text into lowercase word tokens (ignoring Markdown formatting). */
-function tokens(text: string): string[] {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/\\\|/g, "|")
-    .replace(/```[a-z]*\n?/g, " ")
-    .replace(/^- /gm, "")
-    .replace(/[*`]/g, "")
-    .toLowerCase()
-    .split(/[^a-z0-9_$-]+/)
-    .filter(Boolean);
+/** Independent decoder for a Markdown table cell (never calls generator's `cell`). */
+function decodeMdCell(md: string): string {
+  return md.replace(/\\\|/g, "|").replace(/&lt;/g, "<").trim();
 }
 
-/** Splits a GFM table row into its unescaped cell strings. */
+/**
+ * Reconstructs plain text from rendered Markdown prose/bullet blocks by undoing only Markdown list
+ * markers and `&lt;` escaping while preserving all operators (`>=`, `<`, `≤`, `=`), negation,
+ * punctuation, and exact case.
+ */
+function reconstructProse(markdownBlock: string, listJoiner: ", " | "; "): string {
+  const lines = markdownBlock
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  const out: string[] = [];
+  let inListAfterColon = false;
+  let pendingList: string[] = [];
+
+  const flushList = () => {
+    if (pendingList.length === 0) return;
+    if (inListAfterColon) {
+      const prev = out.pop() ?? "";
+      out.push(`${prev} ${pendingList.join(listJoiner)}`);
+    } else {
+      out.push(...pendingList);
+    }
+    pendingList = [];
+    inListAfterColon = false;
+  };
+
+  for (const line of lines) {
+    if (line === "**Details:**") {
+      flushList();
+    } else if (line.startsWith("- ")) {
+      pendingList.push(line.slice(2).trim());
+    } else {
+      flushList();
+      out.push(line);
+      inListAfterColon = line.endsWith(":");
+    }
+  }
+  flushList();
+
+  return out.join(" ").replace(/&lt;/g, "<").replace(/\s+/g, " ").trim();
+}
+
+/** Splits a GFM table row into its raw cell strings. */
 function splitRow(line: string): string[] {
   const inner = line.trim().replace(/^\|/, "").replace(/\|$/, "");
   const cells: string[] = [];
@@ -82,10 +113,77 @@ function tableRowsAfter(markdown: string, headerLine: string): string[][] {
   return rows;
 }
 
+/** Independent first-sentence extractor for exact catalog/summary lead assertions. */
+function firstSentenceOf(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  let depth = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    else if (depth === 0 && (ch === "." || ch === "!" || ch === "?") && clean[i + 1] === " ") {
+      const prefix = clean.slice(0, i + 1);
+      if (!/\b(?:e\.g|i\.e|vs|etc)\.$/i.test(prefix)) return prefix;
+    }
+  }
+  return clean;
+}
+
+/** Independent expected opening clause for an MCP overview summary cell. */
+function expectedToolSummary(description: string): string {
+  const clean = description.replace(/\s+/g, " ").trim();
+  let lead = firstSentenceOf(clean);
+  if (/^(?:start here|note|important)[.!]$/i.test(lead)) {
+    lead = firstSentenceOf(clean.slice(lead.length).trim());
+  }
+  let depth = 0;
+  let colonAt = -1;
+  let semiAt = -1;
+  for (let i = 0; i < lead.length; i++) {
+    const ch = lead[i];
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    else if (depth === 0 && ch === ":" && lead[i + 1] === " " && colonAt === -1) colonAt = i;
+    else if (depth === 0 && ch === ";" && lead[i + 1] === " " && semiAt === -1) semiAt = i;
+  }
+  if (colonAt > 0 && lead.length - colonAt > 40) lead = `${lead.slice(0, colonAt).trim()}.`;
+  else if (lead.length > 140 && semiAt >= 40) lead = `${lead.slice(0, semiAt).trim()}.`;
+  if (lead.length > 140) {
+    let stripped = "";
+    let p = 0;
+    for (const ch of lead) {
+      if (ch === "(") p++;
+      else if (ch === ")" && p > 0) p--;
+      else if (p === 0) stripped += ch;
+    }
+    lead = stripped
+      .replace(/\s{2,}/g, " ")
+      .replace(/\s+([,.;:])/g, "$1")
+      .trim();
+  }
+  return lead;
+}
+
+/** Independent expected catalog lead for a long schema column. */
+function expectedSchemaLead(description: string): string {
+  const lead = firstSentenceOf(description);
+  if (lead.split(/\s+/).length > 35) {
+    let depth = 0;
+    for (let i = 0; i < lead.length; i++) {
+      if (lead[i] === "(") depth++;
+      else if (lead[i] === ")" && depth > 0) depth--;
+      else if (depth === 0 && lead[i] === ":" && lead[i + 1] === " " && lead.length - i > 30) {
+        return `${lead.slice(0, i).trim()}.`;
+      }
+    }
+  }
+  return lead;
+}
+
 /** Independent expected type string computed straight from raw JSON Schema. */
 function expectedType(schema: JsonSchema): string {
   if (schema.const !== undefined) return `\`${JSON.stringify(schema.const)}\``;
-  if (schema.enum) return schema.enum.map((v) => `\`${JSON.stringify(v)}\``).join(" \\| ");
+  if (schema.enum) return schema.enum.map((v) => `\`${JSON.stringify(v)}\``).join(" | ");
   const variants = schema.anyOf ?? schema.oneOf;
   if (variants) return variants.map(expectedType).join(" or ");
   if (schema.type === "array")
@@ -143,12 +241,10 @@ describe("built HTML and smartypants guard", () => {
     expect(astroConfig.markdown?.smartypants).toBe(false);
   });
 
-  it("forbids <details>, hidden content, smart dashes, and curly quotes via jsdom", () => {
+  it("forbids <details>, hidden content, code-frame .sr-only warnings, smart dashes, and curly quotes via jsdom", () => {
     const cleanCli = `<div class="sl-markdown-content">
       <h2><a class="sl-anchor-link"><span class="sr-only">Section titled “hapsu keys”</span></a>hapsu keys</h2>
-      <p>add --project &lt;id&gt; --yes -- -legacy-id --dry-run --allow-non-disposable</p>
-      <p>{"protectedInstances": ["hapsu-prod"]} '{"days": 7}'</p>
-      <p>exactly the pasted map replaces the secret: any key left out of the paste stops working, and passing checks do not prove the paste is complete.</p>
+      <div class="expressive-code"><figure class="frame"><pre><code><div class="ec-line"><div class="code">add --project &lt;id&gt; --yes -- -legacy-id --dry-run --allow-non-disposable</div></div><div class="ec-line"><div class="code">{"protectedInstances": ["hapsu-prod"]} '{"days": 7}'</div></div><div class="ec-line"><div class="code">exactly the pasted map replaces the secret: any key left out of the paste stops working, and passing checks do not prove the paste is complete.</div></div></code></pre></figure></div>
     </div>`;
     const cleanMcp = `<div class="sl-markdown-content">time_basis = 'reset_past' distinct_id_kind IN ('user', 'anonymous', 'unknown')</div>`;
     const cleanSchema = `<div class="sl-markdown-content">source_protocol = 'revenuecat' distinct_id_kind IN ('user', 'anonymous', 'unknown') distinct_id = '$posthog_cookieless'</div>`;
@@ -163,7 +259,7 @@ describe("built HTML and smartypants guard", () => {
       ),
     ).toEqual([]);
 
-    // Finding 7: every hidden/collapsed variant fails DOM validation.
+    // Every hidden/collapsed variant fails DOM validation, including a hidden warning inside a real code frame.
     for (const hiddenHtml of [
       `<details><summary>m</summary><p>text</p></details>`,
       `<details data-open="false"><summary>m</summary><p>text</p></details>`,
@@ -174,10 +270,21 @@ describe("built HTML and smartypants guard", () => {
       `<span class="sr-only">secret</span>`,
     ]) {
       const problems = builtReferenceHtmlProblems(
-        new Map([["cli", cleanCli.replace("</div>", `${hiddenHtml}</div>`)]]),
+        new Map([
+          ["cli", cleanCli.replace("</div>\n    </div>", `${hiddenHtml}</div>\n    </div>`)],
+        ]),
       );
       expect(problems.length, hiddenHtml).toBeGreaterThan(0);
     }
+
+    // Finding 5: an `.sr-only` warning line inside a real `.expressive-code` code frame fails.
+    const hiddenCodeLine = cleanCli.replace(
+      "</code>",
+      `<div class="ec-line"><div class="code"><span class="sr-only">Deletion cannot be undone.</span></div></div></code>`,
+    );
+    expect(builtReferenceHtmlProblems(new Map([["cli", hiddenCodeLine]]))).toContain(
+      "cli: unexpected .sr-only element in reference body",
+    );
 
     const mutated = cleanCli
       .replace("--dry-run", "\u2013dry-run")
@@ -293,14 +400,13 @@ describe("renderToolsPage", () => {
     expect(formatToolDescription("One. Two. Three.")).toEqual(["One.", "", "- Two.", "- Three."]);
   });
 
-  it("matches live ToolRegistry(ALL_TOOLS).list() cell-by-cell with zero unchecked intro claims", () => {
+  it("matches live ToolRegistry(ALL_TOOLS).list() cell-by-cell with exact operators, case, negation and summaries", () => {
     const tools = new ToolRegistry(ALL_TOOLS).list();
     const committed = readFileSync(
       new URL("../src/content/docs/reference/mcp-tools.md", import.meta.url),
       "utf8",
     );
 
-    // Finding 4: only the schema-derived unknown-fields rule sits above the overview table.
     const intro = committed
       .slice(committed.indexOf("-->") + 3, committed.indexOf("| Tool | What it does |"))
       .trim();
@@ -309,14 +415,12 @@ describe("renderToolsPage", () => {
     );
     expect(intro).toBe(allStrict ? "Unknown input fields are rejected." : "");
 
-    // Overview table matches exact tool count and every cell per tool.
     const overviewRows = tableRowsAfter(
       committed,
       "| Tool | What it does | Required input | Cache | MCP Apps view |",
     );
     expect(overviewRows).toHaveLength(tools.length);
 
-    // Finding 4 (round 1): get_status keeps all three predicates on the shared time-window bullet.
     const statusSection = sectionOf(committed, "## get_status");
     const qualifierLine = statusSection
       .split("\n")
@@ -350,23 +454,16 @@ describe("renderToolsPage", () => {
       const reqCell = req.length > 0 ? req.map((r) => `\`${r}\``).join(", ") : "—";
       const viewCell = tool.ui?.view ? `\`${tool.ui.view}\`` : "—";
 
-      // Check every cell of the overview row.
-      const ov = overviewRows[idx];
-      expect(ov?.[0]).toBe(`[\`${tool.name}\`](/hapsu/reference/mcp-tools/#${tool.name})`);
-      expect(ov?.[1]?.length).toBeGreaterThan(0);
-      // Summary tokens must come from tool.description in order.
-      let pos = 0;
-      const descToks = tokens(tool.description);
-      for (const t of tokens(ov?.[1] ?? "")) {
-        const hit = descToks.indexOf(t, pos);
-        expect(hit, `${tool.name} summary token "${t}"`).toBeGreaterThanOrEqual(0);
-        pos = hit + 1;
-      }
-      expect(ov?.[2]).toBe(reqCell);
-      expect(ov?.[3]).toBe(ttl);
-      expect(ov?.[4]).toBe(viewCell);
+      // Finding 2 & 4: compare decoded overview cells directly to raw source values by equality.
+      const ov = (overviewRows[idx] ?? []).map(decodeMdCell);
+      expect(ov, `${tool.name} overview row`).toEqual([
+        `[\`${tool.name}\`](/hapsu/reference/mcp-tools/#${tool.name})`,
+        expectedToolSummary(tool.description),
+        reqCell,
+        ttl,
+        viewCell,
+      ]);
 
-      // Check tool section metadata strip and exact description tokens.
       const section = sectionOf(committed, `## ${tool.name}`);
       const flatProps = flattenSchema(schema);
       const expectedMeta = [
@@ -380,15 +477,17 @@ describe("renderToolsPage", () => {
       ].join(" · ");
       expect(section.split("\n")[2], `${tool.name} metadata line`).toBe(expectedMeta);
 
+      // Finding 2: exact string equality preserving operators (>=, <, ≤), negation, and case.
       const paramsAt = section.indexOf("\n### Parameters\n");
       const descBlock = (paramsAt === -1 ? section : section.slice(0, paramsAt))
         .split("\n")
         .slice(3)
-        .filter((l) => l.trim() !== "**Details:**")
         .join("\n");
-      expect(tokens(descBlock), `${tool.name} exact description tokens`).toEqual(descToks);
+      expect(reconstructProse(descBlock, ", "), `${tool.name} exact description`).toBe(
+        tool.description.replace(/\s+/g, " ").trim(),
+      );
 
-      // Check every parameter row cell-by-cell (type, enum, required, default, description + exact bounds).
+      // Finding 4: decode parameter cells independently and compare directly to raw schema values.
       if (flatProps.length === 0) {
         expect(paramsAt).toBe(-1);
         continue;
@@ -399,11 +498,11 @@ describe("renderToolsPage", () => {
       );
       expect(paramRows, `${tool.name} parameter count`).toHaveLength(flatProps.length);
       for (const [pIdx, [full, prop, isReq]] of flatProps.entries()) {
-        const row = paramRows[pIdx];
+        const decodedRow = (paramRows[pIdx] ?? []).map(decodeMdCell);
         const desc = prop.description ?? "";
         const b = expectedBounds(prop, !expectedRangeMentioned(desc, prop.minimum, prop.maximum));
-        const expectedDesc = cell([desc, b ? `(${b})` : ""].filter(Boolean).join(" "));
-        expect(row, `${tool.name}.${full}`).toEqual([
+        const expectedDesc = [desc, b ? `(${b})` : ""].filter(Boolean).join(" ").trim();
+        expect(decodedRow, `${tool.name}.${full}`).toEqual([
           `\`${full}\``,
           expectedType(prop),
           isReq ? "**yes**" : "no",
@@ -442,7 +541,7 @@ describe("CLI page", () => {
     expect(page).toContain("## hapsu auth\n\n```text\nUsage: hapsu auth\n```");
   });
 
-  it("matches raw hapsu --help and hapsu help <cmd> byte-for-byte with an independent command list", async () => {
+  it("matches raw hapsu --help and hapsu help <cmd> byte-for-byte with one explicit version exception", async () => {
     (globalThis as { HAPSU_VERSION?: string }).HAPSU_VERSION = "0.0.0";
     const { main, mainHelp } = await import("../../packages/cli/src/main.ts");
     const rawOverview = mainHelp();
@@ -451,7 +550,6 @@ describe("CLI page", () => {
       "utf8",
     );
 
-    // Independently parse commands and summaries from raw mainHelp() (not generator's commandNames).
     const cmdLines = (rawOverview.split("\nCommands:\n")[1]?.split("\n\n")[0] ?? "")
       .split("\n")
       .map((line) => /^\s{2}(\S+)\s+(.+)$/.exec(line))
@@ -459,25 +557,32 @@ describe("CLI page", () => {
       .map((m) => ({ name: m[1] ?? "", summary: (m[2] ?? "").trim() }));
     expect(cmdLines.length).toBeGreaterThan(0);
 
-    // No hand-written prose between notice comment and command summary table.
     const intro = committed
       .slice(committed.indexOf("-->") + 3, committed.indexOf("| Command | Purpose |"))
       .trim();
     expect(intro).toBe("");
 
-    // Exact summary table match.
-    const summaryRows = tableRowsAfter(committed, "| Command | Purpose |");
+    // Finding 4: compare decoded summary cells directly against raw mainHelp() summaries.
+    const summaryRows = tableRowsAfter(committed, "| Command | Purpose |").map((r) =>
+      r.map(decodeMdCell),
+    );
     expect(summaryRows).toEqual(
-      cmdLines.map((c) => [`[\`hapsu ${c.name}\`](#hapsu-${c.name})`, cell(c.summary)]),
+      cmdLines.map((c) => [`[\`hapsu ${c.name}\`](#hapsu-${c.name})`, c.summary]),
     );
 
-    // Exact verbatim overview block match.
-    const expectedOverview = rawOverview.replace(/^hapsu \S+: /, "hapsu: ").trimEnd();
+    // Finding 1 (explicit named exception): the sole allowed difference from raw `hapsu --help` is
+    // omitting the release version token on line 0 (`hapsu <ver>: ` -> `hapsu: `) to avoid release churn.
     const preCommands = committed.slice(0, committed.indexOf("\n## hapsu "));
-    const overviewFence = /```text\n([\s\S]*?)\n```/.exec(preCommands)?.[1];
-    expect(overviewFence).toBe(expectedOverview);
+    const overviewFence = /```text\n([\s\S]*?)\n```/.exec(preCommands)?.[1] ?? "";
+    const [actualFirstLine, ...actualRestLines] = overviewFence.split("\n");
+    const [rawFirstLine = "", ...rawRestLines] = rawOverview.trimEnd().split("\n");
+    expect(actualFirstLine, "explicit exception: overview line 0 omits release version token").toBe(
+      rawFirstLine.replace(/^hapsu 0\.0\.0: /, "hapsu: "),
+    );
+    expect(actualRestLines, "all remaining overview lines must match byte-for-byte").toEqual(
+      rawRestLines,
+    );
 
-    // Exact heading set and byte-for-byte `hapsu help <cmd>` match per command.
     const h2Headings = [...committed.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     expect(h2Headings).toEqual(cmdLines.map((c) => `hapsu ${c.name}`));
 
@@ -597,13 +702,12 @@ describe("renderSchemaPage", () => {
     ]);
   });
 
-  it("matches raw packages/schema/tables/*.json cell-by-cell for catalogs, details, examples, enums and paths", () => {
+  it("matches raw packages/schema/tables/*.json cell-by-cell without calling production cell()", () => {
     const committed = readFileSync(
       new URL("../src/content/docs/reference/schema.md", import.meta.url),
       "utf8",
     );
 
-    // Finding 3: intro contains only the source-derived table links (no false get_schema parity claim).
     const intro = committed
       .slice(committed.indexOf("-->") + 3, committed.indexOf("## `events` table"))
       .trim();
@@ -631,7 +735,9 @@ describe("renderSchemaPage", () => {
       if (entries.every(([, v]) => v === "added by Hapsu")) {
         return `Added by Hapsu (${entries.map(([k]) => k).join(", ")})`;
       }
-      return entries.map(([k, v]) => `**${k}:** ${cell(v)}`).join("<br>");
+      return entries
+        .map(([k, v]) => `**${k}:** ${v.replace(/\s*\n\s*/g, " ").trim()}`)
+        .join("<br>");
     };
 
     for (const tableName of ["events", "identity_edges"]) {
@@ -643,7 +749,9 @@ describe("renderSchemaPage", () => {
       ) as SchemaTable;
 
       const tableSection = sectionOf(committed, `## \`${tableName}\` table`);
-      expect(tableSection.split("\n")[2]).toBe(cell(json.description));
+      expect(decodeMdCell(tableSection.split("\n")[2] ?? "")).toBe(
+        json.description.replace(/\s+/g, " ").trim(),
+      );
 
       const allFields: [SchemaField, boolean][] = [
         ...json.systemColumns.map((f): [SchemaField, boolean] => [f, true]),
@@ -657,12 +765,12 @@ describe("renderSchemaPage", () => {
       expect(catalogRows, `${tableName} column count`).toHaveLength(allFields.length);
 
       for (const [idx, [field, isSystem]] of allFields.entries()) {
-        const row = catalogRows[idx];
+        const decoded = (catalogRows[idx] ?? []).map(decodeMdCell);
         const expectedCol = `\`${field.name}\`${isSystem ? " *(system)*" : ""}`;
         const expectedNull = field.required ? "`NOT NULL`" : "`NULL`";
-        expect(row?.[0], `${tableName}.${field.name} name`).toBe(expectedCol);
-        expect(row?.[1], `${tableName}.${field.name} type`).toBe(`\`${field.type}\``);
-        expect(row?.[2], `${tableName}.${field.name} null`).toBe(expectedNull);
+        expect(decoded[0], `${tableName}.${field.name} name`).toBe(expectedCol);
+        expect(decoded[1], `${tableName}.${field.name} type`).toBe(`\`${field.type}\``);
+        expect(decoded[2], `${tableName}.${field.name} null`).toBe(expectedNull);
 
         const enumPrefix = field.enum ? `${field.enum.map((v) => `\`${v}\``).join(" / ")}. ` : "";
         const valLink = field.enumDescriptions
@@ -671,31 +779,17 @@ describe("renderSchemaPage", () => {
         const pathLink = field.paths
           ? `[Paths](/hapsu/reference/schema/#${tableName}${field.name}-paths)`
           : "";
+        const detailLink = `[Details](/hapsu/reference/schema/#${tableName}${field.name})`;
 
-        if (
-          (row?.[3] ?? "").includes(`[Details](/hapsu/reference/schema/#${tableName}${field.name})`)
-        ) {
-          const detailLink = `[Details](/hapsu/reference/schema/#${tableName}${field.name})`;
+        if ((decoded[3] ?? "").includes(detailLink)) {
+          // Finding 3: exact equality on complete intended source lead (including distinct_id).
           const expectedLinks = [detailLink, valLink, pathLink].filter(Boolean).join(" · ");
-          expect(row?.[3], `${tableName}.${field.name} links`).toContain(expectedLinks);
-          const leadPart = (row?.[3] ?? "")
-            .slice(0, (row?.[3] ?? "").indexOf(expectedLinks))
-            .trim();
-          expect(leadPart.startsWith(enumPrefix), `${tableName}.${field.name} enum prefix`).toBe(
-            true,
+          expect(decoded[3], `${tableName}.${field.name} catalog lead`).toBe(
+            `${enumPrefix}${expectedSchemaLead(field.description)} ${expectedLinks}`,
           );
-          const leadBody = leadPart.slice(enumPrefix.length).trim();
-          expect(leadBody.length, `${tableName}.${field.name} lead non-empty`).toBeGreaterThan(10);
-          // Catalog lead must be an exact opening prefix of raw field.description (up to trailing period).
-          const leadPrefix = leadBody.replace(/\.$/, "");
-          expect(
-            cell(field.description).startsWith(leadPrefix),
-            `${tableName}.${field.name} catalog lead must start raw description`,
-          ).toBe(true);
 
-          // Detail section: metadata, full description tokens, and exact example value.
           const detailSection = sectionOf(tableSection, `#### \`${tableName}.${field.name}\``);
-          const metaLine = detailSection.split("\n")[2] ?? "";
+          const detailLines = detailSection.split("\n");
           const lim = expectedLimits(field);
           const expectedMeta = [
             `\`${field.type}\``,
@@ -709,8 +803,19 @@ describe("renderSchemaPage", () => {
               ? [`[Documented paths](/hapsu/reference/schema/#${tableName}${field.name}-paths)`]
               : []),
           ].join(" · ");
-          expect(metaLine, `${tableName}.${field.name} detail metadata`).toBe(expectedMeta);
+          expect(detailLines[2], `${tableName}.${field.name} detail metadata`).toBe(expectedMeta);
 
+          // Finding 3: assert exact repeated `**Allowed values:**` line in detail blocks.
+          const allowedLines = detailLines.filter((l) => l.startsWith("**Allowed values:**"));
+          if (field.enum) {
+            expect(allowedLines, `${tableName}.${field.name} allowed values`).toEqual([
+              `**Allowed values:** ${field.enum.map((v) => `\`${v}\``).join(" / ")}`,
+            ]);
+          } else {
+            expect(allowedLines).toEqual([]);
+          }
+
+          // Exact prose reconstruction (preserving operators, negation, and case).
           const bodyBeforeExample =
             detailSection
               .split("\n**Example:**")[0]
@@ -718,9 +823,10 @@ describe("renderSchemaPage", () => {
               .slice(3)
               .filter((l) => !l.startsWith("**Allowed values:**"))
               .join("\n") ?? "";
-          expect(tokens(bodyBeforeExample), `${tableName}.${field.name} full desc`).toEqual(
-            tokens(field.description),
-          );
+          expect(
+            reconstructProse(bodyBeforeExample, "; "),
+            `${tableName}.${field.name} full desc`,
+          ).toBe(field.description.replace(/\s+/g, " ").trim());
 
           if (field.example !== undefined && field.example !== null) {
             if (typeof field.example === "object") {
@@ -743,16 +849,22 @@ describe("renderSchemaPage", () => {
           const suffix = extra.length > 0 ? ` (${extra.join("; ")})` : "";
           const links = [valLink, pathLink].filter(Boolean).join(" · ");
           const expectedCell =
-            cell(`${enumPrefix}${field.description}${suffix}`) + (links ? ` ${links}` : "");
-          expect(row?.[3], `${tableName}.${field.name} catalog cell`).toBe(expectedCell);
+            `${enumPrefix}${field.description.replace(/\s+/g, " ").trim()}${suffix}` +
+            (links ? ` ${links}` : "");
+          expect(decoded[3], `${tableName}.${field.name} catalog cell`).toBe(expectedCell);
         }
 
         if (field.enumDescriptions) {
           const enumSection = sectionOf(tableSection, `### \`${tableName}.${field.name}\` values`);
-          const enumRows = tableRowsAfter(enumSection, "| Value | Meaning |");
+          const enumRows = tableRowsAfter(enumSection, "| Value | Meaning |").map((r) =>
+            r.map(decodeMdCell),
+          );
           const expectedVals = field.enum ?? Object.keys(field.enumDescriptions);
           expect(enumRows).toEqual(
-            expectedVals.map((v) => [`\`${v}\``, cell(field.enumDescriptions?.[v] ?? "")]),
+            expectedVals.map((v) => [
+              `\`${v}\``,
+              (field.enumDescriptions?.[v] ?? "").replace(/\s+/g, " ").trim(),
+            ]),
           );
         }
 
@@ -761,7 +873,7 @@ describe("renderSchemaPage", () => {
           const pathRows = tableRowsAfter(
             pathsSection,
             "| Path | Type | Personal data | Mapped from | Description |",
-          );
+          ).map((r) => r.map(decodeMdCell));
           expect(pathRows).toEqual(
             field.paths.map((p) => {
               const pii = p.pii ?? field.pii;
@@ -770,7 +882,7 @@ describe("renderSchemaPage", () => {
                 `\`${p.type}\``,
                 pii ? `\`${pii}\`` : "—",
                 expectedPathSources(p),
-                cell(p.description),
+                p.description.replace(/\s+/g, " ").trim(),
               ];
             }),
           );
