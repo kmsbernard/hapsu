@@ -21,7 +21,8 @@ Follow these four steps in order so no events are lost and no user actions are d
          │             (+ connect RevenueCat webhook if applicable)
          ▼
 3. Repeat imports      Re-run hapsu import <source> --name <instance> --yes while old
-         │             mobile builds still send to the old provider (watermark picks up new days)
+         │             mobile builds still send to the old provider (watermark picks up new days;
+         │             for Mixpanel events-only runs, pass --no-profiles on every rerun)
          ▼
 4. Verify & clean up   Wait >= 48 h after your cutoff UTC day, run final import + --verify,
                        run --cleanup-secret, and revoke the vendor credential
@@ -54,6 +55,7 @@ today(UTC) - retention_days  <=  day(__ingest_ts)  <=  eligible_through(now)
 - **Unchanged chunks are skipped:** `hapsu-jobs` keeps a durable R2 import ledger, so re-running an unchanged window adds zero rows.
 - **Changed days drop already-stored IDs:** if a day is re-exported with late-arriving rows or repeated records, the loader drops every row whose `event_id` the project already stores on that receive day (first stored copy wins).
 - **Per-day scope limit:** deduplication checks each receive day independently. If an upstream export moves the same `event_id` to a different receive day between runs, it can appear once on each day (full-window `COUNT(DISTINCT event_id)` still counts it once; `--verify` checks per day and does not catch cross-day moves).
+- **Pre-existing duplicates from earlier prereleases:** same-day duplicate rows already stored by earlier prereleases (before same-day deduplication shipped) are **not** removed by reruns. They continue to fail `--verify` on those days and remain until dropped by the 365-day TTL job.
 
 ## GDPR deletions during migration
 

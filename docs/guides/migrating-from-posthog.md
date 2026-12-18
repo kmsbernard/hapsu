@@ -105,11 +105,11 @@ Once traffic from old builds is negligible (an incremental run with 0 rows notes
 - **Pass criteria:** zero lost exported rows (`missing_in_hapsu = 0`), every difference from PostHog explained by counted discards/rejections or PostHog's own File Download Batch Export omissions (`<= 2%`), no query truncation, and no imported `event_id` stored twice on the same day.
 - **PostHog export omissions (`exportOmissions`):** on windows older than ~3 days, PostHog's `file_download_batch_exports` drops mobile events delivered > 7 days offline (typically ~0.3–0.44% of events). `--verify` reports the exact share and passes when `<= 2%` and `missing_in_hapsu = 0`; larger gaps fail.
 - **Surpluses (`surpluses`):** extra rows in Hapsu (for example live traffic already written to that day) are reported without failing.
-- **Mismatches:** exits `1` and prints differing `(day, event_name)` rows. Re-run that range with `--from` / `--to` (and a larger `--export-lookback-days` on `source_export_mismatch`), then re-run `--verify`.
+- **Mismatches:** exits `1` and prints differing `(day, event_name)` rows. For `missing_in_hapsu` or `source_export_mismatch`, re-run that range with `--from` / `--to` (and a larger `--export-lookback-days` on `source_export_mismatch`), then re-run `--verify`. Pre-existing same-day duplicates stored by earlier prereleases cannot be repaired by re-running — they remain until dropped by weekly TTL.
 
 ## Known limits
 
-- Live rehearsals have tested batches up to ~884,000 exported rows (~1.2M cap not yet exercised live) and windows up to 6,257 persons; larger batches have not been run live.
+- Live rehearsals loaded up to 883,945 exported events in a 5-day window (up to 6,257 persons). Batches above ~1.22 million **streamed rows** and windows with more than 6,257 persons have not been tested live (there is no enforced row-count cutoff).
 - Imported rows bypass `hapsu-ingest` and Pipelines (direct ZSTD Parquet writes), so write-key quotas do not apply and no Pipelines sink bytes are billed.
 
 <details>

@@ -1,6 +1,6 @@
 # Quick start
 
-Deploy Hapsu into your Cloudflare account and query your first event in about **5 minutes**.
+Deploy Hapsu into your Cloudflare account (about **5 minutes** to provision; roughly **10 minutes** end-to-end including prerequisites, ~2 minutes of ingestion lag, and your first agent query).
 
 ## Prerequisites
 
@@ -32,7 +32,7 @@ In an interactive terminal, `hapsu init` guides you through every step:
 1. Checks prerequisites. If Workers Paid, R2, or `workers.dev` is missing, it opens the exact Cloudflare Dashboard page (or registers `workers.dev` via API), waits for activation, and continues.
 2. Opens pre-filled Cloudflare Dashboard links for the required API tokens, reads each pasted token without echo, and verifies permissions read-only before creating anything.
 3. Prompts for an instance label (such as `demo` → `hapsu-demo`) and confirms the plan before provisioning.
-4. Saves **only your deploy token** in your OS keychain (macOS Keychain, Windows Credential Manager, or Linux Secret Service) so later commands work without re-exporting tokens. Manage it with `hapsu auth status`, `hapsu auth login`, and `hapsu auth logout`.
+4. Offers to save a freshly pasted deploy token in your OS keychain (macOS Keychain, Windows Credential Manager, or Linux Secret Service) so later commands work without re-exporting tokens. You can decline, and tokens provided through environment variables are never saved by the wizard. Manage stored credentials with `hapsu auth status`, `hapsu auth login`, and `hapsu auth logout`.
 
 `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally. For CI, headless servers, or manual token setup, see [Manual & CI setup](#manual-and-ci-setup).
 
@@ -53,7 +53,7 @@ When provisioning finishes, save the output:
 - **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
 - **Write key** (`<WRITE_KEY>`, prefixed `hk_...`). Write keys ship in client apps and are not secret; anyone with Workers read access on your account can view them. List them again anytime with `hapsu keys list --name <instance>`.
 - **MCP token** (`<MCP_TOKEN>`). **Shown once only.** Save it in your secret manager immediately. Hapsu keeps no local copy and the Worker cannot read the secret back. If you lose it, issue a replacement with `hapsu mcp-token rotate --name <instance>` (see [Credential rotation](./operations.md#3-credential-rotation-runbook)).
-- **Copy-paste snippets** for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor. Reprint them anytime with `hapsu snippets --name <instance>` (the MCP token appears as `<MCP_TOKEN>`).
+- **Copy-paste snippets** for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor. Reprint them anytime with `hapsu snippets --name <instance>` (pass `--key <key_id>` when the instance has more than one write key; the MCP token always appears as `<MCP_TOKEN>`).
 
 ## Send a test event (optional)
 
@@ -92,7 +92,7 @@ Next, [connect your agent](#connect-your-agent) to run your first query.
 
 `<instance>-mcp` serves a stateless Streamable HTTP MCP endpoint at `/mcp`. Every route except `GET /healthz` requires authentication.
 
-Use the **`<MCP_URL>`** (`https://<mcp-host>/mcp`) and **`<MCP_TOKEN>`** printed by `hapsu init`. If you need the URL again, run `hapsu snippets --name <instance>`. If you lost the token, run `hapsu mcp-token rotate --name <instance>`.
+Use the **`<MCP_URL>`** (`https://<mcp-host>/mcp`) and **`<MCP_TOKEN>`** printed by `hapsu init`. To reprint the URL, run `hapsu snippets --name <instance>` (add `--key <key_id>` if the instance has multiple write keys). If you lost the token, run `hapsu mcp-token rotate --name <instance>`.
 
 ### Claude Code
 
@@ -179,20 +179,7 @@ hapsu tool call get_status --pretty
 hapsu tool call list_events '{"days": 1}' --pretty
 ```
 
-Sample output of `hapsu tool call get_status --pretty`:
-
-```json
-{
-  "ok": true,
-  "data": {
-    "tables": {
-      "events": { "approx_rows": 2, "latest_ingest_ts": "2026-12-18T10:02:14Z", "lag_seconds": 95 },
-      "identity_edges": { "approx_rows": 1, "latest_ingest_ts": "2026-12-18T10:02:14Z", "lag_seconds": 95 }
-    },
-    "retention_days": 365
-  }
-}
-```
+With `--pretty`, `get_status` prints a 2-row table (`events` and `identity_edges`) showing `approx_rows`, `oldest_ingest_ts`, `latest_ingest_ts`, and `latest_received_at`, followed by `(2 rows)`, a `data:` JSON block (with `freshness.<table_name>.ingest_lag_seconds` and `retention.ttl_days`), any `warning` or `note` lines, and the executed `query:` stats and SQL. Omit `--pretty` to print the raw JSON response envelope.
 
 ### Next steps
 
@@ -235,11 +222,11 @@ Hapsu separates tokens by blast radius. Tokens are never passed as CLI flags and
 
 | Variable | Needed for | Stored in Workers? | Where to create |
 |---|---|---|---|
-| `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | All CLI commands | No | Account API Tokens → Custom Token |
+| `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `init`, `upgrade`, `status`, `keys`, `mcp-token`, `snippets`, `quota`, `instances`, `webhook`, `import`, `teardown` (not offline `get_schema`, SQL calls using `BASIN_SQL_TOKEN`, or `queue-delete-user` using R2 S3 keys) | No | Account API Tokens → Custom Token |
 | `HAPSU_DATA_TOKEN` | `init` (unless `--single-token`) | Yes (sinks, catalog maintenance, `hapsu-jobs`) | R2 Object Storage → Manage R2 API Tokens → Account API Token |
 | `HAPSU_SQL_TOKEN` | Optional (recommended for production) | Yes (`hapsu-mcp`) | Account API Tokens → Custom Token (defaults to `HAPSU_DATA_TOKEN`) |
 | `HAPSU_ANALYTICS_TOKEN` | Optional (`status` drop metrics) | No | Account API Tokens → Custom Token (defaults to `CLOUDFLARE_API_TOKEN`) |
-| `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Optional (multi-account CI) | No | Account Overview (or pass `--account-id`) |
+| `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Required in non-interactive runs if your token can access more than one account (unless `--account-id` is passed); optional otherwise | No | Account Overview (interactive runs show an account picker) |
 
 **Required permissions:**
 
@@ -297,4 +284,5 @@ For the full list of flags and defaults, see [`hapsu init` in the CLI reference]
 | `--quota-daily` / `--quota-hourly` | `100GB` / `12GB` | Per-write-key UTC byte caps. On an existing instance that `init` does not redeploy, change caps with `hapsu quota set`. |
 | `--ingest-domain` / `--mcp-domain` | off | Attach Custom Domains, wait for public DNS, verify `/healthz`, and disable `workers.dev` (add `--keep-workers-dev` to keep it). |
 | `--access` / `--access-allow <rules>` | off | Protect the MCP Custom Domain with Cloudflare Access (`--access-allow @example.com` adds an email Allow policy). |
+| `--verify-timeout <s>` | `120` | Whole seconds (`0`–`3600`) to wait for deployed URLs to pass verification checks. |
 | `--dry-run` / `--json` / `--yes` | off | Preview, emit JSON on stdout (progress on stderr), or skip prompts. |

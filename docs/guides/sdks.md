@@ -69,7 +69,7 @@ After pointing an SDK at `<INGEST_URL>`, check the full path from device to Iceb
    ```bash
    hapsu status --name <instance> --hours 1
    ```
-   Look for `dropped: 0` on both `events` and `identity_edges` pipelines.
+   Confirm the `Pipeline drops (1h):` line reports `events 0 (...)` and `identity_edges 0 (...)`.
 
 <details>
 <summary>Quick <code>curl</code> smoke tests for each protocol</summary>
@@ -123,7 +123,7 @@ Pin your SDKs to the contract-tested versions below.
 | **Mixpanel** | Web | `mixpanel-browser` | recorded with `2.87.0` | Batched and unbatched transports, including `sendBeacon`; no `sent_at` or `session_id`. |
 | **Mixpanel** | Python server | `mixpanel` | `5.x` (tested `5.6.0`) | Bare `api_host` over HTTPS; `alias()` and `import_data()` unsupported. |
 
-- **Web SDK verification scope:** `@segment/analytics-next`, `posthog-js`, and `mixpanel-browser` were verified via Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact wire requests. Direct browser-to-deployed-Worker E2E and physical mobile browser tests have not run yet.
+- **Web SDK verification scope:** ordinary journeys for `@segment/analytics-next` (`1.84.4`), `posthog-js` (`1.462.0`), and `mixpanel-browser` (`2.87.0`) were verified via Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact wire requests. Cookieless and no-persistence browser modes were recorded separately on Desktop Chromium only using `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`. Direct browser-to-deployed-Worker E2E and physical mobile browser tests have not run yet.
 - **Additional Segment SDKs:** `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` post to `POST /v1/import`, which Hapsu serves as an alias of `POST /v1/batch`. These SDKs are accepted but not verified by live recording in v0.
 - **Standalone Mixpanel native apps:** standalone `mixpanel-swift` and `mixpanel-android` apps are supported under the same contract as Mixpanel React Native native mode.
 
@@ -441,7 +441,7 @@ Hapsu classifies each event as a client, server, or unknown sender to decide whe
 
 ### Modes that keep no visitor ID
 
-Browser SDKs can run without persistent storage. Hapsu handles the two patterns differently:
+Browser SDKs can run without persistent storage (recorded on Desktop Chromium with `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`). Hapsu handles the two patterns differently:
 
 1. **Memory-only random IDs (new ID per page load):** `posthog-js` `persistence: 'memory'`, Segment `disableClientPersistence: true`, and Mixpanel `disable_persistence: true` send a fresh random ID on each page load. Because nothing in the payload marks persistence as disabled, Hapsu stores them as ordinary `anonymous` IDs — unique-visitor counts approach page views, and multi-page visits cannot be linked.
 2. **One ID shared by every visitor (`distinct_id_kind = 'shared'`):**
@@ -538,8 +538,8 @@ Shell errors return `{"error":"<code>"}` with no echoed request content. PostHog
 | `401` | `missing_write_key`, `unknown_write_key` | Missing or revoked key | Dropped (0 retries) | Dropped | Dropped | Dropped |
 | `413` | `body_too_large`, `wire_too_large`, `output_too_large`, `too_many_events` | Over size or batch cap | Dropped | Dropped | Halves batch, drops single oversize | Dropped |
 | `415` | `unsupported_encoding` | Unsupported compression | Dropped | Dropped | Dropped | Dropped |
-| `429` | `rate_limited`, `byte_limited` | Rate limit (`Retry-After: 10`) | Retried across restarts | Re-queued <= 30 min | 3 retries (~3 s), then dropped | 3 retries w/ backoff, then dropped |
-| `429` | `quota_exceeded` | Write-key byte cap (`Retry-After <= 60 s`) | Retried (up to 100 / 12 h) | Re-queued <= 30 min | 3 retries (~3 s), then dropped | 3 retries w/ backoff, then dropped |
+| `429` | `rate_limited`, `byte_limited` | Rate limit (`Retry-After: 10`) | Retried across restarts | Re-queued <= 30 min (`Retry-After` capped at 300 s) | 3 retries (~3 s), then dropped | 3 retries w/ backoff, then dropped |
+| `429` | `quota_exceeded` | Write-key byte cap (`Retry-After <= 60 s`) | Retried (up to 100 / 12 h) | Re-queued <= 30 min (`Retry-After` capped at 300 s) | 3 retries (~3 s), then dropped | 3 retries w/ backoff, then dropped |
 | `503` | `send_failed`, `quota_unavailable`, `config_error` | Pipelines/DO outage or bad config | Retried across restarts | Retried (10 retries / 12 h) | 3 retries (~3 s), then dropped | 3 retries w/ backoff, then dropped |
 | `500` | `internal_error` | Unexpected Worker error | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy |
 
@@ -548,12 +548,14 @@ Shell errors return `{"error":"<code>"}` with no echoed request content. PostHog
 <details>
 <summary>Mixpanel HTTP error &amp; retry matrix</summary>
 
-| Case | Hapsu response | Web `2.87.0` (batched / unbatched) | Python `5.6.0` | RN iOS & Android `4.1.x` | RN JS `4.1.x` |
-|---|---|---|---|---|---|
-| Bad token or body (`malformed_body`, `bad_gzip`) | `200` `{"status":0,"error":"..."}` | Dropped / Dropped | 1 attempt (`MixpanelException`) | Dropped | Dropped |
-| Truncated upload (`read_failed`) | `400` `{"status":0,"error":"read_failed"}` | Dropped / Dropped | 1 attempt (`MixpanelException`) | Retried | Drops 1st record, keeps rest |
-| Over size/batch cap (`413`) | `413` `{"status":0,"error":"..."}` | Halves batch / Dropped | 1 attempt (`MixpanelException`) | Retried | Retried |
-| Rate or quota limit (`429` + `Retry-After`) | `429` `{"status":0,"error":"..."}` | Exponential backoff (ignores `Retry-After`) / No retry | 5 attempts waiting out `Retry-After` (up to ~4 min), then `MixpanelException` | Retried | Retried |
-| Outage (`503` / `500`) | `503` / `500` `{"error":"..."}` | Exponential backoff / No retry | 5 attempts (`retry_limit=4`), then `MixpanelException` | Retried | Retried |
+Mobile/RN retry counts below reflect observations within a 66-second test window and are not indefinite retry guarantees.
+
+| Case | Hapsu response | Web `2.87.0` (batched / unbatched) | Python `5.6.0` | RN iOS `4.1.x` (66 s window) | RN Android `4.1.x` (66 s window) | RN JS `4.1.x` (66 s window) |
+|---|---|---|---|---|---|---|
+| Bad token or body (`malformed_body`, `bad_gzip`) | `200` `{"status":0,"error":"..."}` | Dropped / Dropped | 1 attempt (`MixpanelException`) | Dropped | Dropped | Dropped |
+| Truncated upload (`read_failed`) | `400` `{"status":0,"error":"read_failed"}` | Dropped / Dropped | 1 attempt (`MixpanelException`) | Retried (2 attempts) | Retried (2 attempts) | Drops 1st record, keeps rest |
+| Over size/batch cap (`413`) | `413` `{"status":0,"error":"..."}` | Halves batch / Dropped | 1 attempt (`MixpanelException`) | Retried (2 attempts) | Retried (2 attempts) | Retried (32 attempts) |
+| Rate or quota limit (`429` + `Retry-After`) | `429` `{"status":0,"error":"..."}` | Exponential backoff (ignores `Retry-After`) / No retry | 5 attempts waiting out `Retry-After` (up to ~4 min), then `MixpanelException` | Retried (2 attempts) | Retried (2 attempts) | Retried (32 attempts) |
+| Outage (`503` / `500`) | `503` / `500` `{"error":"..."}` | Exponential backoff / No retry | 5 attempts (`retry_limit=4`), then `MixpanelException` | Retried (2 attempts) | Retried (6 attempts) | Retried (32 attempts) |
 
 </details>

@@ -234,7 +234,7 @@ Rotate credentials without downtime using the procedures below. Never commit tok
 
 ### Ingest write keys (`INGEST_WRITE_KEYS`)
 
-`INGEST_WRITE_KEYS` is a plain-text Worker variable (`{"<write-key>": "<project-id>"}`). Each `hapsu keys` call updates settings without redeploying, and new isolates use the new map within seconds. Run only one `hapsu keys` or `hapsu init` command at a time per instance (concurrent writes are not detected and the later write can overwrite the earlier one).
+`INGEST_WRITE_KEYS` is a plain-text Worker variable (`{"<write-key>": "<project-id>"}`). Each `hapsu keys` call updates settings without redeploying, and new isolates use the new map within seconds. Run only one `hapsu keys` or `hapsu init` command at a time per instance (concurrent writes are not detected and the later write can overwrite the earlier one). If a command reports that the settings write failed, check `hapsu keys list --name <instance>` before retrying.
 
 1. Add a new key for the same project (existing keys stay active):
    ```bash
@@ -252,7 +252,7 @@ Rotate credentials without downtime using the procedures below. Never commit tok
 
 Each webhook source uses a JSON-array Worker secret (such as `INGEST_WEBHOOK_REVENUECAT`, holding `[{"project":"...","token":"...","signing_secret":"..."}]`).
 
-- **Zero-downtime token rotation:** write both old and new entries with `npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
+- **Zero-downtime token rotation:** Worker secrets cannot be read back, so keep the token and signing secret printed by `hapsu webhook add` in a secret manager. To rotate without downtime, write both old and new entries with `npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
 - **HMAC signing secret rotation:** RevenueCat invalidates the previous signing secret immediately; deliveries return `401` until you update `INGEST_WEBHOOK_REVENUECAT`, and RevenueCat retries recover them (up to ~80 minutes).
 
 ### MCP bearer tokens (`MCP_AUTH_TOKENS`)
@@ -291,7 +291,7 @@ Use these steps **only** when `HAPSU_SQL_TOKEN` was set separately at init. If y
    ```bash
    npx wrangler secret put BASIN_SQL_TOKEN --name <instance>-mcp
    ```
-3. Verify with `hapsu tool call get_status`, then revoke the old token.
+3. Verify through the **remote MCP endpoint** with an uncached query (such as `run_sql` via your MCP client — not `hapsu tool call`, which queries Basin SQL directly using local credentials and bypasses `<instance>-mcp`), then revoke the old token.
 
 ### 4. R2 Data / Catalog Token (`HAPSU_DATA_TOKEN`) — Multi-Location Update
 
@@ -346,7 +346,7 @@ No `hapsu` command replaces this token (`hapsu init` and `hapsu upgrade` leave e
    # Expected: "outdated": false, new sink version, "status": "running"
    ```
 6. **Repeat step 5 for `identity_edges`** using `<identity-edges-sink-id>` and `<identity-edges-pipeline-id>`.
-7. **Optional check before revoking:** `GET .../pipelines/v1/pipelines/<pipeline-id>` should show `"outdated": false` on both pipelines.
+7. **Optional check before revoking (not part of the verified run):** `GET .../pipelines/v1/pipelines/<pipeline-id>` should show `"outdated": false` on both pipelines. The verified run checked `"outdated": false` only in the `update_tables` responses, and checks made while the old token is still valid cannot catch a missed location (step 9 does).
 8. **Revoke or delete the old token** in Cloudflare Dashboard.
 9. **Verify with the new token alone** (missed locations fail only after step 8):
    - `hapsu status --name <instance>` — Pipelines drops stay `0` (note: counts cover the last 24 hours, so earlier drops still appear).
@@ -393,19 +393,13 @@ hapsu status --name <instance> --hours 168    # up to 720 hours (30 days)
 hapsu status --name <instance> --json
 ```
 
-Sample output:
+What `hapsu status` prints:
 
-```text
-Instance    hapsu-prod (complete)
-Version     deployed 0.1.0-rc.6, CLI 0.1.0-rc.6
-Domains     ingest: https://events.example.com (ok) · mcp: https://mcp.example.com/mcp (Access-protected)
-Webhooks    revenuecat
-Import      idle · watermark 2026-12-15
-Drops (24h) events: 0 · identity_edges: 0
-```
-
-- **Import status:** shows live batch progress while a PostHog or Mixpanel import is running, the watermark day when idle, and a reminder if `POSTHOG_API_KEY` or `MIXPANEL_SERVICE_ACCOUNT` is still stored on `<instance>-jobs`.
-- **Pipelines drop metrics:** Cloudflare samples GraphQL drop counts, so they are estimates and may read `0` at very low volume. If your token lacks `Account Analytics Read`, `hapsu status` prints `unavailable`.
+- A resource table covering the R2 bucket, Basin Catalog, streams, sinks, pipelines, all three Workers (with attached Custom Domains, Access status, and configured webhook names), and the `import` row (showing live batch progress while running or `<status> (watermark YYYY-MM-DD)` when idle).
+- `Ingest URL` and `MCP URL` lines, plus `Version     deployed <version>, CLI <version>` so version mismatches stand out (`deployed unknown` on older instances until `hapsu upgrade` runs).
+- An `Import key` reminder line whenever temporary `POSTHOG_API_KEY` or `MIXPANEL_SERVICE_ACCOUNT` is still stored on `<instance>-jobs`.
+- `Pipeline drops (24h): events 0 (records_in ..., decode_errors ...); identity_edges 0 (records_in ..., decode_errors ...)` followed by Cloudflare's sampling note (counts are sampled estimates and may read `0` at low volume; shows `unavailable` if your token lacks `Account Analytics Read`).
+- `Config: complete` (or `incomplete` with guidance if any resource or ownership marker has an issue).
 
 ### Runtime signals
 
@@ -444,7 +438,7 @@ Common causes: ~2-minute ingestion lag, a `__ingest_ts` window that missed the w
 
 1. Wait ~2 minutes and call `get_status` to check `latest_ingest_ts` and quarantine counters.
 2. Run `npx wrangler tail <instance>-ingest` and look for `ingest.quarantine_sample`.
-3. Run `hapsu status --name <instance>` to confirm `dropped: 0`.
+3. Run `hapsu status --name <instance>` to confirm the `Pipeline drops (24h):` line reports `events 0` and `identity_edges 0`.
 4. Call `list_projects` to see which `project_id`s have stored events.
 
 ### SDK gets `404 {"error":"not_found"}` or events never arrive

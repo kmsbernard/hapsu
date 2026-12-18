@@ -36,9 +36,9 @@ This page covers IP and geolocation defaults, PII hygiene, Worker isolation boun
 | Mixpanel profile imports | `hapsu import mixpanel` imports profiles into `traits` by default (usually names/emails); `$ip`, `ip`, `$ios_devices`, `$android_devices` are always stripped. Pass `--no-profiles` to import events only. |
 | Credential stripping | Body `writeKey`, `api_key`, `token`, and `$token` are stripped before normalization; logs record only a non-secret `key_id` hash prefix. |
 | Quarantine logs | `ingest.quarantine_sample` logs only `(stage, stream, reason)`, schema column/issue codes, counts, `project_id`, and `key_id` — never user payloads, names, IDs, keys, or IPs. |
-| MCP `list_property_keys` | Redacts sensitive key names (`email`, `phone`, `token`, etc.), all `traits` strings, PII-shaped values (email, JWT, UUID, IP, 9+ digit numbers, 24+ char tokens), and URL query strings. |
+| MCP `list_property_keys` | Returns **key paths in clear text** and redacts **example values**: suppresses examples for sensitive key names (`email`, `phone`, `address`, `ip`, `password`, `token`, `id`, `user`, `device`, `name`, etc., excluding non-personal context paths like `device.model`, `os.name`, `app.name`, `library.name`), replaces all `traits` string examples with `"<redacted:traits>"`, redacts PII-shaped values (email, JWT, UUID, IP, 9+ digit numbers, 24+ char tokens), and strips URL query strings and fragments. |
 
-Do not place secrets, passwords, or regulated identifiers you cannot retain into `properties`, `traits`, or `distinct_id`.
+Do not place secrets, passwords, or regulated identifiers you cannot retain into `properties`, `traits`, `distinct_id`, or **property key names** (`list_property_keys` returns key names verbatim to MCP clients).
 
 ## Security isolation boundaries
 
@@ -83,39 +83,40 @@ export CLOUDFLARE_API_TOKEN="<token-with-r2-read-write>"
 # export HAPSU_R2_SECRET_ACCESS_KEY="..."
 
 export CLOUDFLARE_ACCOUNT_ID="<account-id>"
-export HAPSU_INSTANCE="<instance>"   # or pass --name <instance> (--bucket wins if set; do not combine --name and --bucket)
 
-# Preview without writing
-hapsu queue-delete-user add "user-42" --project app-prod --dry-run
+# Preview without writing (pass --name <instance> explicitly to avoid targeting an unexpected bucket)
+hapsu queue-delete-user add "user-42" --project app-prod --name <instance> --dry-run
 
 # Queue interactively (asks you to re-type the user ID)
-hapsu queue-delete-user add "user-42" --project app-prod
+hapsu queue-delete-user add "user-42" --project app-prod --name <instance>
 
 # Non-interactive (scripts / automation)
-hapsu queue-delete-user add "user-42" --project app-prod --yes
+hapsu queue-delete-user add "user-42" --project app-prod --name <instance> --yes
 
 # User ID starting with "-": put "--" immediately before the ID
-hapsu queue-delete-user add --project app-prod --yes -- "-legacy-id-9"
+hapsu queue-delete-user add --project app-prod --name <instance> --yes -- "-legacy-id-9"
 ```
 
 > [!IMPORTANT]
-> **Exact ID matching:** Pass `<user-id>` exactly as stored in `events.user_id` / `distinct_id` and `identity_edges.to_id` (case, leading zeros, and punctuation matter; max 200 characters, no surrounding whitespace).
+> **Exact ID matching and bucket precedence:** Pass `<user-id>` exactly as stored in `events.user_id` / `distinct_id` and `identity_edges.to_id` (case, leading zeros, and punctuation matter; max 200 characters, no surrounding whitespace).
+>
+> `--bucket` and `HAPSU_BUCKET` win over `HAPSU_INSTANCE` (do not combine `--name` and `--bucket`; `HAPSU_INSTANCE` is used only when none of `--name`, `--bucket`, or `HAPSU_BUCKET` is set). Always pass `--name <instance>` explicitly or verify `HAPSU_BUCKET` is unset so an older `HAPSU_BUCKET` variable cannot target the wrong bucket.
 
-`queue-delete-user` verifies `_hapsu/instance.json` and refuses buckets marked for another instance (or with a malformed marker). Requests are written to `r2://<bucket>/hapsu-jobs/gdpr/queue.json` using conditional R2 PUTs (`If-Match` ETag) so concurrent calls cannot overwrite each other.
+`queue-delete-user` checks `_hapsu/instance.json` against the resolved bucket and refuses a bucket marked for another instance (or with a malformed marker); a bucket with **no marker** (such as one passed via `--bucket`) is accepted as given. Requests are written to `r2://<bucket>/hapsu-jobs/gdpr/queue.json` using conditional R2 PUTs (`If-Match` ETag) so concurrent calls cannot overwrite each other.
 
 ### Inspect, cancel, and view deletion history
 
 ```bash
 # List pending requests and any running batch
-hapsu queue-delete-user list
-hapsu queue-delete-user list --project app-prod --json
+hapsu queue-delete-user list --name <instance>
+hapsu queue-delete-user list --name <instance> --project app-prod --json
 
 # Cancel a pending request (only before the weekly job claims it)
-hapsu queue-delete-user cancel req_01J...
+hapsu queue-delete-user cancel req_01J... --name <instance>
 
-# View the latest 20 completed batches (newest first)
-hapsu queue-delete-user history
-hapsu queue-delete-user history --json
+# View the latest 20 batches in the index, newest first (including claiming/running batches)
+hapsu queue-delete-user history --name <instance>
+hapsu queue-delete-user history --name <instance> --json
 ```
 
 Sample `history` output:
@@ -126,6 +127,7 @@ b_01J...   2026-12-13T18:52:10Z  2         1,204           6              no
 ```
 
 - `REQUESTS` counts newly claimed requests; a carry-only batch can show `0` requests next to deleted rows (`carried_from` appears in `--json`).
+- A batch still being claimed or executed shows `(running)`, and a batch without a report shows `(no report)` (`"report": null` in JSON).
 - `CARRY_OVER: yes` means matching rows in open (< 48 h) partitions will be erased by the next weekly run.
 - Reports written by the job contain **no user IDs** and are safe to archive. A corrupt `report.json` fails the command by design rather than showing as missing.
 
@@ -191,7 +193,7 @@ AND (
 - **Shared devices (order-independent tombstones):** if an anonymous ID is linked to multiple accounts (or already has a tombstone), its `user_id IS NULL` rows are **preserved** while each erased user's own `user_id = U` / `distinct_id = U` rows are deleted. Erasing any owner replaces their `identity_edges` row with a random tombstone `hapsu:erased:<16 hex>` so erasure order (A then B, B then A, or together) produces the same result and never transfers anonymous rows to another user. Once a batch resolves an anonymous ID as solely owned by `U`, it stays sticky across carry-over.
 - **Explicit erasure of shared-device anonymous rows:** if you explicitly need to erase a shared anonymous ID's `user_id IS NULL` rows and clear its tombstones, submit the anonymous ID itself:
   ```bash
-  hapsu queue-delete-user add "<anonymous-id>" --project app-prod --yes
+  hapsu queue-delete-user add "<anonymous-id>" --project app-prod --name <instance> --yes
   ```
   This deletes rows where `distinct_id = <anonymous-id>` (or `user_id = <anonymous-id>`) and edges referencing `<anonymous-id>` without touching other users' account-ID rows.
 
