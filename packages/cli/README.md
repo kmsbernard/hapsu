@@ -82,7 +82,7 @@ npx @hapsu/cli@next import posthog --name <instance> --posthog-project <posthog-
 npx @hapsu/cli@next import mixpanel --name <instance> --mixpanel-project <mixpanel-project-id>
 ```
 
-The Mixpanel importer was measured live on a Mixpanel test project and is tested offline against sanitized live recordings; the live end-to-end import check on a seeded day is tracked in [#246](https://github.com/kmsbernard/hapsu/issues/246). See the verification note in the [Mixpanel migration guide](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-mixpanel.md).
+The Mixpanel importer was measured live on a Mixpanel test project and is tested offline against sanitized live recordings; the seeded-day live end-to-end import check passed on 2026-12-15 ([#246](https://github.com/kmsbernard/hapsu/issues/246)) for subsets of the event and profile rules, while other sub-clauses remain unconfirmed live, including whether Mixpanel's read-only `Consumer` role can read `/engage` profiles, `--verify` profile reconciliation, the same-day profile deduplication fix, and whether incremental `$last_seen` profile filtering is reliable. See the verification note in the [Mixpanel migration guide](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-mixpanel.md).
 
 ### Querying & GDPR Deletion
 
