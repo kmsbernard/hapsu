@@ -6,12 +6,7 @@ editUrl: false
 
 <!-- Generated from apps/mcp/src/tools by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->
 
-`hapsu-mcp` offers these read-only tools to any MCP client. The descriptions and parameter tables below are generated from `tools/list`. You can also invoke any tool from a terminal with `hapsu tool call <name>` (see the [CLI reference](/hapsu/reference/cli/)). Cached tools reuse non-empty successful responses for the duration shown. Unknown input fields are rejected.
-
-```bash
-# Example terminal call (see hapsu tool --help for credential and targeting options)
-hapsu tool call list_events '{"days": 7, "limit": 10}' --name hapsu-prod --pretty
-```
+Unknown input fields are rejected.
 
 | Tool | What it does | Required input | Cache | MCP Apps view |
 |---|---|---|---|---|

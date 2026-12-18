@@ -12,11 +12,6 @@ export function code(text: string): string {
   return `\`${text}\``;
 }
 
-/** Inline code safe inside a GFM table cell (escapes `|` so it never splits columns). */
-export function codeCell(text: string): string {
-  return `\`${text.replace(/\|/g, "\\|")}\``;
-}
-
 /**
  * Escapes `<tag>`-like sequences outside inline backtick spans so placeholders such as `<instance>`
  * or `<MCP_TOKEN>` render visibly instead of being parsed as raw HTML elements by CommonMark.

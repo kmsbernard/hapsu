@@ -6,7 +6,7 @@ editUrl: false
 
 <!-- Generated from packages/schema/tables/*.json by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->
 
-Hapsu stores data in two Apache Iceberg tables (default namespace `hapsu`). The MCP tool `get_schema` returns the same table, column, enum, and context-path metadata to agents, plus SQL query rules. See the [Agent & SQL guide](/hapsu/analyze/sql-guide/) for query rules and recipes; notes referencing "the source's guide topic" refer to the protocol sections under [Connect SDKs & webhooks](/hapsu/send/sdks/) and [SQL recipes](/hapsu/analyze/sql-recipes/).
+Tables: [`events`](/hapsu/reference/schema/#events-table) · [`identity_edges`](/hapsu/reference/schema/#identity_edges-table).
 
 ## `events` table
 
