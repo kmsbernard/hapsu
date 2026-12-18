@@ -5,16 +5,9 @@
  *   src/content/docs/reference/mcp-tools.md  <- tools/list of apps/mcp (ToolRegistry over ALL_TOOLS)
  *   src/content/docs/reference/schema.md     <- packages/schema/tables/*.json
  *
- * Cross-links inside pages that target underscore-containing headings (such as `run_sql` or
- * `events.distinct_id`) use site paths (`/hapsu/reference/...#<slug>`) rather than `#<slug>` so
- * `packages/checks/test/markdown-links.test.ts` (which strips underscores GitHub-style) and
- * `starlight-links-validator` (which checks Starlight's exact heading IDs) both validate them.
- *
- * The pages are committed. `--check` fails when a committed page differs from what the code gives
- * (same pattern as `@hapsu/schema generate --check`). Never edit them by hand.
- *
- * Runs with `node --experimental-transform-types`, because apps/mcp uses TypeScript syntax that
- * plain type stripping does not accept.
+ * `--check` fails when a committed page differs from what the code gives.
+ * `--check-html` validates the built reference HTML under `website/dist/reference/` (smartypants
+ * off, literal flags/JSON/SQL, and visible `keys migrate` warnings outside closed `<details>`).
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -57,7 +50,6 @@ export {
 } from "./reference-mcp.ts";
 export {
   formatSchemaDescription,
-  linkGuideTopic,
   needsDetailSection,
   renderSchemaPage,
   type SchemaField,
@@ -70,11 +62,7 @@ const websiteDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 const repoRoot = path.resolve(websiteDir, "..");
 const outDir = path.join(websiteDir, "src/content/docs/reference");
 
-// ---------------------------------------------------------------------------------------------
-// Loading from the code
-
 export async function loadCli(): Promise<CliHelp> {
-  // main.ts reads a build-time constant; any fixed value works because the page drops it.
   (globalThis as { HAPSU_VERSION?: string }).HAPSU_VERSION = "0.0.0";
   const { main, mainHelp } = await import("../../packages/cli/src/main.ts");
   const overview = mainHelp();
@@ -82,13 +70,13 @@ export async function loadCli(): Promise<CliHelp> {
   for (const name of commandNames(overview)) {
     let stdout = "";
     let stderr = "";
-    const io = {
+    const exit = await main(["help", name], {
       env: {},
-      stdout: (text: string) => {
-        stdout += text;
+      stdout: (t: string) => {
+        stdout += t;
       },
-      stderr: (text: string) => {
-        stderr += text;
+      stderr: (t: string) => {
+        stderr += t;
       },
       interactive: false,
       prompt: async () => "",
@@ -98,8 +86,7 @@ export async function loadCli(): Promise<CliHelp> {
       fetch: (async () => {
         throw new Error("no network while generating docs");
       }) as typeof fetch,
-    };
-    const exit = await main(["help", name], io);
+    });
     if (exit !== 0 || stderr !== "") throw new Error(`hapsu help ${name} failed: ${stderr}`);
     commands.push({ name, help: stdout });
   }
@@ -128,7 +115,100 @@ export async function renderReference(): Promise<Map<string, string>> {
   ]);
 }
 
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#(?:39|x27);/gi, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function visibleMarkdownText(html: string): string | null {
+  const start = html.indexOf('class="sl-markdown-content"');
+  if (start === -1) return null;
+  const after = html.slice(html.indexOf(">", start) + 1);
+  const end = after.indexOf("</main>");
+  const body = (end === -1 ? after : after.slice(0, end))
+    .replace(/<span[^>]*class="[^"]*\bsr-only\b[^"]*"[^>]*>[\s\S]*?<\/span>/gi, "")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<details(?![^>]*\bopen\b)[^>]*>([\s\S]*?)<\/details>/gi, (_m, inner: string) => {
+      const summary = /<summary[^>]*>[\s\S]*?<\/summary>/i.exec(inner)?.[0] ?? "";
+      return summary;
+    });
+  return decodeHtmlEntities(body.replace(/<[^>]+>/g, " "));
+}
+
+/** Validates built HTML of the three reference pages for literal flags/JSON/SQL and visible warnings. */
+export function builtReferenceHtmlProblems(pages: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [slug, html] of pages) {
+    const visibleText = visibleMarkdownText(html);
+    if (visibleText === null) {
+      problems.push(`${slug}: missing .sl-markdown-content`);
+      continue;
+    }
+    if (/\u2013[a-z-]/i.test(visibleText)) problems.push(`${slug}: en-dash before flag`);
+    if (/[\u2018\u2019\u201c\u201d]/.test(visibleText)) {
+      problems.push(`${slug}: curly quotation mark in reference body`);
+    }
+
+    if (slug === "cli") {
+      const literals = [
+        "add --project <id> --yes -- -legacy-id",
+        "--dry-run",
+        "--allow-non-disposable",
+        '{"protectedInstances": ["hapsu-prod"]}',
+        '{"days": 7}',
+        "exactly the pasted map replaces the secret",
+        "any key left out of the paste stops working",
+        "passing checks do not prove the paste is complete",
+      ];
+      for (const lit of literals) {
+        if (!visibleText.includes(lit)) problems.push(`cli: missing visible literal ${lit}`);
+      }
+      for (const jsonText of ['{"protectedInstances": ["hapsu-prod"]}', '{"days": 7}']) {
+        if (visibleText.includes(jsonText)) JSON.parse(jsonText);
+      }
+    } else if (slug === "mcp-tools") {
+      for (const lit of [
+        "time_basis = 'reset_past'",
+        "distinct_id_kind IN ('user', 'anonymous', 'unknown')",
+      ]) {
+        if (!visibleText.includes(lit)) problems.push(`mcp-tools: missing literal ${lit}`);
+      }
+    } else if (slug === "schema") {
+      for (const lit of [
+        "source_protocol = 'revenuecat'",
+        "distinct_id_kind IN ('user', 'anonymous', 'unknown')",
+        "distinct_id = '$posthog_cookieless'",
+      ]) {
+        if (!visibleText.includes(lit)) problems.push(`schema: missing literal ${lit}`);
+      }
+    }
+  }
+  return problems;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes("--check-html")) {
+    const dist = path.join(websiteDir, "dist/reference");
+    const htmlPages = new Map(
+      ["cli", "mcp-tools", "schema"].map((slug) => [
+        slug,
+        readFileSync(path.join(dist, slug, "index.html"), "utf8"),
+      ]),
+    );
+    const problems = builtReferenceHtmlProblems(htmlPages);
+    if (problems.length > 0) {
+      console.error(`Built reference HTML check failed:\n- ${problems.join("\n- ")}`);
+      process.exit(1);
+    }
+    console.log("built reference HTML checks passed");
+    process.exit(0);
+  }
+
   const check = process.argv.includes("--check");
   const pages = await renderReference();
   const stale: string[] = [];

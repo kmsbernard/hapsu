@@ -1,6 +1,6 @@
 /**
  * Renders `apps/mcp` ToolRegistry listings into a scannable MCP tools reference page while
- * keeping every fact and word derived directly from `tools/list`.
+ * keeping every fact derived directly from `tools/list`.
  */
 
 import {
@@ -28,6 +28,7 @@ export type JsonSchema = {
   items?: JsonSchema;
   properties?: Record<string, JsonSchema>;
   required?: string[];
+  additionalProperties?: boolean | JsonSchema;
   description?: string;
   default?: unknown;
   minimum?: number;
@@ -51,20 +52,37 @@ export function typeOf(schema: JsonSchema): string {
   return schema.type ?? "any";
 }
 
-function bounds(schema: JsonSchema): string {
-  const range = (lo?: number, hi?: number, unit = "") => {
-    if (lo !== undefined && hi !== undefined) return `${lo}-${hi}${unit}`;
-    if (lo !== undefined) return `at least ${lo}${unit}`;
-    if (hi !== undefined) return `at most ${hi}${unit}`;
-    return "";
-  };
-  return [
-    range(schema.minimum, schema.maximum),
-    range(schema.minLength, schema.maxLength, " characters"),
-    range(schema.minItems, schema.maxItems, " items"),
-  ]
-    .filter(Boolean)
-    .join(", ");
+function rangeText(lo?: number, hi?: number, unit = ""): string {
+  if (lo !== undefined && hi !== undefined) return `${lo}-${hi}${unit}`;
+  if (lo !== undefined) return `at least ${lo}${unit}`;
+  if (hi !== undefined) return `at most ${hi}${unit}`;
+  return "";
+}
+
+/** Collects scalar, array, and nested non-object item bounds recursively. */
+function bounds(schema: JsonSchema, includeSelfRange = true): string {
+  const parts: string[] = [];
+  if (includeSelfRange) {
+    const num = rangeText(schema.minimum, schema.maximum);
+    if (num) parts.push(num);
+  }
+  const str = rangeText(schema.minLength, schema.maxLength, " characters");
+  if (str) parts.push(str);
+  const arr = rangeText(schema.minItems, schema.maxItems, " items");
+  if (arr) parts.push(arr);
+
+  if (schema.type === "array" && schema.items && !schema.items.properties) {
+    const itemBounds = bounds(schema.items, true);
+    if (itemBounds) parts.push(`each item: ${itemBounds}`);
+  }
+  for (const variant of schema.anyOf ?? schema.oneOf ?? []) {
+    const vBounds = bounds(variant, true);
+    if (vBounds) {
+      const label = typeof variant.type === "string" ? variant.type : "variant";
+      parts.push(`${label} value: ${vBounds}`);
+    }
+  }
+  return parts.join("; ");
 }
 
 function alreadyStatesRange(description: string, lo?: number, hi?: number): boolean {
@@ -84,7 +102,7 @@ export function parameterRows(schema: JsonSchema, prefix = ""): string[] {
   for (const [name, prop] of Object.entries(schema.properties ?? {})) {
     const full = `${prefix}${name}`;
     const desc = prop.description ?? "";
-    const bound = alreadyStatesRange(desc, prop.minimum, prop.maximum) ? "" : bounds(prop);
+    const bound = bounds(prop, !alreadyStatesRange(desc, prop.minimum, prop.maximum));
     const defaultCell = prop.default !== undefined ? code(JSON.stringify(prop.default)) : "—";
     const description = [desc, bound ? `(${bound})` : ""].filter(Boolean).join(" ");
     rows.push(
@@ -101,52 +119,56 @@ function cacheText(ttl: number | null): string {
   return ttl % 60 === 0 ? `${ttl / 60} minutes` : `${ttl} seconds`;
 }
 
-function requiredInputs(schema: JsonSchema): string[] {
-  return [...(schema.required ?? [])];
-}
-
 function isLeadInCue(sentence: string): boolean {
   return /^(?:start here|note|important)[.!]$/i.test(sentence.trim());
 }
 
 /**
- * Extracts a concise single-line purpose from `tool.description` for the top overview table,
- * using only existing source text so the table cannot drift from `tools/list`.
+ * Merges inner `... for A, B, and C` sub-lists that sit before a subsequent outer item (such as
+ * `get_status`'s three predicates under "retained and recent 7-UTC-calendar-day ... events counts
+ * for ..., plus quarantined...") so sibling bullets never detach from their shared qualifier.
  */
+function mergeQualifiedSublists(items: readonly string[]): string[] {
+  const merged: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i] ?? "";
+    if (/\bfor\s+\S/.test(item)) {
+      const endIdx = items.findIndex(
+        (candidate, idx) => idx > i && idx < items.length - 1 && /^and\s+/i.test(candidate),
+      );
+      if (endIdx > i) {
+        merged.push(items.slice(i, endIdx + 1).join(", "));
+        i = endIdx;
+        continue;
+      }
+    }
+    merged.push(item);
+  }
+  return merged;
+}
+
+/** Extracts a concise single-line purpose from `tool.description` for the top overview table. */
 export function summarizeToolDescription(description: string): string {
   const sentences = splitSentences(description);
   if (sentences.length === 0) return "";
-
   let lead = sentences[0] ?? "";
-  if (isLeadInCue(lead) && sentences[1]) {
-    lead = sentences[1];
-  }
+  if (isLeadInCue(lead) && sentences[1]) lead = sentences[1];
 
   const colonAt = findTopLevelColon(lead);
   if (colonAt > 0 && lead.length - colonAt > 40) {
     lead = `${lead.slice(0, colonAt).trim()}.`;
   } else if (lead.length > 140) {
     const semiParts = splitTopLevel(lead, ";");
-    if (semiParts.length > 1 && (semiParts[0]?.length ?? 0) >= 40) {
-      lead = `${semiParts[0]}.`;
-    }
+    if (semiParts.length > 1 && (semiParts[0]?.length ?? 0) >= 40) lead = `${semiParts[0]}.`;
   }
-
-  if (lead.length > 140) {
-    lead = stripParentheticals(lead);
-  }
-  return lead;
+  return lead.length > 140 ? stripParentheticals(lead) : lead;
 }
 
-/**
- * Breaks a dense LLM tool description into a readable lead paragraph and bullet list while
- * preserving every single word from the source string.
- */
+/** Breaks a dense LLM tool description into a lead paragraph and bullet list without dropping words. */
 export function formatToolDescription(description: string): string[] {
   const rawSentences = splitSentences(description);
   if (rawSentences.length === 0) return [];
 
-  // Combine a short opening cue like "Start here." with the sentence that follows it.
   const sentences: string[] = [];
   for (let i = 0; i < rawSentences.length; i++) {
     const s = rawSentences[i] ?? "";
@@ -165,10 +187,7 @@ export function formatToolDescription(description: string): string[] {
   const flushTrailingBullets = () => {
     if (trailingBullets.length === 0) return;
     if (out.length > 0) out.push("");
-    if (prevWasList) {
-      // Avoid merging two separate bullet lists in CommonMark by adding a clean separator label.
-      out.push("**Details:**", "");
-    }
+    if (prevWasList) out.push("**Details:**", "");
     out.push(...trailingBullets);
     trailingBullets.length = 0;
     prevWasList = true;
@@ -178,10 +197,8 @@ export function formatToolDescription(description: string): string[] {
     const sentence = sentences[i] ?? "";
     const colonAt = findTopLevelColon(sentence);
     const rhs = colonAt > 0 ? sentence.slice(colonAt + 1).trim() : "";
-    const colonItems = colonAt > 0 ? splitTopLevel(rhs, ",") : [];
+    const colonItems = colonAt > 0 ? mergeQualifiedSublists(splitTopLevel(rhs, ",")) : [];
 
-    // Long colon-introduced enumerations (`get_schema`, `get_status`, `list_property_keys`,
-    // `get_user_timeline`) render as a lead line followed by one bullet per item.
     if (colonAt > 0 && colonItems.length >= 3 && rhs.length >= 80) {
       flushTrailingBullets();
       const lhs = sentence.slice(0, colonAt + 1).trim();
@@ -192,15 +209,11 @@ export function formatToolDescription(description: string): string[] {
     }
 
     if (i === 0) {
-      // If a single long lead sentence has a top-level semicolon clause, split the secondary
-      // clause into the detail bullets so the main purpose stands alone.
       if (wordCount(sentence) > 55) {
         const semiParts = splitTopLevel(sentence, ";");
         if (semiParts.length >= 2) {
           out.push(markdownText(`${semiParts[0]};`));
-          for (const part of semiParts.slice(1)) {
-            trailingBullets.push(`- ${markdownText(part)}`);
-          }
+          for (const part of semiParts.slice(1)) trailingBullets.push(`- ${markdownText(part)}`);
           continue;
         }
       }
@@ -209,11 +222,7 @@ export function formatToolDescription(description: string): string[] {
       continue;
     }
 
-    // Remaining sentences become concise bullets (unless there is only one short sentence total
-    // after a colon-list, in which case render as a clean closing paragraph).
-    const isLoneShortClosing =
-      i === sentences.length - 1 && trailingBullets.length === 0 && wordCount(sentence) <= 30;
-    if (isLoneShortClosing) {
+    if (i === sentences.length - 1 && trailingBullets.length === 0 && wordCount(sentence) <= 30) {
       out.push("", markdownText(sentence));
       prevWasList = false;
     } else {
@@ -226,6 +235,10 @@ export function formatToolDescription(description: string): string[] {
 }
 
 export function renderToolsPage(tools: readonly ToolListing[]): string {
+  const allRejectUnknown =
+    tools.length > 0 &&
+    tools.every((t) => (t.inputSchema as JsonSchema).additionalProperties === false);
+
   const out: string[] = [
     "---",
     'title: "MCP tools"',
@@ -235,17 +248,18 @@ export function renderToolsPage(tools: readonly ToolListing[]): string {
     "",
     "<!-- Generated from apps/mcp/src/tools by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->",
     "",
-    "`hapsu-mcp` offers these read-only tools to any MCP client. Every description and parameter table below is formatted directly from `tools/list` (the exact schema and instructions agents receive). You can also invoke any tool from a terminal with `hapsu tool call <name>` (see the [CLI reference](/hapsu/reference/cli/)). Cached tools reuse non-empty responses for the duration shown.",
+    "`hapsu-mcp` offers these read-only tools to any MCP client. The descriptions and parameter tables below are generated from `tools/list`. You can also invoke any tool from a terminal with `hapsu tool call <name>` (see the [CLI reference](/hapsu/reference/cli/)). Cached tools reuse non-empty successful responses for the duration shown." +
+      (allRejectUnknown ? " Unknown input fields are rejected." : ""),
     "",
     "```bash",
-    "# Example terminal call (needs CLOUDFLARE_ACCOUNT_ID, BASIN_SQL_TOKEN, and --name)",
+    "# Example terminal call (see hapsu tool --help for credential and targeting options)",
     'hapsu tool call list_events \'{"days": 7, "limit": 10}\' --name hapsu-prod --pretty',
     "```",
     "",
     "| Tool | What it does | Required input | Cache | MCP Apps view |",
     "|---|---|---|---|---|",
     ...tools.map((t) => {
-      const req = requiredInputs(t.inputSchema as JsonSchema);
+      const req = (t.inputSchema as JsonSchema).required ?? [];
       const reqCell = req.length > 0 ? req.map(code).join(", ") : "—";
       return `| [${code(t.name)}](/hapsu/reference/mcp-tools/#${t.name}) | ${cell(summarizeToolDescription(t.description))} | ${reqCell} | ${cacheText(t.cacheTtlSeconds)} | ${t.ui ? code(t.ui.view) : "—"} |`;
     }),
@@ -253,7 +267,7 @@ export function renderToolsPage(tools: readonly ToolListing[]): string {
 
   for (const tool of tools) {
     const schema = tool.inputSchema as JsonSchema;
-    const req = requiredInputs(schema);
+    const req = schema.required ?? [];
     const rows = parameterRows(schema);
 
     out.push("", `## ${tool.name}`, "");
@@ -267,9 +281,7 @@ export function renderToolsPage(tools: readonly ToolListing[]): string {
           ? `**Required input:** ${req.map(code).join(", ")}`
           : "**Required input:** none (all optional)",
     );
-    out.push(facts.join(" · "), "");
-
-    out.push(...formatToolDescription(tool.description));
+    out.push(facts.join(" · "), "", ...formatToolDescription(tool.description));
 
     if (rows.length > 0) {
       out.push(
@@ -280,6 +292,9 @@ export function renderToolsPage(tools: readonly ToolListing[]): string {
         "|---|---|---|---|---|",
         ...rows,
       );
+      if (!allRejectUnknown && schema.additionalProperties === false) {
+        out.push("", "Unknown input fields are rejected.");
+      }
     }
   }
 

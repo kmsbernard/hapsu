@@ -6,7 +6,7 @@ editUrl: false
 
 <!-- Generated from packages/schema/tables/*.json by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->
 
-Hapsu stores data in two Apache Iceberg tables in the `hapsu` namespace. The MCP tool `get_schema` returns the same information to agents. See the [Agent & SQL guide](/hapsu/analyze/sql-guide/) for query rules and recipes, and [Connect SDKs & webhooks](/hapsu/send/sdks/) for per-source mapping details.
+Hapsu stores data in two Apache Iceberg tables (default namespace `hapsu`). The MCP tool `get_schema` returns the same table, column, enum, and context-path metadata to agents, plus SQL query rules. See the [Agent & SQL guide](/hapsu/analyze/sql-guide/) for query rules and recipes; notes referencing "the source's guide topic" refer to the protocol sections under [Connect SDKs & webhooks](/hapsu/send/sdks/) and [SQL recipes](/hapsu/analyze/sql-recipes/).
 
 ## `events` table
 
@@ -23,7 +23,7 @@ One row per ingested event, in the canonical schema shared by every adapter. Del
 | `sent_at` | `timestamp` | `NULL` | Client clock when the request was sent: the event's own value first, then the batch's. received_at - sent_at is the client's clock skew, which the 'corrected' time_basis removes. NULL when absent or unparseable, and always NULL on Mixpanel rows (the protocol has no send time). (example: `2026-11-29T08:15:02.200000Z`) |
 | `time_basis` | `string` | `NOT NULL` | `corrected` / `client` / `received` / `reset_future` / `reset_past` / `invalid`. How occurred_at was derived. Rows with reset_future, reset_past or invalid carry the arrival time, not the real event time: exclude them when exact timing matters. (example: `corrected`) [Values](/hapsu/reference/schema/#eventstime_basis-values) |
 | `event_kind` | `string` | `NOT NULL` | `track` / `screen` / `page` / `identify` / `group` / `alias`. Event category, the same six values across all protocols. (example: `track`) [Values](/hapsu/reference/schema/#eventsevent_kind-values) |
-| `event_name` | `string` | `NOT NULL` | For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see [SDK & webhook guides](/hapsu/send/sdks/)). [Details](/hapsu/reference/schema/#eventsevent_name) |
+| `event_name` | `string` | `NOT NULL` | For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see the source's guide topic). [Details](/hapsu/reference/schema/#eventsevent_name) |
 | `view_name` | `string` | `NULL` | Name of the screen or page a screen/page event shows: Segment screen/page name, PostHog $screen_name on $screen, Mixpanel current_page_title on $mp_page_view. [Details](/hapsu/reference/schema/#eventsview_name) |
 | `page_host` | `string` | `NULL` | Host of the page the event happened on: lowercase, without port or trailing dot; an IPv6 address in brackets. [Details](/hapsu/reference/schema/#eventspage_host) |
 | `page_path` | `string` | `NULL` | Path of the page the event happened on, starting with '/', without query string or fragment. [Details](/hapsu/reference/schema/#eventspage_path) |
@@ -63,7 +63,7 @@ The only deduplication key, unique per project_id.
 
 `string` · `NOT NULL`
 
-For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see [SDK & webhook guides](/hapsu/send/sdks/)).
+For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see the source's guide topic).
 
 - For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias.
 - PostHog's and Mixpanel's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee.
@@ -131,7 +131,7 @@ Primary actor identifier, unique per project_id, and the only column to use for 
 - Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:["<$group_key>","<$group_id>"] actor with distinct_id_kind = 'group' (as do PostHog $groupidentify rows whose distinct_id is $&lt;group_type>_&lt;group_key>).
 - PostHog cookieless_mode sends the one value $posthog_cookieless for every visitor, and Mixpanel consent_mode 'exempt' events before consent carry no ID, so Hapsu fills in $mp_exempt; both are stored with distinct_id_kind = 'shared' (a client sending either value itself is stored the same way).
 - Keep person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')) when filtering, counting or following people.
-- Webhook sources: see [SDK & webhook guides](/hapsu/send/sdks/).
+- Webhook sources: see the source's guide topic.
 - One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges.
 
 **Example:** `user-42`
@@ -157,7 +157,7 @@ Account ID, only when the payload states it:
 - Segment userId
 - PostHog distinct_id on $identify or when $is_identified = true
 - Mixpanel $user_id (or distinct_id on $identify when not a $device: ID)
-- or a webhook source's account ID (see [SDK & webhook guides](/hapsu/send/sdks/)).
+- or a webhook source's account ID (see the source's guide topic).
 
 Do not filter on this column alone: PostHog and Mixpanel rows are often NULL. Use distinct_id.
 
@@ -172,7 +172,7 @@ Anonymous ID, only when the payload states it:
 - Segment anonymousId
 - PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false
 - Mixpanel $anon_distinct_id / $anon_id on $identify (non-$device: values from non-server senders are ignored) or $device:<$device_id> on other /track events (NULL on /engage and /groups)
-- or a webhook source's anonymous ID (see [SDK & webhook guides](/hapsu/send/sdks/)).
+- or a webhook source's anonymous ID (see the source's guide topic).
 
 Do not filter on this column alone. Use distinct_id.
 
@@ -185,7 +185,7 @@ Do not filter on this column alone. Use distinct_id.
 ISO 3166-1 alpha-2, uppercase.
 
 - On SDK rows, taken from the network location of the client's request and set only for known client SDKs (NULL for server SDKs, unrecognised senders, Tor and unknown locations, PostHog events with $geoip_disable = true, and Mixpanel requests with ip=0; region and city are in context.hapsu.geo).
-- On webhook rows, never taken from the request location; filled only when the delivery itself states a country (see [SDK & webhook guides](/hapsu/send/sdks/)).
+- On webhook rows, never taken from the request location; filled only when the delivery itself states a country (see the source's guide topic).
 
 **Example:** `KR`
 
@@ -198,7 +198,7 @@ Event properties as a JSON object ({} when absent), as the client or webhook sou
 - Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values.
 - PostHog and Mixpanel keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two PostHog keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits (except PostHog $set on a group event, where it stays), while other update operations ($set_once, $unset, Mixpanel $add/$append/$union/$remove/$delete) stay here.
 - PostHog's $ip and Mixpanel's ip / $ip are never kept here.
-- Webhook sources keep the event payload fields not promoted to columns or traits (see [SDK & webhook guides](/hapsu/send/sdks/)).
+- Webhook sources keep the event payload fields not promoted to columns or traits (see the source's guide topic).
 - Hapsu does not inspect an app's own properties.
 
 **Example:**
@@ -217,7 +217,7 @@ Event properties as a JSON object ({} when absent), as the client or webhook sou
 
 Attributes the event sets on the user or group, as a change, not the current state.
 
-- On a group event they are the group's attributes (Segment group traits, PostHog $group_set, Mixpanel /groups $set); on every other event the user's (Segment identify traits, PostHog $set, Mixpanel /engage $set, or a webhook source's customer attributes — see [SDK & webhook guides](/hapsu/send/sdks/)).
+- On a group event they are the group's attributes (Segment group traits, PostHog $group_set, Mixpanel /groups $set); on every other event the user's (Segment identify traits, PostHog $set, Mixpanel /engage $set, or a webhook source's customer attributes — see the source's guide topic).
 - PostHog $set_once and $unset and non-$set Mixpanel profile/group operations stay in properties.
 - Commonly holds names and e-mail addresses.
 
@@ -318,52 +318,52 @@ Where and how the event was sent, as a JSON object ({} when absent).
 
 ### `events.context` paths
 
-| Path | Type | Mapped from | Description |
-|---|---|---|---|
-| `os.name` | `string` | **Segment:** context.os.name<br>**PostHog:** $os_name, else $os<br>**Mixpanel:** $os | Device OS name in the SDK's own casing. The os_name column is the lowercased form. |
-| `os.version` | `string` | **Segment:** context.os.version<br>**PostHog:** $os_version<br>**Mixpanel:** $os_version | Device OS version. Also the os_version column. |
-| `os.distro` | `string` | **PostHog:** $os_distro | Linux distribution of a server host. |
-| `app.name` | `string` | **Segment:** context.app.name<br>**PostHog:** $app_name | App display name. |
-| `app.version` | `string` | **Segment:** context.app.version<br>**PostHog:** $app_version<br>**Mixpanel:** $app_version_string | App version. Also the app_version column. |
-| `app.build` | `string` | **Segment:** context.app.build<br>**PostHog:** $app_build<br>**Mixpanel:** $app_build_number | App build number. |
-| `app.namespace` | `string` | **Segment:** context.app.namespace<br>**PostHog:** $app_namespace | Bundle ID or package name. |
-| `app.language` | `string` | **PostHog:** $app_language | The app's UI language. |
-| `device.id` | `string` | **Segment:** context.device.id<br>**PostHog:** $device_id<br>**Mixpanel:** $device_id | Device or install identifier. |
-| `device.type` | `string` | **Segment:** context.device.type | Device platform as Segment's SDKs report it, for example 'ios' or 'android'. PostHog's device class is a different vocabulary and lives in hapsu.device_class. |
-| `device.manufacturer` | `string` | **Segment:** context.device.manufacturer<br>**PostHog:** $device_manufacturer<br>**Mixpanel:** $manufacturer | Device maker. |
-| `device.model` | `string` | **Segment:** context.device.model<br>**PostHog:** $device_model<br>**Mixpanel:** $model | Device model identifier. |
-| `device.name` | `string` | **Segment:** context.device.name<br>**PostHog:** $device_name | Device name as the OS reports it. |
-| `locale` | `string` | **Segment:** context.locale<br>**PostHog:** $locale | Device locale, for example 'ko-KR'. |
-| `timezone` | `string` | **Segment:** context.timezone<br>**PostHog:** $timezone | IANA time zone of the device, for example 'Asia/Seoul'. |
-| `screen.width` | `number` | **Segment:** context.screen.width<br>**PostHog:** $screen_width<br>**Mixpanel:** $screen_width | Screen width. |
-| `screen.height` | `number` | **Segment:** context.screen.height<br>**PostHog:** $screen_height<br>**Mixpanel:** $screen_height | Screen height. |
-| `screen.density` | `number` | **Segment:** context.screen.density<br>**PostHog:** $screen_density | Screen pixel density. |
-| `library.name` | `string` | **Segment:** context.library.name<br>**PostHog:** $lib<br>**Mixpanel:** mp_lib | Sending SDK. Also the sdk_name column. |
-| `library.version` | `string` | **Segment:** context.library.version<br>**PostHog:** $lib_version<br>**Mixpanel:** $lib_version | Sending SDK version. Also the sdk_version column. |
-| `groupId` | `string` | **Segment:** groupId (top level)<br>**PostHog:** $group_key on $groupidentify<br>**Mixpanel:** $group_id on /groups | The group a group event describes. On other Segment events, the group the client attached. Segment groups are untyped; a PostHog or Mixpanel group's type is in hapsu.group_type. |
-| `previousId` | `string` | **Segment:** previousId (top level) | The ID an alias event replaces. PostHog keeps it in properties.alias; Mixpanel keeps its new alias in properties.alias. |
-| `category` | `string` | **Segment:** category (top level) | Category of a page or screen call. |
-| `ip` | `string` | **Segment:** context.ip, else the request's address (client SDKs)<br>**PostHog:** $ip, else the request's address (client SDKs)<br>**Mixpanel:** ip (/track) or $ip (/engage, /groups), else the request's address (client SDKs without ip=0) | IP address. Present only when the deployment collects IP addresses, which is off by default. It is the address the payload states, or for events from a client SDK the address the request came from; a server SDK's own address is never used. |
-| `userAgent` | `string` | **Segment:** context.userAgent<br>**PostHog:** $raw_user_agent | Browser User-Agent string. Absent when the deployment turns User-Agent collection off. |
-| `userAgentData` | `object` | **Segment:** context.userAgentData | User-Agent client hints (brands, mobile, platform), sent by Chromium browsers only. Absent when the deployment turns User-Agent collection off. |
-| `sessionId` | `string` | **Segment:** context.sessionId | Session ID set by the app. The source of the session_id column for Segment. |
-| `page.url` | `string` | **Segment:** context.page.url<br>**PostHog:** $current_url<br>**Mixpanel:** $current_url | Full URL of the page, as the SDK reports it. On a Segment page call that states a path or a search of its own that the URL does not already have (a virtual page view), an http(s) URL is rewritten to that path and query on the same origin; any other URL is left as it is. Includes the query string unless the deployment strips query strings. |
-| `page.path` | `string` | **Segment:** context.page.path<br>**PostHog:** $pathname<br>**Mixpanel:** current_url_path | Path of the page as the SDK reports it. Usually the same as the page_path column, but not always: page_path is taken from the page URL, while this is the SDK's own value, which can be a logical or unmasked path the URL does not have (PostHog $pathname beside a masked $current_url) or the browser's path beside a canonical link's URL (Segment). Group pages by the column. |
-| `page.referrer` | `string` | **Segment:** context.page.referrer<br>**PostHog:** $referrer<br>**Mixpanel:** $referrer | Full URL of the referrer, with the same per-protocol meaning as the referrer_host column. Absent when there is none. |
-| `page.title` | `string` | **Segment:** context.page.title<br>**PostHog:** title on $pageview<br>**Mixpanel:** current_page_title on $mp_web_page_view | Title of the page. PostHog and Mixpanel send it on page views only. |
-| `page.search` | `string` | **Segment:** context.page.search<br>**Mixpanel:** current_url_search | Query string of the page as the SDK reports it, in the client's spelling (normally with its leading '?'). It can differ from the query in page.url, for example when the URL is a canonical link's. Absent when the deployment strips query strings. |
-| `campaign.source` | `string` | **Segment:** context.campaign.source<br>**PostHog:** utm_source<br>**Mixpanel:** utm_source | UTM source the visit arrived with. |
-| `campaign.medium` | `string` | **Segment:** context.campaign.medium<br>**PostHog:** utm_medium<br>**Mixpanel:** utm_medium | UTM medium. |
-| `campaign.name` | `string` | **Segment:** context.campaign.name<br>**PostHog:** utm_campaign<br>**Mixpanel:** utm_campaign | UTM campaign name. |
-| `campaign.term` | `string` | **Segment:** context.campaign.term<br>**PostHog:** utm_term<br>**Mixpanel:** utm_term | UTM term. |
-| `campaign.content` | `string` | **Segment:** context.campaign.content<br>**PostHog:** utm_content<br>**Mixpanel:** utm_content | UTM content. |
-| `hapsu.geo.region` | `string` | Added by Hapsu (Segment, PostHog, Mixpanel) | Region of the client's network location. Set under the same conditions as country_code. |
-| `hapsu.geo.city` | `string` | Added by Hapsu (Segment, PostHog, Mixpanel) | City of the client's network location. Same conditions as hapsu.geo.region. |
-| `hapsu.current_view_name` | `string` | **PostHog:** $screen_name on events other than $screen | The screen a non-screen event happened on. |
-| `hapsu.device_class` | `string` | **PostHog:** $device_type | Device class as PostHog reports it, for example 'Mobile'. |
-| `hapsu.groups` | `object` | **PostHog:** $groups | Groups the event belongs to, as { group type: group key }. Read one with json_get_str(context, 'hapsu', 'groups', '&lt;type>'). |
-| `hapsu.group_type` | `string` | **PostHog:** $group_type on $groupidentify<br>**Mixpanel:** $group_key on /groups | Type of the group a group event describes; its key is in groupId. |
-| `hapsu.sender_inferred` | `boolean` | Added by Hapsu (Segment, PostHog) | True when an unlisted or absent SDK library was inferred as a mobile client from payload OS and device fields (never HTTP User-Agent); absent otherwise. Read with json_get_bool(context, 'hapsu', 'sender_inferred'). |
+| Path | Type | Personal data | Mapped from | Description |
+|---|---|---|---|---|
+| `os.name` | `string` | `free_form` | **Segment:** context.os.name<br>**PostHog:** $os_name, else $os<br>**Mixpanel:** $os | Device OS name in the SDK's own casing. The os_name column is the lowercased form. |
+| `os.version` | `string` | `free_form` | **Segment:** context.os.version<br>**PostHog:** $os_version<br>**Mixpanel:** $os_version | Device OS version. Also the os_version column. |
+| `os.distro` | `string` | `free_form` | **PostHog:** $os_distro | Linux distribution of a server host. |
+| `app.name` | `string` | `free_form` | **Segment:** context.app.name<br>**PostHog:** $app_name | App display name. |
+| `app.version` | `string` | `free_form` | **Segment:** context.app.version<br>**PostHog:** $app_version<br>**Mixpanel:** $app_version_string | App version. Also the app_version column. |
+| `app.build` | `string` | `free_form` | **Segment:** context.app.build<br>**PostHog:** $app_build<br>**Mixpanel:** $app_build_number | App build number. |
+| `app.namespace` | `string` | `free_form` | **Segment:** context.app.namespace<br>**PostHog:** $app_namespace | Bundle ID or package name. |
+| `app.language` | `string` | `free_form` | **PostHog:** $app_language | The app's UI language. |
+| `device.id` | `string` | `identifier` | **Segment:** context.device.id<br>**PostHog:** $device_id<br>**Mixpanel:** $device_id | Device or install identifier. |
+| `device.type` | `string` | `free_form` | **Segment:** context.device.type | Device platform as Segment's SDKs report it, for example 'ios' or 'android'. PostHog's device class is a different vocabulary and lives in hapsu.device_class. |
+| `device.manufacturer` | `string` | `free_form` | **Segment:** context.device.manufacturer<br>**PostHog:** $device_manufacturer<br>**Mixpanel:** $manufacturer | Device maker. |
+| `device.model` | `string` | `free_form` | **Segment:** context.device.model<br>**PostHog:** $device_model<br>**Mixpanel:** $model | Device model identifier. |
+| `device.name` | `string` | `free_form` | **Segment:** context.device.name<br>**PostHog:** $device_name | Device name as the OS reports it. |
+| `locale` | `string` | `free_form` | **Segment:** context.locale<br>**PostHog:** $locale | Device locale, for example 'ko-KR'. |
+| `timezone` | `string` | `free_form` | **Segment:** context.timezone<br>**PostHog:** $timezone | IANA time zone of the device, for example 'Asia/Seoul'. |
+| `screen.width` | `number` | `free_form` | **Segment:** context.screen.width<br>**PostHog:** $screen_width<br>**Mixpanel:** $screen_width | Screen width. |
+| `screen.height` | `number` | `free_form` | **Segment:** context.screen.height<br>**PostHog:** $screen_height<br>**Mixpanel:** $screen_height | Screen height. |
+| `screen.density` | `number` | `free_form` | **Segment:** context.screen.density<br>**PostHog:** $screen_density | Screen pixel density. |
+| `library.name` | `string` | `free_form` | **Segment:** context.library.name<br>**PostHog:** $lib<br>**Mixpanel:** mp_lib | Sending SDK. Also the sdk_name column. |
+| `library.version` | `string` | `free_form` | **Segment:** context.library.version<br>**PostHog:** $lib_version<br>**Mixpanel:** $lib_version | Sending SDK version. Also the sdk_version column. |
+| `groupId` | `string` | `free_form` | **Segment:** groupId (top level)<br>**PostHog:** $group_key on $groupidentify<br>**Mixpanel:** $group_id on /groups | The group a group event describes. On other Segment events, the group the client attached. Segment groups are untyped; a PostHog or Mixpanel group's type is in hapsu.group_type. |
+| `previousId` | `string` | `identifier` | **Segment:** previousId (top level) | The ID an alias event replaces. PostHog keeps it in properties.alias; Mixpanel keeps its new alias in properties.alias. |
+| `category` | `string` | `free_form` | **Segment:** category (top level) | Category of a page or screen call. |
+| `ip` | `string` | `identifier` | **Segment:** context.ip, else the request's address (client SDKs)<br>**PostHog:** $ip, else the request's address (client SDKs)<br>**Mixpanel:** ip (/track) or $ip (/engage, /groups), else the request's address (client SDKs without ip=0) | IP address. Present only when the deployment collects IP addresses, which is off by default. It is the address the payload states, or for events from a client SDK the address the request came from; a server SDK's own address is never used. |
+| `userAgent` | `string` | `quasi_identifier` | **Segment:** context.userAgent<br>**PostHog:** $raw_user_agent | Browser User-Agent string. Absent when the deployment turns User-Agent collection off. |
+| `userAgentData` | `object` | `quasi_identifier` | **Segment:** context.userAgentData | User-Agent client hints (brands, mobile, platform), sent by Chromium browsers only. Absent when the deployment turns User-Agent collection off. |
+| `sessionId` | `string` | `free_form` | **Segment:** context.sessionId | Session ID set by the app. The source of the session_id column for Segment. |
+| `page.url` | `string` | `free_form` | **Segment:** context.page.url<br>**PostHog:** $current_url<br>**Mixpanel:** $current_url | Full URL of the page, as the SDK reports it. On a Segment page call that states a path or a search of its own that the URL does not already have (a virtual page view), an http(s) URL is rewritten to that path and query on the same origin; any other URL is left as it is. Includes the query string unless the deployment strips query strings. |
+| `page.path` | `string` | `free_form` | **Segment:** context.page.path<br>**PostHog:** $pathname<br>**Mixpanel:** current_url_path | Path of the page as the SDK reports it. Usually the same as the page_path column, but not always: page_path is taken from the page URL, while this is the SDK's own value, which can be a logical or unmasked path the URL does not have (PostHog $pathname beside a masked $current_url) or the browser's path beside a canonical link's URL (Segment). Group pages by the column. |
+| `page.referrer` | `string` | `free_form` | **Segment:** context.page.referrer<br>**PostHog:** $referrer<br>**Mixpanel:** $referrer | Full URL of the referrer, with the same per-protocol meaning as the referrer_host column. Absent when there is none. |
+| `page.title` | `string` | `free_form` | **Segment:** context.page.title<br>**PostHog:** title on $pageview<br>**Mixpanel:** current_page_title on $mp_web_page_view | Title of the page. PostHog and Mixpanel send it on page views only. |
+| `page.search` | `string` | `free_form` | **Segment:** context.page.search<br>**Mixpanel:** current_url_search | Query string of the page as the SDK reports it, in the client's spelling (normally with its leading '?'). It can differ from the query in page.url, for example when the URL is a canonical link's. Absent when the deployment strips query strings. |
+| `campaign.source` | `string` | `free_form` | **Segment:** context.campaign.source<br>**PostHog:** utm_source<br>**Mixpanel:** utm_source | UTM source the visit arrived with. |
+| `campaign.medium` | `string` | `free_form` | **Segment:** context.campaign.medium<br>**PostHog:** utm_medium<br>**Mixpanel:** utm_medium | UTM medium. |
+| `campaign.name` | `string` | `free_form` | **Segment:** context.campaign.name<br>**PostHog:** utm_campaign<br>**Mixpanel:** utm_campaign | UTM campaign name. |
+| `campaign.term` | `string` | `free_form` | **Segment:** context.campaign.term<br>**PostHog:** utm_term<br>**Mixpanel:** utm_term | UTM term. |
+| `campaign.content` | `string` | `free_form` | **Segment:** context.campaign.content<br>**PostHog:** utm_content<br>**Mixpanel:** utm_content | UTM content. |
+| `hapsu.geo.region` | `string` | `quasi_identifier` | Added by Hapsu (Segment, PostHog, Mixpanel) | Region of the client's network location. Set under the same conditions as country_code. |
+| `hapsu.geo.city` | `string` | `quasi_identifier` | Added by Hapsu (Segment, PostHog, Mixpanel) | City of the client's network location. Same conditions as hapsu.geo.region. |
+| `hapsu.current_view_name` | `string` | `free_form` | **PostHog:** $screen_name on events other than $screen | The screen a non-screen event happened on. |
+| `hapsu.device_class` | `string` | `free_form` | **PostHog:** $device_type | Device class as PostHog reports it, for example 'Mobile'. |
+| `hapsu.groups` | `object` | `free_form` | **PostHog:** $groups | Groups the event belongs to, as { group type: group key }. Read one with json_get_str(context, 'hapsu', 'groups', '&lt;type>'). |
+| `hapsu.group_type` | `string` | `free_form` | **PostHog:** $group_type on $groupidentify<br>**Mixpanel:** $group_key on /groups | Type of the group a group event describes; its key is in groupId. |
+| `hapsu.sender_inferred` | `boolean` | `none` | Added by Hapsu (Segment, PostHog) | True when an unlisted or absent SDK library was inferred as a mobile client from payload OS and device fields (never HTTP User-Agent); absent otherwise. Read with json_get_bool(context, 'hapsu', 'sender_inferred'). |
 
 ### `events.source_protocol` values
 

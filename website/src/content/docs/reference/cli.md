@@ -113,8 +113,8 @@ Creates what is missing, deploys the three Workers with the real stream IDs and 
 | `--source package\|repo` | — | Select deployment assets. Default: checkout when found, else Worker bundles shipped in the npm package. HAPSU_JOBS_IMAGE overrides the packaged jobs image (registry URL with tag/digest). |
 | `--account-id <id>` | — | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID; default: the only account the token sees; interactive picker when multiple accounts are visible in a terminal). |
 
-**Instance names:** Follows the shared naming and protection rules — see [Instance names](#instance-names).  
-**Tokens:** Uses the shared Cloudflare tokens — see [Tokens](#tokens).  
+**Instance names:** See [Shared instance names](#shared-instance-names).  
+**Tokens:** See [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu upgrade
@@ -139,7 +139,7 @@ Redeploys all three existing Workers, or just --only &lt;app>. Requires the depl
 | `--repo <path>` | — | Hapsu checkout to deploy from (or HAPSU_REPO). |
 | `--account-id <id>` | — | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID). |
 
-**Tokens:** Uses the shared Cloudflare tokens — see [Tokens](#tokens).  
+**Tokens:** See [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu status
@@ -159,7 +159,7 @@ Inspects an existing Hapsu deployment: bucket, catalog, streams/sinks/pipelines,
 | `--json` | — | Print one JSON object on stdout. |
 | `--account-id <id>` | — | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID). |
 
-**Tokens:** Uses the shared Cloudflare tokens — see [Tokens](#tokens).  
+**Tokens:** See [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu webhook
@@ -181,7 +181,7 @@ Connects a webhook source (revenuecat) to &lt;instance>-ingest. Generates a fres
 | `--json` | — | Print one JSON object on stdout; never prompts. |
 | `--account-id <id>` | — | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID). |
 
-**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Tokens](#tokens).  
+**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu keys
@@ -202,16 +202,13 @@ Manages the write keys of &lt;instance>-ingest: the plain-text Worker variable I
 | `list` | Print every key in full, with its project and key_id. |
 | `add` | Issue a new key for &lt;project> (or register --key, e.g. an SDK's existing key) and print it with the SDK snippets. The other keys are unchanged. |
 | `remove` | Remove one key, given exactly, in full or by its key_id; a value that matches more than one key is refused. Apps still sending it are refused (401 for Segment and PostHog; Mixpanel answers 200 with status 0, "invalid token"). The last key is never removed. Asks first (--yes without a terminal). |
-| `migrate` | One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret that cannot be read back. *(details below)* |
+| `migrate` | One-time move for instances made before 0.1.0-rc.6, whose map is a Worker secret that cannot be read back. *(full details below)* |
 
-<details>
-<summary><code>hapsu keys migrate</code> — full details</summary>
+#### `hapsu keys migrate`
 
 Build the map {"&lt;write key>":"&lt;project>"} from what hapsu init printed (the write key and project; credentials.write_key and project with --json) and add every other key the secret holds, then paste it (hidden prompt, or stdin without a terminal; never a flag). Each pasted key is checked against the live Worker (refused when it has no public URL), then exactly the pasted map replaces the secret: any key left out of the paste stops working, and passing checks do not prove the paste is complete. You confirm (--yes without a terminal).
 
 On an instance that already has the variable, migrate only adds the pasted keys.
-
-</details>
 
 :::caution
 Do not run hapsu keys, or hapsu init, against one instance from two places at once: two concurrent changes to the map are not detected (pre-v0 limit).
@@ -231,7 +228,7 @@ Rotate a key: hapsu keys add &lt;project>, ship the new key in your apps, then h
 | `--repo <path>` | Hapsu checkout whose ingest config to use (or HAPSU_REPO). |
 | `--account-id <id>` | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID). |
 
-**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Tokens](#tokens).  
+**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu mcp-token
@@ -266,7 +263,7 @@ If the answer to the write is lost, the new token is checked with tools/list: ac
 | `--json` | Print one JSON object on stdout ({ok, instance, mcp_token, mcp_url, verified, replaced}) at the end; never prompts. |
 | `--account-id <id>` | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID). |
 
-**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Tokens](#tokens).  
+**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu snippets
@@ -286,7 +283,7 @@ Prints the SDK and MCP connection snippets of an existing instance again, for on
 | `--json` | Print one JSON object on stdout ({ok, instance, ingest_url, mcp_url, write_key, key_id, project, access_protected, snippets}). |
 | `--account-id <id>` | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID). |
 
-**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Tokens](#tokens).  
+**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu quota
@@ -322,7 +319,7 @@ Do not run hapsu quota set, hapsu keys or hapsu init against one instance from t
 | `--repo <path>` | set: Hapsu checkout whose ingest config to use (or HAPSU_REPO). |
 | `--account-id <id>` | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID). |
 
-**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Tokens](#tokens).  
+**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu instances
@@ -342,7 +339,7 @@ Lists the Hapsu instances in one Cloudflare account, read-only: every name with 
 
 Inspect one: hapsu status --name &lt;instance>.
 
-**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Tokens](#tokens).  
+**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see [Shared tokens](#shared-tokens).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu teardown
@@ -369,8 +366,8 @@ Names outside hapsu-&lt;label>, protected instances (HAPSU_PROTECTED_INSTANCES o
 | `--repo <path>` | Hapsu checkout to use for Wrangler (or HAPSU_REPO). |
 | `--account-id <id>` | Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID). |
 
-**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or interactive `hapsu auth login`); see [Tokens](#tokens).  
-**Instance names:** Follows the shared naming and protection rules — see [Instance names](#instance-names).  
+**Authentication:** Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or interactive `hapsu auth login`); see [Shared tokens](#shared-tokens).  
+**Instance names:** See [Shared instance names](#shared-instance-names).  
 **Exit status:** 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 
 ## hapsu import
@@ -555,9 +552,9 @@ Runs the hapsu-mcp tools (get_schema, run_sql, list_events, list_property_keys, 
 
 ## Shared concepts
 
-### Tokens
+### Shared tokens
 
-Shared verbatim by [`hapsu init`](#hapsu-init), [`hapsu upgrade`](#hapsu-upgrade), [`hapsu status`](#hapsu-status) (and referenced by commands that require the deploy token).
+Shared verbatim by [`hapsu init`](#hapsu-init), [`hapsu upgrade`](#hapsu-upgrade), [`hapsu status`](#hapsu-status).
 
 Environment variables, OS keychain via `hapsu auth login`, or guided paste; never flags.
 
@@ -572,7 +569,7 @@ Environment variables, OS keychain via `hapsu auth login`, or guided paste; neve
 The ingest Worker never receives a token: only its write keys.
 :::
 
-### Instance names
+### Shared instance names
 
 Shared verbatim by [`hapsu init`](#hapsu-init), [`hapsu teardown`](#hapsu-teardown).
 

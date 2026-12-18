@@ -6,10 +6,10 @@ editUrl: false
 
 <!-- Generated from apps/mcp/src/tools by website/scripts/generate-reference.ts. Do not edit; run `pnpm --filter @hapsu/website generate`. -->
 
-`hapsu-mcp` offers these read-only tools to any MCP client. Every description and parameter table below is formatted directly from `tools/list` (the exact schema and instructions agents receive). You can also invoke any tool from a terminal with `hapsu tool call <name>` (see the [CLI reference](/hapsu/reference/cli/)). Cached tools reuse non-empty responses for the duration shown.
+`hapsu-mcp` offers these read-only tools to any MCP client. The descriptions and parameter tables below are generated from `tools/list`. You can also invoke any tool from a terminal with `hapsu tool call <name>` (see the [CLI reference](/hapsu/reference/cli/)). Cached tools reuse non-empty successful responses for the duration shown. Unknown input fields are rejected.
 
 ```bash
-# Example terminal call (needs CLOUDFLARE_ACCOUNT_ID, BASIN_SQL_TOKEN, and --name)
+# Example terminal call (see hapsu tool --help for credential and targeting options)
 hapsu tool call list_events '{"days": 7, "limit": 10}' --name hapsu-prod --pretty
 ```
 
@@ -64,9 +64,7 @@ Checks whether data is arriving and what range is queryable:
 - the lag behind now
 - the oldest retained __ingest_ts
 - an approximate row count (COUNT(*), so at-least-once duplicates are included)
-- retained and recent 7-UTC-calendar-day (including today, __ingest_ts >= UTC midnight 6 days ago) events counts for time_basis = 'reset_past' (>30-day events clamped to arrival time)
-- context.hapsu.sender_inferred = true (unlisted/absent SDKs inferred as mobile clients)
-- and unlisted non-empty sdk_name values
+- retained and recent 7-UTC-calendar-day (including today, __ingest_ts >= UTC midnight 6 days ago) events counts for time_basis = 'reset_past' (>30-day events clamped to arrival time), context.hapsu.sender_inferred = true (unlisted/absent SDKs inferred as mobile clients), and unlisted non-empty sdk_name values
 - plus quarantined/discarded ingest event counts per reason and UTC day (last 35 UTC days and recent 7 UTC days).
 
 Use it before analysis when results look empty, stale, missing a class of events, or unexpectedly spiked; new events take about 120 s to become queryable.
@@ -189,7 +187,7 @@ Renders an interactive chart (line, bar, stacked_bar, area, heatmap, table, or k
 | `subtitle` | string | no | — | Optional short subtitle or scope note. (1-200 characters) |
 | `chart_type` | `"line"` \| `"bar"` \| `"stacked_bar"` \| `"area"` \| `"heatmap"` \| `"table"` \| `"kpi"` | **yes** | — | Chart layout: line, bar, stacked_bar, area, heatmap, table, or kpi. |
 | `x` | string | no | — | Column name for the X axis (required for line, bar, stacked_bar, area, heatmap). (1-128 characters) |
-| `y` | array of string | no | — | One to eight numeric column names for values (required for line, bar, stacked_bar, area, heatmap). (1-8 items) |
+| `y` | array of string | no | — | One to eight numeric column names for values (required for line, bar, stacked_bar, area, heatmap). (1-8 items; each item: 1-128 characters) |
 | `series` | string | no | — | Optional grouping column to split into multiple series (exclusive with multiple y columns; required as Y category for heatmap). (1-128 characters) |
 | `y_format` | `"number"` \| `"percent"` \| `"currency"` | no | `"number"` | Display format for numeric values: number, percent, or currency (USD). percent expects 0–100 values (e.g. 36.9 for 36.9%), not 0–1 fractions. |
 | `kpis` | array of object | no | — | Optional KPI summary cards shown above the chart (or primary content when chart_type is kpi). (1-8 items) |
@@ -197,8 +195,8 @@ Renders an interactive chart (line, bar, stacked_bar, area, heatmap, table, or k
 | `kpis[].value` | string | **yes** | — | (1-40 characters) |
 | `kpis[].delta` | string | no | — | (1-32 characters) |
 | `sql` | string | no | — | Primary mode: one read-only SELECT (or WITH ... SELECT) run through the Basin SQL guard and EXPLAIN ceiling. (1-20000 characters) |
-| `columns` | array of string | no | — | Secondary inline mode: column names (must be paired with rows; omit sql). (1-12 items) |
-| `rows` | array of array of string or number or boolean or null | no | — | Secondary inline mode: at most 200 rows (≤ 64 KB total), tagged as assistant-provided. (at most 200 items) |
+| `columns` | array of string | no | — | Secondary inline mode: column names (must be paired with rows; omit sql). (1-12 items; each item: 1-128 characters) |
+| `rows` | array of array of string or number or boolean or null | no | — | Secondary inline mode: at most 200 rows (≤ 64 KB total), tagged as assistant-provided. (at most 200 items; each item: at most 12 items; each item: string value: at most 200 characters) |
 | `source_sql` | string | no | — | Inline mode only: optional SQL shown as unverified reference text in the viewer (never executed). (1-20000 characters) |
 
 ## get_user_timeline
@@ -225,7 +223,7 @@ Fetches one person's chronological event timeline (newest first) in one call:
 | `project_id` | string | no | — | Only this project_id. Defaults to the server's configured project, or every project when none is configured. (1-128 characters) |
 | `days` | integer | no | `7` | Lookback window in days (1–30, default 7). |
 | `before` | string | no | — | Optional pagination cursor from data.next_before (ISO-8601 UTC timestamp with Z/offset, optionally `<iso>\|<event_id>` for tie-free paging). (1-256 characters) |
-| `event_names` | array of string | no | — | Optional allowlist of up to 20 event_name values. (1-20 items) |
+| `event_names` | array of string | no | — | Optional allowlist of up to 20 event_name values. (1-20 items; each item: 1-200 characters) |
 | `limit` | integer | no | `200` | Maximum deduplicated events returned (1–500, default 200). |
 | `include_properties` | boolean | no | `false` | Include properties and context JSON in the text TSV response (default false to save tokens; the UI inspector always receives them). |
 

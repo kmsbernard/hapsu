@@ -7,7 +7,7 @@
     "sync": "node --experimental-strip-types --no-warnings scripts/sync-guides.ts",
     "generate": "node --experimental-transform-types --no-warnings scripts/generate-reference.ts",
     "dev": "pnpm sync && astro dev",
-    "build": "pnpm sync && astro build && node --experimental-strip-types --no-warnings scripts/check-page-views.ts",
+    "build": "pnpm sync && astro build && node --experimental-strip-types --no-warnings scripts/check-page-views.ts && node --experimental-transform-types --no-warnings scripts/generate-reference.ts --check-html",
     "preview": "astro preview",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-transform-types --no-warnings scripts/generate-reference.ts --check && vitest run"
