@@ -100,10 +100,10 @@ Once old-build traffic stops (a 0-row incremental run notes traffic appears fini
 
 `--verify` compares per-day, per-event-name PostHog HogQL counts against `COUNT(DISTINCT event_id)` in Hapsu via Basin SQL:
 
-- **Pass:** `missing_in_hapsu = 0`, every gap explained by counted discards/rejections or PostHog File Download Batch Export omissions (`<= 2%`), no query truncation, and no imported `event_id` stored twice on the same day.
-- **Export omissions (`exportOmissions`):** on windows older than ~3 days, PostHog's `file_download_batch_exports` drops mobile events delivered > 7 days offline (typically ~0.3–0.44%). Passes when `<= 2%` and `missing_in_hapsu = 0`; larger gaps fail.
+- **Pass:** `missing_in_hapsu = 0`, every gap explained by counted discards/rejections or PostHog File Download Batch Export omissions (`<= 2%` when the window has staged distinct IDs; with none, any unexplained gap fails), no query truncation, and no imported `event_id` stored twice on the same day.
+- **Export omissions (`exportOmissions`):** on windows older than ~3 days, PostHog's `file_download_batch_exports` drops mobile events delivered > 7 days offline (typically ~0.3–0.44%). Passes when `<= 2%` (with staged distinct IDs) and `missing_in_hapsu = 0`; larger gaps or gaps with zero staged distinct IDs fail.
 - **Surpluses (`surpluses`):** extra Hapsu rows (e.g., live traffic on that day) are reported without failing.
-- **Failure (`verify_failed`, exit `1`):** reports differing `(day, event_name)` rows when counts fail the pass criteria. For `missing_in_hapsu` or `source_export_mismatch`, re-run that `--from`/`--to` range (raising `--export-lookback-days` on `source_export_mismatch`) and re-verify. Pre-existing prerelease same-day duplicates cannot be fixed by reruns and clear only at weekly TTL.
+- **Failure (`verify_failed`, exit `1` with `--wait`):** reports differing `(day, event_name)` rows when counts fail the pass criteria. For `missing_in_hapsu` or `source_export_mismatch`, re-run that `--from`/`--to` range (raising `--export-lookback-days` on `source_export_mismatch`) and re-verify. Pre-existing prerelease same-day duplicates cannot be fixed by reruns and clear only at weekly TTL.
 
 ## Known limits
 

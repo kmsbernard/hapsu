@@ -52,7 +52,7 @@ On a real run, Hapsu saves the pair once as `MIXPANEL_SERVICE_ACCOUNT` on `<inst
   ```
 - **Timezone guards:**
   - **First runs** (service account in env or prompt): CLI probes recent exports and refuses if the median gap between event time and receive time exceeds 30 minutes.
-  - **During import:** batch fails with `timezone_mismatch` if > 1% of kept events are > 5 minutes ahead of receive time.
+  - **During import:** batch fails with `timezone_mismatch` if > 1% of kept events that have both timestamps are > 5 minutes ahead of receive time.
   - **Repeat runs** using only the stored Worker secret reuse the previous timezone (last 5 Workflow runs, or R2 profile if R2 creds are set) and skip the probe. Pass `--mixpanel-timezone` explicitly on long-gap runs, or export the service account vars to re-probe.
 
 <details>
@@ -66,17 +66,16 @@ The pre-run probe downloads the 2 UTC dates ending yesterday and samples up to 1
 
 1. **Initial import:** run `hapsu import mixpanel` without `--dry-run`.
 2. **Switch SDKs:** point Mixpanel SDKs at `<INGEST_URL>` ([Mixpanel SDKs](./sdks.md#mixpanel-sdks)).
-3. **Incremental imports** while old releases still send to Mixpanel (when nothing is new, profiles are not re-fetched):
+3. **Incremental imports** while old releases still send to Mixpanel (with profiles enabled, a rerun still fetches profiles if the snapshot marker is missing or unfinished):
    - **Events-only (`--no-profiles`):** pass `--no-profiles` on **every** rerun, including `--yes` (omitting it with `--yes` imports profiles without prompting).
    - **Existing live traffic:** pass `--to <cutover-day>` if live events arrived in Hapsu before the days being imported, so a later profile snapshot does not override newer live traits for users last seen earlier (set `HAPSU_SQL_TOKEN` so the CLI can warn when older live rows exist).
-4. **Verify and clean up:** wait >= 48 h after your cutoff UTC day, run final import, then:
+4. **Verify and clean up:** wait >= 48 h after your cutoff UTC day, run final import, wait for `--verify --wait` to report `PASS`, then clean up and revoke the service account in Mixpanel:
    ```bash
-   npx @hapsu/cli@next import mixpanel --name "<instance>" --verify
+   npx @hapsu/cli@next import mixpanel --name "<instance>" --verify --wait
    npx @hapsu/cli@next import mixpanel --name "<instance>" --cleanup-secret
    ```
-   Then revoke the service account in Mixpanel.
 
-- **`--verify` and `verify_failed`:** needs no Mixpanel credentials and works after `--cleanup-secret`. Compares staged distinct counts (after counted rejections/discards) against `COUNT(DISTINCT event_id)` in Hapsu with zero tolerance for missing distinct counts — verifying staged distinct counts landed, not that Mixpanel exported every raw row. Fails with `verify_failed` (exit `1`) if any distinct count is missing or any imported `event_id` is stored more than once on a day (events or profiles); extra distinct `event_id`s from older profile versions are reported without failing (`--verify` profile reconciliation is unconfirmed live).
+- **`--verify` and `verify_failed`:** needs no Mixpanel credentials and works after `--cleanup-secret`. Compares staged distinct counts (after counted rejections/discards) against `COUNT(DISTINCT event_id)` in Hapsu with zero tolerance for missing distinct counts — verifying staged distinct counts landed, not that Mixpanel exported every raw row. With `--wait` (non-interactive runs without `--wait` detach with exit `0` at launch), fails with `verify_failed` (exit `1`) if any distinct count is missing or any imported `event_id` is stored more than once on a day (events or profiles); extra distinct `event_id`s from older profile versions are reported without failing (`--verify` profile reconciliation is unconfirmed live).
 - **Repeated export rows:** some Mixpanel exports return duplicate source rows per event ID (download time is unchanged). The stager drops identical normalized duplicates (`repeated_rows`); rows with the same `event_id` and *different* content are kept on first load and flagged by `--verify` (`verify_failed`).
 
 ## User profiles
@@ -87,7 +86,7 @@ By default, each run imports a current profile snapshot onto **snapshot day `S`*
 - **PII opt-out (`--no-profiles`):** profiles usually contain names and emails. Pass `--no-profiles` on **every** events-only run — omitting it on a `--yes` rerun prints only a plan warning and imports profiles without prompting.
 - **Timestamps:** `received_at` and `__ingest_ts` are `S 00:00 UTC`; `occurred_at` is `$last_seen`, clamped to `[S - 30 days, S]`. Because `/engage` returns `$last_seen` in project time without an offset (even on post-2023 UTC projects), `occurred_at` can be off from UTC by up to your project's UTC offset (±14 hours) under default `UTC`; the raw value stays in `traits.$last_seen`.
 - **Changed profiles & reading traits:** unchanged profiles keep the same `event_id` and are skipped on same-day reruns (dedup fix unconfirmed live); changed profiles get a new `event_id`, so both versions can exist on day `S`. Pre-existing prerelease duplicate profile copies are not removed — they fail `--verify` on day `S` until weekly TTL drops day `S` (~1 year). Query traits over the full 365-day window (not 30 days) so profiles clamped to `S - 30 days` stay visible ([Latest user traits](./sql-guide.md#latest-user-traits-per-user)).
-- **Incremental profile runs:** later runs filter for `$last_seen` within 2 days of the previous snapshot (skipping server-side updates that do not change `$last_seen`). Because `$last_seen` filtering is unconfirmed live on all projects, pass `--no-watermark` or explicit `--from` for a guaranteed full snapshot.
+- **Incremental profile runs:** later runs filter for `$last_seen >= previous snapshot - 2 days` with no upper bound (skipping server-side updates that do not change `$last_seen`). Because `$last_seen` filtering is unconfirmed live on all projects, pass `--no-watermark` or explicit `--from` for a guaranteed full snapshot.
 
 ## How imported rows compare to live rows
 
@@ -95,7 +94,7 @@ By default, each run imports a current profile snapshot onto **snapshot day `S`*
 |---|---|---|
 | `source_protocol` | `mixpanel` | `mixpanel` |
 | `event_id` | `$insert_id`, else live `h1:` hash | `h1:` hash of profile + raw `$last_seen` |
-| `received_at`, `__ingest_ts` | Mixpanel receive time if within 5 days of event time, else event time | Snapshot day `S`, `00:00` UTC |
+| `received_at`, `__ingest_ts` | Mixpanel receive time if between 5 min before and 5 days after event time, else event time | Snapshot day `S`, `00:00` UTC |
 | `traits` | `NULL` | Profile properties |
 | `context.ip` | `NULL` | Not set |
 | `country_code` | From Mixpanel geo keys (client senders only) | `NULL` (`$country_code` stays in `traits`) |
@@ -112,9 +111,9 @@ Historical imports bypass `hapsu-ingest` and Pipelines (direct ZSTD Parquet writ
 | Dimension | Supported target | Notes |
 |---|---|---|
 | Event volume | Up to **50M/month** (~1.6M/day) | Use `--batch-days 1` near 1.6M/day; default `--batch-days 5` fits up to ~620k/day (untested live at 1.6M distinct events/day). |
-| Stage step time limit | 30 minutes per batch | Not retried on `step_timeout`; re-run with the smaller `--batch-days` printed in the error (earlier batches stay saved). Split with `--from`/`--to` if that exceeds the 6,000-step cap; timeouts at `--batch-days 1` cannot be reduced further. |
-| User profiles | Up to **1,000,000** per run | Soft target; CLI warns above 100k (~1 h 45 min / ~$0.10 per 100k; ~17–18 h / ~$1 for 1M, paced at 1 page/61 s above 50k, `<= 5` pages/step). Enabling profiles reserves a fixed **653 steps** of the 6,000-step Workflow cap regardless of size — split with `--from`/`--to` or pass `--no-profiles` if refused. |
-| Mixpanel API rate limit | 60 export requests / hour | HTTP `429` waits 15 min and retries up to 8 times; `401`/`403` stop immediately (`mixpanel_auth`). |
+| Stage step time limit | 30 minutes per batch | Not retried on `step_timeout`; re-run with the smaller `--batch-days` printed in the error (earlier batches stay saved). Split with `--from`/`--to` if that exceeds the planner's 6,000-step estimate ceiling (Workflow cap is 25,000); timeouts at `--batch-days 1` cannot be reduced further. |
+| User profiles | Up to **1,000,000** per run | Soft target; CLI warns above 100k (~1 h 45 min / ~$0.10 per 100k; ~17–18 h / ~$1 for 1M, paced at 1 page/61 s above 50k, `<= 5` pages/step). Enabling profiles reserves a fixed **653 steps** of the planner's 6,000-step ceiling regardless of size — split with `--from`/`--to` or pass `--no-profiles` if refused. |
+| Mixpanel API rate limit | 60 export requests / hour | HTTP `429` waits 15–60 min (honoring `Retry-After`) and retries up to 8 times; `401`/`403` stop immediately (`mixpanel_auth`). |
 
 <details>
 <summary>Batch download filtering and profile retry behavior</summary>

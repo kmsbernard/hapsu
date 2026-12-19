@@ -66,7 +66,7 @@ While still running incremental imports:
 1. **Delete the user in PostHog or Mixpanel first** and wait for it to finish (otherwise a later import re-adds their rows).
 2. Queue the deletion in Hapsu (`hapsu queue-delete-user add <user-id> --project <id> --name <instance>`; see [GDPR user deletion](./privacy-security-gdpr.md#gdpr-user-deletion-runbook)).
 
-Imports share the R2 lease with `GdprWorkflow` so they never overlap. Ephemeral `import/staging/` files are deleted after each batch loads or rolls back.
+The shared R2 lease serializes only each batch's load with `GdprWorkflow` (export and staging can overlap), so let in-flight imports finish — or cancel them — before queuing a deletion. Ephemeral `import/staging/` files are deleted after each batch loads or rolls back.
 
 ## Monitoring, detaching, and cleanup
 
