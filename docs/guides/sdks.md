@@ -426,7 +426,7 @@ npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest
 
 ### Instrumentation checklist
 
-- **Call `reset()` on logout and account deletion:** without `reset()`, the next person on a shared device inherits the previous account under `first_edge` identity merging.
+- **Call `reset()` on logout and account deletion:** without `reset()` on a shared device, the next person's anonymous pre-login events are attributed to the first user of the reused ID under `first_edge` identity merging.
 - **Call `identify()` at signup and login:** writes the anonymous-to-account edge in `identity_edges` so onboarding funnels stitch cleanly.
 - **Keep property value types consistent:** Basin SQL uses typed getters (`json_get_str`, `json_get_int`, `json_get_float`, `json_get_bool`), and a type mismatch returns `NULL`. Never mix `amount: "49.99"` and `amount: 49.99`.
 - **Keep IDs valid and secrets out of URL paths:** `distinct_id`, `user_id`, and `anonymous_id` must be non-blank and `<= 200` characters (longer IDs are quarantined, never truncated). Never put tokens in URL paths (`/reset/<token>`); `PRIVACY_STRIP_URL_QUERY=true` strips only query strings and fragments.
@@ -439,10 +439,10 @@ Hapsu classifies each event to decide whether to attach Cloudflare geolocation (
 
 | Sender | Stored `platform` | Cloudflare Geo | Notes |
 |---|---|---|---|
-| **Known server SDKs** (`analytics-python`/`node`, `posthog-python`/`node`, Mixpanel `mp_lib` `python`/`node`/`ruby`/`jdk`/`go`/`php`) | `server` | Never (device columns also `NULL`) | Prevents datacenter pollution; emits `observed` edges when both account and anonymous/device IDs are present (Segment `userId`+`anonymousId`; Mixpanel non-identify/non-alias `$device_id`+`$user_id`). |
+| **Known server SDKs** (`analytics-python`/`node`, `posthog-python`/`node`, Mixpanel `mp_lib` `python`/`node`/`ruby`/`jdk`/`go`/`php`) | `server` | Never (device columns also `NULL`) | Prevents datacenter pollution; ordinary Segment (non-identify/non-alias, `userId`+`anonymousId`) and Mixpanel (non-identify/non-alias, `$device_id`+`$user_id`) server events emit an `observed` edge (PostHog never emits `observed`). |
 | **Known client SDKs** | Client platform | Yes (unless PostHog `$geoip_disable: true` or Mixpanel `ip=0`) | Mixpanel `/engage` and `/groups` lack a sender marker → `unknown`, `sdk_name = NULL`, no Geo. |
 | **Segment `analytics-kotlin`** | `android` or `unknown` | Only when `context.os.name` is Android (case-insensitive) | On JVM servers or without Android OS → `unknown`, no Geo, no `observed` edges. |
-| **Unlisted SDKs** | Inferred mobile or `unknown` | Only when a Segment/PostHog payload proves mobile (iOS/iPadOS/Android OS + non-empty device model or ID, not `$geoip_disable: true`) | Never inferred as server; HTTP `User-Agent` is never used. Inferred rows stamp `context.hapsu.sender_inferred = true`; all others stay `unknown` (no Geo). |
+| **Unlisted SDKs** | From OS, else `unknown` | Only when a Segment/PostHog payload proves mobile (iOS/iPadOS/Android OS + non-empty device model or ID, not `$geoip_disable: true`) | Never inferred as server; HTTP `User-Agent` is never used. Inferred rows stamp `context.hapsu.sender_inferred = true`; all other senders stay `unknown` (no Geo). |
 
 MCP `get_status` reports retained and 7-day counts (with warnings when non-zero) for `sender_inferred` rows and unlisted `sdk_name` values.
 
@@ -457,7 +457,7 @@ Browser SDKs running without persistent storage fall into two patterns (recorded
 
 **How `shared` rows behave:**
 
-- **Queries:** counted as events, excluded from unique users, funnels, retention, and sessions (`metric_timeseries` and `funnel` report `data.shared_events_excluded`; `get_user_timeline` refuses a shared ID; `resolve_identity` links it to no one).
+- **Queries:** counted as events, excluded from unique users, funnels, retention, and sessions (`metric_timeseries(metric="active_users")` and `funnel` report `data.shared_events_excluded`; `get_user_timeline` refuses a shared ID; `resolve_identity` links it to no one).
 - **Identity edges & GDPR:** never linked to an account (`$identify`/`$create_alias` with a shared ID writes no edge and leaves `anonymous_id` `NULL`), never deleted by per-user GDPR erasures, and refused by `hapsu queue-delete-user`.
 - **Custom SQL filter:** filter both `distinct_id_kind IN ('user', 'anonymous', 'unknown')` and `distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')` (also covers rows stored by early prereleases).
 
