@@ -273,11 +273,12 @@ export async function resolveInstance(opts: ResolveInstanceOptions): Promise<Res
     };
   });
 
-  const picked = await opts.ui.select<string>({
-    message: `Select Hapsu instance for ${opts.command}`,
-    ...(hasDefault && opts.defaultInstance ? { initialValue: opts.defaultInstance } : {}),
+  const picked = await selectInstance(
+    opts.ui,
+    `Select Hapsu instance for ${opts.command}`,
     options,
-  });
+    hasDefault ? opts.defaultInstance : undefined,
+  );
   const name = accept(picked);
   const matched = eligible.find((c) => c.name === name);
   return {
@@ -285,4 +286,33 @@ export async function resolveInstance(opts: ResolveInstanceOptions): Promise<Res
     source: "picker",
     ...(matched ? { discovered: matched } : {}),
   };
+}
+
+const CHOOSE = "";
+
+/**
+ * The instance picker. Only `preselect` (the instance last set up from this machine) may be
+ * highlighted; otherwise the first row is "Choose an instance", and Enter on it asks again,
+ * so Enter never accepts an instance silently.
+ */
+export async function selectInstance(
+  ui: WizardUi,
+  message: string,
+  options: readonly SelectOption<string>[],
+  preselect?: string,
+): Promise<string> {
+  for (;;) {
+    const picked = await ui.select<string>({
+      message,
+      ...(preselect !== undefined
+        ? { initialValue: preselect, options }
+        : {
+            options: [
+              { value: CHOOSE, label: "Choose an instance (arrow keys, then Enter)" },
+              ...options,
+            ],
+          }),
+    });
+    if (picked !== CHOOSE) return picked;
+  }
 }

@@ -26,6 +26,8 @@ export interface ToolContext {
   readonly signal?: AbortSignal;
   /** Optional read-only handle to `hapsu-ingest`'s `QuarantineCounters` DO for `get_status`. */
   readonly quarantineStore?: QuarantineStore;
+  /** Why `get_status` has no quarantine counters when `quarantineStore` is absent (e.g. the CLI). */
+  readonly quarantineUnavailableReason?: string;
 }
 
 /**

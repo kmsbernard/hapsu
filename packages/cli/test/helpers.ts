@@ -22,12 +22,15 @@ export interface Run {
   readonly stdout: string;
   readonly stderr: string;
   readonly prompts: string[];
+  /** stdout, stderr and prompts interleaved in order (prompts as `? <question>`), for screen-order tests. */
+  readonly transcript: string;
 }
 
 export function fakeIo(options: FakeIoOptions = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const prompts: string[] = [];
+  const log: string[] = [];
   const answers = [...(options.answers ?? [])];
   // Isolate tests from the developer's host OS keychain / ~/.config/hapsu unless the test
   // explicitly injects a fake keychain, configDir, or HAPSU_NO_STORED_AUTH override.
@@ -46,12 +49,19 @@ export function fakeIo(options: FakeIoOptions = {}) {
       };
   const io: Io = {
     env,
-    stdout: (t) => out.push(t),
-    stderr: (t) => err.push(t),
+    stdout: (t) => {
+      out.push(t);
+      log.push(t);
+    },
+    stderr: (t) => {
+      err.push(t);
+      log.push(t);
+    },
     interactive: options.interactive ?? false,
     ...(options.stderrIsTty !== undefined ? { stderrIsTty: options.stderrIsTty } : {}),
     prompt: async (q) => {
       prompts.push(q);
+      log.push(`? ${q}\n`);
       return answers.shift() ?? "";
     },
     readStdin: async () => options.stdin ?? "",
@@ -61,13 +71,19 @@ export function fakeIo(options: FakeIoOptions = {}) {
     ...(options.createEngine ? { createEngine: options.createEngine } : {}),
     ...(options.cf ? { cf: options.cf } : {}),
   };
-  return { io, out, err, prompts };
+  return { io, out, err, prompts, log };
 }
 
 export async function run(argv: string[], options: FakeIoOptions = {}): Promise<Run> {
-  const { io, out, err, prompts } = fakeIo(options);
+  const { io, out, err, prompts, log } = fakeIo(options);
   const code = await main(argv, io);
-  return { code, stdout: out.join(""), stderr: err.join(""), prompts };
+  return {
+    code,
+    stdout: out.join(""),
+    stderr: err.join(""),
+    prompts,
+    transcript: log.join(""),
+  };
 }
 
 /** Environment pointing the CLI at the fake R2 with a token. */

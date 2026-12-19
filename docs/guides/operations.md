@@ -159,7 +159,7 @@ hapsu upgrade --name <instance>
 hapsu upgrade --name <instance> --only ingest
 ```
 
-In an interactive terminal, `--name` is optional when Hapsu can auto-discover your instance. Non-interactive mutations always require `--name`.
+In an interactive terminal, `--name` is optional when Hapsu can auto-discover your instance. Non-interactive mutations always require `--name`. With several instances, the picker (also the one in `hapsu import`) preselects only the instance last set up with `hapsu init` on this machine (never for `teardown`); otherwise its first row is "Choose an instance", and Enter on that row asks again.
 
 ### What `hapsu upgrade` preserves and checks
 
@@ -401,6 +401,7 @@ What `hapsu status` prints:
 - An `Import key` reminder line whenever temporary `POSTHOG_API_KEY` or `MIXPANEL_SERVICE_ACCOUNT` is still stored on `<instance>-jobs`.
 - `Pipeline drops (24h): events 0 (records_in ..., decode_errors ...); identity_edges 0 (records_in ..., decode_errors ...)` followed by Cloudflare's sampling note (counts are sampled estimates and may read `0` at low volume; shows `unavailable` if your token lacks `Account Analytics Read`).
 - `Config: complete` when all required core resources and ownership markers pass (`incomplete` when a required resource is missing or an ownership marker problem is found). Advisory diagnostics — such as a non-default catalog compaction target size (for example 512 MB instead of 128 MB) or an `ACCESS_AUD` mismatch row — appear in the table or warnings without marking `Config` incomplete.
+- A last line, `Health: healthy (every resource present; ingest /healthz HTTP 200, mcp /healthz HTTP 200)`, or `Health: not healthy (...)` naming the failed check. It names the status it saw: an Access-protected `/healthz` counts as reachable and reads, for example, `mcp /healthz reachable (HTTP 302, Access)`. The exit code still follows `Config`.
 
 ### Runtime signals
 
@@ -490,7 +491,8 @@ If Cloudflare refuses the catalog record deletion (for example `HTTP 409` while 
 # Preview everything that will be deleted
 hapsu teardown --name <instance> --dry-run
 
-# Interactive teardown (prompts you to type the instance name for non-disposable instances)
+# Interactive teardown (prompts you to type the instance name for non-disposable instances;
+# a wrong name asks again, an empty answer deletes nothing)
 hapsu teardown --name <instance>
 
 # Non-interactive teardown (disposable instances only; requires CLOUDFLARE_API_TOKEN in env)

@@ -210,7 +210,7 @@ Used uniformly by `init`, `status`, `upgrade`, `webhook add`, `teardown`, and `i
    - Always wins; never auto-saved.
    - Always emit a one-line stderr notice (non-JSON and JSON-stderr):
        `Auth: environment (CLOUDFLARE_API_TOKEN)`
-     If a stored credential also exists, append `(overrides saved token for <AccountName>)`.
+     If a stored credential also exists, append `(overrides saved token for account <short account id>)`; the saved account name is not printed (Cloudflare's default name carries the login email).
      If the env token resolves to a DIFFERENT account than `config.defaultAccountId`, print a
      prominent warning so a Wrangler env var from another project never silently targets the wrong account.
 
@@ -280,7 +280,7 @@ Because `harness/tools/provision/provision.py` creates bucket+Pipelines stacks m
   - Interactive TTY: auto-select (for `teardown`, still requires typing the instance name to confirm!).
   - Non-interactive: auto-select ONLY for commands marked **Yes** above (plus `--dry-run`); otherwise fail closed requiring `--name`.
 - **>1 eligible candidates:**
-  - Interactive TTY: show `ui.select` picker labelling partial instances clearly. Pre-select `config.defaultInstance` **EXCEPT for `teardown`** (never pre-select the default/production instance in a deletion picker!).
+  - Interactive TTY: show `ui.select` picker labelling partial instances clearly. Pre-select `config.defaultInstance` (the instance last set up with `init` on this machine) **EXCEPT for `teardown`** (never pre-select the default/production instance in a deletion picker!). When nothing is preselected, the first row is "Choose an instance", and Enter on it asks again, so Enter never accepts an instance silently (amended 2026-12-19).
   - Non-interactive: fail closed with `UsageError` listing eligible candidates.
 - Always include `instance` and `auth_source` in `--json` outputs so scripts can audit what was resolved.
 
@@ -288,7 +288,7 @@ Because `harness/tools/provision/provision.py` creates bucket+Pipelines stacks m
 
 - **Stored deploy token present:** Reuse automatically (`Auth: macOS Keychain · Acme Corp`), AND in interactive mode when accounts are stored, allow choosing `"Use a different account / paste a new token"` (and make `--account-id <unstored>` fall through to the paste flow rather than erroring).
 - **Fresh deploy token pasted:** Immediately after Phase 1A verification succeeds, prompt to save to OS keychain (default: Yes). If `--single-token` is active, warn before saving that storing it locally creates a third copy alongside Workers/sinks.
-- **Incomplete instances noticed during `init` (without `--name`/`--label`):** Do **not** auto-resume or show a resume picker (partials in a shared account may be PoC stacks or another teammate's run). Print a one-line informational note with the exact `hapsu init --name <x>` and `hapsu teardown --name <x>` commands, and proceed to create a new instance.
+- **Incomplete instances noticed during `init` (without `--name`/`--label`):** Do **not** auto-resume or show a resume picker (partials in a shared account may be PoC stacks or another teammate's run). Print a one-line informational note with the exact `hapsu init --name <x>` and `hapsu teardown --name <x>` commands, and proceed to create a new instance. If the user then types that partial instance's label, ask "Continue setting it up?"; Yes continues it as `--name` would (same marker checks, then the plan and the Proceed confirmation), No asks for another label (amended 2026-12-19).
 - **On completion:** Update `config.json` with `defaultAccountId`, `defaultInstance`, and `singleTokenInstances` (if `--single-token`). Never write `config.json` on `--dry-run`, `CI`, or `HAPSU_NO_STORED_AUTH=1`.
 
 ---

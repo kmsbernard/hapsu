@@ -594,6 +594,10 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     expect(stText.stdout).toContain("access");
     expect(stText.stdout).toContain("ACCESS_AUD matched");
     expect(stText.stdout).toContain("HTTP 302 (Access-protected)");
+    // F9: the verdict states the statuses it saw; it never claims 200 for the Access challenge.
+    expect(stText.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "Health: healthy (every resource present; ingest /healthz HTTP 200, mcp /healthz reachable (HTTP 302, Access))",
+    );
 
     const stJson = await cf(fake, ["status", "--name", NAME, "--json"]);
     expect(stJson.code).toBe(0);
