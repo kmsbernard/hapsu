@@ -1000,12 +1000,15 @@ export function takenNextStep(instance: string, complete: boolean): string {
 /**
  * The `hapsu webhook add revenuecat` hint, only while no RevenueCat webhook is configured:
  * running it replaces the secret, so deliveries fail until the new header is pasted. The
- * ingest Worker's secret names tell (`status` reads the same). Without them the hint shows
- * only when `whenUnknown` is set (a first setup, whose ingest Worker is new).
+ * ingest Worker's secret names tell (`status` reads the same). An unreadable list hides it;
+ * with no ingest Worker state it shows only when `whenUnknown` is set (a first setup).
  */
 function revenueCatLine(names: InstanceNames, snapshot: Snapshot, whenUnknown: boolean): string {
-  const secrets = snapshot.workers.ingest?.secrets;
-  const show = secrets ? !secrets.includes(webhookSecretName("revenuecat")) : whenUnknown;
+  const ingest = snapshot.workers.ingest;
+  // An ingest Worker whose secret list could not be read may hold a working webhook.
+  const show = ingest
+    ? !ingest.secretsUnreadable && !ingest.secrets.includes(webhookSecretName("revenuecat"))
+    : whenUnknown;
   return show
     ? `RevenueCat webhook: hapsu webhook add revenuecat --name ${names.instance} (prints the URL and Authorization header for RevenueCat)\n`
     : "";

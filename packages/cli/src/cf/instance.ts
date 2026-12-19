@@ -46,6 +46,8 @@ export const QUOTA_CLASS = "WriteKeyQuota";
 
 export interface WorkerState {
   readonly secrets: readonly string[];
+  /** Set when the secret list could not be read, so `secrets` is empty but not confirmed. */
+  readonly secretsUnreadable?: true;
   /** Plain-text `HAPSU_INSTANCE` var on this Worker if present and non-empty, else null. */
   readonly marker: string | null;
   /** False when `/workers/scripts/<name>/settings` could not be read. */
@@ -178,15 +180,17 @@ export async function discover(
   let writeKeys: WriteKeysState = { kind: "absent" };
   for (const app of APPS) {
     if (workers.includes(names.worker[app])) {
-      const [secrets, bindingsResult] = await Promise.all([
-        api.workerSecretNames(names.worker[app]),
+      const [secretsRead, bindingsResult] = await Promise.all([
+        api.readWorkerSecretNames(names.worker[app]),
         api
           .workerSettingsBindings(names.worker[app])
           .then((bindings) => ({ ok: true as const, bindings }))
           .catch(() => ({ ok: false as const, bindings: null })),
       ]);
+      const secrets = secretsRead ?? [];
       workerStates[app] = {
         secrets,
+        ...(secretsRead === null ? { secretsUnreadable: true as const } : {}),
         marker: extractWorkerMarker(bindingsResult.bindings),
         markerReadable: bindingsResult.ok,
       };

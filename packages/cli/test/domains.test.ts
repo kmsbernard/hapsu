@@ -1446,6 +1446,53 @@ describe("init: the RevenueCat hint only while no RevenueCat webhook is configur
     expect(plain.stderr + plain.stdout).not.toContain("webhook add revenuecat");
   });
 
+  it("tells a failed secret read from a confirmed empty list on a finished instance", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    addWebhook(fake);
+    const secretsPath = `/workers/scripts/${N.worker.ingest}/secrets`;
+    // The ingest Worker's secret list answers 404, or 200 with no result: unknown, not empty.
+    const unreadable = (answer: () => Response): typeof fetch =>
+      (async (input, init) => {
+        const req = new Request(input, init);
+        if (req.method === "GET" && new URL(req.url).pathname.endsWith(secretsPath)) {
+          return answer();
+        }
+        return fake.fetch(input, init);
+      }) as typeof fetch;
+    for (const answer of [
+      () => Response.json({ success: false, errors: [], result: null }, { status: 404 }),
+      () => Response.json({ success: true, errors: [], result: null }),
+    ]) {
+      const guided = await cf(fake, ["init", "--name", NAME], {
+        interactive: true,
+        answers: [""],
+        fetch: unreadable(answer),
+      });
+      expect(guided.code).toBe(0);
+      expect(guided.stderr).toContain(`${NAME} is already complete — nothing to do.`);
+      expect(guided.transcript).not.toContain("webhook add revenuecat");
+      const plain = await cf(fake, ["init", "--name", NAME, "--yes"], {
+        fetch: unreadable(answer),
+      });
+      expect(plain.code).toBe(0);
+      expect(plain.stderr + plain.stdout).not.toContain("webhook add revenuecat");
+    }
+
+    // A successful empty list is confirmed absence: the hint shows.
+    const emptied = await cf(fake, ["init", "--name", NAME, "--yes"], {
+      fetch: (async (input, init) => {
+        const req = new Request(input, init);
+        if (req.method === "GET" && new URL(req.url).pathname.endsWith(secretsPath)) {
+          return Response.json({ success: true, errors: [], result: [] });
+        }
+        return fake.fetch(input, init);
+      }) as typeof fetch,
+    });
+    expect(emptied.code).toBe(0);
+    expect(emptied.stderr + emptied.stdout).toContain(HINT);
+  });
+
   it("leaves it out after Custom Domains on a finished instance that has the webhook", async () => {
     const fake = new FakeCloudflare();
     fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
