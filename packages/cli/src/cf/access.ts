@@ -29,6 +29,7 @@ import {
 import { tokenEditLinks, zeroTrustLinks } from "./blockers.ts";
 import { isAccessChallengeResponse, poll } from "./deploy.ts";
 import { type StepProgressReporter, validateHostname } from "./domains.ts";
+import { ACCESS_ENABLE } from "./init-args.ts";
 import { discover, type Snapshot, workerDomains } from "./instance.ts";
 import type { InstanceNames } from "./naming.ts";
 import { isSshSession, launchDashboardUrl } from "./remediate.ts";
@@ -272,7 +273,7 @@ export async function preflightAccess(options: {
   const domain = mcpDomainFlag ?? workerDomains(snapshot, names.worker.mcp)[0]?.hostname;
   if (!domain) {
     throw new Error(
-      `Cloudflare Access requires an MCP Custom Domain: pass --mcp-domain <host> (or attach one on ${names.worker.mcp} first)`,
+      `Cloudflare Access requires an MCP Custom Domain: pass --mcp-domain <host> (or attach one on ${names.worker.mcp} first with hapsu domains add --name ${names.instance} --mcp <host>)`,
     );
   }
 
@@ -304,7 +305,7 @@ export async function preflightAccess(options: {
   if (owned && config.allowRules.length > 0) {
     const currentPolicies = owned.policies.length > 0 ? owned.policies.join(", ") : "unknown";
     throw new Error(
-      `Cloudflare Access application "${owned.name}" already exists for "${domain}" (policies: ${currentPolicies}). \`hapsu init\` does not overwrite existing Access policies — update policies in Zero Trust, or re-run with \`--access\` (without \`--access-allow\`) to keep them and ensure ACCESS_AUD is set.`,
+      `Cloudflare Access application "${owned.name}" already exists for "${domain}" (policies: ${currentPolicies}). Hapsu does not overwrite existing Access policies — update policies in Zero Trust, or run \`${ACCESS_ENABLE} --name ${names.instance}\` without \`--allow\` to keep them and ensure ACCESS_AUD is set.`,
     );
   }
 
@@ -417,7 +418,7 @@ export async function promptAccess(options: {
             needsAccess403Fix = true;
           } else if (waited.kind !== "resolved" || allApps === null) {
             ui.info(
-              `Skipping Cloudflare Access (Zero Trust not yet enabled). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and re-run \`hapsu init --name ${names.instance}\` later.`,
+              `Skipping Cloudflare Access (Zero Trust not yet enabled). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and run \`${ACCESS_ENABLE} --name ${names.instance}\` later.`,
             );
             return null;
           }
@@ -425,7 +426,7 @@ export async function promptAccess(options: {
       }
       if (allApps === null && !needsAccess403Fix) {
         ui.info(
-          `Skipping Cloudflare Access (Zero Trust is not enabled on this account). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and re-run \`hapsu init --name ${names.instance}\` later.`,
+          `Skipping Cloudflare Access (Zero Trust is not enabled on this account). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and run \`${ACCESS_ENABLE} --name ${names.instance}\` later.`,
         );
         return null;
       }
@@ -553,7 +554,7 @@ export async function promptAccess(options: {
       }
       if (allApps === null) {
         ui.info(
-          `Skipping Cloudflare Access (deploy token lacks Access: Apps and Policies Edit). Grant that permission and re-run \`hapsu init --name ${names.instance}\` later if you want team Access protection.`,
+          `Skipping Cloudflare Access (deploy token lacks Access: Apps and Policies Edit). Grant that permission and run \`${ACCESS_ENABLE} --name ${names.instance}\` later if you want team Access protection.`,
         );
         return null;
       }

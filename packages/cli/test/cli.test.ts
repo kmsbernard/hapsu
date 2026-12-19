@@ -17,6 +17,9 @@ describe("hapsu (top level)", () => {
     expect(res.stdout).toContain("teardown ");
     expect(res.stdout).toContain("queue-delete-user");
     expect(res.stdout).toContain("tool ");
+    expect(res.stdout).toContain("domains ");
+    expect(res.stdout).toContain("cf-access ");
+    expect(res.stdout).toContain("Cloudflare Access (cf-access enable)");
   });
 
   it("no arguments prints help to stderr and exits 2", async () => {
@@ -49,6 +52,10 @@ describe("hapsu (top level)", () => {
     [["queue-delete-user", "--help"], "hapsu queue-delete-user cancel <request-id>"],
     [["help", "tool"], "hapsu tool call <tool>"],
     [["tool", "--help"], "hapsu tool list"],
+    [["help", "domains"], "hapsu domains add [--name <instance>] [--ingest <host>] [--mcp <host>]"],
+    [["domains", "--help"], "--keep-workers-dev"],
+    [["help", "cf-access"], "hapsu cf-access enable [--name <instance>] [--allow <rules>]"],
+    [["cf-access", "--help"], "Self-hosted Cloudflare Access"],
   ])("per-command help: %j", async (argv, text) => {
     const res = await run(argv);
     expect(res.code).toBe(0);

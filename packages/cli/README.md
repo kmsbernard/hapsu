@@ -52,6 +52,12 @@ npx @hapsu/cli@next upgrade --source package
 # Print the SDK and MCP connection snippets again (the MCP token stays a <MCP_TOKEN> placeholder)
 npx @hapsu/cli@next snippets --name <instance>
 
+# Attach Custom Domains later (turns workers.dev off unless --keep-workers-dev)
+npx @hapsu/cli@next domains add --name <instance> --ingest events.example.com --mcp mcp.example.com
+
+# Put Cloudflare Access in front of the MCP Custom Domain and set ACCESS_AUD
+npx @hapsu/cli@next cf-access enable --name <instance> --allow @example.com
+
 # Replace a lost or leaked MCP token with a new one, printed once (old tokens get 401 at once)
 npx @hapsu/cli@next mcp-token rotate --name <instance>
 

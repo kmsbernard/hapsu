@@ -92,12 +92,12 @@ export function assertTeardownAllowed(name: string, context: ProtectionContext):
 }
 
 /**
- * The name `hapsu init` or `hapsu upgrade` may target. Same decision as teardown:
+ * The name `hapsu init`, `upgrade`, `domains add` or `cf-access enable` may target. Same decision as teardown:
  * a protected name is refused even when it also fails the instance pattern.
  */
 export function assertInstanceOperationAllowed(
   name: string,
-  operation: "init" | "upgrade",
+  operation: "init" | "upgrade" | "attach Custom Domains to" | "enable Cloudflare Access on",
   context: ProtectionContext,
 ): string {
   const decision = teardownNameDecision(name, context);

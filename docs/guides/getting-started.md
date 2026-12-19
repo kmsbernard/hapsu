@@ -257,7 +257,7 @@ Every instance is named `hapsu-<label>` (for example `hapsu-prod` or `hapsu-demo
 - **Step failures:** in interactive mode, a failed step (missing permission, unactivated service, DNS conflict) opens an inline recovery menu to fix and retry without restarting. If post-deploy verification fails, Hapsu prints any new write key and MCP token not yet shown before the menu (a resume cannot reprint a kept MCP token).
 - **Interrupting with `Ctrl+C`:** lists confirmed resources, warns that the step in progress may also have completed, and prints resume (`hapsu init --name <instance>`) and teardown (`hapsu teardown --name <instance>`) commands.
 - **Resuming a partial instance:** re-run `hapsu init --name <instance>` (or enter its label in the wizard) to continue without recreating existing resources; it lists completed steps and still confirms the plan. When the ingest Worker is not deployed yet, nothing is preselected for the ingest cap — choose it again (`Enter` on the first line asks again). Reuse any `--quota-daily` / `--quota-hourly` flags printed in the resume command (only non-default sizes are printed; pick any missing size when prompted).
-- **Finished instance reruns:** entering a finished instance's label points to `hapsu status --name <instance>`. Running `hapsu init --name <instance>` reports it is already complete; a no-op rerun leaves the saved default unchanged, while applying a Custom Domain or Access change can make that instance the default.
+- **Finished instance reruns:** entering a finished instance's label points to `hapsu status --name <instance>`. Running `hapsu init --name <instance>` reports it is already complete, asks no questions, and points to `hapsu domains add --name <instance>` and `hapsu cf-access enable --name <instance>` for Custom Domains and Cloudflare Access; a no-op rerun leaves the saved default unchanged, while `hapsu domains add` or `hapsu cf-access enable` makes that instance the default.
 - **Replaced env token:** if you swap an environment-provided token during recovery, update your shell before running `status`, `upgrade`, or `teardown`.
 - **CI cleanup:** `--teardown-on-failure` deletes partial resources when an init step fails (skips an existing non-disposable instance on resume).
 
@@ -284,9 +284,9 @@ See [`hapsu init` in the CLI reference](https://kmsbernard.github.io/hapsu/refer
 | `--label <label>` / `--name <instance>` / `--disposable` | prompted | Choose or generate the instance name. |
 | `--project <id>` | `default` | Initial `project_id` for the first write key (1–64 chars: `A-Za-z0-9._-`). |
 | `--quota-daily` / `--quota-hourly` | `100GB` / `12GB` | Per-write-key ingest cap per UTC day / hour (on an existing instance that `init` does not redeploy, change with `hapsu quota set`). |
-| `--ingest-domain` / `--mcp-domain` | off | Attach Custom Domains, wait for DNS, verify `/healthz`, and disable `workers.dev` (override with `--keep-workers-dev`). |
-| `--access` / `--access-allow <rules>` | off | Put Cloudflare Access in front of the MCP Custom Domain (`--access-allow @example.com` adds an email Allow policy). |
+| `--ingest-domain` / `--mcp-domain` | off | Attach Custom Domains, wait for DNS, verify `/healthz`, and disable `workers.dev` (override with `--keep-workers-dev`). Later: `hapsu domains add`. |
+| `--access` / `--access-allow <rules>` | off | Put Cloudflare Access in front of the MCP Custom Domain (`--access-allow @example.com` adds an email Allow policy). Later: `hapsu cf-access enable`. |
 | `--verify-timeout <s>` | `120` | Whole seconds (`0`–`3600`) to wait for deployed URL verification. |
 | `--dry-run` / `--json` / `--yes` | off | Preview, output JSON on stdout (progress on stderr), or skip prompts. |
 
-After verification in interactive mode, `hapsu init` may ask optional Custom Domain (skipped with no active zones) and Cloudflare Access (skipped without an MCP custom domain) questions; both default to No.
+After verification in interactive mode, `hapsu init` may ask optional Custom Domain (skipped with no active zones) and Cloudflare Access (skipped without an MCP custom domain) questions; both default to No. To add either later, run `hapsu domains add` or `hapsu cf-access enable` (Cloudflare Access).

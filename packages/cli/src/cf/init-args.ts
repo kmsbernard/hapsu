@@ -15,6 +15,11 @@ import {
 } from "./naming.ts";
 import { type DeploySource, type QuotaBudgets, quotaBudgets, workerConfig } from "./source.ts";
 
+/** The Cloudflare Access command's name: code reads it here; help text, docs and tests spell it out. */
+export const ACCESS_COMMAND = "cf-access";
+/** `hapsu cf-access enable`, for messages and retries. */
+export const ACCESS_ENABLE = `hapsu ${ACCESS_COMMAND} enable`;
+
 export const PROJECT_RE = /^[A-Za-z0-9._-]{1,64}$/;
 export const DEFAULT_VERIFY_TIMEOUT_SECONDS = 120;
 /** Pipelines price per uncompressed byte: $0.06/GB sink plus $0.04/GB SQL transform. */
@@ -244,5 +249,38 @@ export function buildInitCommand(o: CliCommandOptions): string {
   if (o.teardownOnFailure) parts.push("--teardown-on-failure");
   if (o.dryRun) parts.push("--dry-run");
   if (o.yes) parts.push("--yes");
+  return parts.join(" ");
+}
+
+/** `hapsu domains add …`: the retry printed after a failed or interrupted Custom Domain step. */
+export function buildDomainsAddCommand(o: {
+  readonly instanceName: string;
+  readonly ingest?: string;
+  readonly mcp?: string;
+  readonly keepWorkersDev?: boolean;
+  readonly verifyTimeoutSeconds: number;
+}): string {
+  const parts = ["hapsu", "domains", "add", "--name", o.instanceName];
+  if (o.ingest) parts.push("--ingest", o.ingest);
+  if (o.mcp) parts.push("--mcp", o.mcp);
+  if (o.keepWorkersDev) parts.push("--keep-workers-dev");
+  if (o.verifyTimeoutSeconds !== DEFAULT_VERIFY_TIMEOUT_SECONDS) {
+    parts.push("--verify-timeout", String(o.verifyTimeoutSeconds));
+  }
+  return parts.join(" ");
+}
+
+/** `hapsu cf-access enable …`: the retry printed after a failed or interrupted Access step. */
+export function buildAccessEnableCommand(o: {
+  readonly instanceName: string;
+  /** The formatted allow list; leave it out once the Access application exists. */
+  readonly allow?: string;
+  readonly verifyTimeoutSeconds: number;
+}): string {
+  const parts = [ACCESS_ENABLE, "--name", o.instanceName];
+  if (o.allow) parts.push("--allow", o.allow);
+  if (o.verifyTimeoutSeconds !== DEFAULT_VERIFY_TIMEOUT_SECONDS) {
+    parts.push("--verify-timeout", String(o.verifyTimeoutSeconds));
+  }
   return parts.join(" ");
 }

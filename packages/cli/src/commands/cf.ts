@@ -5,8 +5,11 @@ import { resolveDeployAuth } from "../cf/auth-resolver.ts";
 import { deps } from "../cf/context.ts";
 import { type InstanceEligibility, resolveInstance } from "../cf/discovery.ts";
 import { type CustomDomainConfig, checkHostnameFlag, targetsFromConfig } from "../cf/domains.ts";
+import { runEdgeCommand } from "../cf/edge-command.ts";
 import { runInit } from "../cf/init.ts";
 import {
+  ACCESS_COMMAND,
+  ACCESS_ENABLE,
   DEFAULT_VERIFY_TIMEOUT_SECONDS,
   generateInstanceName,
   isNonInteractiveInit,
@@ -94,8 +97,8 @@ carrying HAPSU_INSTANCE=<instance>.
 In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), guides
 missing token creation via pre-filled Cloudflare dashboard links (hidden paste, verified
 immediately), runs read-only preflight first, asks for any unspecified options (label,
-project, ingest cap), confirms before creating anything, and after verification
-optionally attaches Custom Domains and disables workers.dev. Without a terminal on stdin
+project, ingest cap), confirms before creating anything, and after verification of a first
+setup optionally attaches Custom Domains and disables workers.dev, then Cloudflare Access. Without a terminal on stdin
 and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE is set, it never
 prompts and requires --label, --name, or --disposable (there is no default label).
 
@@ -104,8 +107,10 @@ secrets, and verifies them (health, one event through ingest with the new write 
 authenticated MCP tools/list). It prints the ingest and MCP URLs with the new write key
 (not a secret; shown again any time by hapsu keys list), what to do next (hapsu snippets for
 SDK and agent setup, hapsu status), and last, once only, the one secret: the MCP token.
-Re-running with --name resumes a marked instance after a failure or attaches Custom Domains
-on an existing complete instance.
+Re-running with --name resumes a marked instance after a failure; on a complete instance it
+asks nothing and changes nothing except what explicit --ingest-domain, --mcp-domain or
+--access flags ask for. To add Custom Domains or Cloudflare Access later, use hapsu domains
+add and ${ACCESS_ENABLE}.
 One track event (hapsu_init_check) and one $identify event (initializing identity_edges) are
 written by verification.
 
@@ -368,6 +373,87 @@ Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth l
 ${EXIT_STATUS_HELP}
 `;
 
+export const DOMAINS_HELP = `Usage:
+  hapsu domains add [--name <instance>] [--ingest <host>] [--mcp <host>] [--keep-workers-dev]
+                    [--yes] [--json] [--verify-timeout <s>] [--account-id <id>]
+
+Attaches Worker Custom Domains to <instance>-ingest and <instance>-mcp of a complete instance
+(the optional Custom Domain step of hapsu init), checks https://<host>/healthz, then turns
+workers.dev off on each Worker whose Custom Domain answers, unless --keep-workers-dev is set.
+Clients that still use a workers.dev URL then stop working: give them the new URLs (hapsu
+snippets --name <instance>). Nothing is ever detached: to undo, detach the domain or turn
+workers.dev back on in the Cloudflare dashboard.
+
+In a terminal without host flags, asks init's questions: the zone, the hostnames, and whether
+to turn workers.dev off. With host flags in a terminal, it lists the hosts to attach and whether
+workers.dev is turned off, and asks before changing anything. Without a terminal it needs
+--name, --yes, and --ingest or --mcp.
+
+Refused before any change: a protected instance, an instance that is not complete (finish it
+with hapsu init --name <instance>), a Worker without this instance's HAPSU_INSTANCE marker, and
+a hostname outside the account's active zones or attached to another Worker. Without Zone Read
+on the deploy token, host flags are refused, since the zones cannot be checked. When one host
+answers and another fails, the first stays and the retry names only the other.
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
+  --ingest <host>          Custom Domain for <instance>-ingest (e.g. events.example.com).
+  --mcp <host>             Custom Domain for <instance>-mcp (e.g. mcp.example.com). Must differ
+                           from --ingest.
+  --keep-workers-dev       Keep workers.dev on after the Custom Domains answer.
+  -y, --yes                Do not prompt (required without a terminal).
+  --json                   Print one JSON object on stdout: {ok, instance, custom_domains, urls}, or
+                           on failure {ok: false, instance, error, retry_command?,
+                           custom_domains?}; never prompts.
+  --verify-timeout <s>     Seconds to wait for each new URL to answer (default 120).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires only the deploy token (Zone Read lists the zones in a terminal); see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
+export const ACCESS_HELP = `Usage:
+  ${ACCESS_ENABLE} [--name <instance>] [--allow <rules>] [--yes] [--json]
+                         [--verify-timeout <s>] [--account-id <id>]
+
+Protects the MCP Custom Domain of a complete instance with a Self-hosted Cloudflare Access
+application (the optional Access step of hapsu init): creates the application with a Service
+Token policy (and an Allow policy for --allow), sets ACCESS_AUD on <instance>-mcp, turns its
+workers.dev URL off, and checks that the MCP URL answers with an Access challenge. MCP clients
+then need Service Token headers. An application this instance already has is kept with its
+policies, and ACCESS_AUD is still set. The only deletion is of a new application this run
+created when configuring it then fails; to undo a finished run, delete the application in Zero
+Trust.
+
+In a terminal without --allow, asks init's question (and waits while you turn Zero Trust on or
+grant Access Edit). With --allow in a terminal, it lists the changes and asks first. Without a
+terminal it needs --name and --yes; without --allow the application gets only the Service Token
+policy.
+
+Refused before any change: a protected instance, an instance that is not complete, a Worker
+without this instance's HAPSU_INSTANCE marker, no MCP Custom Domain (add one with hapsu domains
+add --mcp <host>), Zero Trust off or a token that cannot list Access applications (the check
+reads; a token without Access Edit fails at the first write), another Access application on the
+hostname, and --allow when the application exists (change its
+policies in Zero Trust, or run again without --allow).
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
+  --allow <rules>          Comma-separated emails or email domains for the Allow policy
+                           (e.g. @example.com,alice@example.com).
+  -y, --yes                Do not prompt (required without a terminal).
+  --json                   Print one JSON object on stdout: {ok, instance, access, urls}, or on
+                           failure {ok: false, instance, error, retry_command?, access?};
+                           never prompts.
+  --verify-timeout <s>     Seconds to wait for the Access challenge (default 120).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires only the deploy token, with Access: Apps and Policies Edit; see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
 export const SNIPPETS_HELP = `Usage:
   hapsu snippets [--name <instance>] [--key <key | key_id>] [--json] [--account-id <id>]
 
@@ -462,6 +548,9 @@ const OPTIONS = {
   daily: { type: "string" },
   hourly: { type: "string" },
   "ingest-domain": { type: "string" },
+  ingest: { type: "string" },
+  mcp: { type: "string" },
+  allow: { type: "string" },
   "mcp-domain": { type: "string" },
   "keep-workers-dev": { type: "boolean" },
   access: { type: "boolean" },
@@ -487,6 +576,8 @@ type DeployCommand =
   | "mcp-token"
   | "snippets"
   | "quota"
+  | "domains"
+  | "access"
   | "instances"
   | "teardown";
 
@@ -530,9 +621,34 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   "mcp-token": ["name", "yes", "dry-run", "json", "account-id"],
   snippets: ["name", "key", "json", "account-id"],
   quota: ["name", "daily", "hourly", "dry-run", "json", "repo", "source", "account-id"],
+  domains: [
+    "name",
+    "ingest",
+    "mcp",
+    "keep-workers-dev",
+    "yes",
+    "json",
+    "verify-timeout",
+    "account-id",
+  ],
+  access: ["name", "allow", "yes", "json", "verify-timeout", "account-id"],
   instances: ["json", "account-id"],
   teardown: ["name", "yes", "allow-non-disposable", "dry-run", "json", "repo", "account-id"],
 };
+
+const EDGE_OPERATION = {
+  domains: "attach Custom Domains to",
+  access: "enable Cloudflare Access on",
+} as const;
+
+/** init's flag names and their names under hapsu domains add / cf-access enable. */
+const EDGE_RENAMED = {
+  domains: [
+    ["ingest-domain", "ingest <host>"],
+    ["mcp-domain", "mcp <host>"],
+  ],
+  access: [["access-allow", "allow <rules>"]],
+} as const;
 
 const COMMAND_HELP: Readonly<Record<DeployCommand, string>> = {
   init: INIT_HELP,
@@ -543,6 +659,8 @@ const COMMAND_HELP: Readonly<Record<DeployCommand, string>> = {
   "mcp-token": MCP_TOKEN_HELP,
   snippets: SNIPPETS_HELP,
   quota: QUOTA_HELP,
+  domains: DOMAINS_HELP,
+  access: ACCESS_HELP,
   instances: INSTANCES_HELP,
   teardown: TEARDOWN_HELP,
 };
@@ -566,6 +684,10 @@ export const snippetsCommand = (args: readonly string[], io: Io): Promise<number
   runDeployCommand("snippets", args, io);
 export const quotaCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("quota", args, io);
+export const domainsCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("domains", args, io);
+export const accessCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("access", args, io);
 export const instancesCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("instances", args, io);
 export const teardownCommand = (args: readonly string[], io: Io): Promise<number> =>
@@ -595,6 +717,7 @@ async function runDeployCommand(
     return EXIT_OK;
   }
   const allowed = ALLOWED[sub];
+  const shownName = sub === "access" ? ACCESS_COMMAND : sub;
   let webhookSource: WebhookSource | undefined;
   let keysAction: KeysAction | undefined;
   let keysTarget: string | undefined;
@@ -677,11 +800,29 @@ async function runDeployCommand(
     } else if (flags.daily === undefined && flags.hourly === undefined) {
       throw new UsageError("hapsu quota set needs --daily <size> or --hourly <size>");
     }
+  } else if (sub === "domains" || sub === "access") {
+    const action = positionals[0];
+    const expected = sub === "domains" ? "add" : "enable";
+    if (action === undefined) {
+      io.stderr(helpText);
+      return EXIT_USAGE;
+    }
+    if (action !== expected)
+      throw new UsageError(`unknown hapsu ${shownName} action "${action}" (${expected})`);
+    if (positionals[1] !== undefined)
+      throw new UsageError(`unexpected argument "${positionals[1]}"`);
+    // hapsu init's names; here they are shorter, as under hapsu quota.
+    for (const [old, now] of EDGE_RENAMED[sub])
+      if (flags[old] !== undefined)
+        throw new UsageError(
+          `--${old} does not apply to hapsu ${shownName} ${expected}; use --${now}`,
+        );
   } else if (positionals.length > 0) {
     throw new UsageError(`unexpected argument "${positionals[0]}"`);
   }
   for (const key of Object.keys(flags)) {
-    if (!allowed.includes(key)) throw new UsageError(`--${key} does not apply to hapsu ${sub}`);
+    if (!allowed.includes(key))
+      throw new UsageError(`--${key} does not apply to hapsu ${shownName}`);
   }
 
   const sourceKind = flags.source;
@@ -700,6 +841,8 @@ async function runDeployCommand(
     else if (sub === "init") explicitName = assertInstanceOperationAllowed(flags.name, "init", io);
     else if (sub === "upgrade")
       explicitName = assertInstanceOperationAllowed(flags.name, "upgrade", io);
+    else if (sub === "domains" || sub === "access")
+      explicitName = assertInstanceOperationAllowed(flags.name, EDGE_OPERATION[sub], io);
     else explicitName = checkInstanceName(flags.name);
   } else if (sub === "init") {
     if (flags.label !== undefined) {
@@ -743,11 +886,15 @@ async function runDeployCommand(
   const ingestDomain =
     flags["ingest-domain"] !== undefined
       ? checkHostnameFlag("ingest-domain", flags["ingest-domain"])
-      : undefined;
+      : flags.ingest !== undefined
+        ? checkHostnameFlag("ingest", flags.ingest)
+        : undefined;
   const mcpDomain =
     flags["mcp-domain"] !== undefined
       ? checkHostnameFlag("mcp-domain", flags["mcp-domain"])
-      : undefined;
+      : flags.mcp !== undefined
+        ? checkHostnameFlag("mcp", flags.mcp)
+        : undefined;
   const domains: CustomDomainConfig | undefined =
     ingestDomain || mcpDomain || flags["keep-workers-dev"]
       ? {
@@ -757,7 +904,7 @@ async function runDeployCommand(
         }
       : undefined;
   // Validates distinct ingest/mcp hostnames in one place (domains.ts).
-  targetsFromConfig(domains);
+  targetsFromConfig(domains, sub === "domains" ? ["ingest", "mcp"] : undefined);
 
   const accessAllowRules =
     flags["access-allow"] !== undefined ? parseAccessAllowRules(flags["access-allow"]) : [];
@@ -784,6 +931,18 @@ async function runDeployCommand(
     json: flags.json === true,
     yes: flags.yes === true,
   });
+  if (sub === "domains" && nonInteractive && !ingestDomain && !mcpDomain) {
+    throw new UsageError(
+      "hapsu domains add needs --ingest <host> or --mcp <host> without a terminal",
+    );
+  }
+  if ((sub === "domains" || sub === "access") && nonInteractive && !flags.yes) {
+    throw new UsageError(
+      sub === "domains"
+        ? "hapsu domains add needs --yes without a terminal: turning workers.dev off breaks clients that still use that URL (or pass --keep-workers-dev)"
+        : `${ACCESS_ENABLE} needs --yes without a terminal: MCP clients then need Service Token headers`,
+    );
+  }
   if (
     sub === "init" &&
     nonInteractive &&
@@ -852,7 +1011,11 @@ async function runDeployCommand(
           ? `hapsu mcp-token ${mcpTokenAction}`
           : sub === "quota"
             ? `hapsu quota ${quotaAction}`
-            : `hapsu ${sub}`;
+            : sub === "domains"
+              ? "hapsu domains add"
+              : sub === "access"
+                ? ACCESS_ENABLE
+                : `hapsu ${sub}`;
   const isDryRun = flags["dry-run"] === true;
   const ui = !nonInteractive
     ? deps(io).ui(io, { scrub: (t) => io.redactor?.scrub(t) ?? t })
@@ -865,6 +1028,8 @@ async function runDeployCommand(
       ((sub === "teardown" ||
         sub === "upgrade" ||
         sub === "webhook" ||
+        sub === "domains" ||
+        sub === "access" ||
         (sub === "keys" && keysAction !== "list") ||
         (sub === "quota" && quotaAction === "set")) &&
         !isDryRun)) &&
@@ -930,7 +1095,7 @@ async function runDeployCommand(
           ? { kind: "workers", required: ["ingest"] }
           : sub === "mcp-token"
             ? { kind: "workers", required: ["mcp"] }
-            : sub === "snippets"
+            : sub === "snippets" || sub === "domains" || sub === "access"
               ? { kind: "workers", required: ["ingest", "mcp"] }
               : { kind: "any" };
     const allowNonInteractiveAutoSelect =
@@ -953,7 +1118,12 @@ async function runDeployCommand(
               acceptName: (candidate: string) =>
                 assertInstanceOperationAllowed(candidate, "upgrade", io),
             }
-          : {}),
+          : sub === "domains" || sub === "access"
+            ? {
+                acceptName: (candidate: string) =>
+                  assertInstanceOperationAllowed(candidate, EDGE_OPERATION[sub], io),
+              }
+            : {}),
         otherStoredAccountCount: auth.otherStoredAccountCount,
         nonInteractive,
         ...(ui ? { ui } : {}),
@@ -1025,6 +1195,25 @@ async function runDeployCommand(
         json: flags.json === true,
         yes: flags.yes === true,
         dryRun: isDryRun,
+        nonInteractive,
+      },
+      io,
+    );
+  if (sub === "domains" || sub === "access")
+    return runEdgeCommand(
+      {
+        kind: sub,
+        names,
+        tokens,
+        accountId,
+        ...(auth.accountName ? { accountName: auth.accountName } : {}),
+        ...(auth.tokenScope ? { deployTokenScope: auth.tokenScope } : {}),
+        ...(domains ? { domains } : {}),
+        ...(flags.allow !== undefined
+          ? { allowRules: parseAccessAllowRules(flags.allow, "allow"), allowGiven: true }
+          : {}),
+        verifyTimeoutSeconds,
+        json: flags.json === true,
         nonInteractive,
       },
       io,
