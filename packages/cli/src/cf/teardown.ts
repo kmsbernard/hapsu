@@ -351,7 +351,13 @@ export async function runTeardown(
           );
         }
       } else {
-        const answer = await rawIo.prompt(`Type the instance name (${n.instance}) to delete it: `);
+        // A wrong name asks again; an empty answer (or Ctrl+C) deletes nothing.
+        let answer = await rawIo.prompt(`Type the instance name (${n.instance}) to delete it: `);
+        while (answer.trim() !== "" && answer.trim() !== n.instance) {
+          answer = await rawIo.prompt(
+            `That is not ${n.instance}. Type it exactly, or press Enter to cancel: `,
+          );
+        }
         if (answer.trim() !== n.instance) {
           io.stderr("Not confirmed: nothing was deleted.\n");
           return EXIT_FAILED;

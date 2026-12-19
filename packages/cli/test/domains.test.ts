@@ -1,5 +1,9 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { loadConfig } from "../src/cf/config-store.ts";
 import { waitForPublicDns } from "../src/cf/dns.ts";
 import { matchZoneForHostname, validateHostname } from "../src/cf/domains.ts";
 import { instanceNames } from "../src/cf/naming.ts";
@@ -370,7 +374,7 @@ describe("D9 interactive Custom Domain wizard", () => {
     const res = await cf(fake, ["init", "--name", NAME], {
       interactive: true,
       answers: [
-        "", // default Yes on already-complete instance!
+        "y", // attach Custom Domains (the default is No)
         "events.example.com",
         "mcp.example.com",
         "y", // disable workers.dev
@@ -380,6 +384,71 @@ describe("D9 interactive Custom Domain wizard", () => {
     expect(res.stdout).toContain("Custom Domains configured for");
     expect(res.stdout).toContain("Ingest URL  https://events.example.com");
     expect(res.stdout).toContain("MCP URL     https://mcp.example.com/mcp");
+    expect(res.stdout).toContain(`RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`);
+  });
+
+  it("a no-op rerun on a finished instance keeps the saved default instance (F10)", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    const configDir = mkdtempSync(join(tmpdir(), "hapsu-default-"));
+    const withConfig = { deps: { configDir } };
+    expect((await cf(fake, ["init", "--name", "hapsu-first", "--yes"], withConfig)).code).toBe(0);
+    expect((await cf(fake, ["init", "--name", "hapsu-second", "--yes"], withConfig)).code).toBe(0);
+    const saved = () => loadConfig({}, { overrideDir: configDir }).config.accounts[CF_ACCOUNT];
+    expect(saved()?.defaultInstance).toBe("hapsu-second");
+
+    // Rerun on the first, finished instance; Enter declines Custom Domains: nothing changes.
+    const rerun = await cf(fake, ["init", "--name", "hapsu-first"], {
+      ...withConfig,
+      interactive: true,
+      answers: [""],
+    });
+    expect(rerun.code).toBe(0);
+    expect(rerun.stderr).toContain("hapsu-first is already complete");
+    expect(saved()?.defaultInstance).toBe("hapsu-second");
+  });
+
+  it("on a finished instance, Enter at the nested workers.dev question keeps workers.dev (F7)", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["y", "events.example.com", "mcp.example.com", ""],
+    });
+    expect(res.code).toBe(0);
+    expect(res.prompts[3]).toContain(
+      "Disable workers.dev on Workers with verified Custom Domains?",
+    );
+    expect(fake.workers.get(N.worker.ingest)?.workersDev).toBe(true);
+    expect(fake.workers.get(N.worker.mcp)?.workersDev).toBe(true);
+  });
+
+  it("says a finished instance is already complete before asking, and Enter changes nothing (F7)", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    const callsBefore = fake.calls.length;
+
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: [""], // Enter at "Attach Custom Domains?"
+    });
+    expect(res.code).toBe(0);
+    expect(res.prompts).toHaveLength(1);
+    expect(res.prompts[0]).toContain("Attach Custom Domains for ingest and MCP?");
+    const t = res.transcript;
+    expect(t.indexOf(`${NAME} is already complete; nothing will be redeployed.`)).toBeGreaterThan(
+      -1,
+    );
+    expect(t.indexOf("already complete; nothing will be redeployed")).toBeLessThan(
+      t.indexOf("\n? "),
+    );
+    expect(res.stderr).toContain(`${NAME} is already complete — nothing to do.`);
+    expect(t).toContain(`RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`);
+    expect(res.stdout).not.toContain("Custom Domains configured");
+    expect(fake.domains).toHaveLength(0);
+    expect(fake.calls.length).toBe(callsBefore);
   });
 
   it("skips Custom Domains gracefully when Zone Read permission is denied (403)", async () => {
@@ -884,12 +953,10 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     expect(run2.err.join("")).toContain("\x1b[?25h");
   });
 
-  it("guided mode emits full deploy summary and credentials BEFORE automatic post-deploy zone lookup (P0-1)", async () => {
+  it("guided mode asks the optional Custom Domains question before printing the credentials, which come last (F12)", async () => {
     const fake = new FakeCloudflare();
     fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
-    let stdoutAtZoneCheck = "";
-    const { io, out } = fakeIo({
-      env: env(),
+    const res = await cf(fake, ["init", "--name", NAME], {
       interactive: true,
       answers: [
         "default", // project
@@ -897,21 +964,75 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
         "y", // confirm deploy
         "n", // decline Custom Domains
       ],
-      fetch: async (input, init) => {
-        const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (u.includes("/zones?")) {
-          stdoutAtZoneCheck = out.join("");
-        }
-        return fake.fetch(input, init);
-      },
-      cf: deps(fake),
     });
-    const code = await main(["init", "--name", NAME], io);
-    expect(code).toBe(0);
-    // By the time the automatic zone check runs, credentials AND summary are ALREADY on stdout!
-    expect(stdoutAtZoneCheck).toContain("Write key   hk_");
-    expect(stdoutAtZoneCheck).toContain("MCP token   ");
-    expect(stdoutAtZoneCheck).toContain("Spend bound:");
+    expect(res.code).toBe(0);
+    const t = res.transcript;
+    const question = t.indexOf("? Attach Custom Domains for ingest and MCP?");
+    expect(question).toBeGreaterThan(-1);
+    expect(
+      t.indexOf("Deployed and verified. The credentials are printed at the end."),
+    ).toBeLessThan(question);
+    // Nothing is asked after the one-time MCP token is printed.
+    expect(t.indexOf("MCP token   ")).toBeGreaterThan(question);
+    expect(t.lastIndexOf("\n? ")).toBe(question - 1);
+    expect(t.indexOf("RevenueCat webhook: hapsu webhook add revenuecat --name")).toBeLessThan(
+      t.indexOf("Credentials:"),
+    );
+    expect(t.indexOf("RevenueCat webhook:")).toBeGreaterThan(question);
+    // The credentials block is printed once, and it is the last output of the run.
+    expect(t.split("Credentials:\n")).toHaveLength(2);
+    expect(t.split("Write key   hk_")).toHaveLength(2);
+    expect(t.split("MCP token   ")).toHaveLength(2);
+    const block = t.slice(t.indexOf("Credentials:\n"));
+    expect(block).not.toContain("Claude Code:");
+    expect(block).not.toContain("Remove this instance");
+    expect(block).not.toContain("RevenueCat webhook");
+    expect(block).toMatch(/MCP token {3}\S+[^\n]*\n(?:[^\n]*\n)*$/);
+    expect(t.lastIndexOf("Claude Code:")).toBeLessThan(t.indexOf("Credentials:\n"));
+  });
+
+  it("Ctrl+C at the Custom Domains question still prints the credentials (F12)", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["default", "", "y", CANCEL_ANSWER],
+    });
+    expect(res.code).toBe(0);
+    const t = res.transcript;
+    const skipped = t.indexOf("Custom Domain setup skipped — your instance is still ready.");
+    expect(skipped).toBeGreaterThan(t.lastIndexOf("\n? "));
+    // One credentials block, after the cancelled question, at the end of the run.
+    expect(t.split("Credentials:\n")).toHaveLength(2);
+    expect(t.indexOf("Credentials:\n")).toBeGreaterThan(skipped);
+    expect(t.split("Write key   hk_")).toHaveLength(2);
+    expect(t.split("MCP token   ")).toHaveLength(2);
+    expect(t.slice(t.indexOf("Credentials:\n"))).not.toContain("Claude Code:");
+  });
+
+  it("a repair that issues no credentials does not promise them, and still names the RevenueCat step (F12, F6)", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    fake.pipelines.clear();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["y", "n"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain(`Continuing ${NAME}:`);
+    expect(res.stderr).toContain("Deployed and verified.");
+    expect(res.stderr).not.toContain("credentials are printed at the end");
+    expect(res.stdout).toContain(`RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`);
+    expect(res.stdout).toContain("credentials were left unchanged");
+
+    // Plain (non-interactive) mode says it is continuing too.
+    fake.pipelines.clear();
+    const plain = await cf(fake, ["init", "--name", NAME, "--yes"]);
+    expect(plain.code).toBe(0);
+    expect(plain.stderr).toContain(`Continuing ${NAME}:`);
+    expect(plain.stdout).toContain(
+      `RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`,
+    );
   });
 
   it("does not tear down a live guided instance when an optional interactively chosen domain fails (P2-A)", async () => {

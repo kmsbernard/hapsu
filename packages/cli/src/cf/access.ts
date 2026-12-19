@@ -328,7 +328,6 @@ export async function promptAccess(options: {
   readonly ui: WizardUi;
   readonly names: InstanceNames;
   readonly snapshot: Snapshot;
-  readonly alreadyComplete: boolean;
   readonly keepWorkersDev?: boolean;
   readonly onSpinner?: (spin: SpinnerHandle | undefined) => void;
 }): Promise<PlannedAccessConfig | null> {
@@ -591,7 +590,7 @@ export async function promptAccess(options: {
         : `workers.dev is still enabled on ${names.worker.mcp}`;
     const finish = await ui.confirm({
       message: `Cloudflare Access app exists for ${mcpDomain} but ${reason}. Finish configuring Access${mcpWorkersDevOn ? ` (this disables workers.dev on ${names.worker.mcp})` : ""} now?`,
-      initialValue: true,
+      initialValue: false,
     });
     return finish ? { domain: mcpDomain, allowRules: [], existingApp: owned } : null;
   }
@@ -602,7 +601,7 @@ export async function promptAccess(options: {
       : "";
     const enable = await ui.confirm({
       message: `Protect ${mcpDomain} with Cloudflare Access? (${devNotice}recommended for teams; requires Zero Trust)`,
-      initialValue: options.alreadyComplete,
+      initialValue: false,
     });
     if (!enable) return null;
   } else if (mcpWorkersDevOn) {

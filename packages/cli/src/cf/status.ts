@@ -323,6 +323,8 @@ export async function runStatus(
     }),
   );
   const workers: Record<string, unknown> = {};
+  const healthProblems: string[] = [];
+  const healthSeen: string[] = [];
   const primaryUrls: Partial<Record<(typeof APPS)[number], string | null>> = {};
   for (const app of APPS) {
     const w = s.workers[app];
@@ -334,6 +336,15 @@ export async function runStatus(
     primaryUrls[app] = w ? url : null;
     const accessProtected = app === "mcp" && isMcpAccessProtected(s);
     const h = w && url ? await health(rawIo, url, retry, accessProtected) : "-";
+    if (app !== "jobs" && w && url && (h === "HTTP 200" || h.endsWith("(Access-protected)"))) {
+      healthSeen.push(
+        `${app} /healthz ${h === "HTTP 200" ? h : `reachable (${h.replace(" (Access-protected)", "")}, Access)`}`,
+      );
+    } else if (app !== "jobs" && w) {
+      healthProblems.push(
+        url ? `${app} /healthz ${h}` : `${app} /healthz not checked (no public URL)`,
+      );
+    }
     const markerProblem = w ? workerMarkerProblem(n.worker[app], w, n.instance) : null;
     if (markerProblem) ownershipWarnings.push(markerProblem);
     const state = !w
@@ -501,7 +512,15 @@ export async function runStatus(
       `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, ownership: ownershipJson, urls, domains: domainsJson, access: accessJson, workers, version, write_keys: writeKeys.json, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
-    const displayRows = [...rows, importRow];
+    // One row per container application, so the NAME column stays narrow enough not to wrap.
+    const displayRows = [
+      ...rows.flatMap((r) =>
+        r[0] === "container" && s.containerApps.length > 1
+          ? s.containerApps.map((a) => ["container", a.name, r[2] ?? ""])
+          : [r],
+      ),
+      importRow,
+    ];
     io.stdout(
       `${table(displayRows)}\n\n` +
         (urls.ingest ? `Ingest URL  ${urls.ingest}\n` : "") +
@@ -532,6 +551,11 @@ export async function runStatus(
             : ownershipWarnings.length > 0
               ? "incomplete (ownership marker problem — inspect resources in the Cloudflare dashboard before modifying)"
               : `incomplete; run hapsu init --name ${n.instance} to finish it`
+        }\n` +
+        `Health: ${
+          complete && healthProblems.length === 0
+            ? `healthy (every resource present; ${healthSeen.join(", ")})`
+            : `not healthy (${[...(complete ? [] : ["config incomplete"]), ...healthProblems].join("; ")})`
         }\n`,
     );
   }
