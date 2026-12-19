@@ -2139,6 +2139,59 @@ describe("cf upgrade", () => {
     expect(fake.workerRequests).toHaveLength(app === "jobs" ? 0 : 1);
   });
 
+  // 0.1.0-rc.1 jobs Workers have no HAPSU_IMPORT_SOURCES, so `hapsu import mixpanel` refuses
+  // them (jobs_worker_outdated). The upgrade adds the var from the current jobs config.
+  const JOBS_SOURCES = (
+    parseJsonc(
+      readFileSync(new URL("../../../apps/jobs/wrangler.jsonc", import.meta.url), "utf8"),
+    ) as {
+      vars: Record<string, string>;
+    }
+  ).vars.HAPSU_IMPORT_SOURCES;
+  it.each([[[]], [["--only", "jobs"]]])(
+    "adds HAPSU_IMPORT_SOURCES to a jobs Worker that lacks it (options %j)",
+    async (options) => {
+      expect(JOBS_SOURCES).toBe("posthog,mixpanel,mixpanel-profiles");
+      const fake = await installed();
+      const jobs = fake.workers.get(N.worker.jobs);
+      const vars = jobs?.config.vars as Record<string, string>;
+      delete vars.HAPSU_IMPORT_SOURCES;
+      vars.CUSTOM = "operator-set";
+      const before = structuredClone(vars);
+      const result = await cf(fake, [...args, ...options], {
+        deps: { dockerAvailable: async () => true },
+      });
+      expect(result.code, result.stderr).toBe(0);
+      const deploy = fake.calls.find((c) => c.config?.name === N.worker.jobs);
+      expect(deploy?.args).toContain("--keep-vars");
+      expect(deploy?.config?.vars).toEqual({
+        HAPSU_INSTANCE: NAME,
+        HAPSU_IMPORT_SOURCES: JOBS_SOURCES,
+      });
+      expect(fake.workers.get(N.worker.jobs)?.config.vars).toEqual({
+        ...before,
+        HAPSU_IMPORT_SOURCES: JOBS_SOURCES,
+      });
+    },
+  );
+
+  it.each(["posthog", ""])(
+    "keeps an existing HAPSU_IMPORT_SOURCES value %j on the jobs Worker",
+    async (existing) => {
+      const fake = await installed();
+      const vars = fake.workers.get(N.worker.jobs)?.config.vars as Record<string, string>;
+      vars.HAPSU_IMPORT_SOURCES = existing;
+      const result = await cf(fake, [...args, "--only", "jobs"], {
+        deps: { dockerAvailable: async () => true },
+      });
+      expect(result.code, result.stderr).toBe(0);
+      expect(fake.calls.map((c) => c.config?.vars)).toEqual([{ HAPSU_INSTANCE: NAME }]);
+      expect(fake.workers.get(N.worker.jobs)?.config.vars).toMatchObject({
+        HAPSU_IMPORT_SOURCES: existing,
+      });
+    },
+  );
+
   it("dry-run validates the entire plan without any deployment or health traffic", async () => {
     const fake = await installed();
     (fake.workers.get(N.worker.mcp) as { workersDev: boolean }).workersDev = false;

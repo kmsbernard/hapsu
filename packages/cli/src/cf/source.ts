@@ -34,6 +34,9 @@ export interface DeploySource {
 /** mcp Worker var with the deployed Hapsu release, reported as MCP `serverInfo.version`. */
 export const RELEASE_VERSION_VAR = "HAPSU_VERSION";
 
+/** jobs Worker var listing the imports it can run (apps/jobs/wrangler.jsonc). */
+export const IMPORT_SOURCES_VAR = "HAPSU_IMPORT_SOURCES";
+
 const REPO_MARKERS = [
   "apps/ingest/wrangler.jsonc",
   "apps/mcp/wrangler.jsonc",
