@@ -87,7 +87,6 @@ import { BUCKET_MARKER_KEY, WORKER_MARKER_VAR, workerMarkerProblem } from "./mar
 import { APPS, type App, type InstanceNames, NAMESPACE, TABLES, type Table } from "./naming.ts";
 import { isSshSession, launchDashboardUrl, remediateStepFailure } from "./remediate.ts";
 import { InitSession } from "./session.ts";
-import { snippets } from "./snippets.ts";
 import {
   type DeploySource,
   type QuotaBudgets,
@@ -236,12 +235,14 @@ function keptCredentials(issued: IssuedCredentials | undefined): CredentialName[
 /**
  * The credential lines of an init summary. The write key stays readable in the ingest Worker's
  * variable, so `hapsu keys list` shows it again; the MCP token is a secret, shown only in this
- * run's output (the client snippets above it carry it too).
+ * run's output.
  */
 function credentialLines(
   issued: IssuedCredentials,
   names: readonly CredentialName[],
   instanceNames: InstanceNames,
+  project: string,
+  accessProtected: boolean,
 ): string {
   return names
     .filter((name) => issued[name] !== undefined)
@@ -249,8 +250,11 @@ function credentialLines(
       (name) =>
         `  ${CREDENTIAL[name].label}   ${issued[name]}\n` +
         (name === "write_key"
-          ? `              (shown again any time: hapsu keys list --name ${instanceNames.instance})\n`
-          : "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)\n"),
+          ? `              (project: ${project}; shown again any time: hapsu keys list --name ${instanceNames.instance})\n`
+          : accessProtected
+            ? "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager.\n" +
+              "               Behind Cloudflare Access, clients authenticate with Access Service Tokens or Managed OAuth.)\n"
+            : "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)\n"),
     )
     .join("");
 }
@@ -916,7 +920,7 @@ async function verify(ctx: Ctx): Promise<string> {
   if (!quotaNamespace(s, o.names))
     gaps.push(`no ${QUOTA_CLASS} Durable Object namespace for ${o.names.worker.ingest}`);
   if (gaps.length) throw new StepError(gaps.join("; "));
-  results.push(`${QUOTA_CLASS} Durable Object namespace exists (per-key byte quota)`);
+  results.push(`${QUOTA_CLASS} Durable Object namespace exists ${QUOTA_DETAIL_JSON}`);
   results.push(
     `jobs Worker, Workflows ${o.names.workflows.join(", ")} and container applications exist`,
   );
@@ -924,6 +928,11 @@ async function verify(ctx: Ctx): Promise<string> {
 }
 
 // --- Reporters (plain vs. guided) ------------------------------------------------------------
+
+/** The --json step record keeps its wording; progress lines say "ingest cap". */
+const QUOTA_DETAIL_JSON = "(per-key byte quota)";
+const humanDetail = (detail: string | undefined) =>
+  detail?.replace(QUOTA_DETAIL_JSON, "(per-key ingest cap)");
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
@@ -1140,8 +1149,8 @@ function createUiReporter(ui: WizardUi): InitReporter {
       ui.info(`Inspect status: hapsu status --name ${instance}`);
       ui.outro("Already up to date.");
     },
-    finished(instance, totalMs) {
-      ui.outro(`Hapsu instance ${instance} is ready (${seconds(totalMs)}).`);
+    finished() {
+      ui.outro("Setup finished.");
     },
     dryRunFinished() {
       ui.outro("Dry run complete — nothing was created.");
@@ -1635,7 +1644,7 @@ async function applyInit(
           ...(detail ? { detail } : {}),
         });
         setActiveSpin(undefined);
-        reporter.stepDone(spin, step.label, status, took, detail);
+        reporter.stepDone(spin, step.label, status, took, humanDetail(detail));
         break;
       } catch (err) {
         setActiveSpin(undefined);
@@ -1812,23 +1821,22 @@ function formatStaleEnvNote(
   return `Note: your shell environment still holds the old ${all.join(", ")} — update it before running hapsu status, upgrade, or teardown.`;
 }
 
-function deriveReproduceBlock(
-  reproduce: InitOptions["reproduce"],
-  singleToken: boolean,
-  pastedTokens: readonly string[],
-): string {
-  if (!reproduce) return "";
-  const command = singleToken
-    ? reproduce.command
-    : reproduce.command.replace(/\s+--single-token\b/g, "");
-  const notes: string[] = [];
-  if (reproduce.note) notes.push(reproduce.note);
-  const extraPasted = pastedTokens.filter((name) => !reproduce.note?.includes(name));
-  if (extraPasted.length > 0) {
-    notes.push(`Set ${extraPasted.join(", ")} in your environment for non-interactive runs.`);
-  }
-  const noteLine = notes.length > 0 ? `  (${notes.join(" ")})\n` : "";
-  return `\n${reproduce.label}:\n  ${command}\n${noteLine}`;
+const DOCS = "https://kmsbernard.github.io/hapsu";
+
+/** The end screen's pointers to what comes after setup (#379: RevenueCat only when unset). */
+function nextLines(names: InstanceNames, accessProtected: boolean, revenueCat: boolean): string {
+  const connect = accessProtected
+    ? `${DOCS}/operate/operations/#connecting-mcp-clients-behind-cloudflare-access`
+    : `${DOCS}/start/connect-agent/`;
+  return (
+    "Next:\n" +
+    `  SDK setup          hapsu snippets --name ${names.instance}  (${DOCS}/send/sdks/)\n` +
+    `  Connect an agent   ${connect}\n` +
+    (revenueCat
+      ? `  RevenueCat webhook hapsu webhook add revenuecat --name ${names.instance}\n`
+      : "") +
+    `  Health & drops     hapsu status --name ${names.instance}\n`
+  );
 }
 
 function renderAppliedTextSummary(
@@ -1840,26 +1848,26 @@ function renderAppliedTextSummary(
     readonly printedCredentials?: ReadonlySet<CredentialName>;
     readonly replacedEnvTokens?: readonly string[];
     readonly singleToken?: boolean;
-    readonly pastedTokens?: readonly string[];
   } = {},
 ): void {
-  const { text: quotaText } = result.quota;
   reporter.finished(o.names.instance, result.totalSeconds * 1000);
   const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
-  const staleEnvNote = staleLine ? `\n${staleLine}\n` : "";
-  const revenueCat = revenueCatLine(o.names, result.snapshot, true);
+  const staleEnvNote = staleLine ? `${staleLine}\n\n` : "";
+  const accessBlock = result.access ? formatAccessBlock(result.access) : "";
+  const accessProtected = Boolean(result.access) || isMcpAccessProtected(result.snapshot);
+  const revenueCat = revenueCatLine(o.names, result.snapshot, true) !== "";
+  const next = `${nextLines(o.names, accessProtected, revenueCat)}\n`;
+  const singleTokenNote =
+    (options.singleToken ?? o.tokens.single)
+      ? "Note: --single-token (evaluation only): your deploy token is stored in the sinks and Workers.\n" +
+        `  Rotation runbook: ${DOCS}/operate/upgrades-and-rotation/\n\n`
+      : "";
+  const ready = `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n`;
   if (result.credentials) {
-    const reproBlock = deriveReproduceBlock(
-      o.reproduce,
-      options.singleToken ?? o.tokens.single,
-      options.pastedTokens ?? [],
-    );
     const domainBlock =
       result.customDomains && result.customDomains.length > 0
         ? `Custom Domains:\n${formatDomainLines(result.customDomains)}\n\n`
         : "";
-    const accessBlock = result.access ? formatAccessBlock(result.access) : "";
-    const accessProtected = Boolean(result.access) || isMcpAccessProtected(result.snapshot);
     const { credentials } = result;
     const unprinted = CREDENTIAL_NAMES.filter(
       (name) => credentials[name] !== undefined && !options.printedCredentials?.has(name),
@@ -1868,55 +1876,30 @@ function renderAppliedTextSummary(
       (name) => credentials[name] !== undefined && options.printedCredentials?.has(name),
     );
     const keptNote = keptCredentialsNote(o.names, keptCredentials(credentials));
-    const credBlock =
-      (unprinted.length > 0
-        ? "Credentials:\n" + `${credentialLines(credentials, unprinted, o.names)}\n`
-        : "") +
-      (anyPrinted
-        ? `${unprinted.length > 0 ? "Other new credentials" : "Credentials"} were already printed above (keep them in a secret manager).\n\n`
-        : "") +
-      (keptNote ? `${keptNote}\n` : "");
-    const spendBlock = credentials.write_key
-      ? `Spend bound: ${result.quotaKept ? "kept from the existing ingest Worker" : quotaText}. Over it, ingest answers 429 quota_exceeded.\n` +
-        "  Per deployment: the QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars of the ingest Worker.\n" +
-        `  Per key: dashboard > Durable Objects > ${quotaNamespace(result.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
-        `  object ${quotaObjectName(credentials.write_key)} (tables usage, budget).\n`
-      : "";
     const off = "(workers.dev off and no Custom Domain)";
     out.stdout(
-      `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n\n` +
-        `  Ingest URL  ${result.urls.ingest ?? off}\n  MCP URL     ${result.urls.mcp ?? off}\n` +
-        `${credentials.write_key ? `  Project     ${o.project}\n` : ""}\n` +
+      `${ready}\n  Ingest URL  ${result.urls.ingest ?? off}\n  MCP URL     ${result.urls.mcp ?? off}\n\n` +
         domainBlock +
         accessBlock +
-        spendBlock +
+        next +
         staleEnvNote +
-        reproBlock +
-        (result.urls.ingest && result.urls.mcp
-          ? `\n${snippets({
-              ingest: result.urls.ingest,
-              mcp: result.urls.mcp,
-              writeKey: credentials.write_key ?? "<WRITE_KEY>",
-              mcpToken: credentials.mcp_token ?? "<MCP_TOKEN>",
-              names: o.names,
-              accessProtected,
-            })}`
+        singleTokenNote +
+        (keptNote ? `${keptNote}\n` : "") +
+        (anyPrinted
+          ? `${unprinted.length > 0 ? "Other new credentials" : "Credentials"} were already printed above (keep them in a secret manager).\n\n`
           : "") +
-        `\n${revenueCat}${revenueCat ? "\n" : ""}` +
         // The credentials block is the last output of the setup.
-        credBlock,
+        (unprinted.length > 0
+          ? `Credentials:\n${credentialLines(credentials, unprinted, o.names, o.project, accessProtected)}`
+          : ""),
     );
   } else {
-    const accessBlock = result.access ? `\n${formatAccessBlock(result.access)}` : "";
     out.stdout(
-      `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n` +
+      ready +
         (result.customDomains && result.customDomains.length > 0
           ? `  Ingest URL  ${result.urls.ingest}\n  MCP URL     ${result.urls.mcp}\n`
           : "") +
-        accessBlock +
-        staleEnvNote +
-        revenueCat +
-        "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n" +
+        `\n${accessBlock}${next}${staleEnvNote}${singleTokenNote}` +
         keptCredentialsNote(o.names, CREDENTIAL_NAMES),
     );
   }
@@ -2075,7 +2058,6 @@ function renderInitResult(
     readonly printedCredentials?: ReadonlySet<CredentialName>;
     readonly replacedEnvTokens?: readonly string[];
     readonly singleToken?: boolean;
-    readonly pastedTokens?: readonly string[];
   } = {},
 ): number {
   switch (result.kind) {
@@ -2204,8 +2186,10 @@ function renderInitResult(
             (result.urls?.mcp ? `  MCP URL     ${result.urls.mcp}\n` : "");
           const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
           const staleBlock = staleLine ? `\n${staleLine}\n` : "";
+          const accessProtected = Boolean(result.access) || isMcpAccessProtected(result.snapshot);
+          const revenueCat = revenueCatLine(o.names, result.snapshot, false) !== "";
           out.stdout(
-            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}\n${revenueCatLine(o.names, result.snapshot, false)}`,
+            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}\n${nextLines(o.names, accessProtected, revenueCat)}`,
           );
         }
         return EXIT_OK;
@@ -2253,7 +2237,7 @@ function renderInitResult(
               ...result.issues.map((name) => `${CREDENTIAL[name].label} new`),
               ...keeps.map((name) => `${CREDENTIAL[name].label} kept`),
             ].join(", ")}.\n` +
-            `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${result.quotaKept ? "kept as deployed" : quotaText}.\n` +
+            `Ingest cap (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${result.quotaKept ? "kept as deployed" : quotaText}.\n` +
             reproBlock,
         );
         reporter.dryRunFinished();
@@ -2340,7 +2324,6 @@ function renderInitResult(
           ...(options.printedCredentials ? { printedCredentials: options.printedCredentials } : {}),
           ...(options.replacedEnvTokens ? { replacedEnvTokens: options.replacedEnvTokens } : {}),
           ...(options.singleToken !== undefined ? { singleToken: options.singleToken } : {}),
-          ...(options.pastedTokens ? { pastedTokens: options.pastedTokens } : {}),
         });
       }
       if (fail) {
@@ -2443,7 +2426,9 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     const issued = issuedCredentials(ctx);
     const unprinted = [...ctx.uploaded].filter((name) => !printedCredentials.has(name));
     if (!issued || unprinted.length === 0 || o.json) return;
-    session.outIo.stdout(`${banner}\n${credentialLines(issued, unprinted, o.names)}`);
+    session.outIo.stdout(
+      `${banner}\n${credentialLines(issued, unprinted, o.names, o.project, isMcpAccessProtected(ctx.snapshot))}`,
+    );
     markPrinted();
   };
   // `process.on`, not `once`: npm (npx) forwards a second SIGINT, and with no listener left
@@ -2542,7 +2527,6 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
       printedCredentials,
       replacedEnvTokens: session.replacedEnvTokens,
       singleToken: session.tokens.single,
-      pastedTokens: session.pastedTokens,
     });
   } catch (err) {
     // An unexpected error after a deploy must not lose the credentials either.

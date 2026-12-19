@@ -497,15 +497,16 @@ describe("guided cf init (interactive terminal)", () => {
     expect(res.prompts).toHaveLength(4);
     expect(res.prompts[0]).toContain("Instance label");
     expect(res.prompts[1]).toContain("project_id");
-    expect(res.prompts[2]).toContain("spend bound");
+    expect(res.prompts[2]).toContain("Per-write-key ingest cap");
     expect(res.prompts[3]).toContain("Proceed with deployment?");
     expect(res.stderr).toContain("Preflight checks");
     expect(res.stderr).toContain("Deployment plan");
     expect(res.stdout).toContain("Hapsu instance hapsu-demo is ready");
-    expect(res.stdout).toContain("Project     default");
+    expect(res.stdout).toContain("(project: default; shown again any time");
     expect(res.stdout).toContain("Write key   hk_");
-    expect(res.stdout).toContain("Create another instance non-interactively");
-    expect(res.stdout).toContain("hapsu init --label demo --yes");
+    // The plan box shows the CLI command before the confirmation; the end screen does not repeat it.
+    expect(res.stderr).toContain("hapsu init --label demo --yes");
+    expect(res.stdout).not.toContain("hapsu init --label");
     for (const secret of [DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, CF_ACCOUNT]) {
       expect(res.stdout).not.toContain(secret);
       expect(res.stderr).not.toContain(secret);
@@ -620,6 +621,12 @@ describe("guided cf init (interactive terminal)", () => {
     expect(res.stderr).toContain("invalid: Use 1-64");
     expect(res.stderr).toContain("invalid: --quota-daily");
     expect(res.stderr).toContain("invalid: --quota-hourly");
+    expect(
+      res.prompts.some((p) => p.startsWith("Daily ingest cap per write key (UTC day, e.g. 50GB)")),
+    ).toBe(true);
+    expect(
+      res.prompts.some((p) => p.startsWith("Hourly ingest cap per write key (UTC hour, e.g. 6GB)")),
+    ).toBe(true);
 
     const ingestDeploy = fake.calls.find(
       (c) => c.args[0] === "deploy" && String(c.config?.name).endsWith("-ingest"),
@@ -630,7 +637,7 @@ describe("guided cf init (interactive terminal)", () => {
     expect(vars.QUOTA_HOURLY_BYTES).toBe(String(6e9));
     const keys = JSON.parse(vars.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
     expect(Object.values(keys)).toEqual(["analytics-v1"]);
-    expect(res.stdout).toContain(
+    expect(res.stderr).toContain(
       "hapsu init --label prod --project analytics-v1 --quota-daily 50GB --quota-hourly 6GB --yes",
     );
   });
@@ -672,7 +679,7 @@ describe("guided cf init (interactive terminal)", () => {
     expect(res.code).toBe(0);
     expect(res.prompts).toHaveLength(3);
     expect(res.prompts[0]).toContain("project_id");
-    expect(res.prompts[1]).toContain("Hourly byte limit");
+    expect(res.prompts[1]).toContain("Hourly ingest cap");
     expect(res.prompts[2]).toContain("Proceed with deployment?");
     const ingest = fake.calls.find(
       (c) => c.args[0] === "deploy" && String(c.config?.name).endsWith("-ingest"),
@@ -763,7 +770,7 @@ describe("guided cf init (interactive terminal)", () => {
     // Neither raw account ID leaks into prompts or output.
     expect(res.prompts[0]).not.toContain(otherAccount);
     expect(res.prompts[0]).not.toContain(CF_ACCOUNT);
-    expect(res.stdout).toContain("Set CLOUDFLARE_ACCOUNT_ID first");
+    expect(res.stderr).toContain("Set CLOUDFLARE_ACCOUNT_ID first");
     expect(res.stdout).not.toContain(CF_ACCOUNT);
     expect(fake.workers.size).toBe(3);
 
@@ -910,7 +917,7 @@ describe("non-interactive & agent parity for cf init", () => {
       answers: ["repro", "billing", "light", "y"],
     });
     expect(guided.code).toBe(0);
-    const match = /^\s+(hapsu init [^\n]+)$/m.exec(guided.stdout);
+    const match = /CLI command +(hapsu init .+? --yes)/.exec(guided.stderr);
     expect(match?.[1]).toBe(
       "hapsu init --label repro --project billing --quota-daily 10GB --quota-hourly 2GB --yes",
     );
@@ -937,7 +944,7 @@ describe("non-interactive & agent parity for cf init", () => {
   });
 });
 
-describe("guided init: the spend bound of a resumed run (N3)", () => {
+describe("guided init: the ingest cap of a resumed run (N3)", () => {
   /** A partial instance an earlier run left: bucket and marker only, no ingest Worker yet. */
   const partial = () => {
     const fake = new FakeCloudflare();
@@ -952,21 +959,23 @@ describe("guided init: the spend bound of a resumed run (N3)", () => {
     return (ingest?.config?.vars ?? {}) as Record<string, string>;
   };
   const NOT_PRESELECTED =
-    "Choose a spend bound: the earlier run's choice cannot be read yet, so none is preselected.";
+    "Choose an ingest cap: the ingest Worker is not deployed, so no earlier cap is preselected.";
 
   it("typed-label resume: no bound is preselected, and Enter asks again", async () => {
     const fake = partial();
     const res = await cf(fake, ["init"], {
       interactive: true,
-      // label, continue, project, Enter at the spend bound, then Light, Proceed.
+      // label, continue, project, Enter at the ingest cap, then Light, Proceed.
       answers: ["half", "y", "app", "", "light", "y"],
     });
     expect(res.code).toBe(0);
-    const bound = res.prompts.filter((p) => p.includes("spend bound"));
+    const bound = res.prompts.filter((p) => p.includes("Per-write-key ingest cap"));
     expect(bound).toHaveLength(2);
     // The first option is the one Enter lands on, and it chooses nothing.
     expect(bound[0]).toContain("[1]");
-    expect(res.stderr).toContain("1) Choose a bound below");
+    expect(res.stderr).toContain(
+      "1) Choose an ingest cap below (the ingest Worker is not deployed, so no earlier cap is preselected)",
+    );
     expect(res.stderr).toContain(NOT_PRESELECTED);
     expect(res.stderr).toContain("2) Standard — 100 GB/day · 12 GB/hour");
     expect(ingestVars(fake).QUOTA_DAILY_BYTES).toBe(String(10e9));
@@ -983,7 +992,7 @@ describe("guided init: the spend bound of a resumed run (N3)", () => {
       answers: ["app", "", "light", "y"],
     });
     expect(res.code).toBe(0);
-    expect(res.prompts.filter((p) => p.includes("spend bound"))).toHaveLength(2);
+    expect(res.prompts.filter((p) => p.includes("Per-write-key ingest cap"))).toHaveLength(2);
     expect(res.stderr).toContain(NOT_PRESELECTED);
     expect(ingestVars(fake).QUOTA_DAILY_BYTES).toBe(String(10e9));
     expect(ingestVars(fake).QUOTA_HOURLY_BYTES).toBe(String(2e9));
@@ -996,7 +1005,7 @@ describe("guided init: the spend bound of a resumed run (N3)", () => {
       answers: ["app", "", "2GB", "y"],
     });
     expect(res.code).toBe(0);
-    const hourly = res.prompts.filter((p) => p.includes("Hourly byte limit"));
+    const hourly = res.prompts.filter((p) => p.includes("Hourly ingest cap"));
     expect(hourly).toHaveLength(2);
     expect(hourly[0]).not.toContain("[12GB]");
     expect(res.stderr).toContain("invalid: --quota-hourly");
@@ -1011,7 +1020,7 @@ describe("guided init: the spend bound of a resumed run (N3)", () => {
       answers: ["app", "y"],
     });
     expect(named.code).toBe(0);
-    expect(named.prompts.some((p) => p.includes("spend bound"))).toBe(false);
+    expect(named.prompts.some((p) => p.includes("Per-write-key ingest cap"))).toBe(false);
     expect(ingestVars(byName).QUOTA_DAILY_BYTES).toBe(String(10e9));
     expect(ingestVars(byName).QUOTA_HOURLY_BYTES).toBe(String(2e9));
 
@@ -1021,7 +1030,7 @@ describe("guided init: the spend bound of a resumed run (N3)", () => {
       answers: ["half", "y", "app", "y"],
     });
     expect(typed.code).toBe(0);
-    expect(typed.prompts.some((p) => p.includes("spend bound"))).toBe(false);
+    expect(typed.prompts.some((p) => p.includes("Per-write-key ingest cap"))).toBe(false);
     expect(ingestVars(byLabel).QUOTA_DAILY_BYTES).toBe(String(10e9));
   });
 
@@ -1041,7 +1050,7 @@ describe("guided init: the spend bound of a resumed run (N3)", () => {
       answers: ["y", "n"],
     });
     expect(res.code).toBe(0);
-    expect(res.prompts.some((p) => p.includes("spend bound"))).toBe(false);
+    expect(res.prompts.some((p) => p.includes("Per-write-key ingest cap"))).toBe(false);
     const vars = fake.workers.get("hapsu-dev-ingest")?.config.vars as Record<string, string>;
     expect(vars.QUOTA_DAILY_BYTES).toBe(String(10e9));
   });
@@ -1053,9 +1062,44 @@ describe("guided init: the spend bound of a resumed run (N3)", () => {
       answers: ["app", "", "y"],
     });
     expect(res.code).toBe(0);
-    expect(res.stderr).not.toContain("Choose a bound below");
-    expect(res.prompts.filter((p) => p.includes("spend bound"))).toHaveLength(1);
+    expect(res.stderr).not.toContain("Choose an ingest cap below");
+    expect(res.prompts.filter((p) => p.includes("Per-write-key ingest cap"))).toHaveLength(1);
     expect(ingestVars(fake).QUOTA_DAILY_BYTES).toBe(String(100e9));
+  });
+
+  it("words every preset as an ingest cap, capacity only, row by row", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["app", "", "y"],
+    });
+    expect(res.code).toBe(0);
+    for (const row of [
+      "1) Standard — 100 GB/day · 12 GB/hour (default)\n",
+      "2) Light / Dev — 10 GB/day · 2 GB/hour\n",
+      "3) High volume — 500 GB/day · 60 GB/hour\n",
+      "4) Custom... (enter daily and hourly ingest caps)",
+    ])
+      expect(res.stderr).toContain(row);
+    expect(res.stderr).toMatch(/Ingest cap {3}100 GB\/day, 12 GB\/hour per key *(?:│ *)?\n/);
+    // --json keeps the worst-case field (also pinned by the init --json parity fixture).
+    const json = await cf(new FakeCloudflare(), ["init", "--name", NAME, "--json"]);
+    expect(
+      (JSON.parse(json.stdout) as { quota: Record<string, unknown> }).quota.worst_case_usd_per_day,
+    ).toBe(10);
+    for (const banned of [
+      "runaway",
+      "abused",
+      "not an estimate of your bill",
+      "normal use is far lower",
+      "spend bound",
+      "Spend bound",
+      "~$",
+      "/day per key",
+    ]) {
+      expect(res.stderr).not.toContain(banned);
+      expect(res.stdout).not.toContain(banned);
+    }
   });
 });
 

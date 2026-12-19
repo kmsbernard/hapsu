@@ -201,7 +201,7 @@ describe("D9 Custom Domains in non-interactive / agent cf init", () => {
     expect(res.code).toBe(0);
     expect(fake.workers.get(N.worker.ingest)?.workersDev).toBe(true);
     expect(res.stdout).toContain("Ingest URL  https://events.example.com");
-    expect(res.stdout).toContain('proxy: "https://events.example.com/v1"');
+    expect(res.stdout).toContain("Custom Domains:\n  ingest   https://events.example.com\n");
   });
 
   it("plans Custom Domains in --dry-run without attaching anything", async () => {
@@ -384,7 +384,9 @@ describe("D9 interactive Custom Domain wizard", () => {
     expect(res.stdout).toContain("Custom Domains configured for");
     expect(res.stdout).toContain("Ingest URL  https://events.example.com");
     expect(res.stdout).toContain("MCP URL     https://mcp.example.com/mcp");
-    expect(res.stdout).toContain(`RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`);
+    expect(res.stdout).toContain(
+      `RevenueCat webhook hapsu webhook add revenuecat --name ${NAME}\n`,
+    );
   });
 
   it("a no-op rerun on a finished instance keeps the saved default instance (F10)", async () => {
@@ -711,7 +713,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     expect(textRes.code).toBe(1);
     expect(textRes.stdout).toContain("Ingest URL  https://events.example.com");
     expect(textRes.stdout).toContain("Write key   hk_");
-    expect(textRes.stdout).toContain("Spend bound:");
+    expect(textRes.stdout).toContain("Next:\n");
     expect(textRes.stderr).toContain(
       "--ingest-domain events.example.com --mcp-domain mcp.example.com",
     );
@@ -975,10 +977,10 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     // Nothing is asked after the one-time MCP token is printed.
     expect(t.indexOf("MCP token   ")).toBeGreaterThan(question);
     expect(t.lastIndexOf("\n? ")).toBe(question - 1);
-    expect(t.indexOf("RevenueCat webhook: hapsu webhook add revenuecat --name")).toBeLessThan(
+    expect(t.indexOf("RevenueCat webhook hapsu webhook add revenuecat --name")).toBeLessThan(
       t.indexOf("Credentials:"),
     );
-    expect(t.indexOf("RevenueCat webhook:")).toBeGreaterThan(question);
+    expect(t.indexOf("RevenueCat webhook ")).toBeGreaterThan(question);
     // The credentials block is printed once, and it is the last output of the run.
     expect(t.split("Credentials:\n")).toHaveLength(2);
     expect(t.split("Write key   hk_")).toHaveLength(2);
@@ -988,7 +990,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     expect(block).not.toContain("Remove this instance");
     expect(block).not.toContain("RevenueCat webhook");
     expect(block).toMatch(/MCP token {3}\S+[^\n]*\n(?:[^\n]*\n)*$/);
-    expect(t.lastIndexOf("Claude Code:")).toBeLessThan(t.indexOf("Credentials:\n"));
+    expect(t).not.toContain("Claude Code:");
   });
 
   it("Ctrl+C at the Custom Domains question still prints the credentials (F12)", async () => {
@@ -1022,8 +1024,10 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     expect(res.stderr).toContain(`Continuing ${NAME}:`);
     expect(res.stderr).toContain("Deployed and verified.");
     expect(res.stderr).not.toContain("credentials are printed at the end");
-    expect(res.stdout).toContain(`RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`);
-    expect(res.stdout).toContain("credentials were left unchanged");
+    expect(res.stdout).toContain(
+      `RevenueCat webhook hapsu webhook add revenuecat --name ${NAME}\n`,
+    );
+    expect(res.stdout).toContain("The existing write keys and MCP token were kept.");
 
     // Plain (non-interactive) mode says it is continuing too.
     fake.pipelines.clear();
@@ -1031,7 +1035,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     expect(plain.code).toBe(0);
     expect(plain.stderr).toContain(`Continuing ${NAME}:`);
     expect(plain.stdout).toContain(
-      `RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`,
+      `RevenueCat webhook hapsu webhook add revenuecat --name ${NAME}\n`,
     );
   });
 
@@ -1408,7 +1412,8 @@ describe("DNS wait before the first local lookup of a new Custom Domain (issue #
 });
 
 describe("init: the RevenueCat hint only while no RevenueCat webhook is configured (N6)", () => {
-  const HINT = `RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`;
+  // The end screen's Next line and a no-op rerun's note word it differently; both name it.
+  const HINT = `hapsu webhook add revenuecat --name ${NAME}`;
   const addWebhook = (fake: FakeCloudflare) => {
     const ingest = fake.workers.get(N.worker.ingest);
     if (!ingest) throw new Error("no ingest Worker");
@@ -1518,7 +1523,7 @@ describe("init: the RevenueCat hint only while no RevenueCat webhook is configur
     });
     expect(res.code).toBe(0);
     expect(res.stderr).toContain(`Continuing ${NAME}:`);
-    expect(res.stdout).toContain("credentials were left unchanged");
+    expect(res.stdout).toContain("The existing write keys and MCP token were kept.");
     expect(res.transcript).not.toContain("webhook add revenuecat");
     expect(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WEBHOOK_REVENUECAT).toBe("[]");
   });

@@ -214,10 +214,10 @@ describe("D8 browser-guided token creation in cf init", () => {
       typeof (ingestDeploy?.config?.vars as Record<string, unknown> | undefined)?.INGEST_WRITE_KEYS,
     ).toBe("string");
 
-    // Reproduce note reminds about env vars without ever leaking any token or account ID.
-    expect(res.stdout).toContain("CLOUDFLARE_API_TOKEN");
-    expect(res.stdout).toContain("HAPSU_DATA_TOKEN");
-    expect(res.stdout).toContain("HAPSU_SQL_TOKEN");
+    // The plan's reproduce note reminds about env vars without ever leaking any token or account ID.
+    expect(res.stderr).toContain("CLOUDFLARE_API_TOKEN");
+    expect(res.stderr).toContain("HAPSU_DATA_TOKEN");
+    expect(res.stderr).toContain("HAPSU_SQL_TOKEN");
     for (const secret of [DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, CF_ACCOUNT]) {
       expect(res.stdout).not.toContain(secret);
       expect(res.stderr).not.toContain(secret);
@@ -254,7 +254,12 @@ describe("D8 browser-guided token creation in cf init", () => {
     expect(opened).toEqual([]);
     expect(res.stderr).toContain("Billing Read");
     expect(res.stderr).toContain("Access Edit");
-    expect(res.stdout).toContain("--single-token --yes");
+    expect(res.stderr).toContain("--single-token --yes");
+    // The end screen repeats the evaluation-only warning, which scrolled off during the deploy.
+    expect(res.stdout).toContain(
+      "Note: --single-token (evaluation only): your deploy token is stored in the sinks and Workers.\n" +
+        "  Rotation runbook: https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/\n\nCredentials:\n",
+    );
     expect(fake.workers.size).toBe(3);
   });
 

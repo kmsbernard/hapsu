@@ -254,7 +254,7 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
     slug: "operate/costs-and-quotas",
     title: "Costs & quotas",
     description:
-      "Monthly cost model, per-write-key ingest quota, query scan ceiling, and scaling limits.",
+      "Monthly cost model, per-write-key ingest cap, query scan ceiling, and scaling limits.",
     source: "docs/guides/costs-and-quotas.md",
   },
   {

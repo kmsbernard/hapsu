@@ -312,7 +312,7 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
     expect(`${res.stdout}\n${res.stderr}`).not.toContain(NEW_DATA);
   });
 
-  it("P1-3: swapping out of --single-token into dedicated HAPSU_DATA_TOKEN updates reproduce command & env note", async () => {
+  it("P1-3: swapping out of --single-token into dedicated HAPSU_DATA_TOKEN says so at the swap", async () => {
     const fake = new FakeCloudflare();
     const NEW_DATA = "dedicated-data-token-123456789";
     fake.tokens.add(NEW_DATA);
@@ -342,10 +342,14 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
     });
 
     expect(res.code).toBe(0);
-    // Reproduce command must NO LONGER suggest --single-token and must tell user to export HAPSU_DATA_TOKEN!
-    expect(res.stdout).toContain("Run non-interactively");
-    expect(res.stdout).not.toContain("--single-token --yes");
-    expect(res.stdout).toContain("Set HAPSU_DATA_TOKEN in your environment");
+    // The end screen no longer warns about --single-token once the run swapped it out, and it
+    // repeats no non-interactive command (the plan box showed one before the confirmation).
+    expect(res.stdout).not.toContain("--single-token");
+    expect(res.stdout).not.toContain("Run non-interactively");
+    // At the swap it says the run's mode changed and what later or CI runs need.
+    expect(res.stderr).toContain(
+      "Separate tokens are now in use: for later or CI runs, omit --single-token and set HAPSU_DATA_TOKEN.",
+    );
     expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_CATALOG_TOKEN).toBe(NEW_DATA);
   });
 

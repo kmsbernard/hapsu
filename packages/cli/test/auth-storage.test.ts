@@ -778,8 +778,8 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     expect(res.stderr).toContain("hapsu-eval123456");
     // #331: config.json does not say which token an instance got, so the warning is qualified.
     expect(res.stderr).toContain(SINGLE_TOKEN_WARNING("hapsu-eval123456"));
-    expect(SINGLE_TOKEN_RUNBOOK_URL).toMatch(
-      /docs\/guides\/operations\.md#4-r2-data--catalog-token-hapsu_data_token--multi-location-update$/,
+    expect(SINGLE_TOKEN_RUNBOOK_URL).toBe(
+      "https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/#4-r2-data--catalog-token-hapsu_data_token--multi-location-update",
     );
     expect(res.stderr).not.toContain("hapsu init --name");
   });

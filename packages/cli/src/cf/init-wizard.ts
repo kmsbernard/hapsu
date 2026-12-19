@@ -6,8 +6,8 @@
  *   1. Resolves tokens (from env or browser-guided hidden paste) and Cloudflare account
  *      (offering a picker when multiple accounts are visible).
  *   2. Runs read-only preflight checks under `withSpinner` BEFORE asking setup questions.
- *   3. Prompts only for unspecified configuration (label, project, spend-bound quotas) with
- *      defaults, inline validation, and dollar-impact hints.
+ *   3. Prompts only for unspecified configuration (label, project, ingest cap) with
+ *      defaults and inline validation.
  *   4. Shows a concise deployment plan + equivalent non-interactive CLI command, asks to
  *      confirm, and delegates execution (plus optional Custom Domain setup) to `runInit`
  *      sharing the same `Redactor` and `WizardUi`.
@@ -62,7 +62,6 @@ import {
   validateLabel,
   validateProject,
   validateQuotaSize,
-  worstCaseUsdPerDay,
 } from "./init-args.ts";
 import { discover, existing, isComplete } from "./instance.ts";
 import { APPS, assertInstanceOperationAllowed, instanceNames } from "./naming.ts";
@@ -89,18 +88,13 @@ const EXTRA_QUOTA_PRESETS: readonly QuotaPresetDef[] = [
   { id: "high", title: "High volume", dailyBytes: 500e9, hourlyBytes: 60e9 },
 ];
 
-function formatCostHint(dailyBytes: number, prefix = ""): string {
-  const usd = worstCaseUsdPerDay(dailyBytes).toFixed(2);
-  return `${prefix}~$${usd}/day per key at most`;
-}
-
-/** First option of a resumed run's spend-bound question: Enter on it asks again. */
+/** First option of a resumed run's ingest cap question: Enter on it asks again. */
 const CHOOSE_QUOTA = "choose";
 
 /**
- * Asks for the spend bound the flags leave open. `resumed` is a run that continues a partial
- * instance whose ingest Worker is not deployed yet: the bound the earlier run chose is not
- * readable there, so no bound is preselected and Enter does not accept one.
+ * Asks for the ingest cap the flags leave open. `resumed` is a run that continues a partial
+ * instance whose ingest Worker is not deployed yet: the cap the earlier run chose is not
+ * readable there, so no cap is preselected and Enter does not accept one.
  */
 async function promptForQuotas(
   ui: WizardUi,
@@ -120,7 +114,7 @@ async function promptForQuotas(
       preset = await selectQuotaPreset(ui, defaultQuota, resumed);
       if (preset !== CHOOSE_QUOTA) break;
       ui.warn(
-        "Choose a spend bound: the earlier run's choice cannot be read yet, so none is preselected. " +
+        "Choose an ingest cap: the ingest Worker is not deployed, so no earlier cap is preselected. " +
           "Pass --quota-daily and --quota-hourly to skip this question.",
       );
     }
@@ -132,14 +126,14 @@ async function promptForQuotas(
       const dailyDefault = formatFlagSize(defaultQuota.dailyBytes);
       const hourlyDefault = formatFlagSize(defaultQuota.hourlyBytes);
       const rawDaily = await ui.text({
-        message: "Daily byte limit per write key (UTC day, e.g. 50GB)",
+        message: "Daily ingest cap per write key (UTC day, e.g. 50GB)",
         placeholder: dailyDefault,
         defaultValue: dailyDefault,
         validate: (v) => validateQuotaSize("quota-daily", v),
       });
       dailyBytes = parseSize("quota-daily", rawDaily);
       const rawHourly = await ui.text({
-        message: "Hourly byte limit per write key (UTC hour, e.g. 6GB)",
+        message: "Hourly ingest cap per write key (UTC hour, e.g. 6GB)",
         placeholder: hourlyDefault,
         defaultValue: hourlyDefault,
         validate: (v) => validateQuotaSize("quota-hourly", v),
@@ -149,7 +143,7 @@ async function promptForQuotas(
   } else if (dailyBytes === undefined) {
     const dailyDefault = formatFlagSize(defaultQuota.dailyBytes);
     const rawDaily = await ui.text({
-      message: "Daily byte limit per write key (UTC day, e.g. 100GB)",
+      message: "Daily ingest cap per write key (UTC day, e.g. 100GB)",
       placeholder: dailyDefault,
       ...sizeDefault(defaultQuota.dailyBytes),
       validate: (v) => validateQuotaSize("quota-daily", v),
@@ -158,7 +152,7 @@ async function promptForQuotas(
   } else if (hourlyBytes === undefined) {
     const hourlyDefault = formatFlagSize(defaultQuota.hourlyBytes);
     const rawHourly = await ui.text({
-      message: "Hourly byte limit per write key (UTC hour, e.g. 12GB)",
+      message: "Hourly ingest cap per write key (UTC hour, e.g. 12GB)",
       placeholder: hourlyDefault,
       ...sizeDefault(defaultQuota.hourlyBytes),
       validate: (v) => validateQuotaSize("quota-hourly", v),
@@ -178,32 +172,31 @@ function selectQuotaPreset(
   resumed: boolean,
 ): Promise<QuotaPresetId | typeof CHOOSE_QUOTA> {
   return ui.select<QuotaPresetId | typeof CHOOSE_QUOTA>({
-    message: "Per-write-key spend bound (Pipelines output byte quota)",
+    message: "Per-write-key ingest cap",
     ...(resumed ? {} : { initialValue: "standard" }),
     options: [
       ...(resumed
         ? [
             {
               value: CHOOSE_QUOTA as typeof CHOOSE_QUOTA,
-              label: "Choose a bound below",
-              hint: "the earlier run's bound cannot be read yet, so none is preselected",
+              label: "Choose an ingest cap below",
+              hint: "the ingest Worker is not deployed, so no earlier cap is preselected",
             },
           ]
         : []),
       {
         value: "standard",
         label: `Standard — ${formatBytes(defaultQuota.dailyBytes)}/day · ${formatBytes(defaultQuota.hourlyBytes)}/hour`,
-        hint: formatCostHint(defaultQuota.dailyBytes, "default, "),
+        hint: "default",
       },
       ...EXTRA_QUOTA_PRESETS.map((p) => ({
         value: p.id as QuotaPresetId,
         label: `${p.title} — ${formatBytes(p.dailyBytes)}/day · ${formatBytes(p.hourlyBytes)}/hour`,
-        hint: formatCostHint(p.dailyBytes),
       })),
       {
         value: "custom",
         label: "Custom...",
-        hint: "enter daily and hourly byte limits",
+        hint: "enter daily and hourly ingest caps",
       },
     ],
   });
@@ -735,7 +728,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         project = answeredProject.trim();
       }
 
-      // 5. Spend-bound byte quotas
+      // 5. Ingest cap
       const quota = newIngest
         ? await promptForQuotas(
             ui,
@@ -805,7 +798,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       const planLines = [
         `Instance     ${names.instance}`,
         `Project      ${newWriteKey ? project : "(preserved on existing Workers)"}`,
-        `Spend bound  ${newIngest ? q.text : "(preserved on existing Workers)"}`,
+        `Ingest cap   ${newIngest ? q.text : "(preserved on existing Workers)"}`,
         `Tokens       ${tokens.single ? "single-token (deploy token reused)" : tokens.sql !== tokens.data ? "separate deploy / data / sql" : "separate deploy / data"}`,
         `Steps        ${actionParts.join(", ")}`,
         `CLI command  ${reproduceCommand}`,

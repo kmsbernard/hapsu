@@ -32,9 +32,9 @@ Hapsu costs about **$5 to $45 a month** to run, depending on how many events you
 
 ---
 
-## 2. Built-in spend caps
+## 2. Built-in ingest cap and query cap
 
-Cloudflare has **no account-wide spending cap**, so Hapsu caps spend itself.
+Cloudflare has **no account-wide spending cap**, so Hapsu caps what one write key can send and what one query can scan. The ingest cap keeps one write key's traffic, and so its cost, under a ceiling you choose. The worst case below is that ceiling, reached only when a key sends at the cap all day; what typical traffic costs is in [What you will pay](#1-what-you-will-pay).
 
 | Cap | Default | Worst case |
 |---|---|---|
@@ -42,14 +42,14 @@ Cloudflare has **no account-wide spending cap**, so Hapsu caps spend itself.
 | Ingest per write key, per UTC hour | `12 GB` | **`$1.20 / hour`**; at least 8.3 hours of abuse to reach the daily cap |
 | Data scanned by one query | `200 GB` | **`$0.50`** per query |
 
-- A key over its budget gets HTTP `429` (`quota_exceeded`) until the hour or day resets. How each SDK retries is in [Connecting SDKs & Webhooks](./sdks.md).
+- A key over its ingest cap gets HTTP `429` (`quota_exceeded`) until the hour or day resets. How each SDK retries is in [Connecting SDKs & Webhooks](./sdks.md).
 - If the quota store is briefly unreachable, each Worker isolate lets at most one reservation (8 MB with the default budgets) per hour through for a key, then returns `503`.
 - The query cap applies to one query at a time. There is no daily total per agent.
 - Also turn on usage alerts in **Cloudflare Dashboard > Notifications**.
 
 ### How to tune write-key budgets
 
-Set smaller budgets when you create the instance:
+Set a smaller ingest cap when you create the instance:
 
 ```bash
 # Each key: at most 20 GB/day ($2.00/day) and 3 GB/hour ($0.30/hour)
@@ -59,7 +59,7 @@ hapsu init --label prod --quota-daily 20GB --quota-hourly 3GB
 To see or change them later for all keys, use `hapsu quota`:
 
 ```bash
-# Print the daily and hourly budget per write key, and where per-key usage lives
+# Print the daily and hourly ingest cap per write key, and where per-key usage lives
 hapsu quota show --name hapsu-prod
 
 # Change one or both with --daily / --hourly (same sizes as hapsu init); --dry-run shows the change first
@@ -68,9 +68,9 @@ hapsu quota set --daily 50GB --name hapsu-prod
 
 `hapsu quota set` updates the plain-text variables `QUOTA_DAILY_BYTES` and `QUOTA_HOURLY_BYTES` on `<instance>-ingest` in one Workers settings call without redeploying, keeping every other binding (write keys, secrets, and `HAPSU_INSTANCE`).
 
-- New Worker isolates pick up the new budget within seconds. Lowering it does not prompt; traffic over the new cap gets `429`, and raising the cap reverses it.
+- New Worker isolates pick up the new cap within seconds. Lowering it does not prompt; traffic over the new cap gets `429`, and raising the cap reverses it.
 - Before writing, the CLI verifies it can see your write keys and that neither quota variable is a secret or other binding type; it also reads back the settings after writing and fails if the write keys are missing.
-- `hapsu init --name <instance>` keeps existing budgets on an ingest Worker it does not redeploy (use `hapsu quota set` instead). `hapsu upgrade` also preserves your values.
+- `hapsu init --name <instance>` keeps the existing ingest cap on an ingest Worker it does not redeploy (use `hapsu quota set` instead). `hapsu upgrade` also preserves your values.
 - Do not run `hapsu quota set`, `hapsu keys`, or `hapsu init` concurrently against the same instance.
 
 Per-key overrides and per-key usage stay in the quota Durable Object, which `hapsu quota` does not change. To see one key's usage, or to change or block one key without redeploying, open **Cloudflare Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio**. Pick the object named after the key's `key_id` (from `hapsu keys list`), and run:
