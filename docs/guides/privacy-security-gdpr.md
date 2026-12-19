@@ -36,7 +36,7 @@ Need to erase a user? Go to the [GDPR user deletion runbook](#gdpr-user-deletion
 | Mixpanel profile imports | `hapsu import mixpanel` imports profiles into `traits` by default (usually names/emails) and strips `$ip`, `ip`, `$ios_devices`, `$android_devices`. Pass `--no-profiles` for events only. |
 | Credential stripping | Body `writeKey`, `api_key`, `token`, and `$token` are stripped before normalization; logs record only a non-secret `key_id` hash prefix. |
 | Quarantine logs | `ingest.quarantine_sample` logs only `(stage, stream, reason)`, schema issue codes, counts, `project_id`, and `key_id` — never payloads, names, IDs, keys, or IPs. |
-| MCP `list_property_keys` | Returns **key paths in clear text** and redacts **example values**: suppresses sensitive key names, replaces all `traits` string examples with `"<redacted:traits>"`, redacts PII-shaped values, and strips URL query strings and fragments. |
+| MCP `list_property_keys` | Returns **key paths in clear text** and redacts **example values**: suppresses examples for sensitive keys, replaces all `traits` string examples with `"<redacted:traits>"`, redacts PII-shaped values, and strips URL query strings and fragments. |
 
 Do not place secrets, passwords, or regulated identifiers you cannot retain into `properties`, `traits`, `distinct_id`, or **property key names** (`list_property_keys` returns key names verbatim).
 
@@ -77,9 +77,9 @@ Do not place secrets, passwords, or regulated identifiers you cannot retain into
 
 Hapsu batches deletion requests in an R2 queue and runs them **once per week** (chained after Sunday's 18:37 UTC TTL job) in a single copy-on-write pass.
 
-- **Covered:** in the target `project_id`, deletes `events` where `user_id = U`, `distinct_id = U`, or anonymous `user_id IS NULL` rows whose anonymous ID is solely linked to `U`, plus `U`'s `identity_edges`.
+- **Covered:** in the target `project_id`, deletes `events` where `user_id = U`, `distinct_id = U`, or anonymous `user_id IS NULL` rows whose anonymous ID is solely linked to `U` via an `identify` or `observed` link (alias-only anonymous IDs keep their rows), plus deletes or tombstones `U`'s `identity_edges`. Sole ownership is decided when the first batch resolves and stays sticky across carry-over even if another account links that ID later.
 - **Excluded:** shared IDs (`$posthog_cookieless`, `$mp_exempt` — refused as targets) and synthetic group actors (Mixpanel `/groups`, PostHog server `$groupidentify`, **even for solo workspaces** — do not store regulated personal data in synthetic group traits; real-person calls like Segment `group` and PostHog client `$groupidentify` **are** erased).
-- **Shared devices:** anonymous `user_id IS NULL` rows linked to multiple accounts (or already tombstoned) are preserved when erasing one user. To erase them explicitly, queue the anonymous ID itself (`hapsu queue-delete-user add "<anonymous-id>" --project <id> --name <instance>`).
+- **Shared devices:** anonymous `user_id IS NULL` rows linked to multiple accounts (or already tombstoned) are preserved when erasing one user, and shared-device edges become tombstones rather than being deleted. To erase them explicitly, queue the anonymous ID itself (`hapsu queue-delete-user add "<anonymous-id>" --project <id> --name <instance>`).
 
 ### Step 1: Stop sending events for the user (and delete in source tools first)
 
@@ -148,7 +148,7 @@ b_01J...   2026-12-13T18:52:10Z  2         1,204           6              no
 | Stage | Timing | What happens |
 |---|---|---|
 | Closed-partition cutoff | Ended `>= 48 h` before `plan` | Rewrites only closed partitions so live Pipelines writes never conflict. |
-| Physical R2 file removal | **~1 day** after commit (~3 days from cutoff) | Basin Catalog 1-day snapshot expiration removes old snapshots and unreferenced Parquet files. |
+| Physical R2 file removal | **>= 1 day** after commit (longer on quiet tables) | Basin Catalog snapshot expiration (1-day age, 5-snapshot minimum) removes expired snapshots and unreferenced Parquet files; on quiet tables an old file stays referenced until 5 newer snapshots exist. |
 | Recent (`< 48 h`) rows (`carry_over`) | Next weekly run (~7 days) | Deferred and rewritten once closed (inside the 30-day GDPR window). Carried over at most once; later rows log as `reingested_after_deletion`. |
 | Identifier scrubbing | At `finalize` (`<= 2` weekly runs) | `state.json` scrubs user and anonymous IDs (keeping `request_id`, counts, tombstones); `index.json` and `report.json` never store user IDs. |
 

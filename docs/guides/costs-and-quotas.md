@@ -39,10 +39,10 @@ Cloudflare has **no account-wide spending cap**, so Hapsu caps ingest per write 
 | Cap | Default | Worst case |
 |---|---|---|
 | Ingest per write key, per UTC day | `100 GB` | **`$10 / day`** (`~$300 / 30 days`) per key at `$0.10 / GB` combined Pipelines sink + transform |
-| Ingest per write key, per UTC hour | `12 GB` | **`$1.20 / hour`** (>= 8.3 hours of abuse to hit the daily cap) |
+| Ingest per write key, per UTC hour | `12 GB` | **`$1.20 / hour`** (~8.3 hours of sustained traffic to hit the daily cap; bursts across UTC hour boundaries can reach it faster) |
 | Data scanned by one query | `200 GB` | **`$0.50`** per query |
 
-- Over-cap requests return HTTP `429` (`quota_exceeded`) until the UTC hour or day resets ([SDK retry behavior](./sdks.md)).
+- Over-cap ingest requests return HTTP `429` (`quota_exceeded`) until the UTC hour or day resets ([SDK retry behavior](./sdks.md)); over-cap queries fail immediately with `scan_limit_exceeded`.
 - If the quota store is unreachable, each Worker isolate allows at most one reservation (`8 MB` at default caps) per hour per key, then returns `503`.
 - The query cap is per query, with no daily total per agent. Turn on usage alerts in **Cloudflare Dashboard > Notifications**.
 
@@ -83,7 +83,7 @@ SELECT * FROM usage ORDER BY period DESC;
 -- Raise this key's daily budget (bytes)
 INSERT OR REPLACE INTO budget VALUES ('day', 300000000000);
 
--- Block this key now (returns 429 quota_exceeded)
+-- Stop new budget grants for this key (returns 429 quota_exceeded once granted chunks run out)
 INSERT OR REPLACE INTO budget VALUES ('day', 0);
 
 -- Go back to the deployment defaults
@@ -93,7 +93,7 @@ DELETE FROM budget;
 UPDATE usage SET bytes = 0 WHERE period = 'day:2026-11-29';
 ```
 
-Changes take effect within 10 seconds. If you set one key far below the deployment budget, also lower `QUOTA_CHUNK_BYTES`.
+A zero budget stops new grants, though isolates can still spend already-granted bytes until they run out or the UTC hour ends; after a refusal, isolates recheck within 10 seconds. If you set one key far below the deployment budget, also lower `QUOTA_CHUNK_BYTES`.
 
 ---
 
