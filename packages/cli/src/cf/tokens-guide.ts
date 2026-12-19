@@ -14,7 +14,7 @@
 import { TOKEN_ENV } from "../config.ts";
 import type { Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
-import { isAccountStateBlocker, r2ApiTokensLinks, type TokenScope } from "./blockers.ts";
+import { isAccountStateBlocker, type TokenScope } from "./blockers.ts";
 import {
   ANALYTICS_TOKEN_ENV,
   type Check,
@@ -111,12 +111,23 @@ export function deployTokenTemplateUrl(
 }
 
 /**
- * Cloudflare's documented R2 API Tokens dashboard URL for `HAPSU_DATA_TOKEN` (Admin Read & Write).
- * Uses `:account` redirect so no raw account ID is ever printed or scrubbed into a broken URL.
+ * Pre-filled Account API Token template URL for `HAPSU_DATA_TOKEN`. Hapsu derives S3 credentials
+ * from any account token (id + sha256(value)), so this replaces the R2 page's Admin Read & Write
+ * preset. SQL Read keeps the default "reuse the data token as HAPSU_SQL_TOKEN" working.
  */
-export function dataTokenDashboardUrl(): string {
-  return "https://dash.cloudflare.com/?to=/:account/r2/api-tokens";
+export function dataTokenTemplateUrl(name = "Hapsu Data Token"): string {
+  return accountTokenTemplateUrl(
+    [
+      { key: PERMISSION_GROUP_IDS.workersR2StorageWrite, type: "edit" },
+      { key: PERMISSION_GROUP_IDS.workersR2DataCatalogWrite, type: "edit" },
+      { key: PERMISSION_GROUP_IDS.workersR2SqlRead, type: "read" },
+    ],
+    name,
+  );
 }
+
+const DATA_TOKEN_PERMISSIONS =
+  "Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read";
 
 /** Pre-filled Account API Token template URL for `hapsu import posthog` (Workers Scripts Edit only). */
 export function importTokenTemplateUrl(name = "Hapsu Import Token"): string {
@@ -618,7 +629,7 @@ export async function resolveDataAndSqlTokens(
       options: [
         {
           value: "create",
-          label: "Create a dedicated R2 Admin Read & Write token (Recommended)",
+          label: "Create a dedicated data token (Recommended)",
           hint: "keeps your deploy token out of Workers and Pipelines sinks",
         },
         {
@@ -633,17 +644,15 @@ export async function resolveDataAndSqlTokens(
       single = true;
       data = deploy;
     } else {
-      const r2Links = r2ApiTokensLinks(accountId);
       await offerBrowserOpen(
         ui,
         openBrowser,
-        r2Links.displayUrl,
+        dataTokenTemplateUrl(),
         `Create R2 data token (${DATA_TOKEN_ENV})`,
-        "1. Click 'Create Account API Token' (or 'Create API token' under Account API Tokens).\n" +
-          "2. Select 'Admin Read & Write' permissions (includes Basin Catalog write + S3 credentials).\n" +
-          "3. Copy the 'Token value' (not Access Key ID) and paste it below.",
+        `1. Review the pre-selected permissions: ${DATA_TOKEN_PERMISSIONS}.\n` +
+          "2. Click 'Continue to summary', then 'Create Token'.\n" +
+          "3. Copy the token value and paste it below.",
         {
-          browserUrl: r2Links.browserUrl,
           ...(opts.accountName ? { accountName: opts.accountName } : {}),
           isSsh,
         },
@@ -655,7 +664,7 @@ export async function resolveDataAndSqlTokens(
         redactor,
         secretLabel: "data",
         tokenKind: "data",
-        promptMessage: `Paste your R2 Admin Read & Write token (${DATA_TOKEN_ENV}, hidden)`,
+        promptMessage: `Paste your data token (${DATA_TOKEN_ENV}, hidden)`,
         retryMessage: `Try pasting a different ${DATA_TOKEN_ENV}?`,
         failTitle: `${DATA_TOKEN_ENV} check failed`,
         verify: async (candidate) => {
@@ -663,7 +672,7 @@ export async function resolveDataAndSqlTokens(
             return {
               ok: false,
               error:
-                "This is the same value as your deploy token. Paste a dedicated R2 Admin Read & Write token so your deploy token stays out of Workers, or re-run with --single-token for evaluation.",
+                "This is the same value as your deploy token. Paste a dedicated data token so your deploy token stays out of Workers, or re-run with --single-token for evaluation.",
             };
           }
           const checks = await withSpinner(
@@ -702,7 +711,7 @@ export async function resolveDataAndSqlTokens(
           {
             value: "paste",
             label: `Paste a replacement ${DATA_TOKEN_ENV}`,
-            hint: "opens R2 API Tokens link if needed",
+            hint: "opens a pre-filled Cloudflare token page",
           },
           {
             value: "single",
@@ -719,15 +728,13 @@ export async function resolveDataAndSqlTokens(
         dataChecks = undefined;
         replacedEnvTokens.push(DATA_TOKEN_ENV);
       } else {
-        const r2Links = r2ApiTokensLinks(accountId);
         await offerBrowserOpen(
           ui,
           openBrowser,
-          r2Links.displayUrl,
+          dataTokenTemplateUrl(),
           `Create R2 data token (${DATA_TOKEN_ENV})`,
-          "Create an R2 Admin Read & Write token and copy its 'Token value' (not Access Key ID).",
+          `Review the pre-selected permissions (${DATA_TOKEN_PERMISSIONS}), click 'Continue to summary' → 'Create Token', and copy the token value.`,
           {
-            browserUrl: r2Links.browserUrl,
             ...(opts.accountName ? { accountName: opts.accountName } : {}),
             isSsh,
           },

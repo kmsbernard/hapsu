@@ -513,13 +513,13 @@ export function classifyStepFailure(input: StepFailureInput): Blocker {
       code: "data_token_write_denied",
       title: "R2 / Basin Catalog token (HAPSU_DATA_TOKEN) was rejected",
       explanation:
-        "The catalog or sink rejected HAPSU_DATA_TOKEN. It must be an R2 Admin Read & Write token created in the same Cloudflare account.",
+        "The catalog or sink rejected HAPSU_DATA_TOKEN. It must be an account API token from the same Cloudflare account with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read. An existing R2 Admin Read & Write token also works.",
       mode: "token_fix",
       steps: [
-        "Verify HAPSU_DATA_TOKEN is an active R2 Admin Read & Write 'Token value' (not Access Key ID) in this account.",
+        "Verify HAPSU_DATA_TOKEN is an active token value (not an Access Key ID) in this account, with those three permissions or R2 Admin Read & Write.",
       ],
       nonInteractiveFix:
-        "Set HAPSU_DATA_TOKEN to an active R2 Admin Read & Write token in this account and re-run `hapsu init --name <instance>`.",
+        "Set HAPSU_DATA_TOKEN to an active token in this account with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read (or R2 Admin Read & Write), and re-run `hapsu init --name <instance>`.",
       ...links,
       pollable: false,
       detail: input.stepLabel,
@@ -550,12 +550,12 @@ export function classifyStepFailure(input: StepFailureInput): Blocker {
         "Edit your deploy token in Cloudflare Dashboard to add the missing Edit permission (do not click Roll — Edit keeps the same token value), or paste a replacement token.",
         ...(ambiguous
           ? [
-              "If your deploy token already has Catalog/Pipelines Edit, check that HAPSU_DATA_TOKEN is an R2 Admin Read & Write token.",
+              "If your deploy token already has Catalog/Pipelines Edit, check that HAPSU_DATA_TOKEN has Workers R2 Storage Write and Workers R2 Data Catalog Write (an R2 Admin Read & Write token also works).",
             ]
           : []),
       ],
       nonInteractiveFix: ambiguous
-        ? "Grant Edit permissions on CLOUDFLARE_API_TOKEN (R2 Data Catalog / Pipelines) and verify HAPSU_DATA_TOKEN has R2 Admin Read & Write, then re-run `hapsu init --name <instance>`."
+        ? "Grant Edit permissions on CLOUDFLARE_API_TOKEN (R2 Data Catalog / Pipelines) and verify HAPSU_DATA_TOKEN has Workers R2 Storage Write and Workers R2 Data Catalog Write (or R2 Admin Read & Write), then re-run `hapsu init --name <instance>`."
         : "Grant the required Edit permission on CLOUDFLARE_API_TOKEN (see `hapsu init --help`) and re-run `hapsu init --name <instance>`.",
       ...links,
       pollable: false,
@@ -736,13 +736,13 @@ export function buildPreflightBlocker(
         code,
         title: `HAPSU_DATA_TOKEN is invalid or missing R2 permissions${acctLabel}`,
         explanation:
-          "HAPSU_DATA_TOKEN must be an active R2 Admin Read & Write 'Token value' (not Access Key ID) created in this Cloudflare account.",
+          "HAPSU_DATA_TOKEN must be an active token value (not an Access Key ID) created in this Cloudflare account, with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read. An existing R2 Admin Read & Write token also works.",
         mode: "token_fix",
         steps: [
-          "Create or check an R2 Admin Read & Write token in R2 > Manage R2 API Tokens and paste its 'Token value'.",
+          "Create an account API token with those three permissions (`hapsu init` opens a pre-filled page), or check your R2 Admin Read & Write token in R2 > Manage R2 API Tokens, and paste its token value.",
         ],
         nonInteractiveFix:
-          "Set HAPSU_DATA_TOKEN to an active R2 Admin Read & Write token for this account.",
+          "Set HAPSU_DATA_TOKEN to an active token for this account with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read (or R2 Admin Read & Write).",
         ...links,
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),

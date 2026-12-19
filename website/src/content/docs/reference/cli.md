@@ -188,7 +188,8 @@ Tokens (environment variables, OS keychain via `hapsu auth login`, or guided pas
       Environment variables always override stored credentials; set HAPSU_NO_STORED_AUTH=1
       to disable stored credentials completely.
   HAPSU_DATA_TOKEN
-      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
+      Account API token with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers
+      R2 SQL Read (the wizard opens a pre-filled page). An R2 Admin Read & Write token also works.
       Stored in the sinks, the catalog maintenance settings and the jobs Worker. Never stored locally.
   HAPSU_SQL_TOKEN (optional, recommended)
       Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
@@ -238,7 +239,8 @@ Tokens (environment variables, OS keychain via `hapsu auth login`, or guided pas
       Environment variables always override stored credentials; set HAPSU_NO_STORED_AUTH=1
       to disable stored credentials completely.
   HAPSU_DATA_TOKEN
-      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
+      Account API token with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers
+      R2 SQL Read (the wizard opens a pre-filled page). An R2 Admin Read & Write token also works.
       Stored in the sinks, the catalog maintenance settings and the jobs Worker. Never stored locally.
   HAPSU_SQL_TOKEN (optional, recommended)
       Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
@@ -280,7 +282,8 @@ Tokens (environment variables, OS keychain via `hapsu auth login`, or guided pas
       Environment variables always override stored credentials; set HAPSU_NO_STORED_AUTH=1
       to disable stored credentials completely.
   HAPSU_DATA_TOKEN
-      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
+      Account API token with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers
+      R2 SQL Read (the wizard opens a pre-filled page). An R2 Admin Read & Write token also works.
       Stored in the sinks, the catalog maintenance settings and the jobs Worker. Never stored locally.
   HAPSU_SQL_TOKEN (optional, recommended)
       Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.

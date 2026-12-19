@@ -46,7 +46,7 @@ Do not place secrets, passwords, or regulated identifiers you cannot retain into
 |---|---|---|---|
 | `<instance>-ingest` | Public HTTPS | `INGEST_WRITE_KEYS` plain variable (public) + optional `INGEST_WEBHOOK_<SOURCE>` secrets (**zero Cloudflare API tokens**) | Separate write keys vs webhook tokens (+ optional HMAC), per-key byte quota, rate limits, streaming gzip/size caps. |
 | `<instance>-mcp` | Private / restricted HTTPS | `BASIN_SQL_TOKEN` (read-only), `MCP_AUTH_TOKENS` | Bearer tokens (`>= 32` chars, fail-closed) and/or Cloudflare Access (`ACCESS_AUD`); read-only SQL guard + scan ceiling. |
-| `<instance>-jobs` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write) | Triggered only by weekly schedule (`37 18 * * SUN`), `hapsu import`, or authenticated `wrangler workflows trigger`. |
+| `<instance>-jobs` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (`HAPSU_DATA_TOKEN`: R2 Storage Write, R2 Data Catalog Write, R2 SQL Read, or R2 Admin Read & Write) | Triggered only by weekly schedule (`37 18 * * SUN`), `hapsu import`, or authenticated `wrangler workflows trigger`. |
 
 ### Multi-project is NOT a security boundary
 

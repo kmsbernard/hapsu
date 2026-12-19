@@ -7,7 +7,7 @@
  *
  *   CLOUDFLARE_API_TOKEN / CF_API_TOKEN   deploy token. Used by this CLI and Wrangler to create
  *                                         and delete resources. Never stored in a Worker.
- *   HAPSU_DATA_TOKEN                      R2 Admin Read & Write + Basin Catalog write. Stored in
+ *   HAPSU_DATA_TOKEN                      R2 Storage + Data Catalog write, R2 SQL read. Stored in
  *                                         the two sinks, the catalog maintenance settings and
  *                                         the jobs Worker (HAPSU_CATALOG_TOKEN).
  *   HAPSU_SQL_TOKEN (optional)            Basin SQL read + Basin Catalog read + R2 storage, the
@@ -74,8 +74,9 @@ export function resolveTokens(
   const data = envValue(env, [DATA_TOKEN_ENV]);
   if (!data && options.needData && !options.singleToken) {
     throw new UsageError(
-      `missing ${DATA_TOKEN_ENV}: the R2 Admin Read & Write token the sinks and the jobs Worker use ` +
-        "(dashboard: R2 > Manage API tokens). To reuse the deploy token for everything (evaluation only), pass " +
+      `missing ${DATA_TOKEN_ENV}: the token the sinks and the jobs Worker use, an account API token with ` +
+        "Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read (an existing R2 Admin " +
+        "Read & Write token also works). To reuse the deploy token for everything (evaluation only), pass " +
         "--single-token (stores deploy token, including Billing Read and Access Edit if granted, in sinks, MCP and jobs Workers).",
     );
   }
