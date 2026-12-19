@@ -88,12 +88,10 @@ export CLOUDFLARE_ACCOUNT_ID="<account-id>"
 hapsu queue-delete-user add "user-42" --project app-prod --name <instance> --dry-run
 ```
 
-Queue interactively (uncomment a `--yes` line for scripts or leading-`-` IDs):
+Queue interactively (for unattended use, replace with `--yes`; for an ID starting with `-`, put `--` and the ID after the options, e.g. `--name <instance> --yes -- "-legacy-id-9"`):
 
 ```bash
 hapsu queue-delete-user add "user-42" --project app-prod --name <instance>
-# hapsu queue-delete-user add "user-42" --project app-prod --name <instance> --yes
-# hapsu queue-delete-user add --project app-prod --name <instance> --yes -- "-legacy-id-9"
 ```
 
 > [!IMPORTANT]
@@ -137,7 +135,7 @@ npx wrangler workflows trigger <instance>-jobs-ttl '{"dryRun":true,"retentionDay
 
 Execute TTL or GDPR immediately (uncomment one to run):
 
-```bash
+```text
 # npx wrangler workflows trigger <instance>-jobs-ttl '{}'
 # npx wrangler workflows trigger <instance>-jobs-gdpr '{}'
 ```
