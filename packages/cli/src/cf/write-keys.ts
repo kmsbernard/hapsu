@@ -182,8 +182,8 @@ export interface WriteMapOptions {
  *
  * The PATCH is built from the same GET whose map was compared with `expected`, and is never
  * resent: after a failed or ambiguous PATCH the map is read again, and the command succeeds
- * only if it already holds `next`. Two hapsu commands changing one instance's keys at the same
- * time are not supported (pre-v0 limit, operations guide).
+ * only if it already holds `next`. The PATCH itself is not conditional: two commands whose fresh
+ * reads both pass before either PATCH lands can overwrite one another (operations guide).
  */
 export async function writeWriteKeyMap(o: WriteMapOptions): Promise<void> {
   const worker = o.names.worker.ingest;
