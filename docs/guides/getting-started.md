@@ -1,13 +1,13 @@
 # Quick start
 
-Deploy Hapsu into your Cloudflare account (about **5 minutes** to provision; roughly **10 minutes** end-to-end including prerequisites, ~2 minutes of ingestion lag, and your first agent query).
+Deploy Hapsu into your Cloudflare account (~5 minutes to provision; ~10 minutes end-to-end including prerequisites, ~2 minutes of ingestion lag, and your first query).
 
 ## Prerequisites
 
 - **Node.js 22.12 or later** (Node 24 recommended).
 - A **Cloudflare Workers Paid** account ($5/month, includes Pipelines and Containers) with **R2 enabled** (requires a payment method on file) and a **`workers.dev` subdomain**.
 
-No repository clone or local Docker is needed. `@hapsu/cli` bundles the Worker assets and references the public `docker.io/kmsbernard/hapsu-jobs` container image.
+No repository clone or local Docker is needed (`@hapsu/cli` bundles the Workers and uses the public `docker.io/kmsbernard/hapsu-jobs` image).
 
 ## Deploy with `hapsu init`
 
@@ -29,15 +29,16 @@ hapsu init
 
 In an interactive terminal, `hapsu init` guides you through every step:
 
-1. Opens a pre-filled Cloudflare Dashboard link for the deploy token, reads the pasted token without echo, and verifies its permissions read-only before creating anything. Two answers mean the account needs a step, not a different token: R2 not enabled (HTTP 403, code `10042`, "Please enable R2") and no Workers Paid (Containers HTTP 401, code `1000`, "requires the Workers Paid plan"). For these the wizard keeps the token and goes on to step 2.
-2. Checks prerequisites with the same token. If Workers Paid, R2, or `workers.dev` is missing, it opens the exact Cloudflare Dashboard page (or registers `workers.dev` via API), waits for activation, checks again, and continues.
-3. Offers to save a freshly pasted deploy token in your OS keychain (macOS Keychain, Windows Credential Manager, or Linux Secret Service) so later commands work without re-exporting tokens. You can decline, and tokens provided through environment variables are never saved by the wizard. Manage stored credentials with `hapsu auth status`, `hapsu auth login`, and `hapsu auth logout`.
-4. When `HAPSU_DATA_TOKEN` is not set, opens the link for the R2 data token (it needs R2 to be enabled first) and verifies the pasted token read-only.
-5. Prompts for an instance label (1–18 lowercase letters or digits, such as `demo` → `hapsu-demo`) and confirms the plan before provisioning. Answering No at the confirmation creates nothing; run `hapsu init` again to answer the questions again, or run the CLI command shown in the plan to skip them. If you type the label of a partial instance (one an earlier run left unfinished), it offers to continue that instance, says which steps are already done, and still shows the plan and the confirmation before it changes anything. When such a run asks for the ingest cap again, nothing is preselected: the ingest Worker that holds the earlier run's choice is not deployed yet, so choose it again (pressing Enter on the first line asks again). If the printed resume command carries `--quota-daily` or `--quota-hourly`, reuse those flags; it prints only the sizes that differ from the default, so choose any missing size when prompted. If you type the label of a finished instance, it says the instance is already set up and points to `hapsu status --name <instance>`.
+1. Opens a pre-filled Cloudflare Dashboard link for the deploy token, reads it without echo, and checks permissions read-only before creating anything.
+2. Checks Workers Paid, R2, and `workers.dev`. If any are missing, it opens the exact Dashboard page (or registers `workers.dev` via API), waits for activation, checks again, and continues.
+3. Offers to save a freshly pasted deploy token in your OS keychain (optional; environment-variable tokens are never saved).
+4. When `HAPSU_DATA_TOKEN` is not set, opens a pre-filled link for the R2 data token (needs R2 enabled first) and checks it read-only.
+5. Prompts for an instance label (1–18 lowercase letters or digits, such as `demo` → `hapsu-demo`), project ID, and ingest cap (shown as capacity only on the wizard screens), confirms the plan, deploys, and verifies the instance.
 
-`HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally. For CI, headless servers, or manual token setup, see [Manual & CI setup](#manual-and-ci-setup).
+`HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally. For CI, manual tokens, keychain management, or resuming an interrupted setup, see [Manual & CI setup](#manual-and-ci-setup) and [Resuming and failure recovery](#resuming-and-failure-recovery).
 
-### What `hapsu init` creates
+<details>
+<summary>What <code>hapsu init</code> creates</summary>
 
 - An **R2 bucket** with R2 Data Catalog (Basin Catalog) enabled, automatic compaction on, 1-day snapshot expiration, and an ownership marker (`_hapsu/instance.json`).
 - **Two Pipelines sets** for the `events` and `identity_edges` Iceberg tables.
@@ -47,17 +48,17 @@ In an interactive terminal, `hapsu init` guides you through every step:
   - `<instance>-jobs` — private Worker with no public URL for weekly TTL, GDPR deletion, and PostHog/Mixpanel imports.
 - **Post-deploy verification** — probes `/healthz`, sends a `hapsu_init_check` track event and an `$identify` event so both tables initialize on first flush, checks authenticated MCP `tools/list`, and confirms unauthenticated requests return `401`.
 
-### What `hapsu init` prints
+</details>
 
-After the deploy is verified, `hapsu init` asks the optional Custom Domain and Cloudflare Access questions (both default to No). Then it prints a short summary: the URLs, a **Next** list (SDK setup with `hapsu snippets`, connecting an agent, the RevenueCat step, and `hapsu status`), and the credentials block last, so no question follows the one-time MCP token. One exception: when verification fails, the new credentials are printed right away, before the recovery questions, so they are never lost. If you interrupt a deploy with Ctrl+C, it lists the resources confirmed so far, warns that the step in progress may also have completed, and gives the commands to resume (`hapsu init --name <instance>`) or remove it (`hapsu teardown --name <instance>`). Running `hapsu init --name <instance>` on a finished instance says it is already complete, changes nothing unless you answer Yes to an optional step, and then also leaves the saved default instance as it was.
+### Save your output
 
-When provisioning finishes, save the output:
+After verification, `hapsu init` asks the optional Custom Domain and Cloudflare Access questions (both default to No), then prints one short screen: URLs, a **Next** list (`hapsu snippets`, connecting an agent, optional RevenueCat, and `hapsu status`), and credentials **last** so no prompt follows the one-time MCP token.
 
 - **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
-- **Write key** (`<WRITE_KEY>`, prefixed `hk_...`). Write keys ship in client apps and are not secret; anyone with Workers read access on your account can view them. List them again anytime with `hapsu keys list --name <instance>`.
-- **MCP token** (`<MCP_TOKEN>`). **Shown only in this output**, once, in the credentials block. Save it in your secret manager immediately. Hapsu keeps no local copy and the Worker cannot read the secret back. If you lose it, issue a replacement with `hapsu mcp-token rotate --name <instance>` (see [Credential rotation](./operations.md#3-credential-rotation-runbook)).
-- **RevenueCat webhook step** (in **Next**): `hapsu webhook add revenuecat --name <instance>` prints the webhook URL and Authorization header to paste into RevenueCat. The line appears only while the instance has no RevenueCat webhook: running the command again replaces the secret, so deliveries fail until the new header is pasted into RevenueCat.
-- **Copy-paste snippets** for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor are not in this output: print them with `hapsu snippets --name <instance>` (pass `--key <key_id>` when the instance has more than one write key; for bearer-auth MCP endpoints the token appears as `<MCP_TOKEN>`, while Access-protected endpoints print Cloudflare Access client ID and secret placeholders instead).
+- **Write key** (`<WRITE_KEY>`, `hk_...`): ships in client apps and is not secret (anyone with Workers read access can view it). List keys anytime with `hapsu keys list --name <instance>`.
+- **MCP token** (`<MCP_TOKEN>`): **shown only in this output**, once. Save it in your secret manager immediately — Hapsu keeps no local copy and the Worker cannot read it back. If lost, replace it with `hapsu mcp-token rotate --name <instance>` ([Credential rotation](./operations.md#3-credential-rotation-runbook)).
+- **Snippets:** run `hapsu snippets --name <instance>` for SDK and client configs (pass `--key <key_id>` with multiple write keys; MCP snippets use `<MCP_TOKEN>` for bearer auth or Cloudflare Access client ID/secret placeholders behind Access).
+- **RevenueCat (optional):** shown under **Next** only while no RevenueCat webhook is configured; re-running `hapsu webhook add revenuecat --name <instance>` replaces the secret, so deliveries fail until the new header is pasted into RevenueCat.
 
 ## Send a test event (optional)
 
@@ -216,6 +217,7 @@ npx @hapsu/cli@next init --label demo --project app-prod --yes
 
 Environment variables always override stored keychain credentials. Set `HAPSU_NO_STORED_AUTH=1` in CI to disable reading or writing local auth completely.
 
+- **OS keychain storage:** interactive `hapsu init` can save a pasted deploy token in macOS Keychain, Windows Credential Manager, or Linux Secret Service so later commands work without re-exporting tokens. Manage stored credentials with `hapsu auth status`, `hapsu auth login`, and `hapsu auth logout`.
 - **Headless Linux/POSIX hosts without a keyring:** run `hapsu auth login --insecure-storage` to store the deploy token in a `0600` file at `$XDG_STATE_HOME/hapsu/credentials.json`.
 - **Non-interactive teardown safety:** `hapsu teardown --yes` never uses stored credentials. It always requires `CLOUDFLARE_API_TOKEN` in the environment plus `--name <instance>`.
 - **Evaluation shortcut (`--single-token`):** for disposable evaluation instances only, `--single-token` reuses `CLOUDFLARE_API_TOKEN` as both data and SQL token. For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored in a Worker.
@@ -257,11 +259,14 @@ hapsu-<label>   # e.g. hapsu-prod, hapsu-demo
 
 ### Resuming and failure recovery
 
-- In interactive mode, if any step fails (missing permission, unactivated service, DNS conflict), `hapsu init` opens an inline recovery menu so you can fix the issue and retry without restarting.
-- If post-deploy verification fails after Workers are deployed, Hapsu prints your write key and MCP token before opening the recovery menu so credentials are not lost.
-- If you replace an environment-provided token mid-session, update your shell environment before running `status`, `upgrade`, or `teardown`.
-- If a network error interrupts a run, re-run `hapsu init --name <instance>` to resume without recreating existing resources.
-- In CI, pass `--teardown-on-failure` to delete partial resources automatically when an init step fails.
+- **Account steps vs. token faults:** during deploy-token verification, two responses mean the account needs activation rather than a different token — R2 not enabled (HTTP 403, code `10042`, "Please enable R2") and no Workers Paid (Containers HTTP 401, code `1000`, "requires the Workers Paid plan"). The wizard keeps the token and proceeds to the prerequisite check.
+- **Declining the plan:** answering No at the plan confirmation creates nothing. Run `hapsu init` again to re-answer prompts, or run the CLI command printed in the plan to skip them.
+- **Step failures and recovery menu:** in interactive mode, if a step fails (missing permission, unactivated service, DNS conflict), `hapsu init` opens an inline recovery menu so you can fix the issue and retry without restarting. If post-deploy verification fails after Workers are deployed, Hapsu prints your write key and MCP token right away before the recovery menu so credentials are never lost.
+- **Interrupting with `Ctrl+C`:** interrupting a deploy lists the resources confirmed so far, warns that the step in progress may also have completed, and prints commands to resume (`hapsu init --name <instance>`) or remove it (`hapsu teardown --name <instance>`).
+- **Resuming a partial instance:** after a network error or unfinished run, re-run `hapsu init --name <instance>` (or type the partial instance's label in the wizard). It offers to continue without recreating existing resources, lists steps already done, and still confirms the plan before changing anything. When the ingest Worker is not deployed yet, the ingest-cap prompt has nothing preselected — choose it again (pressing Enter on the first line asks again). If the printed resume command carries `--quota-daily` or `--quota-hourly`, reuse those flags; it prints only sizes that differ from the default, so choose any missing size when prompted.
+- **Re-running on a finished instance:** typing a finished instance's label says it is already set up and points to `hapsu status --name <instance>`. Running `hapsu init --name <instance>` on a finished instance says it is already complete, changes nothing unless you answer Yes to an optional step, and then also leaves the saved default instance as it was.
+- **Replacing an env token mid-session:** if you replace an environment-provided token during recovery, update your shell environment before running `status`, `upgrade`, or `teardown`.
+- **CI cleanup:** pass `--teardown-on-failure` in CI to delete partial resources automatically when an init step fails.
 
 ### Deploying from a local checkout
 
