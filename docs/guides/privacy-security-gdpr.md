@@ -100,9 +100,9 @@ Refuses buckets whose `_hapsu/instance.json` belongs to another instance or is m
 ### Inspect, cancel, and view deletion history
 
 ```bash
-hapsu queue-delete-user list --name <instance> [--project app-prod --json]
+hapsu queue-delete-user list --name <instance>                # optional: --project app-prod --json
 hapsu queue-delete-user cancel req_01J... --name <instance>   # only before weekly job claims it
-hapsu queue-delete-user history --name <instance> [--json]    # latest 20 batches, newest first
+hapsu queue-delete-user history --name <instance>             # latest 20 batches; optional: --json
 ```
 
 ```text

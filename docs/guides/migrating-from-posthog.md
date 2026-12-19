@@ -82,12 +82,12 @@ Once old-build traffic stops:
 1. Wait **>= 48 hours after your cutoff UTC day** so it reaches `eligible_through(now)`.
 2. Run final import, verify remotely (needs no local PostHog or Basin SQL token), and check `get_status`:
    ```bash
-   hapsu import posthog --name "<instance>" --yes --wait
-   hapsu import posthog --name "<instance>" --verify --wait
-   # Expected: Verify (posthog-hogql) [<from>..<to>]: PASS  (or "ok": true with --json)
+   hapsu import posthog --name "<instance>" --yes --wait &&
+   hapsu import posthog --name "<instance>" --verify --wait &&
    hapsu tool call get_status '{}' --pretty
    ```
-3. After `PASS`, delete `POSTHOG_API_KEY` from `<instance>-jobs` and revoke it in PostHog (**Settings → Personal API Keys**):
+   Confirm `Verify (posthog-hogql) [<from>..<to>]: PASS` covers your final window (`--verify` defaults to the saved watermark and can pass for an earlier window). Even with `--wait`, a timeout exits `0` with `"ok": true` and `"status": "detached"` — re-attach (`--attach`) on timeout, and in automation require `"status": "verified"` before cleanup.
+3. After a `PASS` covering the final window, delete `POSTHOG_API_KEY` from `<instance>-jobs` and revoke it in PostHog (**Settings → Personal API Keys**):
    ```bash
    hapsu import posthog --name "<instance>" --cleanup-secret
    ```

@@ -47,13 +47,16 @@ Cloudflare has **no account-wide spending cap**, so Hapsu caps ingest per write 
 
 ### How to tune write-key budgets
 
-Set caps at creation or adjust deployment-wide caps later (no redeploy):
+Set caps at creation:
 
 ```bash
-# At creation (20 GB/day = $2.00/day, 3 GB/hour = $0.30/hour per key)
+# 20 GB/day ($2.00/day) and 3 GB/hour ($0.30/hour) per key
 hapsu init --label prod --quota-daily 20GB --quota-hourly 3GB
+```
 
-# Inspect or change later (--dry-run previews first)
+Inspect or adjust deployment-wide caps later (no redeploy; `--dry-run` previews first):
+
+```bash
 hapsu quota show --name hapsu-prod
 hapsu quota set --daily 50GB --name hapsu-prod
 ```

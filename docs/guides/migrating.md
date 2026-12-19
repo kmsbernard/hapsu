@@ -69,6 +69,6 @@ today(UTC) - retention_days  <=  day(__ingest_ts)  <=  eligible_through(now)
 Import credentials come only from env vars or hidden TTY prompts — never flags, logs, params, or reports. Secret changes deploy `<instance>-jobs` and are refused while any TTL, GDPR, or import Workflow runs (`hapsu upgrade` also refuses `jobs` during an active import).
 
 - **Detach:** press `d` or `Ctrl+C` (exits `0`); the Workflow keeps running on Cloudflare.
-- **Status & re-attach:** `hapsu status --name <instance>` shows progress, watermark, and any stored import secret; re-attach with `hapsu import <source> --name <instance> --attach`.
+- **Status & re-attach:** `hapsu status --name <instance>` shows active progress or latest completed watermark, plus stored-key reminders; re-attach with `hapsu import <source> --name <instance> --attach`.
 - **Cancel:** `hapsu import <source> --name <instance> --cancel` stops the Workflow, releases the lease, and cleans `import/staging/`.
 - **Clean up secret:** run `hapsu import <source> --name <instance> --cleanup-secret` after final `--verify`, then revoke the vendor credential. (If your instance predates imports, run `hapsu upgrade --name <instance> --only jobs` first.)

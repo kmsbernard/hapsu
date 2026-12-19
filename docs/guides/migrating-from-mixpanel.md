@@ -63,10 +63,14 @@ Downloads the 2 UTC dates ending yesterday and samples up to 1,000 events evenly
 2. **Switch SDKs:** point Mixpanel SDKs at `<INGEST_URL>` ([Mixpanel SDKs](./sdks.md#mixpanel-sdks)).
 3. **Incremental imports** while old releases still send to Mixpanel (with profiles enabled, reruns still fetch profiles if the snapshot marker is missing or unfinished):
    - **Events-only (`--no-profiles`):** profiles usually contain PII (names/emails); pass `--no-profiles` on **every** rerun, including `--yes` (omitting it with `--yes` prints only a plan warning and imports profiles without prompting).
-   - **Existing live traffic:** pass `--to <cutover-day>` if live events arrived in Hapsu before the imported days, so a later profile snapshot does not override newer live traits (set `HAPSU_SQL_TOKEN` so the CLI warns when older live rows exist).
-4. **Verify and clean up:** wait >= 48 h after your cutoff UTC day, run final import, wait for `--verify --wait` to report `PASS`, then clean up and revoke the service account in Mixpanel:
+   - **Existing live traffic:** pass `--to <cutover-day>` if live events arrived in Hapsu before the imported days, so a later profile snapshot does not override newer live traits (with `HAPSU_SQL_TOKEN`, the CLI makes a best-effort check for live rows before `S - 30 days`).
+4. **Verify:** wait >= 48 h after your cutoff UTC day, run final import, then verify:
    ```bash
-   npx @hapsu/cli@next import mixpanel --name "<instance>" --verify --wait &&
+   npx @hapsu/cli@next import mixpanel --name "<instance>" --verify --wait
+   ```
+   Even with `--wait`, a timeout exits `0` with `"ok": true` and `"status": "detached"` — re-attach (`--attach`) on timeout, and in automation require `"status": "verified"` before cleanup.
+5. **Clean up:** after `PASS` (`"status": "verified"`), remove the stored secret and revoke the service account in Mixpanel:
+   ```bash
    npx @hapsu/cli@next import mixpanel --name "<instance>" --cleanup-secret
    ```
 
@@ -75,7 +79,7 @@ Downloads the 2 UTC dates ending yesterday and samples up to 1,000 events evenly
 
 ## User profiles
 
-By default, each run imports a current profile snapshot onto **snapshot day `S`** (last closed UTC day) as `$identify` rows in `traits` (stripping `$ip`, `ip`, `$ios_devices`, `$android_devices`, and server-added `$user_id`/`$device_id`; pass `--no-profiles` on every events-only run to skip PII).
+By default, each run imports a current profile snapshot onto **snapshot day `S`** (the run's `--to` day, defaulting to the latest closed UTC day) as `$identify` rows in `traits` (stripping `$ip`, `ip`, `$ios_devices`, `$android_devices`, and server-added `$user_id`/`$device_id`; pass `--no-profiles` on every events-only run to skip PII).
 
 - **Timestamps & querying traits:** `received_at`/`__ingest_ts` are `S 00:00 UTC`; `occurred_at` is `$last_seen` clamped to `[S - 30 days, S]`. Because `/engage` returns `$last_seen` in project time without an offset, `occurred_at` can differ from UTC by up to ±14 hours under default `UTC` (raw value stays in `traits.$last_seen`). Query traits over the full 365-day window so clamped profiles stay visible ([Latest user traits](./sql-guide.md#latest-user-traits-per-user)).
 - **Changes & incremental runs:** unchanged profiles keep the same `event_id` and skip on same-day reruns; changed profiles get a new `event_id` (both can exist on day `S`). Later runs filter `$last_seen >= previous snapshot - 2 days` with no upper bound (skipping server-side updates that do not bump `$last_seen`); pass `--no-watermark` or explicit `--from` for a guaranteed full snapshot.

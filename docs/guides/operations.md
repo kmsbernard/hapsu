@@ -110,7 +110,7 @@ hapsu cf-access enable --name <instance>
 
 ### Step 3: Disable `workers.dev`
 
-`hapsu domains add` (and the optional domain step of `hapsu init`) disables `workers.dev` on each Worker whose Custom Domain passes `/healthz` (unless `--keep-workers-dev` is set). If attaching domains manually, disable `workers.dev` under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
+`hapsu domains add` (and the optional domain step of `hapsu init`) disables `workers.dev` on each Worker whose Custom Domain passes `/healthz` (unless `--keep-workers-dev` is set). If attaching domains manually, verify both custom endpoints work before disabling `workers.dev` under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
 
 - Leaving `<instance>-mcp.<subdomain>.workers.dev` enabled lets callers bypass Cloudflare Access.
 - `<instance>-jobs` is always private (`workers_dev: false`, `preview_urls: false`). `hapsu upgrade` preserves each Worker's remote `workers.dev` state (failing closed if unreadable).
@@ -139,7 +139,7 @@ hapsu upgrade --name <instance>             # upgrade ingest, mcp, and jobs
 hapsu upgrade --name <instance> --only ingest
 ```
 
-Non-interactive runs require `--name`.
+Non-interactive upgrade changes require `--name` (`--dry-run` can select the sole eligible instance).
 
 ### What `hapsu upgrade` preserves and checks
 
@@ -215,14 +215,13 @@ Never commit tokens to git (encrypt Terraform remote state if managing Cloudflar
 
 Plain-text variable updated without redeploying (new isolates pick up changes within seconds). **Run one `hapsu keys` or `hapsu init` command at a time per instance**; if runs may have overlapped or a write fails, verify with `hapsu keys list --name <instance>` (prints keys in full — keep out of shared logs).
 
-1. Add a replacement key (existing keys stay active):
+1. Look up `<old-key-project>` with `hapsu keys list --name <instance>` and add a replacement key for the same project (existing keys stay active):
    ```bash
-   hapsu keys add app-prod --name <instance>
+   hapsu keys add <old-key-project> --name <instance>
    ```
 2. Ship the new key to your apps and servers.
 3. Remove the old key once traffic stops (or immediately if leaked); `hapsu keys remove` refuses to delete the last key:
    ```bash
-   hapsu keys list --name <instance>
    hapsu keys remove <old-key-or-key-id> --name <instance>
    ```
 
@@ -287,7 +286,7 @@ Use **only** when `HAPSU_SQL_TOKEN` was set separately at init. On a **shared-to
 > [!WARNING]
 > Keep the old token active until step 8. Records arriving while sink tokens are invalid may be lost — complete promptly.
 
-Create the replacement token with the required permissions ([Cloudflare API tokens](./getting-started.md#cloudflare-api-tokens)) and export `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`:
+Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloudflare-api-tokens)) and export `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. On a **shared-token instance**, create one replacement with both deploy and data permissions (including **Workers R2 SQL Read**) and use it as both `CLOUDFLARE_API_TOKEN` and `<new-data-token>` (do not keep the old deploy token exported past step 8); otherwise keep your deploy token in `CLOUDFLARE_API_TOKEN` and use the new data token as `<new-data-token>`:
 
 1. **Update `<instance>-mcp`** (skip if separate `HAPSU_SQL_TOKEN`):
    ```bash
