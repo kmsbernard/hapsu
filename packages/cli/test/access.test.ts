@@ -984,11 +984,12 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     );
     expect(res.code).toBe(1);
     expect(fake.accessApps).toHaveLength(1);
-    expect(res.stderr).toContain("Retry with: hapsu init");
-    expect(res.stderr).toContain("--access");
-    expect(res.stderr).not.toContain(
-      "Retry with: hapsu init --name hapsu-d10abc123 --mcp-domain mcp.example.com --access-allow",
+    // The core deploy is complete: the retry is hapsu cf-access enable, without --allow once
+    // the app exists.
+    expect(res.stderr).toContain(
+      `Retry with: hapsu cf-access enable --name ${NAME} --verify-timeout 0\n`,
     );
+    expect(res.stderr).not.toContain("Retry with: hapsu init");
 
     // Re-running with `--access` succeeds!
     const retry = await cf(fake, [

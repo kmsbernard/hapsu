@@ -102,7 +102,7 @@ describe("init end screen", () => {
     expect(t.slice(t.indexOf("Setup finished.\n"))).toBe(END_SCREEN);
   });
 
-  it("says once that the account has no active zones, with the re-run hint", async () => {
+  it("says once that the account has no active zones, with the hapsu domains add hint", async () => {
     const fake = new FakeCloudflare();
     fake.zones = [];
     const res = await cf(fake, ["init", "--name", NAME], {
@@ -112,7 +112,7 @@ describe("init end screen", () => {
     expect(res.code, res.stderr).toBe(0);
     expect(res.transcript.split("No active Cloudflare zones")).toHaveLength(2);
     expect(res.transcript).toContain(
-      `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and re-run \`hapsu init --name ${NAME}\`.`,
+      `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and run \`hapsu domains add --name ${NAME}\`.`,
     );
   });
 

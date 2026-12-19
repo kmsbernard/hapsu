@@ -13,7 +13,7 @@
  *      Worker whose Custom Domain verified.
  *
  * Works both at the end of a fresh `hapsu init` and on an existing complete instance via
- * `hapsu init --name <instance>` (interactively or with `--ingest-domain`/`--mcp-domain`).
+ * `hapsu domains add --name <instance>` (interactively or with `--ingest`/`--mcp`).
  */
 
 import { type Io, UsageError } from "../io.ts";
@@ -177,13 +177,16 @@ export interface StepProgressReporter {
 }
 
 /** Converts optional CLI domain flags into an ordered target list (validating host separation). */
-export function targetsFromConfig(config: CustomDomainConfig | undefined): DomainTarget[] {
+export function targetsFromConfig(
+  config: CustomDomainConfig | undefined,
+  flags: readonly [string, string] = ["ingest-domain", "mcp-domain"],
+): DomainTarget[] {
   const targets: DomainTarget[] = [];
   if (config?.ingest) targets.push({ app: "ingest", hostname: normalizeHostname(config.ingest) });
   if (config?.mcp) targets.push({ app: "mcp", hostname: normalizeHostname(config.mcp) });
   if (targets.length === 2 && targets[0]?.hostname === targets[1]?.hostname) {
     throw new UsageError(
-      "--ingest-domain and --mcp-domain must be different hostnames (ingest and MCP stay host-separated)",
+      `--${flags[0]} and --${flags[1]} must be different hostnames (ingest and MCP stay host-separated)`,
     );
   }
   return targets;
@@ -342,7 +345,7 @@ export async function promptCustomDomains(options: {
   // Case 2: At least one Worker has no Custom Domain yet — list active zones once.
   let zones: ZoneInfo[] | null = null;
   let alreadyConfirmedDomains = false;
-  const noZonesLine = `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and re-run \`hapsu init --name ${names.instance}\`.`;
+  const noZonesLine = `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and run \`hapsu domains add --name ${names.instance}\`.`;
   try {
     zones = await withSpinner(
       ui,
@@ -447,19 +450,19 @@ export async function promptCustomDomains(options: {
         }
         if (!resolvedViaRecovery) {
           ui.warn(
-            `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read to pick zones interactively, or pass --ingest-domain / --mcp-domain directly.`,
+            `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read and run hapsu domains add --name ${names.instance} again.`,
           );
           return { targets: [], disableWorkersDev: false };
         }
       } else {
         ui.warn(
-          `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read to pick zones interactively, or pass --ingest-domain / --mcp-domain directly.`,
+          `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read and run hapsu domains add --name ${names.instance} again.`,
         );
         return { targets: [], disableWorkersDev: false };
       }
     } else {
       ui.warn(
-        `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read to pick zones interactively, or pass --ingest-domain / --mcp-domain directly.`,
+        `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read and run hapsu domains add --name ${names.instance} again.`,
       );
       return { targets: [], disableWorkersDev: false };
     }
@@ -581,7 +584,7 @@ export async function promptCustomDomains(options: {
     keepWorkersDev === true
       ? false
       : await ui.confirm({
-          message: "Disable workers.dev on Workers with verified Custom Domains? (recommended)",
+          message: `Turn workers.dev off on ${targets.map((t) => names.worker[t.app]).join(", ")} once ${targets.map((t) => t.hostname).join(", ")} answer${targets.length === 1 ? "s" : ""} /healthz? (recommended)`,
           initialValue: options.alreadyComplete !== true,
         });
 
@@ -611,7 +614,6 @@ export async function applyCustomDomains(options: {
   readonly verifyTimeoutSeconds: number;
   readonly reporter: StepProgressReporter;
   readonly elapsed: () => number;
-  readonly resumeCommand: string;
   readonly onSpinner?: (spin: SpinnerHandle | undefined) => void;
 }): Promise<DomainApplyResult> {
   const {
@@ -623,7 +625,6 @@ export async function applyCustomDomains(options: {
     verifyTimeoutSeconds,
     reporter,
     elapsed,
-    resumeCommand,
     onSpinner,
   } = options;
   if (targets.length === 0) {
@@ -685,7 +686,7 @@ export async function applyCustomDomains(options: {
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         throw new Error(
-          `${detail} (TLS certificate or DNS propagation for Custom Domains can take a few minutes${dnsNote}; retry with: ${resumeCommand})`,
+          `${detail} (TLS certificate or DNS propagation for Custom Domains can take a few minutes${dnsNote})`,
         );
       }
 

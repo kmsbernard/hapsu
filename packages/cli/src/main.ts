@@ -1,5 +1,10 @@
+import { ACCESS_COMMAND } from "./cf/init-args.ts";
 import { AUTH_HELP, authCommand } from "./commands/auth.ts";
 import {
+  ACCESS_HELP,
+  accessCommand,
+  DOMAINS_HELP,
+  domainsCommand,
   INIT_HELP,
   INSTANCES_HELP,
   initCommand,
@@ -87,6 +92,16 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     summary: "Show or change the ingest Worker's per-write-key ingest cap (show, set)",
     help: QUOTA_HELP,
     run: quotaCommand,
+  },
+  domains: {
+    summary: "Attach Custom Domains to a complete instance (domains add)",
+    help: DOMAINS_HELP,
+    run: domainsCommand,
+  },
+  [ACCESS_COMMAND]: {
+    summary: "Protect the MCP Custom Domain with Cloudflare Access (cf-access enable)",
+    help: ACCESS_HELP,
+    run: accessCommand,
   },
   instances: {
     summary: "List the Hapsu instances in your Cloudflare account",

@@ -8,29 +8,29 @@ Apply these steps in order before pointing production mobile or web apps at your
 
 ### Step 1: Attach Custom Domains
 
-Attach Custom Domains to `<instance>-ingest` (e.g. `events.example.com`) and `<instance>-mcp` (e.g. `mcp.example.com`) with `hapsu init`:
+Attach Custom Domains to `<instance>-ingest` (e.g. `events.example.com`) and `<instance>-mcp` (e.g. `mcp.example.com`) with `hapsu domains add`:
 
 ```bash
 # Non-interactive: attaches both domains, verifies /healthz, and disables workers.dev
-hapsu init --name <instance> \
-  --ingest-domain events.example.com \
-  --mcp-domain mcp.example.com \
+hapsu domains add --name <instance> \
+  --ingest events.example.com \
+  --mcp mcp.example.com \
   --yes
 
 # Or run interactively to pick hostnames from your active Cloudflare zones
-hapsu init --name <instance>
+hapsu domains add --name <instance>
 ```
 
-Pass `--keep-workers-dev` to leave `workers.dev` enabled. `hapsu status` checks `/healthz` on Custom Domains, and `hapsu teardown` detaches them automatically (Cloudflare does not auto-delete zone Advanced Certificates).
+Disabling `workers.dev` breaks clients that still use those URLs: give them the new ones (`hapsu snippets --name <instance>`). Pass `--keep-workers-dev` to leave `workers.dev` enabled. `hapsu status` checks `/healthz` on Custom Domains, and `hapsu teardown` detaches them automatically (Cloudflare does not auto-delete zone Advanced Certificates).
 
 Custom Domains keep mobile SDK endpoints stable across migrations, improve first-party web collection, and are required to put Cloudflare Access in front of `<instance>-mcp` and disable its `workers.dev` route.
 
 <details>
 <summary>DNS propagation wait and manual Cloudflare Dashboard setup</summary>
 
-After attaching a new Custom Domain, `hapsu init` waits 5 seconds and queries Cloudflare DNS over HTTPS (`cloudflare-dns.com`) for up to 60 seconds (or `--verify-timeout` if shorter) before requesting `/healthz`, avoiding negative caching in your local resolver. `--verify-timeout 0` skips the wait. If you interrupt `hapsu init` during the wait, pause about 10 seconds before retrying so the domain is treated as already attached.
+After attaching a new Custom Domain, `hapsu domains add` (and the optional domain step of `hapsu init`) waits 5 seconds and queries Cloudflare DNS over HTTPS (`cloudflare-dns.com`) for up to 60 seconds (or `--verify-timeout` if shorter) before requesting `/healthz`, avoiding negative caching in your local resolver. `--verify-timeout 0` skips the wait. If you interrupt it during the wait, pause about 10 seconds before retrying so the domain is treated as already attached.
 
-If a new domain still returns `ENOTFOUND` on your machine only, flush your local DNS cache or switch networks and re-run the retry command `hapsu init` printed.
+If a new domain still returns `ENOTFOUND` on your machine only, flush your local DNS cache or switch networks and re-run the retry command that was printed.
 
 To attach manually instead, open **Cloudflare Dashboard > Workers & Pages > `<worker>` > Settings > Domains & Routes > Add > Custom Domain**.
 
@@ -38,22 +38,22 @@ To attach manually instead, open **Cloudflare Dashboard > Workers & Pages > `<wo
 
 ### Step 2: Protect `hapsu-mcp` with Cloudflare Access
 
-By default, `hapsu-mcp` authenticates callers with Bearer tokens (`MCP_AUTH_TOKENS`). For teams or web connectors, put Cloudflare Access in front of `mcp.example.com` (requires Zero Trust enabled and `Account > Access: Apps and Policies > Edit` on your deploy token):
+By default, `hapsu-mcp` authenticates callers with Bearer tokens (`MCP_AUTH_TOKENS`). For teams or web connectors, put Cloudflare Access in front of `mcp.example.com` with `hapsu cf-access enable` (requires Zero Trust enabled and `Account > Access: Apps and Policies > Edit` on your deploy token):
 
 ```bash
-# Attach domains, disable workers.dev, create Access app with email Allow policy, set ACCESS_AUD
-hapsu init --name <instance> \
-  --ingest-domain events.example.com \
-  --mcp-domain mcp.example.com \
-  --access-allow @example.com \
-  --yes
+# Attach domains and disable workers.dev, then create the Access app with an email Allow policy and set ACCESS_AUD
+hapsu domains add --name <instance> \
+  --ingest events.example.com \
+  --mcp mcp.example.com \
+  --yes && \
+hapsu cf-access enable --name <instance> --allow @example.com --yes
 
-# Or add Access to an instance that already has an MCP Custom Domain
-hapsu init --name <instance> --access-allow @example.com --yes
+# Or run interactively on an instance that already has an MCP Custom Domain
+hapsu cf-access enable --name <instance>
 ```
 
-- **Service Token policy:** both `--access` and `--access-allow` add a policy allowing any valid Service Token (`non_identity`); pass `--access` alone for Service-Token-only access, and narrow it to specific tokens in **Zero Trust > Access > Applications** if other apps share the account.
-- **Existing Access apps:** `--access-allow` applies only on creation; pass `--access` on later runs to preserve Zero Trust policies. Under Service-Token-only policies, missing tokens return `403`, wrong tokens return `401`, and new tokens can return `401` for a few seconds.
+- **Service Token policy:** the Access app always gets a policy allowing any valid Service Token (`non_identity`); without `--allow` it is Service-Token-only. Narrow it to specific tokens in **Zero Trust > Access > Applications** if other apps share the account.
+- **Existing Access apps:** `--allow` applies only on creation; run `hapsu cf-access enable` without `--allow` on later runs to preserve Zero Trust policies. Under Service-Token-only policies, missing tokens return `403`, wrong tokens return `401`, and new tokens can return `401` for a few seconds.
 - **Runtime verification:** `hapsu-mcp` verifies `ctx.access.aud` (never trusting raw `Cf-Access-*` headers) and accepts Access callers without a Bearer token. `hapsu status` checks `ACCESS_AUD`, `hapsu upgrade` handles Access challenges on `/healthz`, and `hapsu teardown` deletes the Access app.
 - **Missing permission:** without `Access: Apps and Policies > Edit`, Cloudflare returns an empty list rather than an error (`hapsu status` reports "could not be checked"; `hapsu teardown` warns you to delete the Access app manually).
 
@@ -84,7 +84,7 @@ Without credentials, Access answers with `302` (login redirect), `403` (Service-
      }
      ```
 - **Access Managed OAuth (Claude Desktop and OAuth connectors):**
-  Requires an Allow policy (`--access-allow`). Enable it once in Zero Trust:
+  Requires an Allow policy (`--allow`). Enable it once in Zero Trust:
   1. Edit `<instance>-mcp` under **Zero Trust > Access controls > Applications** → **Advanced settings** and enable [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/).
   2. Add `https://claude.ai/api/mcp/auth_callback` under **Allowed redirect URIs** (used by both `claude.ai` and Claude Desktop).
   3. In Claude Desktop, open **Settings > Connectors > Add custom connector**, enter `https://mcp.example.com/mcp`, leave OAuth client fields empty, and connect.
@@ -120,7 +120,7 @@ Native OAuth on the Worker is not supported.
 
 ### Step 3: Disable `workers.dev`
 
-`hapsu init` disables `workers.dev` on each Worker whose Custom Domain passes `/healthz` (unless `--keep-workers-dev` is set). If you attached domains manually, verify both endpoints and disable `workers.dev` under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
+`hapsu domains add` (and the optional domain step of `hapsu init`) disables `workers.dev` on each Worker whose Custom Domain passes `/healthz` (unless `--keep-workers-dev` is set). If you attached domains manually, verify both endpoints and disable `workers.dev` under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
 
 - Leaving `<instance>-mcp.<subdomain>.workers.dev` enabled lets callers bypass Cloudflare Access on `mcp.example.com`.
 - `<instance>-jobs` is always private (`workers_dev: false`, `preview_urls: false`).
@@ -466,7 +466,7 @@ Caused by missing `INGEST_WRITE_KEYS` (e.g. manual `wrangler deploy` without `--
 
 ### New Custom Domain answers `ENOTFOUND` locally
 
-Your local resolver cached the missing name before propagation finished. Flush local DNS cache, switch networks, or wait, then re-run the retry command `hapsu init` printed.
+Your local resolver cached the missing name before propagation finished. Flush local DNS cache, switch networks, or wait, then re-run the retry command that was printed.
 
 ### MCP query rejected by `EXPLAIN` ceiling or `HTTP 422 (40015)`
 

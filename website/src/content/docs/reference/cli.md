@@ -17,6 +17,8 @@ editUrl: false
 | [`hapsu mcp-token`](#hapsu-mcp-token) | Replace the MCP token with a new one and print it once (mcp-token rotate) |
 | [`hapsu snippets`](#hapsu-snippets) | Print the SDK and MCP connection snippets of an instance again |
 | [`hapsu quota`](#hapsu-quota) | Show or change the ingest Worker's per-write-key ingest cap (show, set) |
+| [`hapsu domains`](#hapsu-domains) | Attach Custom Domains to a complete instance (domains add) |
+| [`hapsu cf-access`](#hapsu-cf-access) | Protect the MCP Custom Domain with Cloudflare Access (cf-access enable) |
 | [`hapsu instances`](#hapsu-instances) | List the Hapsu instances in your Cloudflare account |
 | [`hapsu teardown`](#hapsu-teardown) | Permanently remove all Cloudflare resources for an instance |
 | [`hapsu import`](#hapsu-import) | Import stored history from PostHog or Mixpanel into an existing Hapsu instance |
@@ -40,6 +42,8 @@ Commands:
   mcp-token          Replace the MCP token with a new one and print it once (mcp-token rotate)
   snippets           Print the SDK and MCP connection snippets of an instance again
   quota              Show or change the ingest Worker's per-write-key ingest cap (show, set)
+  domains            Attach Custom Domains to a complete instance (domains add)
+  cf-access          Protect the MCP Custom Domain with Cloudflare Access (cf-access enable)
   instances          List the Hapsu instances in your Cloudflare account
   teardown           Permanently remove all Cloudflare resources for an instance
   import             Import stored history from PostHog or Mixpanel into an existing Hapsu instance
@@ -108,8 +112,8 @@ carrying HAPSU_INSTANCE=<instance>.
 In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), guides
 missing token creation via pre-filled Cloudflare dashboard links (hidden paste, verified
 immediately), runs read-only preflight first, asks for any unspecified options (label,
-project, ingest cap), confirms before creating anything, and after verification
-optionally attaches Custom Domains and disables workers.dev. Without a terminal on stdin
+project, ingest cap), confirms before creating anything, and after verification of a first
+setup optionally attaches Custom Domains and disables workers.dev, then Cloudflare Access. Without a terminal on stdin
 and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE is set, it never
 prompts and requires --label, --name, or --disposable (there is no default label).
 
@@ -118,8 +122,10 @@ secrets, and verifies them (health, one event through ingest with the new write 
 authenticated MCP tools/list). It prints the ingest and MCP URLs with the new write key
 (not a secret; shown again any time by hapsu keys list), what to do next (hapsu snippets for
 SDK and agent setup, hapsu status), and last, once only, the one secret: the MCP token.
-Re-running with --name resumes a marked instance after a failure or attaches Custom Domains
-on an existing complete instance.
+Re-running with --name resumes a marked instance after a failure; on a complete instance it
+asks nothing and changes nothing except what explicit --ingest-domain, --mcp-domain or
+--access flags ask for. To add Custom Domains or Cloudflare Access later, use hapsu domains
+add and hapsu cf-access enable.
 One track event (hapsu_init_check) and one $identify event (initializing identity_edges) are
 written by verification.
 
@@ -489,6 +495,93 @@ Options:
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
 Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu domains
+
+```text
+Usage:
+  hapsu domains add [--name <instance>] [--ingest <host>] [--mcp <host>] [--keep-workers-dev]
+                    [--yes] [--json] [--verify-timeout <s>] [--account-id <id>]
+
+Attaches Worker Custom Domains to <instance>-ingest and <instance>-mcp of a complete instance
+(the optional Custom Domain step of hapsu init), checks https://<host>/healthz, then turns
+workers.dev off on each Worker whose Custom Domain answers, unless --keep-workers-dev is set.
+Clients that still use a workers.dev URL then stop working: give them the new URLs (hapsu
+snippets --name <instance>). Nothing is ever detached: to undo, detach the domain or turn
+workers.dev back on in the Cloudflare dashboard.
+
+In a terminal without host flags, asks init's questions: the zone, the hostnames, and whether
+to turn workers.dev off. With host flags in a terminal, it lists the hosts to attach and whether
+workers.dev is turned off, and asks before changing anything. Without a terminal it needs
+--name, --yes, and --ingest or --mcp.
+
+Refused before any change: a protected instance, an instance that is not complete (finish it
+with hapsu init --name <instance>), a Worker without this instance's HAPSU_INSTANCE marker, and
+a hostname outside the account's active zones or attached to another Worker. Without Zone Read
+on the deploy token it refuses, with or without host flags, since the zones cannot be checked. When one host
+answers and another fails, the first stays and the retry names only the other.
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
+  --ingest <host>          Custom Domain for <instance>-ingest (e.g. events.example.com).
+  --mcp <host>             Custom Domain for <instance>-mcp (e.g. mcp.example.com). Must differ
+                           from --ingest.
+  --keep-workers-dev       Keep workers.dev on after the Custom Domains answer.
+  -y, --yes                Do not prompt (required without a terminal).
+  --json                   Print one JSON object on stdout: {ok, instance, custom_domains, urls}, or
+                           on failure {ok: false, instance, error, retry_command?,
+                           custom_domains?}; never prompts.
+  --verify-timeout <s>     Seconds to wait for each new URL to answer (default 120).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires only the deploy token (Zone Read lists the zones in a terminal); see `hapsu init --help`.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu cf-access
+
+```text
+Usage:
+  hapsu cf-access enable [--name <instance>] [--allow <rules>] [--yes] [--json]
+                         [--verify-timeout <s>] [--account-id <id>]
+
+Protects the MCP Custom Domain of a complete instance with a Self-hosted Cloudflare Access
+application (the optional Access step of hapsu init): creates the application with a Service
+Token policy (and an Allow policy for --allow), sets ACCESS_AUD on <instance>-mcp, turns its
+workers.dev URL off, and checks that the MCP URL answers with an Access challenge. MCP clients
+then need Service Token headers. An application this instance already has is kept with its
+policies, and ACCESS_AUD is still set. The only deletion is of a new application this run
+created when configuring it then fails; to undo a finished run, delete the application in Zero
+Trust.
+
+In a terminal without --allow, asks init's question (and waits while you turn Zero Trust on or
+grant Access Edit). With --allow in a terminal, it lists the changes and asks first. Without a
+terminal it needs --name and --yes; without --allow the application gets only the Service Token
+policy.
+
+Refused before any change: a protected instance, an instance that is not complete, a Worker
+without this instance's HAPSU_INSTANCE marker, no MCP Custom Domain (add one with hapsu domains
+add --mcp <host>), Zero Trust off or a token that cannot list Access applications (the check
+reads; a token without Access Edit fails at the first write), another Access application on the
+hostname, and --allow when the application exists (change its
+policies in Zero Trust, or run again without --allow).
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
+  --allow <rules>          Comma-separated emails or email domains for the Allow policy
+                           (e.g. @example.com,alice@example.com).
+  -y, --yes                Do not prompt (required without a terminal).
+  --json                   Print one JSON object on stdout: {ok, instance, access, urls}, or on
+                           failure {ok: false, instance, error, retry_command?, access?};
+                           never prompts.
+  --verify-timeout <s>     Seconds to wait for the Access challenge (default 120).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires only the deploy token, with Access: Apps and Policies Edit; see `hapsu init --help`.
 
 Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 ```
