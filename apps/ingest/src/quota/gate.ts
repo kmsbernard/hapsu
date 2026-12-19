@@ -59,7 +59,7 @@ import type { ReserveReply, ReserveRequest } from "./object.ts";
  * A key whose last answer was a refusal gets no emergency allowance: an attacker who spent a
  * key's budget cannot reopen it by overloading the object. Worst-case overshoot, then, is one
  * chunk per isolate that held a recent grant, per hour of object fault (8 MB x 1,000 isolates
- * = 8 GB, $0.48, per hour), and it is counted afterwards. Every such request is logged at
+ * = 8 GB, $0.80, per hour), and it is counted afterwards. Every such request is logged at
  * error level with `quota_failed_open` and the error's name.
  *
  * Refusal. A refused isolate answers 429 `quota_exceeded` from memory and asks the object

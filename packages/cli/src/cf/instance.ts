@@ -26,7 +26,7 @@ import {
   TABLES,
   type Table,
 } from "./naming.ts";
-import { RELEASE_VERSION_VAR } from "./source.ts";
+import { IMPORT_SOURCES_VAR, RELEASE_VERSION_VAR } from "./source.ts";
 import { type WriteKeysState, writeKeysProblem, writeKeysState } from "./write-keys.ts";
 
 /** Secret names each Worker needs before it can serve (values are never read back). */
@@ -94,6 +94,8 @@ export interface Snapshot {
    * the Worker is missing, its settings are unreadable, or it predates the variable.
    */
   readonly mcpVersion: string | null;
+  /** True when the jobs Worker's settings name `HAPSU_IMPORT_SOURCES` (any value). */
+  readonly jobsHasImportSources: boolean;
   readonly subdomain: string | null;
 }
 
@@ -172,6 +174,7 @@ export async function discover(
   const workerStates: Partial<Record<App, WorkerState>> = {};
   let mcpAccessAud: string | null = null;
   let mcpVersion: string | null = null;
+  let jobsHasImportSources = false;
   let writeKeys: WriteKeysState = { kind: "absent" };
   for (const app of APPS) {
     if (workers.includes(names.worker[app])) {
@@ -188,6 +191,11 @@ export async function discover(
         markerReadable: bindingsResult.ok,
       };
       if (app === "ingest") writeKeys = writeKeysState(bindingsResult.bindings, secrets);
+      // A Secret of that name counts too, even if a partial settings read omits it.
+      if (app === "jobs")
+        jobsHasImportSources =
+          secrets.includes(IMPORT_SOURCES_VAR) ||
+          !!bindingsResult.bindings?.some((b) => b.name === IMPORT_SOURCES_VAR);
       if (app === "mcp" && bindingsResult.bindings) {
         mcpAccessAud = mcpAccessAudOf(bindingsResult.bindings);
         const versionBinding = bindingsResult.bindings.find(
@@ -238,6 +246,7 @@ export async function discover(
     writeKeys,
     mcpAccessAud,
     mcpVersion,
+    jobsHasImportSources,
     subdomain,
   };
 }

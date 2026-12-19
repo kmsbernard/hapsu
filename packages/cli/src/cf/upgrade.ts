@@ -13,7 +13,12 @@ import {
 } from "./instance.ts";
 import { WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
-import { type DeploySource, RELEASE_VERSION_VAR, workerConfig } from "./source.ts";
+import {
+  type DeploySource,
+  IMPORT_SOURCES_VAR,
+  RELEASE_VERSION_VAR,
+  workerConfig,
+} from "./source.ts";
 import { requireMatchingStreamSchemas } from "./stream-schema.ts";
 import { WRITE_KEYS_BINDING, writeKeysProblem } from "./write-keys.ts";
 
@@ -110,11 +115,16 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
         const config = workerConfig(app, o.source, o.names, { streamIds });
         // --keep-vars retains unspecified remote vars. Only send the Worker ownership marker
         // and the new release version here so an upgrade never overwrites an operator's budgets,
-        // namespace, or Access configuration.
-        const version = (config.vars as Record<string, unknown>)[RELEASE_VERSION_VAR];
+        // namespace, or Access configuration. A jobs Worker deployed before HAPSU_IMPORT_SOURCES
+        // existed (0.1.0-rc.1) also gets that var; an existing value is never overwritten.
+        const vars = config.vars as Record<string, unknown>;
+        const version = vars[RELEASE_VERSION_VAR];
+        const sources =
+          app === "jobs" && !snapshot.jobsHasImportSources ? vars[IMPORT_SOURCES_VAR] : undefined;
         config.vars = {
           [WORKER_MARKER_VAR]: o.names.instance,
           ...(version === undefined ? {} : { [RELEASE_VERSION_VAR]: version }),
+          ...(sources === undefined ? {} : { [IMPORT_SOURCES_VAR]: sources }),
         };
         const workersDev =
           app === "jobs" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
@@ -173,8 +183,9 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
       for (const { app, config, workersDev } of plan) {
         current = app;
         io.stderr(`Deploying ${o.names.worker[app]}\n`);
-        // --keep-vars: the config names only the marker and version, so every other var
-        // (budgets, ACCESS_AUD, the ingest write keys) stays as it is.
+        // --keep-vars: the config names only the marker, the version and, on a jobs Worker that
+        // lacks it, HAPSU_IMPORT_SOURCES, so every other var (budgets, ACCESS_AUD, the ingest
+        // write keys) stays as it is.
         await deployWorker(wrangler, o.source, app, config, io, undefined, { keepVars: true });
         deployed.push(app);
         if (o.skipVerify) continue;

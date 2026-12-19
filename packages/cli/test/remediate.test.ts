@@ -340,6 +340,7 @@ describe("Stage 2: InitSession verify-before-commit & P0-2 Option A swap guard",
         writeKeys: { kind: "absent" },
         mcpAccessAud: null,
         mcpVersion: null,
+        jobsHasImportSources: false,
       },
     });
     expect(resumed.canSwapDataToken()).toBe(false);
