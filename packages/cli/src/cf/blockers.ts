@@ -231,6 +231,18 @@ export function isEmailUnverifiedError(codes: readonly number[], message: string
   return codes.includes(10034) || EMAIL_UNVERIFIED_RE.test(message);
 }
 
+/**
+ * True for a failed token probe caused by account state (R2 off, email unverified, no Workers
+ * Paid) rather than a missing token permission: the token is fine, the account needs a step.
+ */
+export function isAccountStateBlocker(blocker: BlockerCode | undefined): boolean {
+  return (
+    blocker === "r2_not_enabled" ||
+    blocker === "email_unverified" ||
+    blocker === "workers_paid_required"
+  );
+}
+
 export interface ProbeErrorInput {
   readonly probePath: string;
   readonly status: number;
@@ -251,6 +263,15 @@ export function classifyProbeError(input: ProbeErrorInput): BlockerCode | undefi
   if (isEmailUnverifiedError(codes, message)) return "email_unverified";
   if (probePath.startsWith("/r2") && isR2NotEnabledError(status, codes, message)) {
     return "r2_not_enabled";
+  }
+  // A Free account gets 401 code 1000 "... requires the Workers Paid plan" from Containers.
+  if (
+    probePath.startsWith("/containers") &&
+    status === 401 &&
+    codes.includes(1000) &&
+    PAID_PLAN_RE.test(message)
+  ) {
+    return "workers_paid_required";
   }
   if (status === 401 || status === 403) {
     return input.authBlocker ?? "deploy_token_invalid";

@@ -12,6 +12,7 @@ import { ApiError, CloudflareApi } from "./api.ts";
 import {
   type Blocker,
   buildPreflightBlocker,
+  isAccountStateBlocker,
   type TokenScope,
   tokenEditLinks,
 } from "./blockers.ts";
@@ -423,9 +424,12 @@ export async function runAccountPreflightWithRepair(
       { onError: () => "Preflight check failed" },
     );
 
+    // Containers answers a Free account with 401 code 1000 "requires the Workers Paid plan".
+    const containersNeedPaid = evaluated.checks.some(
+      (c) => !c.ok && c.blocker === "workers_paid_required",
+    );
     const hasPaidAdvisory =
-      !dismissedPaidAdvisory &&
-      evaluated.checks.some((c) => c.advisory && c.blocker === "workers_paid_required");
+      !dismissedPaidAdvisory && evaluated.checks.some((c) => c.blocker === "workers_paid_required");
 
     // In --dry-run mode, never mutate account state; show checks and return immediately.
     if (options.dryRun || (evaluated.ok && !hasPaidAdvisory)) {
@@ -497,7 +501,7 @@ export async function runAccountPreflightWithRepair(
       continue;
     }
 
-    // 2. Deploy token invalid or missing permissions (excluding R2 10042!)
+    // 2. Deploy token invalid or missing permissions (not account state: R2 10042, Paid 1000)
     const tokenFailChecks = evaluated.checks.filter(
       (c) => !c.ok && c.blocker === "deploy_token_invalid",
     );
@@ -624,7 +628,7 @@ export async function runAccountPreflightWithRepair(
         // Verify against the SAME accountId and require zero non-account permission failures before committing!
         const verified = await checkDeployTokenDetailed(candidate, accountId, fetchImpl, retry);
         const nonAccountFails = verified.checks.filter(
-          (c) => !c.ok && c.blocker !== "r2_not_enabled" && c.blocker !== "email_unverified",
+          (c) => !c.ok && !isAccountStateBlocker(c.blocker),
         );
         if (verified.status === "active" && nonAccountFails.length === 0) {
           deployToken = candidate;
@@ -704,6 +708,19 @@ export async function runAccountPreflightWithRepair(
           message: "Waiting for Workers Paid subscription...",
           resolvedMessage: () => "Workers Paid plan detected",
           probe: async (signal) => {
+            if (containersNeedPaid) {
+              // Wait until the same token reaches Containers, not only until billing shows Paid.
+              const c = await probeSinglePath(
+                deployToken,
+                accountId,
+                "/containers/applications",
+                fetchImpl,
+                retry,
+                signal,
+              );
+              if (c.status === "unknown" && c.rateLimited) return { ok: false, rateLimited: true };
+              return { ok: c.status === "ok" };
+            }
             const p = await probeWorkersPaidPlan(deployToken, accountId, fetchImpl, retry, signal);
             if (p.status === "paid") return { ok: true };
             if (p.status === "unknown" && p.rateLimited) return { ok: false, rateLimited: true };
@@ -716,6 +733,7 @@ export async function runAccountPreflightWithRepair(
           dismissedPaidAdvisory = true;
         }
       }
+      cachedDeployChecks = undefined;
       continue;
     }
 

@@ -14,7 +14,7 @@
 import { TOKEN_ENV } from "../config.ts";
 import type { Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
-import { r2ApiTokensLinks, type TokenScope } from "./blockers.ts";
+import { isAccountStateBlocker, r2ApiTokensLinks, type TokenScope } from "./blockers.ts";
 import {
   ANALYTICS_TOKEN_ENV,
   type Check,
@@ -514,7 +514,7 @@ export async function resolveDeployTokenAndAccount(
         {
           onSuccess: (d) => {
             const nonAccountFails = d.checks.filter(
-              (x) => !x.ok && x.blocker !== "r2_not_enabled" && x.blocker !== "email_unverified",
+              (x) => !x.ok && !isAccountStateBlocker(x.blocker),
             );
             return d.status === "active" && nonAccountFails.length === 0
               ? isImport
@@ -528,10 +528,10 @@ export async function resolveDeployTokenAndAccount(
             isImport ? "Cloudflare token verification failed" : "Deploy token verification failed",
         },
       );
-      // Account-state blockers (R2 not yet enabled 10042, unverified email 10034) are cleared in
-      // Phase 1B right after this step — do not reject a valid deploy token because R2 is off.
+      // Account-state blockers (R2 not yet enabled 10042, unverified email 10034, no Workers Paid
+      // 1000 on Containers) are cleared in Phase 1B right after this step — do not reject the token.
       const tokenPermFailures = detailed.checks.filter(
-        (c) => !c.ok && c.blocker !== "r2_not_enabled" && c.blocker !== "email_unverified",
+        (c) => !c.ok && !isAccountStateBlocker(c.blocker),
       );
       if (detailed.status === "active" && tokenPermFailures.length === 0) {
         return {

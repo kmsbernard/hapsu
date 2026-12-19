@@ -56,6 +56,26 @@ export interface ApiCall {
 let nextId = 1;
 const id = () => (nextId++).toString(16).padStart(32, "0");
 
+/** Real body Cloudflare returned for `GET /r2/buckets` on a fresh account (HTTP 403). */
+export const R2_NOT_ENABLED_BODY = {
+  success: false,
+  result: null,
+  errors: [{ code: 10042, message: "Please enable R2 through the Cloudflare Dashboard." }],
+};
+
+/** Real body Cloudflare returned for `GET /containers/applications` on a Free account (HTTP 401). */
+export const CONTAINERS_FREE_PLAN_BODY = {
+  success: false,
+  result: null,
+  errors: [
+    {
+      code: 1000,
+      message:
+        '{"error":"Unauthorized: You do not have access to Cloudflare Containers. Deploying containers requires the Workers Paid plan. Upgrade your plan at https://dash.cloudflare.com/?to=/:account/workers/plans"}',
+    },
+  ],
+};
+
 export class FakeCloudflare {
   readonly tokens = new Set([DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, ANALYTICS_TOKEN]);
   /** Tokens verified via `/user/tokens/verify` instead of `/accounts/{id}/tokens/verify`. */
@@ -66,6 +86,11 @@ export class FakeCloudflare {
   workersPaid = true;
   /** Whether R2 is enabled on the fake account (false simulates HTTP 403 / code 10042). */
   r2Enabled = true;
+  /**
+   * When true and `workersPaid` is false, `GET /containers/applications` answers like a real Free
+   * account: HTTP 401, code 1000, "Deploying containers requires the Workers Paid plan".
+   */
+  paidGatesContainers = false;
   /** Subdomains rejected with 409 when registering via PUT /workers/subdomain. */
   readonly takenSubdomains = new Set<string>();
   /** Active Cloudflare zones returned by GET /zones. Empty by default so non-domain tests skip prompts. */
@@ -494,16 +519,7 @@ export class FakeCloudflare {
     }
     if (p === "/r2/buckets" && m === "GET") {
       if (!this.r2Enabled) {
-        return Response.json(
-          {
-            success: false,
-            result: null,
-            errors: [
-              { code: 10042, message: "Please enable R2 through the Cloudflare Dashboard." },
-            ],
-          },
-          { status: 403 },
-        );
+        return Response.json(R2_NOT_ENABLED_BODY, { status: 403 });
       }
       return this.json({ buckets: [...this.buckets.keys()].map((name) => ({ name })) });
     }
@@ -869,7 +885,12 @@ export class FakeCloudflare {
       this.workflowInstances.delete(seg[1]);
       return this.json(null);
     }
-    if (p === "/containers/applications" && m === "GET") return this.json(this.containerApps);
+    if (p === "/containers/applications" && m === "GET") {
+      if (this.paidGatesContainers && !this.workersPaid) {
+        return Response.json(CONTAINERS_FREE_PLAN_BODY, { status: 401 });
+      }
+      return this.json(this.containerApps);
+    }
     if (seg[0] === "containers" && seg[1] === "applications" && seg[2] && m === "DELETE") {
       const i = this.containerApps.findIndex((x) => x.id === seg[2]);
       if (i < 0) return this.json(null, 404);
