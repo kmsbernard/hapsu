@@ -6,13 +6,14 @@ import { describe, expect, it } from "vitest";
 import { repoRoot, splitTableRow } from "./repo.ts";
 
 const SPEC_REL = "docs/spec/6.8-cost-and-gates.md";
-const TOTAL_ITEM = "Total (confirmed G2 model)";
+const TOTAL_ITEM = "Total (G2 model, corrected 2026-12-19)";
 const TIERS = ["10M", "50M", "100M"] as const;
 /** Every row of the cost table, in order, with Markdown emphasis and code marks removed. */
 const EXPECTED_ITEMS = [
   "Workers Paid base",
   "Additional Workers requests",
-  "Basin Pipelines (2 sets)",
+  "Basin Pipelines sink (2 sets)",
+  "Basin Pipelines SQL transform (2 sets)",
   "R2 Storage (incl. 1–7d snapshots)",
   "Basin Catalog",
   "Basin SQL queries (incl. metadata cache)",
@@ -111,7 +112,7 @@ describe("spec 6.8.cost monthly cost table", () => {
     }
   });
 
-  it("states the same totals in the headline, spec 6.7 row 3, README and the costs guide", () => {
+  it("states the same totals in the headline, spec 6.7 row 3, project brief, README, costs guide, and home page", () => {
     const [t10, t50, t100] = totals;
     expect(t10 && t50 && t100).toBeTruthy();
     if (!t10 || !t50 || !t100) return;
@@ -135,5 +136,16 @@ describe("spec 6.8.cost monthly cost table", () => {
     expect(guide).toContain(`| 10M | **\`${usdRange(t10, " – ")} / mo\`** |`);
     expect(guide).toContain(`| 50M | **\`${usdRange(t50, " – ")} / mo\`** |`);
     expect(guide).toContain(`| 100M | **\`${usdRange(t100, " – ")} / mo\`** |`);
+
+    const brief = read("docs/hapsu-project-brief.md");
+    expect(brief).toContain(
+      `${usdRange(t10, "–")}/month at 10M events/month, ${usdRange(t50, "–")}/month at 50M, and ${usdRange(t100, "–")}/month at 100M`,
+    );
+    expect(brief).toContain(
+      `${usdRange(t10, "–")}/mo at 10M, ${usdRange(t50, "–")}/mo at 50M, ${usdRange(t100, "–")}/mo at 100M`,
+    );
+
+    const home = read("website/src/content/docs/index.mdx");
+    expect(home).toContain(usdRange(t10, "–"));
   });
 });

@@ -133,7 +133,7 @@ Native OAuth on the Worker is not supported.
 
 | Setting | Worker | Recommendation |
 |---|---|---|
-| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key (~$6/day worst case). Lower for smaller apps with `hapsu quota set --daily <size> --hourly <size> --name <instance>` (no redeploy). See [Costs & quotas](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
+| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key ($10/day worst case at Pipelines' $0.10/GB combined sink + SQL transform rate). Lower for smaller apps with `hapsu quota set --daily <size> --hourly <size> --name <instance>` (no redeploy). See [Costs & quotas](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
 | `INGEST_WRITE_KEYS` | `<instance>-ingest` | Plain-text variable managed with `hapsu keys add` / `remove`. Create separate keys per platform and environment. See [Write keys](./sdks.md#write-keys-and-multi-project-routing). |
 | `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, `PRIVACY_STRIP_URL_QUERY` | `<instance>-ingest` | Defaults: `false`, `true`, `false`. Must be exact `"true"` or `"false"` (any other value, including empty string, returns `503`). See [Privacy, security & retention](./privacy-security-gdpr.md#ip-address-and-geolocation-policy). |
 | `DEFAULT_PROJECT_ID` | `<instance>-mcp` | Optional default `project_id` for convenience tools. Not a security boundary. |
