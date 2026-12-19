@@ -602,10 +602,16 @@ export class CloudflareApi {
   }
 
   async workerSecretNames(script: string): Promise<string[]> {
+    return (await this.readWorkerSecretNames(script)) ?? [];
+  }
+
+  /** Like `workerSecretNames`, but null when the list could not be read (404 or no result). */
+  async readWorkerSecretNames(script: string): Promise<string[] | null> {
     const secrets = await this.getOptional<{ name?: string }[]>(
       `/workers/scripts/${script}/secrets`,
     );
-    return (secrets ?? []).map((s) => s.name).filter((n): n is string => typeof n === "string");
+    if (secrets === null || secrets === undefined) return null;
+    return secrets.map((s) => s.name).filter((n): n is string => typeof n === "string");
   }
 
   /**

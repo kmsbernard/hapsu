@@ -96,6 +96,7 @@ import {
 } from "./source.ts";
 import { runTeardown } from "./teardown.ts";
 import { CancelledError, type SpinnerHandle, type WizardUi } from "./ui.ts";
+import { webhookSecretName } from "./webhook.ts";
 import { runWranglerWithRetry, tail } from "./wrangler.ts";
 import {
   hasWriteKeys,
@@ -234,7 +235,8 @@ function keptCredentials(issued: IssuedCredentials | undefined): CredentialName[
 
 /**
  * The credential lines of an init summary. The write key stays readable in the ingest Worker's
- * variable, so `hapsu keys list` shows it again; the MCP token is a secret and is shown once.
+ * variable, so `hapsu keys list` shows it again; the MCP token is a secret, shown only in this
+ * run's output (the client snippets above it carry it too).
  */
 function credentialLines(
   issued: IssuedCredentials,
@@ -248,7 +250,7 @@ function credentialLines(
         `  ${CREDENTIAL[name].label}   ${issued[name]}\n` +
         (name === "write_key"
           ? `              (shown again any time: hapsu keys list --name ${instanceNames.instance})\n`
-          : "              (shown once: Hapsu stores no copy; keep it in a secret manager)\n"),
+          : "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)\n"),
     )
     .join("");
 }
@@ -985,8 +987,31 @@ export function continuingLine(snapshot: Snapshot, names: InstanceNames): string
   return `Continuing ${names.instance}: ${done.length} of ${all.length} setup steps already done${done.length > 0 ? ` (${done.map((s) => s.label).join(", ")})` : ""}.`;
 }
 
-function revenueCatLine(names: InstanceNames): string {
-  return `RevenueCat webhook: hapsu webhook add revenuecat --name ${names.instance} (prints the URL and Authorization header for RevenueCat)\n`;
+/**
+ * The rest of a "label is taken" message: a complete instance has nothing to continue, so it
+ * points to `hapsu status`; a partial one can be continued with `hapsu init --name`.
+ */
+export function takenNextStep(instance: string, complete: boolean): string {
+  return complete
+    ? `: ${instance} is already set up. Choose another label, or run \`hapsu status --name ${instance}\` to see that instance.`
+    : ` (${instance} already exists). Choose another label, or run \`hapsu init --name ${instance}\` to continue that instance.`;
+}
+
+/**
+ * The `hapsu webhook add revenuecat` hint, only while no RevenueCat webhook is configured:
+ * running it replaces the secret, so deliveries fail until the new header is pasted. The
+ * ingest Worker's secret names tell (`status` reads the same). An unreadable list hides it;
+ * with no ingest Worker state it shows only when `whenUnknown` is set (a first setup).
+ */
+function revenueCatLine(names: InstanceNames, snapshot: Snapshot, whenUnknown: boolean): string {
+  const ingest = snapshot.workers.ingest;
+  // An ingest Worker whose secret list could not be read may hold a working webhook.
+  const show = ingest
+    ? !ingest.secretsUnreadable && !ingest.secrets.includes(webhookSecretName("revenuecat"))
+    : whenUnknown;
+  return show
+    ? `RevenueCat webhook: hapsu webhook add revenuecat --name ${names.instance} (prints the URL and Authorization header for RevenueCat)\n`
+    : "";
 }
 
 /** What was confirmed to exist when a run is interrupted, for the resume/teardown note. */
@@ -1378,13 +1403,19 @@ async function planInit(
   if (foundResources.length > 0) {
     if (o.requireFresh) {
       const label = o.names.instance.slice("hapsu-".length);
+      // A complete instance has nothing to continue.
+      const complete = isComplete(snapshot, o.names.instance);
       const check: Check = {
         name: "instance label available",
         ok: false,
         detail:
           `the label "${label}" is taken (${o.names.instance} already has: ${foundResources.join(", ")}); ` +
-          `choose another, or run \`hapsu init --name ${o.names.instance}\` to continue that instance`,
-        fix: `choose another --label, or run hapsu init --name ${o.names.instance}`,
+          (complete
+            ? `it is already set up: choose another, or run \`hapsu status --name ${o.names.instance}\` to see it`
+            : `choose another, or run \`hapsu init --name ${o.names.instance}\` to continue that instance`),
+        fix: complete
+          ? `choose another --label, or run hapsu status --name ${o.names.instance}`
+          : `choose another --label, or run hapsu init --name ${o.names.instance}`,
       };
       checks.push(check);
       reporter.preflight({ ok: false, checks: [check] }, o.tokens.single, elapsed());
@@ -1816,6 +1847,7 @@ function renderAppliedTextSummary(
   reporter.finished(o.names.instance, result.totalSeconds * 1000);
   const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
   const staleEnvNote = staleLine ? `\n${staleLine}\n` : "";
+  const revenueCat = revenueCatLine(o.names, result.snapshot, true);
   if (result.credentials) {
     const reproBlock = deriveReproduceBlock(
       o.reproduce,
@@ -1870,7 +1902,7 @@ function renderAppliedTextSummary(
               accessProtected,
             })}`
           : "") +
-        `\n${revenueCatLine(o.names)}\n` +
+        `\n${revenueCat}${revenueCat ? "\n" : ""}` +
         // The credentials block is the last output of the setup.
         credBlock,
     );
@@ -1883,7 +1915,7 @@ function renderAppliedTextSummary(
           : "") +
         accessBlock +
         staleEnvNote +
-        revenueCatLine(o.names) +
+        revenueCat +
         "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n" +
         keptCredentialsNote(o.names, CREDENTIAL_NAMES),
     );
@@ -2173,7 +2205,7 @@ function renderInitResult(
           const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
           const staleBlock = staleLine ? `\n${staleLine}\n` : "";
           out.stdout(
-            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}\n${revenueCatLine(o.names)}`,
+            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}\n${revenueCatLine(o.names, result.snapshot, false)}`,
           );
         }
         return EXIT_OK;
@@ -2181,8 +2213,9 @@ function renderInitResult(
       reporter.alreadyComplete(result.instance);
       if (!o.json) {
         const keptNote = keptCredentialsNote(o.names, CREDENTIAL_NAMES);
-        if (o.ui) o.ui.info(`${keptNote.trimEnd()}\n${revenueCatLine(o.names).trimEnd()}`);
-        else io.stderr(`${keptNote}${revenueCatLine(o.names)}`);
+        const revenueCat = revenueCatLine(o.names, result.snapshot, false);
+        if (o.ui) o.ui.info(`${keptNote}${revenueCat}`.trimEnd());
+        else io.stderr(`${keptNote}${revenueCat}`);
         const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
         if (staleLine) {
           if (o.ui) o.ui.warn(staleLine);
