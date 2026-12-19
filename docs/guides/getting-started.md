@@ -48,11 +48,10 @@ The wizard can save a pasted deploy token in your OS keychain; environment-varia
 
 ### Save your output
 
-When setup finishes, `hapsu init` prints one short screen with your URLs, next steps, and credentials **last** so no prompt follows the MCP token:
+When setup finishes, `hapsu init` prints one short screen: your URLs and write key first, then next steps, and the one secret **last** so no prompt follows the MCP token:
 
-- **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
-- **Write key** (`<WRITE_KEY>`, `hk_...`): public key for client apps. List keys anytime with `hapsu keys list --name <instance>`.
-- **MCP token** (`<MCP_TOKEN>`): **shown once, at the end of this output.** Save it in your secret manager immediately — Hapsu keeps no local copy. If lost, see [Credential rotation](./operations.md#3-credential-rotation-runbook).
+- **Ingest URL** (`<INGEST_URL>`), **MCP URL** (`<MCP_URL>`, ending in `/mcp`) and **Write key** (`<WRITE_KEY>`, `hk_...`, with its project): the write key is a public key for client apps, not a secret. List keys any time with `hapsu keys list --name <instance>`.
+- **MCP token** (`<MCP_TOKEN>`), under **Save this secret now:**. It is **shown once, at the end of this output.** Save it in your secret manager immediately — Hapsu keeps no local copy. If lost, see [Credential rotation](./operations.md#3-credential-rotation-runbook).
 - **Snippets:** run `hapsu snippets --name <instance>` for SDK and MCP client configs; see [`hapsu snippets`](https://kmsbernard.github.io/hapsu/reference/cli/#hapsu-snippets), or [Connecting MCP clients behind Cloudflare Access](./operations.md#connecting-mcp-clients-behind-cloudflare-access) for Access-protected endpoints.
 - **RevenueCat (optional):** to connect RevenueCat webhooks, see [RevenueCat webhooks](./sdks.md#revenuecat-webhooks).
 
@@ -255,7 +254,7 @@ Every instance is named `hapsu-<label>` (for example `hapsu-prod` or `hapsu-demo
 
 - **Account steps vs. token faults:** during deploy-token checks, R2 not enabled (HTTP 403, code `10042`, "Please enable R2") and no Workers Paid (Containers HTTP 401, code `1000`, "requires the Workers Paid plan") keep the token and proceed to the prerequisite step.
 - **Declining the plan:** answering No creates no instance resources (earlier account changes, such as a registered `workers.dev` subdomain, remain). Re-run `hapsu init` to answer again, or run the printed CLI command to skip prompts.
-- **Step failures:** in interactive mode, a failed step (missing permission, unactivated service, DNS conflict) opens an inline recovery menu to fix and retry without restarting. If post-deploy verification fails, Hapsu prints any newly issued credentials not yet shown before the menu (a resume cannot reprint a kept MCP token).
+- **Step failures:** in interactive mode, a failed step (missing permission, unactivated service, DNS conflict) opens an inline recovery menu to fix and retry without restarting. If post-deploy verification fails, Hapsu prints any new write key and MCP token not yet shown before the menu (a resume cannot reprint a kept MCP token).
 - **Interrupting with `Ctrl+C`:** lists confirmed resources, warns that the step in progress may also have completed, and prints resume (`hapsu init --name <instance>`) and teardown (`hapsu teardown --name <instance>`) commands.
 - **Resuming a partial instance:** re-run `hapsu init --name <instance>` (or enter its label in the wizard) to continue without recreating existing resources; it lists completed steps and still confirms the plan. When the ingest Worker is not deployed yet, nothing is preselected for the ingest cap — choose it again (`Enter` on the first line asks again). Reuse any `--quota-daily` / `--quota-hourly` flags printed in the resume command (only non-default sizes are printed; pick any missing size when prompted).
 - **Finished instance reruns:** entering a finished instance's label points to `hapsu status --name <instance>`. Running `hapsu init --name <instance>` reports it is already complete; a no-op rerun leaves the saved default unchanged, while applying a Custom Domain or Access change can make that instance the default.

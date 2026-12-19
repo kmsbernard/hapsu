@@ -457,18 +457,25 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
 
     expect(code).toBe(0);
     // Credentials were emitted BEFORE the recovery menu ever asked the user!
-    expect(stdoutBeforeRecoveryPrompt).toContain("Write key   hk_");
-    expect(stdoutBeforeRecoveryPrompt).toContain("MCP token   ");
+    // The write key first, then the one secret under its own heading.
+    expect(stdoutBeforeRecoveryPrompt).toContain(
+      "Deployment completed; verification failed.\n  Write key   hk_",
+    );
+    expect(stdoutBeforeRecoveryPrompt).toMatch(
+      /\(project: [^\n]*hapsu keys list[^\n]*\)\nSave this secret now:\n {2}MCP token {3}\S+\n/,
+    );
     const mcpMatch = stdoutBeforeRecoveryPrompt.match(/MCP token\s+(\S+)/);
     expect(mcpMatch?.[1]).toBeTruthy();
     const mcpToken = mcpMatch?.[1] as string;
 
     expect(prompts.some((p) => p.includes("How would you like to proceed?"))).toBe(true);
 
-    // Final summary acknowledged credentials were already printed and did NOT re-print the banner.
+    // The final summary shows the write key again with the URLs (it is not a secret), says the
+    // MCP token was already printed, and does not print the token again.
     const writeKeyBannerMatches = stdout.match(/Write key\s+hk_/g) ?? [];
-    expect(writeKeyBannerMatches).toHaveLength(1);
-    expect(stdout).toContain("Credentials were already printed above");
+    expect(writeKeyBannerMatches).toHaveLength(2);
+    expect(stdout.split(mcpToken)).toHaveLength(2);
+    expect(stdout).toContain("The MCP token was already printed above");
     expect(stderr).not.toContain("hk_");
     expect(stderr).not.toContain(mcpToken);
   });

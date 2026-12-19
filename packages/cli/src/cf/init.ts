@@ -232,11 +232,28 @@ function keptCredentials(issued: IssuedCredentials | undefined): CredentialName[
   return CREDENTIAL_NAMES.filter((name) => issued?.[name] === undefined);
 }
 
-/**
- * The credential lines of an init summary. The write key stays readable in the ingest Worker's
- * variable, so `hapsu keys list` shows it again; the MCP token is a secret, shown only in this
- * run's output.
- */
+/** The write key line of the URL block: not a secret, so `hapsu keys list` shows it again. */
+function writeKeyLines(writeKey: string, instanceNames: InstanceNames, project: string): string {
+  return (
+    `  Write key   ${writeKey}\n` +
+    `              (project: ${project}; shown again any time: hapsu keys list --name ${instanceNames.instance})\n`
+  );
+}
+
+/** The one secret of an init summary, printed last: Hapsu keeps no copy of the MCP token. */
+function mcpTokenLines(mcpToken: string, accessProtected: boolean): string {
+  return (
+    `${SECRET_HEADING}\n  MCP token   ${mcpToken}\n` +
+    (accessProtected
+      ? "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager.\n" +
+        "               Behind Cloudflare Access, clients authenticate with Access Service Tokens or Managed OAuth.)\n"
+      : "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)\n")
+  );
+}
+
+const SECRET_HEADING = "Save this secret now:";
+
+/** The credentials in `names` that `issued` holds: the write key first, the MCP token last. */
 function credentialLines(
   issued: IssuedCredentials,
   names: readonly CredentialName[],
@@ -244,19 +261,15 @@ function credentialLines(
   project: string,
   accessProtected: boolean,
 ): string {
-  return names
-    .filter((name) => issued[name] !== undefined)
-    .map(
-      (name) =>
-        `  ${CREDENTIAL[name].label}   ${issued[name]}\n` +
-        (name === "write_key"
-          ? `              (project: ${project}; shown again any time: hapsu keys list --name ${instanceNames.instance})\n`
-          : accessProtected
-            ? "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager.\n" +
-              "               Behind Cloudflare Access, clients authenticate with Access Service Tokens or Managed OAuth.)\n"
-            : "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)\n"),
-    )
-    .join("");
+  const { write_key: writeKey, mcp_token: mcpToken } = issued;
+  return (
+    (writeKey !== undefined && names.includes("write_key")
+      ? writeKeyLines(writeKey, instanceNames, project)
+      : "") +
+    (mcpToken !== undefined && names.includes("mcp_token")
+      ? mcpTokenLines(mcpToken, accessProtected)
+      : "")
+  );
 }
 
 /** Tells the operator that existing credentials were kept, and how to replace a lost one. */
@@ -1691,8 +1704,8 @@ async function applyInit(
         // recovery menu, wait or teardown so a crash/SIGKILL/laptop sleep can never lose it.
         hooks.emitCredentials(
           step.kind === "verify"
-            ? "Deployment completed; verification failed. Save these credentials:"
-            : "Setup stopped after a Worker was deployed. Save these credentials (a re-run keeps them and does not print them again):",
+            ? "Deployment completed; verification failed."
+            : "Setup stopped after a Worker was deployed (a re-run keeps these credentials and does not print them again).",
         );
 
         if (o.ui && !o.nonInteractive && !o.json) {
@@ -1869,29 +1882,27 @@ function renderAppliedTextSummary(
         ? `Custom Domains:\n${formatDomainLines(result.customDomains)}\n\n`
         : "";
     const { credentials } = result;
-    const unprinted = CREDENTIAL_NAMES.filter(
-      (name) => credentials[name] !== undefined && !options.printedCredentials?.has(name),
-    );
-    const anyPrinted = CREDENTIAL_NAMES.some(
-      (name) => credentials[name] !== undefined && options.printedCredentials?.has(name),
-    );
+    const mcpToken = credentials.mcp_token;
+    const mcpPrinted = options.printedCredentials?.has("mcp_token") === true;
     const keptNote = keptCredentialsNote(o.names, keptCredentials(credentials));
     const off = "(workers.dev off and no Custom Domain)";
     out.stdout(
-      `${ready}\n  Ingest URL  ${result.urls.ingest ?? off}\n  MCP URL     ${result.urls.mcp ?? off}\n\n` +
+      `${ready}\n  Ingest URL  ${result.urls.ingest ?? off}\n  MCP URL     ${result.urls.mcp ?? off}\n` +
+        (credentials.write_key !== undefined
+          ? writeKeyLines(credentials.write_key, o.names, o.project)
+          : "") +
+        "\n" +
         domainBlock +
         accessBlock +
         next +
         staleEnvNote +
         singleTokenNote +
         (keptNote ? `${keptNote}\n` : "") +
-        (anyPrinted
-          ? `${unprinted.length > 0 ? "Other new credentials" : "Credentials"} were already printed above (keep them in a secret manager).\n\n`
+        (mcpToken !== undefined && mcpPrinted
+          ? "The MCP token was already printed above (keep it in a secret manager).\n"
           : "") +
-        // The credentials block is the last output of the setup.
-        (unprinted.length > 0
-          ? `Credentials:\n${credentialLines(credentials, unprinted, o.names, o.project, accessProtected)}`
-          : ""),
+        // The secret is the last output of the setup.
+        (mcpToken !== undefined && !mcpPrinted ? mcpTokenLines(mcpToken, accessProtected) : ""),
     );
   } else {
     out.stdout(
@@ -2456,7 +2467,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         )}\n`,
       );
     } else {
-      emitCredentials("Interrupted after deploy. Save these credentials:");
+      emitCredentials("Interrupted after deploy.");
     }
     const have = existing(ctx.snapshot, o.names);
     reporter.interrupted(o.names.instance, have, stepInFlight, resumeCmd, teardownCmd);
@@ -2485,7 +2496,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     // (emitCredentials above and in the catch below).
     if (result.kind === "applied" && o.ui && !o.json) {
       o.ui.success(
-        result.credentials
+        result.credentials && !printedCredentials.has("mcp_token")
           ? "Deployed and verified. The credentials are printed at the end."
           : "Deployed and verified.",
       );
@@ -2539,7 +2550,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         `${JSON.stringify({ ok: false, instance: o.names.instance, error, credentials: issued }, null, 2)}\n`,
       );
     } else {
-      emitCredentials("Setup stopped unexpectedly. Save these credentials:");
+      emitCredentials("Setup stopped unexpectedly.");
     }
     throw err;
   } finally {
@@ -2822,6 +2833,7 @@ const customDomainsPostDeployStep: PostDeployStep = {
                   openBrowser: d.openBrowser,
                   displayUrl: dnsLinks.displayUrl,
                   browserUrl: dnsLinks.browserUrl,
+                  linkShown: true,
                   ...(session.accountName ? { accountName: session.accountName } : {}),
                 });
               }
@@ -3008,6 +3020,7 @@ const cloudflareAccessPostDeployStep: PostDeployStep = {
                   openBrowser: d.openBrowser,
                   displayUrl: editLinks.displayUrl,
                   browserUrl: editLinks.browserUrl,
+                  linkShown: true,
                   ...(session.accountName ? { accountName: session.accountName } : {}),
                 });
               }

@@ -76,6 +76,8 @@ Hapsu instance <name> is ready (<time> total).
 
   Ingest URL  <ingest-url>
   MCP URL     <mcp-url>
+  Write key   <write-key>
+              (project: default; shown again any time: hapsu keys list --name <name>)
 
 Next:
   SDK setup          hapsu snippets --name <name>  (https://kmsbernard.github.io/hapsu/send/sdks/)
@@ -83,9 +85,7 @@ Next:
   RevenueCat webhook hapsu webhook add revenuecat --name <name>
   Health & drops     hapsu status --name <name>
 
-Credentials:
-  Write key   <write-key>
-              (project: default; shown again any time: hapsu keys list --name <name>)
+Save this secret now:
   MCP token   <mcp-token>
               (shown only in this output: Hapsu stores no copy; keep it in a secret manager)
 `;
@@ -100,6 +100,20 @@ describe("init end screen", () => {
     expect(res.code, res.stderr).toBe(0);
     const t = placeholders(res.transcript, fake);
     expect(t.slice(t.indexOf("Setup finished.\n"))).toBe(END_SCREEN);
+  });
+
+  it("says once that the account has no active zones, with the re-run hint", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [];
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["default", "", "y", "n"],
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.transcript.split("No active Cloudflare zones")).toHaveLength(2);
+    expect(res.transcript).toContain(
+      `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and re-run \`hapsu init --name ${NAME}\`.`,
+    );
   });
 
   it("prints the MCP token exactly once in the whole run, and only on stdout", async () => {
@@ -183,7 +197,7 @@ describe("init end screen", () => {
       "  Health & drops     hapsu status --name hapsu-end1abc\n\n" +
         "Note: --single-token (evaluation only): your deploy token is stored in the sinks and Workers.\n" +
         "  Rotation runbook: https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/\n\n" +
-        "Credentials:\n",
+        "Save this secret now:\n",
     );
   });
 
@@ -195,7 +209,7 @@ describe("init end screen", () => {
     expect(res.code, res.stderr).toBe(0);
     expect(res.stdout).toContain("Next:\n  SDK setup          hapsu snippets --name");
     expect(res.stdout).toContain("The existing write keys and MCP token were kept.");
-    expect(res.stdout).not.toContain("Credentials:");
+    expect(res.stdout).not.toContain("Save this secret now:");
   });
 
   it("a partial resume that changes Access and workers.dev promises only the kept credentials", async () => {
@@ -228,12 +242,43 @@ describe("init end screen", () => {
     fake.pipelines.clear();
     const res = await cf(fake, argv, {}, {});
     expect(res.code, res.stderr).toBe(0);
-    expect(res.stdout).not.toContain("Credentials:");
+    expect(res.stdout).not.toContain("Save this secret now:");
     expect(res.stdout).toContain(
       "Note: --single-token (evaluation only): your deploy token is stored in the sinks and Workers.\n" +
         "  Rotation runbook: https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/\n\n" +
         "The existing write keys and MCP token were kept.",
     );
+  });
+
+  it("a rerun that issues only a new MCP token prints no write key with the URLs, the secret last", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    fake.workers.delete(N.worker.mcp);
+    const res = await cf(fake, ["init", "--name", NAME, "--yes"]);
+    expect(res.code, res.stderr).toBe(0);
+    const t = placeholders(res.stdout, fake);
+    expect(t).toContain("  MCP URL     <mcp-url>\n\nNext:");
+    expect(t).not.toContain("Write key   ");
+    expect(t).toContain("The existing write keys were kept.");
+    expect(t).toMatch(
+      /\nSave this secret now:\n {2}MCP token {3}<mcp-token>\n {14}\(shown only in this output: [^\n]*\)\n$/,
+    );
+  });
+
+  it("a rerun that issues only a new write key shows it with the URLs and prints no secret heading", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    fake.workers.delete(N.worker.ingest);
+    const res = await cf(fake, ["init", "--name", NAME, "--yes"]);
+    expect(res.code, res.stderr).toBe(0);
+    const t = placeholders(res.stdout, fake);
+    expect(t).toContain(
+      "  MCP URL     <mcp-url>\n  Write key   <write-key>\n" +
+        "              (project: default; shown again any time: hapsu keys list --name <name>)\n\nNext:",
+    );
+    expect(t).toContain("The existing MCP token was kept.");
+    expect(t).not.toContain("Save this secret now:");
+    expect(t).not.toContain("Credentials:");
   });
 });
 

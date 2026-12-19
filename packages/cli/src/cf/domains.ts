@@ -342,6 +342,7 @@ export async function promptCustomDomains(options: {
   // Case 2: At least one Worker has no Custom Domain yet — list active zones once.
   let zones: ZoneInfo[] | null = null;
   let alreadyConfirmedDomains = false;
+  const noZonesLine = `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and re-run \`hapsu init --name ${names.instance}\`.`;
   try {
     zones = await withSpinner(
       ui,
@@ -356,7 +357,7 @@ export async function promptCustomDomains(options: {
         onSuccess: (z) =>
           z.length > 0
             ? `Found ${z.length} active Cloudflare zone${z.length === 1 ? "" : "s"}`
-            : "No active Cloudflare zones found",
+            : noZonesLine,
         onError: () => "Could not list Cloudflare zones",
       },
     );
@@ -465,9 +466,8 @@ export async function promptCustomDomains(options: {
   }
 
   if (zones !== null && zones.length === 0) {
-    ui.info(
-      `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and re-run \`hapsu init --name ${names.instance}\`.`,
-    );
+    // The zone-list spinner already printed it, unless the zones came from the Zone Read wait.
+    if (alreadyConfirmedDomains) ui.info(noZonesLine);
     return { targets: [], disableWorkersDev: false };
   }
 

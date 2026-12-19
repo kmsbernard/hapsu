@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { InitSession } from "../src/cf/session.ts";
 import { dataTokenTemplateUrl } from "../src/cf/tokens-guide.ts";
-import { CANCEL_ANSWER, CancelledError, createClackUi } from "../src/cf/ui.ts";
+import { CANCEL_ANSWER, CancelledError, createClackUi, createPromptUi } from "../src/cf/ui.ts";
 import {
   classifyRawKeyChunk,
   runWaitController,
@@ -486,6 +486,10 @@ describe("Stage 2: end-to-end Phase 1A -> 1B -> 1C preflight repair", () => {
     expect(res.code).toBe(0);
     expect(opened).toEqual([`https://dash.cloudflare.com/${CF_ACCOUNT}/api-tokens`]);
     expect(fake.workers.size).toBe(3);
+    // The blocker note prints the edit link once; opening the browser does not repeat it.
+    const lines = (res.stdout + res.stderr).split("\n").map((l) => l.trim());
+    expect(lines.filter((l) => /^https:\/\/\S*api-tokens\S*$/.test(l))).toHaveLength(1);
+    expect(lines.some((l) => l.startsWith("Opened the link above in your browser"))).toBe(true);
   });
 
   it("recovers from an explicit --account-id mismatch by switching to an accessible account", async () => {
@@ -896,5 +900,94 @@ describe("Account prerequisites are not token faults (R2 10042, Containers 401/1
     expect(out).not.toContain("Workers Paid plan detected");
     expect(res.prompts.join("\n")).toContain("How would you like to fix the deploy token?");
     expect(res.code).not.toBe(0);
+  });
+});
+
+describe("Workers Paid and R2 browser steps: the link once, and what the wait checks (rc.8 owner run)", () => {
+  const PLANS = "https://dash.cloudflare.com/?to=/:account/workers/plans";
+  const R2 = "https://dash.cloudflare.com/?to=/:account/r2/overview";
+  const HINT =
+    "Cloudflare can take a minute or more after you click · checking every 4s · Enter: check now · m: menu · Ctrl+C: stop";
+
+  /** Runs init on a new account; records each wait's message and hint line. */
+  async function freshInit(gate: "containers" | "subscription") {
+    const fake = new FakeCloudflare();
+    fake.paidGatesContainers = gate === "containers";
+    fake.workersPaid = false;
+    fake.r2Enabled = false;
+    const waits: { message: string; hintLine?: string }[] = [];
+    const res = await cf(
+      fake,
+      [
+        "init",
+        "--label",
+        "envtok",
+        "--project",
+        "p",
+        "--quota-daily",
+        "10GB",
+        "--quota-hourly",
+        "2GB",
+      ],
+      {
+        env: {
+          CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+          HAPSU_DATA_TOKEN: DATA_TOKEN,
+          CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+        },
+        interactive: true,
+        deps: {
+          openBrowser: async (url) => {
+            if (url.includes("/workers/plans")) fake.workersPaid = true;
+            if (url.includes("/r2/overview")) fake.r2Enabled = true;
+            return true;
+          },
+          ui: (io, opts) => {
+            const inner = createPromptUi(io, opts);
+            return {
+              ...inner,
+              waitForCondition: (o) => {
+                waits.push({
+                  message: o.message,
+                  ...(o.hintLine !== undefined ? { hintLine: o.hintLine } : {}),
+                });
+                return inner.waitForCondition(o);
+              },
+            };
+          },
+        },
+        answers: ["browser", "browser", "y", CANCEL_ANSWER],
+      },
+    );
+    return { res, waits, lines: (res.stdout + res.stderr).split("\n").map((l) => l.trim()) };
+  }
+
+  it("prints the Workers Plans URL and the R2 Overview URL once each, then opens the link above", async () => {
+    const { res, lines } = await freshInit("containers");
+    expect(res.code, res.stderr).toBe(0);
+    expect(lines.filter((l) => l === PLANS)).toHaveLength(1);
+    expect(lines.filter((l) => l === R2)).toHaveLength(1);
+    expect(lines.filter((l) => l.startsWith("Opened the link above in your browser"))).toHaveLength(
+      2,
+    );
+    expect(lines.join("\n")).not.toContain("Opened in your browser");
+  });
+
+  it("names Containers as the Paid gate when Containers needs Paid; R2 keeps its message; both carry the hint", async () => {
+    const { res, waits } = await freshInit("containers");
+    expect(res.code, res.stderr).toBe(0);
+    expect(waits).toEqual([
+      { message: "Waiting for Cloudflare Containers to accept Workers Paid...", hintLine: HINT },
+      { message: "Waiting for R2 Object Storage activation...", hintLine: HINT },
+    ]);
+  });
+
+  it("keeps the subscription message when only the subscription advisory is open", async () => {
+    const { res, waits } = await freshInit("subscription");
+    expect(res.code, res.stderr).toBe(0);
+    expect(waits).toEqual([
+      { message: "Waiting for Workers Paid subscription...", hintLine: HINT },
+      { message: "Waiting for R2 Object Storage activation...", hintLine: HINT },
+    ]);
   });
 });
