@@ -1,6 +1,6 @@
 # Costs and quotas
 
-Hapsu costs about **$5 to $35 a month** to run, depending on how many events you send. The $5 is the Cloudflare Workers Paid plan. There is no server to keep running.
+Hapsu costs about **$5 to $45 a month** to run, depending on how many events you send. The $5 is the Cloudflare Workers Paid plan. There is no server to keep running.
 
 ---
 
@@ -8,21 +8,22 @@ Hapsu costs about **$5 to $35 a month** to run, depending on how many events you
 
 | Events per month | Rough monthly bill |
 |---|---|
-| 10M | **`$5.51 / mo`** |
-| 50M | **`$8.07 – $14.71 / mo`** |
-| 100M | **`$17.86 – $32.65 / mo`** |
+| 10M | **`$5.52 / mo`** |
+| 50M | **`$8.23 – $19.30 / mo`** |
+| 100M | **`$19.21 – $43.86 / mo`** |
 
 - The range comes mostly from event size, which varies by SDK. Web events are the largest.
 - Not included: R2 Data Catalog compaction and large GDPR deletes. Leave some margin for them at high volume.
-- These are estimates from Cloudflare prices as of December 2026 and measured event sizes. A one-week live test stayed inside the free allowances and was billed `$0`.
+- These are modeled estimates from Cloudflare list prices (including the Pipelines SQL transform charge and Cloudflare's 2027 R2 storage rate) applied to measured event sizes. A one-week live test stayed inside the free allowances and was billed `$0`, so no invoice confirms the modeled amounts.
 
 ### Where the money goes
 
 | Item | Price | Free each month |
 |---|---|---|
 | Workers Paid plan | `$5 / mo` | 10M requests, then `$0.30 / 1M` |
-| Pipelines (the biggest cost) | `$0.06 / GB` of uncompressed events | 50 GB |
-| R2 storage | `$0.015 / GB-month` (`$0.0185` from 2027), $0 egress | 10 GB |
+| Pipelines Iceberg sink (biggest cost with transform) | `$0.06 / GB` of uncompressed events | 50 GB |
+| Pipelines SQL transform | `$0.04 / GB` of uncompressed events (Cloudflare's Pipelines pricing page: "Any query currently counts as a transform") | 50 GB |
+| R2 storage | `$0.0185 / GB-month` (from 2027-01-01 for new subscriptions, 2027-03-15 for existing pay-as-you-go; whole GB-months rounded up), $0 egress | 10 GB |
 | Data Catalog operations | `$9 / 1M` operations | 1M operations |
 | Data Catalog compaction | `$0.005 / GB` + `$2 / 1M` objects processed | 10 GB, 1M objects |
 | Basin SQL queries | `$0.0025 / GB` scanned | 10 GB |
@@ -37,8 +38,8 @@ Cloudflare has **no account-wide spending cap**, so Hapsu caps spend itself.
 
 | Cap | Default | Worst case |
 |---|---|---|
-| Ingest per write key, per UTC day | `100 GB` | about **`$6 / day`** (`~$180 / mo`) per key |
-| Ingest per write key, per UTC hour | `12 GB` | at least 8.3 hours of abuse to reach the daily cap |
+| Ingest per write key, per UTC day | `100 GB` | **`$10 / day`** (`~$300 / 30 days`) per key at `$0.10 / GB` combined Pipelines sink + transform |
+| Ingest per write key, per UTC hour | `12 GB` | **`$1.20 / hour`**; at least 8.3 hours of abuse to reach the daily cap |
 | Data scanned by one query | `200 GB` | **`$0.50`** per query |
 
 - A key over its budget gets HTTP `429` (`quota_exceeded`) until the hour or day resets. How each SDK retries is in [Connecting SDKs & Webhooks](./sdks.md).
@@ -51,7 +52,7 @@ Cloudflare has **no account-wide spending cap**, so Hapsu caps spend itself.
 Set smaller budgets when you create the instance:
 
 ```bash
-# Each key: at most 20 GB/day (about $1.20/day) and 3 GB/hour
+# Each key: at most 20 GB/day ($2.00/day) and 3 GB/hour ($0.30/hour)
 hapsu init --label prod --quota-daily 20GB --quota-hourly 3GB
 ```
 
@@ -117,7 +118,7 @@ Your data is standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress**, 
 <details>
 <summary>How these numbers were measured</summary>
 
-- **Cost model:** Cloudflare list prices as of December 2026 applied to inputs measured during benchmark validation (PoC 5): `750` to `3,214` bytes per event depending on SDK (`1,502` blended), 10 events per request, `8.56×` Parquet compression, and 365-day retention at the 6-month midpoint.
+- **Cost model:** Cloudflare list prices (including Pipelines SQL transform at `$0.04/GB` after 50 GB/mo — Cloudflare's Pipelines pricing page: "Any query currently counts as a transform" — and the 2027 R2 Standard storage rate of `$0.0185/GB-month` billed in whole GB-months rounded up after 10 GB free) applied to inputs measured during benchmark validation (PoC 5): `750` to `3,214` bytes per event depending on SDK (`1,502` blended), 10 events per request, `8.56×` Parquet compression, and 365-day retention at the 6-month midpoint.
 - **One-week live run:** `1,400,020` events sent, `0` dropped, `$0` billed (inside free tiers).
 - **Leaked-key flood test** (`2 GB/day`, `400 MB/hour` budget): accepted output stopped at `309,336,776 B`, inside the hourly budget (`0 B` overshoot). The flood got `55` HTTP `429` (`quota_exceeded`) responses, and a second key kept working (`20/20` HTTP `200`).
 - **Why not Workers Rate Limiting alone:** it counts per Cloudflare location and let 10 to 14 times its limit through in live tests, so the real cap is the `WriteKeyQuota` Durable Object, which counts bytes per key.
