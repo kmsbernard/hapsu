@@ -486,6 +486,10 @@ describe("Stage 2: end-to-end Phase 1A -> 1B -> 1C preflight repair", () => {
     expect(res.code).toBe(0);
     expect(opened).toEqual([`https://dash.cloudflare.com/${CF_ACCOUNT}/api-tokens`]);
     expect(fake.workers.size).toBe(3);
+    // The blocker note prints the edit link once; opening the browser does not repeat it.
+    const lines = (res.stdout + res.stderr).split("\n").map((l) => l.trim());
+    expect(lines.filter((l) => /^https:\/\/\S*api-tokens\S*$/.test(l))).toHaveLength(1);
+    expect(lines.some((l) => l.startsWith("Opened the link above in your browser"))).toBe(true);
   });
 
   it("recovers from an explicit --account-id mismatch by switching to an accessible account", async () => {

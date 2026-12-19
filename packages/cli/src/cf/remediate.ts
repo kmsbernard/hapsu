@@ -587,15 +587,15 @@ export async function runAccountPreflightWithRepair(
         };
       }
       if (act === "edit") {
+        // The blocker note above already printed this token's edit link.
         const editLinks = tokenEditLinks(deployScope, accountId);
-        if (isSshSession(env)) {
-          ui.link(editLinks.displayUrl);
-        } else {
+        if (!isSshSession(env)) {
           await launchDashboardUrl({
             ui,
             openBrowser,
             displayUrl: editLinks.displayUrl,
             browserUrl: editLinks.browserUrl,
+            linkShown: true,
             ...(accountName ? { accountName } : {}),
           });
         }

@@ -2496,7 +2496,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     // (emitCredentials above and in the catch below).
     if (result.kind === "applied" && o.ui && !o.json) {
       o.ui.success(
-        result.credentials
+        result.credentials && !printedCredentials.has("mcp_token")
           ? "Deployed and verified. The credentials are printed at the end."
           : "Deployed and verified.",
       );
@@ -2833,6 +2833,7 @@ const customDomainsPostDeployStep: PostDeployStep = {
                   openBrowser: d.openBrowser,
                   displayUrl: dnsLinks.displayUrl,
                   browserUrl: dnsLinks.browserUrl,
+                  linkShown: true,
                   ...(session.accountName ? { accountName: session.accountName } : {}),
                 });
               }
@@ -3019,6 +3020,7 @@ const cloudflareAccessPostDeployStep: PostDeployStep = {
                   openBrowser: d.openBrowser,
                   displayUrl: editLinks.displayUrl,
                   browserUrl: editLinks.browserUrl,
+                  linkShown: true,
                   ...(session.accountName ? { accountName: session.accountName } : {}),
                 });
               }
