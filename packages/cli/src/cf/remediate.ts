@@ -60,18 +60,26 @@ export async function launchDashboardUrl(options: {
   readonly displayUrl: string;
   readonly browserUrl: string;
   readonly accountName?: string;
+  /** The URL is already on screen (under a blocker note), so it is not printed again. */
+  readonly linkShown?: boolean;
 }): Promise<boolean> {
-  const { ui, openBrowser, displayUrl, browserUrl, accountName } = options;
+  const { ui, openBrowser, displayUrl, browserUrl, accountName, linkShown } = options;
   const acctNote = accountName ? ` for "${accountName}"` : "";
-  ui.link(displayUrl);
+  if (!linkShown) ui.link(displayUrl);
   const opened = await openBrowser(browserUrl);
   if (opened) {
-    ui.info(`Opened in your browser${acctNote}.`);
+    ui.info(`Opened ${linkShown ? "the link above " : ""}in your browser${acctNote}.`);
   } else {
-    ui.warn(`Could not launch a browser automatically — open the URL above manually${acctNote}.`);
+    ui.warn(
+      `Could not launch a browser automatically — open the ${linkShown ? "link" : "URL"} above manually${acctNote}.`,
+    );
   }
   return opened;
 }
+
+/** Hint line for the Workers Paid and R2 waits: Cloudflare takes a while after the click. */
+const CLOUDFLARE_WAIT_HINT =
+  "Cloudflare can take a minute or more after you click · checking every 4s · Enter: check now · m: menu · Ctrl+C: stop";
 
 export function renderBlockerNote(ui: WizardUi, blocker: Blocker, stepPrefix?: string): void {
   const heading = stepPrefix ? `${stepPrefix} ${blocker.title}` : blocker.title;
@@ -170,6 +178,7 @@ export async function registerSubdomainInline(
           openBrowser,
           displayUrl: blocker.displayUrl,
           browserUrl: blocker.browserUrl,
+          linkShown: true,
           ...(accountName ? { accountName } : {}),
         });
       }
@@ -500,6 +509,7 @@ export async function runAccountPreflightWithRepair(
           openBrowser,
           displayUrl: blocker.displayUrl,
           browserUrl: blocker.browserUrl,
+          linkShown: true,
         });
         await ui.confirm({ message: "Ready to re-check?", initialValue: true });
       }
@@ -708,12 +718,16 @@ export async function runAccountPreflightWithRepair(
             openBrowser,
             displayUrl: blocker.displayUrl,
             browserUrl: blocker.browserUrl,
+            linkShown: true,
             ...(accountName ? { accountName } : {}),
           });
         }
         let tokenFault = false;
         const waited = await ui.waitForCondition({
-          message: "Waiting for Workers Paid subscription...",
+          message: containersNeedPaid
+            ? "Waiting for Cloudflare Containers to accept Workers Paid..."
+            : "Waiting for Workers Paid subscription...",
+          hintLine: CLOUDFLARE_WAIT_HINT,
           resolvedMessage: () =>
             tokenFault ? "Containers now reports a token problem" : "Workers Paid plan detected",
           probe: async (signal) => {
@@ -792,11 +806,13 @@ export async function runAccountPreflightWithRepair(
             openBrowser,
             displayUrl: blocker.displayUrl,
             browserUrl: blocker.browserUrl,
+            linkShown: true,
             ...(accountName ? { accountName } : {}),
           });
         }
         const waited = await ui.waitForCondition({
           message: "Waiting for R2 Object Storage activation...",
+          hintLine: CLOUDFLARE_WAIT_HINT,
           resolvedMessage: () => "R2 Object Storage enabled",
           probe: async (signal) => {
             const p = await probeSinglePath(
@@ -1151,12 +1167,14 @@ export async function remediateStepFailure(
           openBrowser,
           displayUrl: blocker.displayUrl,
           browserUrl: blocker.browserUrl,
+          linkShown: true,
           ...(session.accountName ? { accountName: session.accountName } : {}),
         });
       }
       if (blocker.pollable && blocker.code === "r2_not_enabled") {
         const waited = await ui.waitForCondition({
           message: "Waiting for R2 Object Storage activation...",
+          hintLine: CLOUDFLARE_WAIT_HINT,
           resolvedMessage: () => "R2 Object Storage enabled",
           ...(options.onSpinner ? { onSpinner: options.onSpinner } : {}),
           ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),
@@ -1201,6 +1219,7 @@ export async function remediateStepFailure(
         if (probeFirst.status === "not_detected") {
           const waited = await ui.waitForCondition({
             message: "Waiting for Workers Paid subscription...",
+            hintLine: CLOUDFLARE_WAIT_HINT,
             resolvedMessage: () => "Workers Paid plan detected",
             ...(options.onSpinner ? { onSpinner: options.onSpinner } : {}),
             ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),

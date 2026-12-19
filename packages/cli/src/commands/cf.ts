@@ -101,10 +101,11 @@ prompts and requires --label, --name, or --disposable (there is no default label
 
 Creates what is missing, deploys the three Workers with the real stream IDs and their
 secrets, and verifies them (health, one event through ingest with the new write key, an
-authenticated MCP tools/list). It prints the ingest and MCP URLs, what to do next (hapsu
-snippets for SDK and agent setup, hapsu status), and last the new write key (shown again any
-time by hapsu keys list) and, once only, the MCP token. Re-running with --name resumes a
-marked instance after a failure or attaches Custom Domains on an existing complete instance.
+authenticated MCP tools/list). It prints the ingest and MCP URLs with the new write key
+(not a secret; shown again any time by hapsu keys list), what to do next (hapsu snippets for
+SDK and agent setup, hapsu status), and last, once only, the one secret: the MCP token.
+Re-running with --name resumes a marked instance after a failure or attaches Custom Domains
+on an existing complete instance.
 One track event (hapsu_init_check) and one $identify event (initializing identity_edges) are
 written by verification.
 

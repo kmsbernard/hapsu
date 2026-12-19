@@ -34,7 +34,7 @@ npm install -g @hapsu/cli@next
 hapsu init
 ```
 
-`npx @hapsu/cli@next init` sends verification events (`hapsu_init_check` and `$identify`) and prints your Ingest URL, MCP URL, the next steps (`hapsu snippets --name <instance>` prints ready-to-paste snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor), then your Write key (shown again any time by `hapsu keys list`) and one-time MCP token. When you are done testing, run `npx @hapsu/cli@next teardown --name <instance>` to remove every provisioned Cloudflare resource cleanly.
+`npx @hapsu/cli@next init` sends verification events (`hapsu_init_check` and `$identify`) and prints your Ingest URL, MCP URL and Write key (not a secret; shown again any time by `hapsu keys list`), the next steps (`hapsu snippets --name <instance>` prints ready-to-paste snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor), then last the one-time MCP token, the one secret to save. When you are done testing, run `npx @hapsu/cli@next teardown --name <instance>` to remove every provisioned Cloudflare resource cleanly.
 
 ## Common Commands
 

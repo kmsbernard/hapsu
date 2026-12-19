@@ -883,9 +883,10 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
       exitSpy1.mockRestore();
     }
     expect(exitCodes1).toEqual([130]);
-    expect(run1.out.join("")).toContain("Interrupted after deploy. Save these credentials");
-    expect(run1.out.join("")).toContain("Write key   hk_");
-    expect(run1.out.join("")).toContain("MCP token   ");
+    expect(run1.out.join("")).toContain("Interrupted after deploy.\n  Write key   hk_");
+    expect(run1.out.join("")).toMatch(
+      /Interrupted after deploy\.\n {2}Write key {3}hk_[^\n]*\n[^\n]*\nSave this secret now:\n {2}MCP token {3}\S+\n/,
+    );
     expect(run1.err.join("")).toContain("--ingest-domain events.example.com");
 
     // 2. Guided Clack UI with rail spinner: SIGINT during /healthz cancels spinner (restoring
@@ -950,7 +951,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
       exitSpy2.mockRestore();
     }
     expect(exitCodes2).toEqual([130]);
-    expect(run2.out.join("")).toContain("Interrupted after deploy. Save these credentials");
+    expect(run2.out.join("")).toContain("Interrupted after deploy.\n  Write key   hk_");
     expect(run2.out.join("")).toContain("Write key   hk_");
     expect(run2.err.join("")).toContain("\x1b[?25h");
   });
@@ -978,14 +979,14 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     expect(t.indexOf("MCP token   ")).toBeGreaterThan(question);
     expect(t.lastIndexOf("\n? ")).toBe(question - 1);
     expect(t.indexOf("RevenueCat webhook hapsu webhook add revenuecat --name")).toBeLessThan(
-      t.indexOf("Credentials:"),
+      t.indexOf("Save this secret now:"),
     );
     expect(t.indexOf("RevenueCat webhook ")).toBeGreaterThan(question);
     // The credentials block is printed once, and it is the last output of the run.
-    expect(t.split("Credentials:\n")).toHaveLength(2);
+    expect(t.split("Save this secret now:\n")).toHaveLength(2);
     expect(t.split("Write key   hk_")).toHaveLength(2);
     expect(t.split("MCP token   ")).toHaveLength(2);
-    const block = t.slice(t.indexOf("Credentials:\n"));
+    const block = t.slice(t.indexOf("Save this secret now:\n"));
     expect(block).not.toContain("Claude Code:");
     expect(block).not.toContain("Remove this instance");
     expect(block).not.toContain("RevenueCat webhook");
@@ -1005,11 +1006,11 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     const skipped = t.indexOf("Custom Domain setup skipped — your instance is still ready.");
     expect(skipped).toBeGreaterThan(t.lastIndexOf("\n? "));
     // One credentials block, after the cancelled question, at the end of the run.
-    expect(t.split("Credentials:\n")).toHaveLength(2);
-    expect(t.indexOf("Credentials:\n")).toBeGreaterThan(skipped);
+    expect(t.split("Save this secret now:\n")).toHaveLength(2);
+    expect(t.indexOf("Save this secret now:\n")).toBeGreaterThan(skipped);
     expect(t.split("Write key   hk_")).toHaveLength(2);
     expect(t.split("MCP token   ")).toHaveLength(2);
-    expect(t.slice(t.indexOf("Credentials:\n"))).not.toContain("Claude Code:");
+    expect(t.slice(t.indexOf("Save this secret now:\n"))).not.toContain("Claude Code:");
   });
 
   it("a repair that issues no credentials does not promise them, and still names the RevenueCat step (F12, F6)", async () => {
@@ -1403,7 +1404,7 @@ describe("DNS wait before the first local lookup of a new Custom Domain (issue #
     try {
       const res = await traced(ARGS, fake);
       expect(exitCodes).toEqual([130]);
-      expect(res.stdout).toContain("Interrupted after deploy. Save these credentials");
+      expect(res.stdout).toContain("Interrupted after deploy.\n  Write key   hk_");
       expect(res.stdout).toContain("Write key   hk_");
     } finally {
       exitSpy.mockRestore();

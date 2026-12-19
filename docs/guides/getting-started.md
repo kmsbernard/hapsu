@@ -48,11 +48,10 @@ The wizard can save a pasted deploy token in your OS keychain; environment-varia
 
 ### Save your output
 
-When setup finishes, `hapsu init` prints one short screen with your URLs, next steps, and credentials **last** so no prompt follows the MCP token:
+When setup finishes, `hapsu init` prints one short screen: your URLs and write key first, then next steps, and the one secret **last** so no prompt follows the MCP token:
 
-- **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
-- **Write key** (`<WRITE_KEY>`, `hk_...`): public key for client apps. List keys anytime with `hapsu keys list --name <instance>`.
-- **MCP token** (`<MCP_TOKEN>`): **shown once, at the end of this output.** Save it in your secret manager immediately — Hapsu keeps no local copy. If lost, see [Credential rotation](./operations.md#3-credential-rotation-runbook).
+- **Ingest URL** (`<INGEST_URL>`), **MCP URL** (`<MCP_URL>`, ending in `/mcp`) and **Write key** (`<WRITE_KEY>`, `hk_...`, with its project): the write key is a public key for client apps, not a secret. List keys any time with `hapsu keys list --name <instance>`.
+- **MCP token** (`<MCP_TOKEN>`), under **Save this secret now:**. It is **shown once, at the end of this output.** Save it in your secret manager immediately — Hapsu keeps no local copy. If lost, see [Credential rotation](./operations.md#3-credential-rotation-runbook).
 - **Snippets:** run `hapsu snippets --name <instance>` for SDK and MCP client configs; see [`hapsu snippets`](https://kmsbernard.github.io/hapsu/reference/cli/#hapsu-snippets), or [Connecting MCP clients behind Cloudflare Access](./operations.md#connecting-mcp-clients-behind-cloudflare-access) for Access-protected endpoints.
 - **RevenueCat (optional):** to connect RevenueCat webhooks, see [RevenueCat webhooks](./sdks.md#revenuecat-webhooks).
 
