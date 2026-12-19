@@ -18,68 +18,66 @@ No repository clone or local Docker is required.
 
 ## Quickstart
 
-> **Public Prerelease (`@next`):** `@hapsu/cli` is published on npm as a public prerelease under the `@next` dist-tag (`npx @hapsu/cli@next init`), with its matching public `docker.io/kmsbernard/hapsu-jobs` container image. The `latest` dist-tag points to the same release candidate, so plain `npx @hapsu/cli init` installs the same version.
-
 ```bash
 # Guided setup: walks through Cloudflare token creation, offers to save your
 # Deploy token in your OS keychain, and provisions R2, Basin Catalog, Pipelines,
 # Workers, and optional Custom Domains / Cloudflare Access
-npx @hapsu/cli@next init
+npx @hapsu/cli init
 ```
 
 Or install globally to run the `hapsu` command directly (`hapsu status`, `hapsu upgrade`, `hapsu webhook add`, `hapsu import`, `hapsu teardown`):
 
 ```bash
-npm install -g @hapsu/cli@next
+npm install -g @hapsu/cli
 hapsu init
 ```
 
-`npx @hapsu/cli@next init` sends one verification event (`hapsu_init_check`) and prints your Ingest URL, MCP URL, one-time Write key and MCP token, and ready-to-paste setup snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor. When you are done testing, run `npx @hapsu/cli@next teardown --name <instance>` to remove every provisioned Cloudflare resource cleanly.
+`npx @hapsu/cli init` sends one verification event (`hapsu_init_check`) and prints your Ingest URL, MCP URL, one-time Write key and MCP token, and ready-to-paste setup snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor. When you are done testing, run `npx @hapsu/cli teardown --name <instance>` to remove every provisioned Cloudflare resource cleanly.
 
 ## Common Commands
 
-*(If installed globally with `npm install -g @hapsu/cli@next`, replace `npx @hapsu/cli@next` with `hapsu`.)*
+*(If installed globally with `npm install -g @hapsu/cli`, replace `npx @hapsu/cli` with `hapsu`.)*
 
 ### Deployment & Lifecycle
 
 ```bash
 # Inspect instance health, Custom Domains, Access, webhooks, and Pipelines drop metrics
-npx @hapsu/cli@next status
+npx @hapsu/cli status
 
 # Upgrade Workers without touching data, secrets, variables, or workers.dev settings
-npx @hapsu/cli@next upgrade --source package
+npx @hapsu/cli upgrade --source package
 
 # Print the SDK and MCP connection snippets again (the MCP token stays a <MCP_TOKEN> placeholder)
-npx @hapsu/cli@next snippets --name <instance>
+npx @hapsu/cli snippets --name <instance>
 
 # Replace a lost or leaked MCP token with a new one, printed once (old tokens get 401 at once)
-npx @hapsu/cli@next mcp-token rotate --name <instance>
+npx @hapsu/cli mcp-token rotate --name <instance>
 
 # Permanently remove all Cloudflare resources for an instance
-npx @hapsu/cli@next teardown --name <instance>
+npx @hapsu/cli teardown --name <instance>
 ```
 
 ### Local Authentication
 
 ```bash
 # Manage your local Cloudflare Deploy token (stored in your OS keychain by default)
-npx @hapsu/cli@next auth login
-npx @hapsu/cli@next auth status
-npx @hapsu/cli@next auth logout
+npx @hapsu/cli auth login
+npx @hapsu/cli auth status
+npx @hapsu/cli auth logout
 ```
 
 ### Webhooks & History Import (PostHog, Mixpanel)
 
 ```bash
 # Connect a RevenueCat webhook to <instance>-ingest
-npx @hapsu/cli@next webhook add revenuecat
+npx @hapsu/cli webhook add revenuecat
 
 # Import historical PostHog events remotely on Cloudflare (safe to detach; re-runs resume)
-npx @hapsu/cli@next import posthog --name <instance> --posthog-project <posthog-project-id>
+npx @hapsu/cli import posthog --name <instance> --posthog-project <posthog-project-id>
 
 # Import Mixpanel events and user profiles (service account in MIXPANEL_SERVICE_ACCOUNT_USERNAME/_SECRET;
 # --mixpanel-region eu|in for EU or India residency, --no-profiles to skip profiles)
-npx @hapsu/cli@next import mixpanel --name <instance> --mixpanel-project <mixpanel-project-id>
+npx @hapsu/cli import mixpanel --name <instance> --mixpanel-project <mixpanel-project-id>
 ```
 
 The Mixpanel importer was measured live on a Mixpanel test project and is tested offline against sanitized live recordings; the seeded-day live end-to-end import check passed on 2026-12-15 ([#246](https://github.com/kmsbernard/hapsu/issues/246)) for subsets of the event and profile rules, while other sub-clauses remain unconfirmed live, including whether Mixpanel's read-only `Consumer` role can read `/engage` profiles, `--verify` profile reconciliation, the same-day profile deduplication fix, and whether incremental `$last_seen` profile filtering is reliable. See the verification note in the [Mixpanel migration guide](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-mixpanel.md).
@@ -88,14 +86,14 @@ The Mixpanel importer was measured live on a Mixpanel test project and is tested
 
 ```bash
 # List or call any of the read-only MCP tools directly from your terminal
-npx @hapsu/cli@next tool list --pretty
-npx @hapsu/cli@next tool call get_schema --pretty
+npx @hapsu/cli tool list --pretty
+npx @hapsu/cli tool call get_schema --pretty
 
 # Queue a GDPR user deletion for the next weekly batch
-npx @hapsu/cli@next queue-delete-user add <user-id> --project <project-id> --name <instance>
+npx @hapsu/cli queue-delete-user add <user-id> --project <project-id> --name <instance>
 ```
 
-Run `npx @hapsu/cli@next --help` or `npx @hapsu/cli@next help <command>` (or `hapsu --help` if installed globally) for every flag and environment variable.
+Run `npx @hapsu/cli --help` or `npx @hapsu/cli help <command>` (or `hapsu --help` if installed globally) for every flag and environment variable.
 
 ## Documentation
 

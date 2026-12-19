@@ -14,18 +14,15 @@ No repository clone or local Docker is needed. `@hapsu/cli` bundles the Worker a
 Run the guided setup:
 
 ```bash
-npx @hapsu/cli@next init
+npx @hapsu/cli init
 ```
 
 Or install globally to run `hapsu` directly:
 
 ```bash
-npm install -g @hapsu/cli@next
+npm install -g @hapsu/cli
 hapsu init
 ```
-
-> [!NOTE]
-> **Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is published as a prerelease under the `@next` dist-tag; `latest` points to the same release candidate.
 
 In an interactive terminal, `hapsu init` guides you through every step:
 
@@ -204,10 +201,10 @@ export HAPSU_SQL_TOKEN="<basin-sql-read-token>"         # optional; defaults to 
 export HAPSU_ANALYTICS_TOKEN="<analytics-read-token>"   # optional; defaults to CLOUDFLARE_API_TOKEN
 
 # Preview the plan without changing anything
-npx @hapsu/cli@next init --label demo --project app-prod --dry-run
+npx @hapsu/cli init --label demo --project app-prod --dry-run
 
 # Provision the instance
-npx @hapsu/cli@next init --label demo --project app-prod --yes
+npx @hapsu/cli init --label demo --project app-prod --yes
 ```
 
 Environment variables always override stored keychain credentials. Set `HAPSU_NO_STORED_AUTH=1` in CI to disable reading or writing local auth completely.

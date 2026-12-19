@@ -32,7 +32,7 @@ export CLOUDFLARE_API_TOKEN="<cf-token-with-workers-scripts-edit>"
 export MIXPANEL_SERVICE_ACCOUNT_USERNAME="<username>"
 export MIXPANEL_SERVICE_ACCOUNT_SECRET="<secret>"
 
-npx @hapsu/cli@next import mixpanel \
+npx @hapsu/cli import mixpanel \
   --name "<instance>" \
   --project "<project-id>" \
   --mixpanel-project "<mixpanel-project-id>" \
@@ -46,7 +46,7 @@ After you confirm a real run, Hapsu stores the pair once as the `MIXPANEL_SERVIC
 - **Residency:** pass `--mixpanel-region us|eu|in` (default `us`). The importer talks only to that region's Mixpanel hosts (no custom-host flag).
 - **Timezone:** Mixpanel projects created before 2023 may store event times in the project's timezone instead of UTC. Pass an IANA timezone name for those projects:
   ```bash
-  npx @hapsu/cli@next import mixpanel \
+  npx @hapsu/cli import mixpanel \
     --name "<instance>" \
     --project "<project-id>" \
     --mixpanel-project "<mixpanel-project-id>" \
@@ -73,8 +73,8 @@ The pre-run check downloads the 2 UTC dates ending yesterday and samples up to 1
    - **Important when live traffic already exists:** pass `--to <cutover-day>` if your app started sending to Hapsu before the days being imported. A profile snapshot taken after cutover could otherwise override newer live traits for users last seen earlier (set `HAPSU_SQL_TOKEN` so the CLI can warn when older live rows exist).
 4. **Verify and clean up** once old app traffic stops:
    ```bash
-   npx @hapsu/cli@next import mixpanel --name "<instance>" --verify
-   npx @hapsu/cli@next import mixpanel --name "<instance>" --cleanup-secret
+   npx @hapsu/cli import mixpanel --name "<instance>" --verify
+   npx @hapsu/cli import mixpanel --name "<instance>" --cleanup-secret
    ```
    Then revoke the service account in Mixpanel.
 

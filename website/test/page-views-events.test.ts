@@ -265,7 +265,7 @@ describe("trackEvents", () => {
       <div class="expressive-code"><figure class="frame"><pre data-language="ts"><code>x</code></pre>
         <div class="copy"><button id="copy-ts" data-code="posthog.init('key')"><div></div></button></div>
       </figure></div>
-      <button type="button" id="hero-copy" class="hp-copy-btn" data-copy="npx @hapsu/cli@next init"><svg></svg></button>
+      <button type="button" id="hero-copy" class="hp-copy-btn" data-copy="npx @hapsu/cli init"><svg></svg></button>
 `;
     searchRoot.innerHTML = `
       <input class="pagefind-ui__search-input" id="search" />
