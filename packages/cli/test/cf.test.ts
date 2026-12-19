@@ -2139,6 +2139,84 @@ describe("cf upgrade", () => {
     expect(fake.workerRequests).toHaveLength(app === "jobs" ? 0 : 1);
   });
 
+  // 0.1.0-rc.1 jobs Workers have no HAPSU_IMPORT_SOURCES, so `hapsu import mixpanel` refuses
+  // them (jobs_worker_outdated). The upgrade adds the var from the current jobs config.
+  const JOBS_SOURCES = (
+    parseJsonc(
+      readFileSync(new URL("../../../apps/jobs/wrangler.jsonc", import.meta.url), "utf8"),
+    ) as {
+      vars: Record<string, string>;
+    }
+  ).vars.HAPSU_IMPORT_SOURCES;
+  it.each([[[]], [["--only", "jobs"]]])(
+    "adds HAPSU_IMPORT_SOURCES to a jobs Worker that lacks it (options %j)",
+    async (options) => {
+      expect(JOBS_SOURCES).toBe("posthog,mixpanel,mixpanel-profiles");
+      const fake = await installed();
+      const jobs = fake.workers.get(N.worker.jobs);
+      const vars = jobs?.config.vars as Record<string, string>;
+      delete vars.HAPSU_IMPORT_SOURCES;
+      vars.CUSTOM = "operator-set";
+      const before = structuredClone(vars);
+      const result = await cf(fake, [...args, ...options], {
+        deps: { dockerAvailable: async () => true },
+      });
+      expect(result.code, result.stderr).toBe(0);
+      const deploy = fake.calls.find((c) => c.config?.name === N.worker.jobs);
+      expect(deploy?.args).toContain("--keep-vars");
+      expect(deploy?.config?.vars).toEqual({
+        HAPSU_INSTANCE: NAME,
+        HAPSU_IMPORT_SOURCES: JOBS_SOURCES,
+      });
+      expect(fake.workers.get(N.worker.jobs)?.config.vars).toEqual({
+        ...before,
+        HAPSU_IMPORT_SOURCES: JOBS_SOURCES,
+      });
+    },
+  );
+
+  it.each(["posthog", ""])(
+    "keeps an existing HAPSU_IMPORT_SOURCES value %j on the jobs Worker",
+    async (existing) => {
+      const fake = await installed();
+      const vars = fake.workers.get(N.worker.jobs)?.config.vars as Record<string, string>;
+      vars.HAPSU_IMPORT_SOURCES = existing;
+      const result = await cf(fake, [...args, "--only", "jobs"], {
+        deps: { dockerAvailable: async () => true },
+      });
+      expect(result.code, result.stderr).toBe(0);
+      expect(fake.calls.map((c) => c.config?.vars)).toEqual([{ HAPSU_INSTANCE: NAME }]);
+      expect(fake.workers.get(N.worker.jobs)?.config.vars).toMatchObject({
+        HAPSU_IMPORT_SOURCES: existing,
+      });
+    },
+  );
+
+  it("keeps a HAPSU_IMPORT_SOURCES Secret that /secrets lists but /settings omits", async () => {
+    const fake = await installed();
+    const jobs = fake.workers.get(N.worker.jobs);
+    if (!jobs) throw new Error("missing jobs Worker");
+    delete (jobs.config.vars as Record<string, string>).HAPSU_IMPORT_SOURCES;
+    jobs.secrets.HAPSU_IMPORT_SOURCES = "operator-secret";
+    const settingsPath = `/workers/scripts/${N.worker.jobs}/settings`;
+    const result = await cf(fake, [...args, "--only", "jobs"], {
+      deps: { dockerAvailable: async () => true },
+      fetch: async (input, init) => {
+        const res = await fake.fetch(input, init);
+        if (!new URL(String(input)).pathname.endsWith(settingsPath) || init?.method === "PATCH")
+          return res;
+        const body = (await res.json()) as { result: { bindings: { name: string }[] } };
+        body.result.bindings = body.result.bindings.filter(
+          (b) => b.name !== "HAPSU_IMPORT_SOURCES",
+        );
+        return Response.json(body, { status: res.status });
+      },
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(fake.calls.map((c) => c.config?.vars)).toEqual([{ HAPSU_INSTANCE: NAME }]);
+    expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_IMPORT_SOURCES).toBe("operator-secret");
+  });
+
   it("dry-run validates the entire plan without any deployment or health traffic", async () => {
     const fake = await installed();
     (fake.workers.get(N.worker.mcp) as { workersDev: boolean }).workersDev = false;
