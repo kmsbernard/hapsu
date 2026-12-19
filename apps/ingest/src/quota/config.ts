@@ -4,7 +4,7 @@ import { ConfigError, positiveInteger } from "../shell/config.ts";
 /**
  * Per-write-key byte quota: the spend bound of the ingest Worker (brief 6.8 risk 2, work plan
  * 8-11). Budgets count UTF-8 JSON bytes of valid events and edges delivered to streams (about
- * $0.06 per uncompressed GB).
+ * $0.10 per uncompressed GB: $0.06 Pipelines sink plus $0.04 SQL transform).
  *
  * Two budgets per key, both fixed UTC windows:
  *
@@ -16,8 +16,8 @@ import { ConfigError, positiveInteger } from "../shell/config.ts";
  * Defaults, from the traffic assumed in rate-limit.ts for one key shared by a whole app (100k
  * daily users, ~30 GB a day, ~1 MB/s in a 3x peak hour, ~3.6 GB in that hour):
  *
- * - daily 100 GB: 3.3x the assumed day. Worst case per key: 100 GB x $0.06 = $6.00 a day
- *   (~$180 a month), plus the bounded fail-open allowance described in gate.ts.
+ * - daily 100 GB: 3.3x the assumed day. Worst case per key: 100 GB x $0.10 = $10.00 a day
+ *   (~$300 a month), plus the bounded fail-open allowance described in gate.ts.
  * - hourly 12 GB: 3.3x the assumed peak hour, ~10x an average hour. Spending the daily budget
  *   takes at least 8.3 hours of sustained abuse.
  * - chunk 8 MB: the most an isolate reserves from the key's Durable Object at a time. It
@@ -79,9 +79,6 @@ export const DEFAULT_QUOTA: Readonly<QuotaConfig> = Object.freeze({
   hourlyBytes: 12_000_000_000,
   chunkBytes: 8_000_000,
 });
-
-/** The per-key bound in dollars a day, at the Pipelines sink price, for messages and docs. */
-export const SINK_DOLLARS_PER_GB = 0.06;
 
 let cached: { key: string; config: QuotaConfig } | null = null;
 

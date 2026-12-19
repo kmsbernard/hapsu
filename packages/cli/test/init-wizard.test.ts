@@ -9,6 +9,7 @@ import {
   validateLabel,
   validateProject,
   validateQuotaSize,
+  worstCaseUsdPerDay,
 } from "../src/cf/init-args.ts";
 import { instanceNames } from "../src/cf/naming.ts";
 import {
@@ -103,6 +104,14 @@ describe("guided cf init helpers", () => {
     expect(isNonInteractiveInit(fakeIo({ interactive: true, env: { CI: "false" } }).io, {})).toBe(
       false,
     );
+  });
+
+  it("prices the quota presets' worst case at $0.10/GB, Pipelines sink plus transform", () => {
+    // The wizard's preset hints: Light 10 GB, Standard 100 GB and High 500 GB a day.
+    expect(worstCaseUsdPerDay(10e9)).toBe(1);
+    expect(worstCaseUsdPerDay(100e9)).toBe(10);
+    expect(worstCaseUsdPerDay(500e9)).toBe(50);
+    expect(worstCaseUsdPerDay(100e6)).toBe(0.01);
   });
 
   it("validates label, project, and quota sizes consistently", () => {

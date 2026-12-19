@@ -134,7 +134,8 @@ Options:
   --teardown-on-failure    If a step fails, delete the whole instance (for CI).
   --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
   --quota-daily <size>     Per-write-key byte budget per UTC day, decompressed (default
-                           100GB, at most ~$6/day per key at the Pipelines sink price).
+                           100GB, at most ~$10/day per key at the Pipelines sink plus
+                           transform price).
   --quota-hourly <size>    Per-write-key byte budget per UTC hour (default 12GB). Sizes are
                            bytes or decimal KB/MB/GB/TB, e.g. 50MB. Over budget, ingest
                            answers 429 quota_exceeded.
@@ -260,8 +261,11 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            terminal).
            On an instance that already has the variable, migrate only adds the pasted keys.
 
-Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
-concurrent changes to the map are not detected.
+Run one hapsu keys or hapsu init command at a time against one instance. Before writing,
+hapsu keys checks the setting again; if its kind or its readable map changed since the command
+first read it (another run's change), it writes nothing and fails: run it again. Two changes
+sent within moments of each other can still overwrite one another, and both commands may
+report success. If two runs may have overlapped, check the result with hapsu keys list.
 
 Rotate a key: hapsu keys add <project>, ship the new key in your apps, then hapsu keys remove
 <old key> once the old app versions are gone.

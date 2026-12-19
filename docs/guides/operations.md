@@ -133,7 +133,7 @@ Native OAuth on the Worker is not supported.
 
 | Setting | Worker | Recommendation |
 |---|---|---|
-| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key (~$6/day worst case). Lower for smaller apps with `hapsu quota set --daily <size> --hourly <size> --name <instance>` (no redeploy). See [Costs & quotas](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
+| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key ($10/day worst case at Pipelines' $0.10/GB combined sink + SQL transform rate). Lower for smaller apps with `hapsu quota set --daily <size> --hourly <size> --name <instance>` (no redeploy). See [Costs & quotas](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
 | `INGEST_WRITE_KEYS` | `<instance>-ingest` | Plain-text variable managed with `hapsu keys add` / `remove`. Create separate keys per platform and environment. See [Write keys](./sdks.md#write-keys-and-multi-project-routing). |
 | `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, `PRIVACY_STRIP_URL_QUERY` | `<instance>-ingest` | Defaults: `false`, `true`, `false`. Must be exact `"true"` or `"false"` (any other value, including empty string, returns `503`). See [Privacy, security & retention](./privacy-security-gdpr.md#ip-address-and-geolocation-policy). |
 | `DEFAULT_PROJECT_ID` | `<instance>-mcp` | Optional default `project_id` for convenience tools. Not a security boundary. |
@@ -170,10 +170,11 @@ In an interactive terminal, `--name` is optional when Hapsu can auto-discover yo
 - **Stream schema guard (no bypass):** Pipelines stream schemas are immutable after creation. Before deploying, `hapsu upgrade` checks both remote stream schemas (`events`, `identity_edges`) against the target release and stops on any mismatch or unreadable schema. Instances created on an older incompatible schema cannot be upgraded in place — deploy matching assets or provision a new instance with `hapsu init`.
 
 <details>
-<summary>Upgrading from earlier prereleases (rc.2, rc.4, rc.5)</summary>
+<summary>Upgrading from earlier prereleases (rc.1, rc.2, rc.4, rc.5)</summary>
 
 - **From `0.1.0-rc.5` or earlier (`INGEST_WRITE_KEYS` migration):** earlier releases stored write keys as a Worker secret. Existing keys keep working, but `hapsu keys list|add|remove` refuse until you run `hapsu keys migrate --name <instance>` once. Paste the full `{"<write-key>":"<project>"}` map — it replaces the secret with exactly what you paste, so any omitted key stops working. Each pasted key is checked against the live Worker (refuses if the Worker has no public URL), though passing checks cannot prove no secret key was omitted.
 - **From `0.1.0-rc.2` or earlier (GDPR shared-ID rules):** verify no GDPR run is active (`npx wrangler workflows instances list <instance>-jobs-gdpr`) and that `open_batch` is `null` in the job's `status` action before upgrading; older planned batches are not migrated. Downgrading is not supported.
+- **From `0.1.0-rc.1` (Mixpanel import):** `<instance>-jobs` has no `HAPSU_IMPORT_SOURCES` variable, so `hapsu import mixpanel` refuses with `jobs_worker_outdated`. `hapsu upgrade --name <instance>` (or `--only jobs`) adds it with the release's value. It never changes a value that is already set.
 - **From `0.1.0-rc.4` or earlier (history imports):** the import stager now deduplicates identical rows within a batch. Re-running a previously imported Mixpanel day with repeated rows reloads changed chunks once; queries collapse duplicates by `event_id`.
 
 </details>
@@ -234,7 +235,7 @@ Rotate credentials without downtime using the procedures below. Never commit tok
 
 ### Ingest write keys (`INGEST_WRITE_KEYS`)
 
-`INGEST_WRITE_KEYS` is a plain-text Worker variable (`{"<write-key>": "<project-id>"}`). Each `hapsu keys` call updates settings without redeploying, and new isolates use the new map within seconds. Run only one `hapsu keys` or `hapsu init` command at a time per instance (concurrent writes are not detected and the later write can overwrite the earlier one). If a command reports that the settings write failed, check `hapsu keys list --name <instance>` before retrying.
+`INGEST_WRITE_KEYS` is a plain-text Worker variable (`{"<write-key>": "<project-id>"}`). Each write (`add`, `remove`, `migrate`) updates settings without redeploying, and new isolates use the new map within seconds; `list` only reads. Run only one `hapsu keys` or `hapsu init` command at a time per instance. Before writing, `hapsu keys` checks the setting again; if its kind or its readable map changed since the command first read it, it writes nothing and fails, and you run it again. Two changes sent within moments of each other can still overwrite one another, and both commands may report success, so after runs that may have overlapped, check the result with `hapsu keys list --name <instance>`. `hapsu keys list` prints every key in full (text and `--json`), so do not paste its output into shared logs. If a command reports that the settings write failed, check `hapsu keys list --name <instance>` before retrying.
 
 1. Add a new key for the same project (existing keys stay active):
    ```bash
