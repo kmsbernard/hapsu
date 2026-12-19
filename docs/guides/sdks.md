@@ -13,9 +13,7 @@ Choose your integration:
 
 ## Write keys and multi-project routing
 
-Before configuring an SDK, get your `<INGEST_URL>` (no trailing slash, such as `https://events.example.com`) and a `<WRITE_KEY>` for your project.
-
-`<instance>-ingest` reads `INGEST_WRITE_KEYS`, a plain-text Worker variable mapping each write key to a `project_id`:
+Get `<INGEST_URL>` (no trailing slash, e.g. `https://events.example.com`) and `<WRITE_KEY>` from `hapsu init` or `hapsu keys list`. `<instance>-ingest` reads `INGEST_WRITE_KEYS`, a plain-text Worker variable mapping each write key to a `project_id`:
 
 ```json
 {
@@ -25,10 +23,10 @@ Before configuring an SDK, get your `<INGEST_URL>` (no trailing slash, such as `
 }
 ```
 
-- **Write keys are not secret.** They ship inside client apps, and anyone with Workers read access on your Cloudflare account can view them (including backend-only keys). The per-key ingest cap, not secrecy, bounds what a leaked key can cost.
-- **Multiple keys per project:** create separate keys per platform (mobile, web, backend) and environment (`app-prod`, `app-staging`) so you can revoke one key without disrupting others.
-- **Not a security boundary:** `project_id` organizes data and scopes GDPR deletions, but any authenticated MCP client can query every project in the instance. See [Privacy, security & retention](./privacy-security-gdpr.md).
-- **No logging of keys:** request bodies strip `writeKey`, `api_key`, `token`, and `$token` before normalization; logs record only a non-secret 32-hex SHA-256 prefix (`key_id`).
+- **Write keys are not secret:** they ship in client apps and anyone with Workers read access on your Cloudflare account can view them (including backend keys). The per-key ingest cap, not secrecy, bounds what a leaked key can cost.
+- **Separate keys per platform and environment:** issue distinct keys for mobile, web, backend, and staging so you can revoke one without disrupting others.
+- **Not a security boundary:** `project_id` organizes data and scopes GDPR deletions, but any authenticated MCP client can query every project in the instance ([Privacy, security & retention](./privacy-security-gdpr.md)).
+- **No key logging:** ingest strips `writeKey`, `api_key`, `token`, and `$token` before normalization; logs record only a non-secret 32-hex SHA-256 prefix (`key_id`).
 
 Manage keys without redeploying (new isolates pick up changes within seconds):
 
@@ -39,37 +37,29 @@ hapsu keys remove <key-or-key-id> --name <instance>   # stop accepting an old ke
 hapsu snippets --name <instance> --key <key_id>       # reprint SDK and MCP snippets for one key
 ```
 
-Run one `hapsu keys` command at a time per instance. When you remove a key, Segment and PostHog SDKs receive `401`, and Mixpanel SDKs receive `200 {"status": 0, "error": "invalid token"}`. For zero-downtime key rotation, see [Credential rotation](./operations.md#3-credential-rotation-runbook).
-
-How each protocol sends its write key:
-
-- **Segment:** HTTP Basic Auth (`Authorization: Basic base64("<WRITE_KEY>:")`) or body `writeKey`.
-- **PostHog:** `Authorization: Bearer <WRITE_KEY>` on Capture v1 routes; body `api_key` on legacy v0 routes.
-- **Mixpanel:** inside each record (`properties.token` on `/track`, `$token` on `/engage` and `/groups`). The first record resolves the project; an unknown first token returns `200 {"status": 0, "error": "invalid token"}` with zero rows stored, and later records in the batch with a different or missing token are quarantined individually.
+Run one `hapsu keys` command at a time per instance. Removed keys return `401` on Segment and PostHog, and `200 {"status": 0, "error": "invalid token"}` on Mixpanel. See [Credential rotation](./operations.md#3-credential-rotation-runbook) for zero-downtime rotation, and [Supported HTTP routes](#supported-http-routes) for how each protocol passes its write key.
 
 ## Verify your integration
 
 After pointing an SDK at `<INGEST_URL>`, check the full path from device to Iceberg:
 
-1. **Stream live ingest logs while exercising your app:**
+1. **Stream live ingest logs** while exercising your app:
    ```bash
    npx wrangler tail <instance>-ingest
    ```
-   Confirm `200` responses and watch for `ingest.quarantine_sample` (shows the exact rejected column/reason with no PII) or `ingest.not_found` (shows a sanitized path such as `/<6 chars>/v1/batch` if your SDK host has an extra prefix).
-2. **Wait ~2 minutes** for Pipelines to roll and commit, then confirm your events appear:
+   Confirm `200` responses and check for `ingest.quarantine_sample` (rejected column/reason, no PII) or `ingest.not_found` (sanitized path if your SDK host has an extra prefix).
+2. **Wait ~2 minutes** for Pipelines to flush, then confirm events appear:
    ```bash
    hapsu tool call list_events '{"days": 1}' --pretty
    ```
-3. **Check property types and fill rates** for key business events:
+3. **Check property types and fill rates** for key events (confirm consistent types, not mixed `string` and `float`):
    ```bash
    hapsu tool call list_property_keys '{"event_name": "Order Completed", "days": 1}' --pretty
    ```
-   Verify each property has one consistent type (not mixed `string` and `float`) and the expected fill rate.
-4. **Confirm zero Pipelines drops:**
+4. **Confirm zero Pipelines drops** (`events 0` and `identity_edges 0` on `Pipeline drops (1h):`):
    ```bash
    hapsu status --name <instance> --hours 1
    ```
-   Confirm the `Pipeline drops (1h):` line reports `events 0 (...)` and `identity_edges 0 (...)`.
 
 <details>
 <summary>Quick <code>curl</code> smoke tests for each protocol</summary>
@@ -132,9 +122,15 @@ Pin your SDKs to the contract-tested versions below.
 | **Mixpanel** | Web | `mixpanel-browser` | recorded with `2.87.0` | Batched and unbatched transports, including `sendBeacon`; no `sent_at` or `session_id`. |
 | **Mixpanel** | Python server | `mixpanel` | `5.x` (tested `5.6.0`) | Bare `api_host` over HTTPS; `alias()` and `import_data()` unsupported. |
 
-- **Web SDK verification coverage:** ordinary journeys for `@segment/analytics-next` (`1.84.4`), `posthog-js` (`1.462.0`), and `mixpanel-browser` (`2.87.0`) were verified via Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact wire requests. Cookieless and no-persistence browser modes were recorded separately on Desktop Chromium only using `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`. Direct browser-to-deployed-Worker E2E and physical mobile browser tests have not been run.
-- **Additional Segment SDKs:** `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` post to `POST /v1/import`, which Hapsu serves as an alias of `POST /v1/batch`. These SDKs are accepted, not verified by live recording.
-- **Standalone Mixpanel native apps:** standalone `mixpanel-swift` and `mixpanel-android` apps are supported under the same contract as Mixpanel React Native native mode.
+- **Additional Segment SDKs:** `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` post to `POST /v1/import` (alias of `POST /v1/batch`; accepted, not verified by live recording).
+- **Standalone Mixpanel native apps:** `mixpanel-swift` and `mixpanel-android` follow the same contract as Mixpanel React Native native mode.
+
+<details>
+<summary>Web SDK verification coverage</summary>
+
+Ordinary journeys for `@segment/analytics-next` (`1.84.4`), `posthog-js` (`1.462.0`), and `mixpanel-browser` (`2.87.0`) were verified via Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact wire requests. Cookieless and no-persistence browser modes were recorded separately on Desktop Chromium only using `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`. Direct browser-to-deployed-Worker E2E and physical mobile browser tests have not been run.
+
+</details>
 
 ---
 
@@ -349,10 +345,10 @@ mixpanel.set_group("company", "acme");
 mixpanel.get_group("company", "acme").set({ tier: "enterprise" });
 ```
 
-- **CORS & replay:** Hapsu echoes `Origin` with credentials allowed (for XHR and `sendBeacon` on `pagehide`). Leave `record_sessions_percent` unset — Hapsu discards `POST /record` unread, but enabling replay still downloads Mixpanel's recorder bundle from Mixpanel's CDN.
-- **Retries and `r1:` IDs:** `mixpanel-browser` resends `sendBeacon` events on the next page load. `/track` carries `$insert_id` and deduplicates normally. Web `/engage` (`people.*`) and `/groups` omit `$insert_id` and `$time`, so Hapsu assigns `time_basis = 'received'` and a fresh random `r1:` `event_id` on every delivery — read latest attributes with `QUALIFY ROW_NUMBER()` rather than counting rows, and note that delayed retries can reorder apparent updates.
-- **Batching:** enabled by default (`batch_requests: true`, 5 s flush interval; first retry ~10 s, exponential backoff ignoring `Retry-After`; halves batches on `413`). Setting `batch_requests: false` disables retries.
-- **No-persistence and exempt consent modes:** `disable_persistence: true` generates a new random `$device:` ID per page load. `consent_mode: 'exempt'` (observed in `mixpanel-browser` 2.87.0 source, not tested against Mixpanel's servers) sends events without an ID before consent (`$mp_web_page_view`, `$mp_click`, `$mp_scroll`, `$mp_page_leave`, with `$mp_exempt: true` and hourly rounded time); Hapsu stores them under `$mp_exempt` with `distinct_id_kind = 'shared'` and a random `r1:` `event_id`. See [Modes that keep no visitor ID](#modes-that-keep-no-visitor-id).
+- **CORS & replay:** Hapsu echoes `Origin` with credentials allowed (for XHR and `sendBeacon`). Leave `record_sessions_percent` unset — Hapsu discards `POST /record` unread, but enabling replay still loads Mixpanel's recorder bundle from Mixpanel's CDN.
+- **Retries and `r1:` IDs:** `mixpanel-browser` resends `sendBeacon` events on the next page load. `/track` carries `$insert_id` and deduplicates normally; web `/engage` (`people.*`) and `/groups` omit `$insert_id` and `$time`, so Hapsu assigns `time_basis = 'received'` and a random `r1:` `event_id` per delivery (query latest attributes with `QUALIFY ROW_NUMBER()`, and note delayed retries can reorder apparent updates).
+- **Batching:** on by default (`batch_requests: true`, 5 s flush, exponential backoff ignoring `Retry-After`, halves on `413`). Setting `batch_requests: false` disables retries.
+- **No-persistence and exempt consent:** `disable_persistence: true` generates a new `$device:` ID per page load; `consent_mode: 'exempt'` stores pre-consent events under shared ID `$mp_exempt` (observed in `mixpanel-browser` 2.87.0 source, not tested against Mixpanel's servers). See [Modes that keep no visitor ID](#modes-that-keep-no-visitor-id).
 
 ### Python (`mixpanel` 5.6.x)
 
@@ -377,12 +373,12 @@ consumer.flush()
 ```
 
 > [!WARNING]
-> **Synchronous `429` blocking in `mixpanel` Python 5.6.x:** on HTTP `429` with `Retry-After` (sent by Hapsu on rate limits and quota limits, up to 60 s), `Consumer` and `BufferedConsumer.flush()` wait out each `Retry-After` across 5 attempts (`retry_limit=4`) before raising `MixpanelException` — up to **~4 minutes** on a quota refusal. Send from a background worker or lower `retry_limit` on request-handling paths.
+> **Synchronous `429` blocking in `mixpanel` Python 5.6.x:** on HTTP `429` with `Retry-After` (up to 60 s on rate/quota limits), `Consumer` and `BufferedConsumer.flush()` sleep through each retry across 5 attempts (`retry_limit=4`) — up to **~4 minutes** before raising `MixpanelException`. Send from a background worker or lower `retry_limit` on request paths.
 
-- **Bare hostname only:** pass `"events.example.com"`, never `"https://events.example.com"`. For local plain `http://` testing against `wrangler dev`, pass `events_url`, `people_url`, and `groups_url` (note that `urllib3` retries mount only on `https://`).
-- **`alias()` never reaches Hapsu:** `mp.alias()` creates an internal default `Consumer()` hardcoded to `api.mixpanel.com`. Emit `$identify` via `mp.track(...)` instead.
-- **`import_data()` is refused:** `POST /import` returns `400 {"status":0,"error":"import_not_supported"}`. Import history with [Migrating from Mixpanel](./migrating-from-mixpanel.md) (`hapsu import mixpanel`).
-- **Where keys live:** `$os`, `$app_version_string`, `$model`, `$current_url`, and `utm_*` move to `context` and promoted columns; keys without a context path (`$browser`, `$carrier`, `$brand`, `$wifi`, `$radio`, `$initial_referrer`, `$referring_domain`) stay in `properties`. Setting `ip=0` on a request disables Geo and IP fallback.
+- **Bare hostname only:** pass `"events.example.com"`, never `"https://events.example.com"`. For local plain `http://` testing against `wrangler dev`, pass `events_url`, `people_url`, and `groups_url` (`urllib3` retries mount only on `https://`).
+- **`alias()` never reaches Hapsu:** `mp.alias()` uses an internal `Consumer()` hardcoded to `api.mixpanel.com`. Emit `$identify` via `mp.track(...)` instead.
+- **`import_data()` is refused:** `POST /import` returns `400 {"status":0,"error":"import_not_supported"}`. Import history with [Migrating from Mixpanel](./migrating-from-mixpanel.md).
+- **Where keys live:** `$os`, `$app_version_string`, `$model`, `$current_url`, and `utm_*` move to `context` and promoted columns; other `$` keys (`$browser`, `$carrier`, `$brand`, `$wifi`, `$radio`, `$initial_referrer`, `$referring_domain`) stay in `properties`. Passing `ip=0` disables Geo and IP fallback.
 
 ---
 
@@ -407,7 +403,7 @@ Webhook sources use a dedicated Worker secret (`INGEST_WEBHOOK_<SOURCE>`) rather
 
 ### Rotation and multiple projects
 
-Worker secrets cannot be read back, so re-running `hapsu webhook add revenuecat` replaces `INGEST_WEBHOOK_REVENUECAT`. For zero-downtime rotation or separate production and sandbox projects, write the full JSON array with Wrangler:
+Worker secrets cannot be read back, so re-running `hapsu webhook add revenuecat` replaces `INGEST_WEBHOOK_REVENUECAT` and breaks deliveries until the new Authorization header is pasted into RevenueCat. For zero-downtime rotation or separate production and sandbox projects, write the full JSON array with Wrangler:
 
 ```bash
 npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest
@@ -420,9 +416,9 @@ npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest
 
 ### Delivery, retries, and actor matching
 
-- **Retries:** RevenueCat treats only HTTP `200` as delivered and retries up to 5 times over ~80 minutes. Longer outages or quota refusals (`429`) require resending manually from the RevenueCat dashboard (safe: `event.id` deduplicates resends).
-- **Analytics only:** Hapsu never calls RevenueCat's API back and must not be used as the system of record for entitlements.
-- **Actor matching:** if your app uses PostHog IDs, set RevenueCat's `$posthogUserId` subscriber attribute. Hapsu uses `$posthogUserId` as `distinct_id` when set and usable (else `app_user_id`), while recording the RevenueCat ID in `user_id` or `anonymous_id`. If the app copies `$posthog_cookieless` (a shared ID) into `$posthogUserId`, Hapsu ignores it and falls back to `app_user_id`. A shared RevenueCat ID never populates `user_id` or `anonymous_id` and creates no identity edge. For trusted revenue SQL, see [RevenueCat queries](./sql-guide.md#revenuecat-subscription-and-revenue-queries).
+- **Retries:** RevenueCat treats only HTTP `200` as delivered and retries up to 5 times over ~80 minutes. Longer outages or `429` quota refusals need a manual resend from the RevenueCat dashboard (safe: `event.id` deduplicates resends).
+- **Analytics only:** Hapsu never calls RevenueCat's API back; do not use it as the system of record for entitlements.
+- **Actor matching:** for PostHog apps, set RevenueCat's `$posthogUserId` subscriber attribute. Hapsu uses it as `distinct_id` when usable (ignoring shared IDs like `$posthog_cookieless` and falling back to `app_user_id`), while storing the RevenueCat ID in `user_id` or `anonymous_id` (shared IDs never populate either column or create edges). See [RevenueCat queries](./sql-guide.md#revenuecat-subscription-and-revenue-queries).
 
 ---
 
@@ -430,51 +426,54 @@ npx wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest
 
 ### Instrumentation checklist
 
-- **Call `reset()` on logout and account deletion:** without `analytics.reset()` / `posthog.reset()` / `mixpanel.reset()` on a shared device, pre-login events from the next person stay tied to the previous user under `first_edge` identity merging.
-- **Call `identify()` right at signup and login:** links the pre-login anonymous ID to the account ID in `identity_edges` so onboarding funnels stitch cleanly.
-- **Keep property value types consistent:** Basin SQL uses typed JSON getters (`json_get_str`, `json_get_int`, `json_get_float`, `json_get_bool`), and a mismatched getter returns `NULL`. Do not send `amount: "49.99"` on one screen and `amount: 49.99` on another.
-- **Keep IDs valid and secrets out of URL paths:** `distinct_id`, `user_id`, and `anonymous_id` must be non-blank and `<= 200` characters (longer IDs are quarantined, never truncated). Never put tokens in URL path segments (`/reset/<token>`); `PRIVACY_STRIP_URL_QUERY=true` strips query strings and fragments, not path segments.
-- **Stop sending events for erased users:** `hapsu-ingest` is stateless and keeps no blocklist; stop sending for a user when you queue a GDPR deletion.
-- **Use a Custom Domain in production:** pointing mobile and web SDKs at `https://events.example.com` lets you switch instances without shipping a new app release and improves first-party browser reliability.
+- **Call `reset()` on logout and account deletion:** without `reset()`, the next person on a shared device inherits the previous account under `first_edge` identity merging.
+- **Call `identify()` at signup and login:** writes the anonymous-to-account edge in `identity_edges` so onboarding funnels stitch cleanly.
+- **Keep property value types consistent:** Basin SQL uses typed getters (`json_get_str`, `json_get_int`, `json_get_float`, `json_get_bool`), and a type mismatch returns `NULL`. Never mix `amount: "49.99"` and `amount: 49.99`.
+- **Keep IDs valid and secrets out of URL paths:** `distinct_id`, `user_id`, and `anonymous_id` must be non-blank and `<= 200` characters (longer IDs are quarantined, never truncated). Never put tokens in URL paths (`/reset/<token>`); `PRIVACY_STRIP_URL_QUERY=true` strips only query strings and fragments.
+- **Stop sending events for erased users:** `hapsu-ingest` is stateless and keeps no blocklist; stop sending when you queue a GDPR deletion.
+- **Use a Custom Domain in production:** pointing SDKs at `https://events.example.com` lets you switch instances without shipping a new app release and improves first-party browser reliability.
 
 ### Client vs server sender classification
 
-Hapsu classifies each event as a client, server, or unknown sender to decide whether to attach Cloudflare geolocation (`country_code`, `context.hapsu.geo.*`) and device metadata:
+Hapsu classifies each event to decide whether to attach Cloudflare geolocation (`country_code`, `context.hapsu.geo.*`) and device metadata (custom runtime allowlist overrides are not supported):
 
-- **Known server SDKs** (`analytics-python`, `analytics-node`, `posthog-python`, `posthog-node`, Mixpanel `mp_lib` `python`/`node`/`ruby`/`jdk`/`go`/`php`): always stored with `platform = 'server'`, `country_code = NULL`, and `NULL` device columns — even if the payload contains OS or device fields — so cloud datacenter locations never pollute country metrics.
-  - Segment server events with both `userId` and `anonymousId`, and Mixpanel server non-identify/non-alias events with both `$device_id` and `$user_id`, emit an `observed` edge into `identity_edges`.
-- **Known client SDKs:** receive Cloudflare Geo (unless PostHog `$geoip_disable: true` or Mixpanel `ip=0`). Mixpanel `/engage` and `/groups` have no sender marker and always store `platform = 'unknown'`, `sdk_name = NULL`, and no Geo.
-- **Segment `analytics-kotlin`:** treated as a client SDK (`platform = 'android'`, with Geo) only when `context.os.name` is Android; otherwise treated as `unknown` (no Geo, no `observed` edges).
-- **Unlisted SDKs:** never inferred as server SDKs, and HTTP `User-Agent` is never used for classification. Hapsu infers a client sender **only** when a Segment or PostHog payload proves a mobile device (iOS/iPadOS/Android OS plus a non-empty device model or device ID, and not `$geoip_disable: true`), stamping `context.hapsu.sender_inferred = true`. All other unlisted payloads stay `unknown` (no Geo).
-- **Monitoring:** MCP `get_status` reports retained and 7-day counts (with warnings when non-zero) for both `sender_inferred` rows and unlisted `sdk_name` values. Custom runtime allowlist overrides are not supported so ingest, MCP, and imports stay consistent.
+| Sender | Stored `platform` | Cloudflare Geo | Notes |
+|---|---|---|---|
+| **Known server SDKs** (`analytics-python`/`node`, `posthog-python`/`node`, Mixpanel `mp_lib` `python`/`node`/`ruby`/`jdk`/`go`/`php`) | `server` | Never (device columns also `NULL`) | Prevents datacenter pollution; emits `observed` edges when both account and anonymous/device IDs are present (Segment `userId`+`anonymousId`; Mixpanel non-identify/non-alias `$device_id`+`$user_id`). |
+| **Known client SDKs** | Client platform | Yes (unless PostHog `$geoip_disable: true` or Mixpanel `ip=0`) | Mixpanel `/engage` and `/groups` lack a sender marker → `unknown`, `sdk_name = NULL`, no Geo. |
+| **Segment `analytics-kotlin`** | `android` or `unknown` | Only when `context.os.name` is Android (case-insensitive) | On JVM servers or without Android OS → `unknown`, no Geo, no `observed` edges. |
+| **Unlisted SDKs** | Inferred mobile or `unknown` | Only when a Segment/PostHog payload proves mobile (iOS/iPadOS/Android OS + non-empty device model or ID, not `$geoip_disable: true`) | Never inferred as server; HTTP `User-Agent` is never used. Inferred rows stamp `context.hapsu.sender_inferred = true`; all others stay `unknown` (no Geo). |
+
+MCP `get_status` reports retained and 7-day counts (with warnings when non-zero) for `sender_inferred` rows and unlisted `sdk_name` values.
 
 ### Modes that keep no visitor ID
 
-Browser SDKs can run without persistent storage (recorded on Desktop Chromium with `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`). Hapsu handles the two patterns differently:
+Browser SDKs running without persistent storage fall into two patterns (recorded on Desktop Chromium with `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`):
 
-1. **Memory-only random IDs (new ID per page load):** `posthog-js` `persistence: 'memory'`, Segment `disableClientPersistence: true`, and Mixpanel `disable_persistence: true` send a fresh random ID on each page load. Because nothing in the payload marks persistence as disabled, Hapsu stores them as ordinary `anonymous` IDs — unique-visitor counts approach page views, and multi-page visits cannot be linked.
-2. **One ID shared by every visitor (`distinct_id_kind = 'shared'`):**
-   - `posthog-js` `cookieless_mode: "always"` (or `"on_reject"` after `opt_out_capturing()`) sends `$posthog_cookieless` for every visitor. Hapsu does not compute PostHog's server-side daily visitor hash. (With `"on_reject"`, nothing is sent until opt-in or opt-out; after `opt_in_capturing()`, events use a normal random ID.)
-   - `mixpanel-browser` `consent_mode: 'exempt'` sends pre-consent events with no ID and `$mp_exempt: true`; Hapsu stores them under `$mp_exempt` with `distinct_id_kind = 'shared'` and a random `r1:` `event_id`. Events after `opt_in_tracking()` use normal IDs.
+1. **Memory-only random IDs:** `posthog-js` `persistence: 'memory'`, Segment `disableClientPersistence: true`, and Mixpanel `disable_persistence: true` send a fresh random ID per page load. Stored as ordinary `anonymous` IDs — unique-visitor counts approach page views and multi-page visits cannot be linked.
+2. **Shared visitor ID (`distinct_id_kind = 'shared'`):**
+   - `posthog-js` `cookieless_mode: "always"` (or `"on_reject"` after `opt_out_capturing()`) sends `$posthog_cookieless`; Hapsu does not compute PostHog's daily visitor hash (`"on_reject"` sends nothing until opt-in/opt-out; after `opt_in_capturing()`, events use a normal ID).
+   - `mixpanel-browser` `consent_mode: 'exempt'` sends pre-consent events (`$mp_web_page_view`, `$mp_click`, `$mp_scroll`, `$mp_page_leave`, with `$mp_exempt: true` and hourly rounded time) without an ID; Hapsu stores them under `$mp_exempt` with a random `r1:` `event_id` (events after `opt_in_tracking()` use normal IDs).
 
 **How `shared` rows behave:**
 
-- **Queries:** counted as events (page views, clicks), but excluded from unique users, funnels, retention, and sessions. `metric_timeseries` (`active_users`) and `funnel` leave them out and report the count in `data.shared_events_excluded`. `get_user_timeline` refuses a shared ID; `resolve_identity` links it to no one.
-- **Identity edges:** Hapsu never links a shared ID to an account. A `$identify` or `$create_alias` carrying a shared ID writes no edge and leaves `anonymous_id` `NULL` (the user's own later events store normally).
-- **GDPR:** individual user erasures never delete `shared` rows, and `hapsu queue-delete-user` refuses a shared ID.
-- **Query filter:** in custom SQL, filter both `distinct_id_kind IN ('user', 'anonymous', 'unknown')` and `distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')` (also covers rows stored by early prereleases before the `shared` kind existed).
+- **Queries:** counted as events, excluded from unique users, funnels, retention, and sessions (`metric_timeseries` and `funnel` report `data.shared_events_excluded`; `get_user_timeline` refuses a shared ID; `resolve_identity` links it to no one).
+- **Identity edges & GDPR:** never linked to an account (`$identify`/`$create_alias` with a shared ID writes no edge and leaves `anonymous_id` `NULL`), never deleted by per-user GDPR erasures, and refused by `hapsu queue-delete-user`.
+- **Custom SQL filter:** filter both `distinct_id_kind IN ('user', 'anonymous', 'unknown')` and `distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')` (also covers rows stored by early prereleases).
 
 ### Supported HTTP routes
 
 #### Ingestion routes (authenticated, rate-limited, quota-enforced)
 
-| Protocol | Routes | Success response |
-|---|---|---|
-| Segment | `POST /v1/b`, `/v1/batch`, `/v1/import`, `/v1/track`, `/v1/identify`, `/v1/screen`, `/v1/page`, `/v1/group`, `/v1/alias`, and `/v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | `200 {"success": true}` |
-| PostHog (v0) | `POST /batch`, `/i/v0/ai/batch`, `/capture`, `/e` (with or without trailing `/`; detects headerless gzip) | `200 {"status": 1}` |
-| PostHog (Capture v1) | `POST /i/v1/analytics/events`, `/i/v1/ai/events` (optional trailing `/`, `Bearer` auth, optional gzip) | `200 {"results": {}}` |
-| Mixpanel | `POST /track`, `/engage`, `/groups` (optional trailing `/`; JSON or form `data=`, optional gzip) | `200 {"status": 1, "error": null}` (`verbose=1`) or `200 1` |
-| RevenueCat | `POST /webhooks/revenuecat` (`INGEST_WEBHOOK_REVENUECAT` + optional HMAC; uncompressed JSON) | `200 {"ok": true}` |
+| Protocol | Routes | Write-key auth | Success response |
+|---|---|---|---|
+| Segment | `POST /v1/b`, `/v1/batch`, `/v1/import`, `/v1/track`, `/v1/identify`, `/v1/screen`, `/v1/page`, `/v1/group`, `/v1/alias`, and `/v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | HTTP Basic (`<WRITE_KEY>:`) or body `writeKey` | `200 {"success": true}` |
+| PostHog (v0) | `POST /batch`, `/i/v0/ai/batch`, `/capture`, `/e` (optional trailing `/`; detects headerless gzip) | Body `api_key` | `200 {"status": 1}` |
+| PostHog (Capture v1) | `POST /i/v1/analytics/events`, `/i/v1/ai/events` (optional trailing `/`, optional gzip) | `Authorization: Bearer <WRITE_KEY>` | `200 {"results": {}}` |
+| Mixpanel | `POST /track`, `/engage`, `/groups` (optional trailing `/`; JSON or form `data=`, optional gzip) | Per-record `properties.token` (`/track`) or `$token` (`/engage`, `/groups`) | `200 {"status": 1, "error": null}` (`verbose=1`) or `200 1` |
+| RevenueCat | `POST /webhooks/revenuecat` (uncompressed JSON) | `INGEST_WEBHOOK_REVENUECAT` Bearer + optional HMAC | `200 {"ok": true}` |
+
+On Mixpanel batches, the first record resolves the project: an unknown first token returns `200 {"status": 0, "error": "invalid token"}` with zero rows stored, and later records with a missing or different token are quarantined individually.
 
 <details>
 <summary>Auxiliary routes (fixed responses, no body read, no quota consumed)</summary>
