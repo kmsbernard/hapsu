@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import pkg from "../package.json" with { type: "json" };
+import { dataTokenTemplateUrl } from "../src/cf/blockers.ts";
 import { formatBytes, quotaObjectName } from "../src/cf/init.ts";
 import { parseJsonc } from "../src/cf/jsonc.ts";
 import {
@@ -352,19 +353,19 @@ describe("cf init", () => {
     expect(mcpToken).toMatch(/^[0-9a-f]{64}$/);
     expect(res.stdout).toContain(`Write key   ${writeKey}`);
     expect(res.stdout).toContain(`MCP token   ${mcpToken}`);
-    // The write key can be shown again; the MCP token only in this output (#320). The client
-    // snippets above carry it too, so the note does not say "shown once" (N5).
+    // The write key can be shown again; the MCP token only in this output (#320), and only in
+    // the credentials block: the end screen carries no client snippets.
     expect(res.stdout).toContain(
-      `Write key   ${writeKey}\n              (shown again any time: hapsu keys list --name ${NAME})`,
+      `Write key   ${writeKey}\n              (project: default; shown again any time: hapsu keys list --name ${NAME})`,
     );
     expect(res.stdout).toContain(
       `MCP token   ${mcpToken}\n              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)`,
     );
-    expect(res.stdout.split(mcpToken).length).toBeGreaterThan(2);
+    expect(res.stdout.split(mcpToken).length).toBe(2);
     expect(res.stdout).not.toContain("shown once");
-    expect(res.stdout).toContain(`hapsu mcp-token rotate --name ${NAME}`);
+    expect(res.stdout).toContain(`SDK setup          hapsu snippets --name ${NAME}`);
     expect(res.stdout).not.toContain("Credentials, shown once");
-    expect(res.stdout).toContain(`claude mcp add --transport http hapsu`);
+    expect(res.stdout).not.toContain("claude mcp add");
     // Progress output never shows the credentials, and nothing shows a token or the account.
     expect(res.stderr).not.toContain(writeKey);
     expect(res.stderr).not.toContain(mcpToken);
@@ -605,16 +606,14 @@ describe("cf init", () => {
     );
   });
 
-  it("prints the spend bound and the key's quota object with the credentials", async () => {
+  it("leaves the ingest cap and the key's quota object to hapsu quota show and --json", async () => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, ["init", "--name", NAME]);
     expect(res.code).toBe(0);
     const writeKey = Object.keys(fake.writeKeys(N.worker.ingest))[0] as string;
-    expect(res.stdout).toContain(
-      "Spend bound: 100 GB/day and 12 GB/hour per write key (~$10.00/day per key at most)",
-    );
-    expect(res.stdout).toContain(`${N.worker.ingest}_WriteKeyQuota > Data Studio`);
-    expect(res.stdout).toContain(`object ${quotaObjectName(writeKey)}`);
+    expect(res.stdout).not.toContain("100 GB/day");
+    expect(res.stdout).not.toContain("Data Studio");
+    expect(res.stdout).not.toContain(quotaObjectName(writeKey));
     // The object name is a hash, never the key.
     expect(quotaObjectName(writeKey)).not.toContain(writeKey.slice(3, 12));
   });
@@ -638,8 +637,14 @@ describe("cf init", () => {
     expect(res.code).toBe(2);
     expect(fake.calls).toEqual([]);
     const dry = await cf(fake, ["init", "--name", NAME, "--dry-run", "--quota-hourly", "50MB"]);
-    expect(dry.stdout).toContain("Byte quota (WriteKeyQuota Durable Object");
-    expect(dry.stdout).toContain("100 GB/day and 50 MB/hour per write key");
+    expect(dry.stdout).toContain("Ingest cap (WriteKeyQuota Durable Object");
+    expect(dry.stdout).toContain("100 GB/day, 50 MB/hour per key.\n");
+    expect(dry.stdout).not.toContain("~$");
+    // The --quota-daily help keeps the worst-case figure.
+    const help = await cf(fake, ["init", "--help"]);
+    expect(help.stdout.replace(/\s+/g, " ")).toContain(
+      "--quota-daily <size> Per-write-key ingest cap per UTC day, decompressed (default 100GB, at most ~$10/day per key",
+    );
     expect((await cf(fake, ["status", "--name", NAME, "--quota-daily", "1GB"])).stderr).toContain(
       "--quota-daily does not apply to hapsu status",
     );
@@ -709,6 +714,9 @@ describe("cf init preflight", () => {
     });
     expect(res.code).toBe(1);
     expect(res.stderr).toContain("FAIL HAPSU_DATA_TOKEN is valid");
+    // The fix names both accepted tokens: the pre-filled account token and an R2 Admin token.
+    expect(res.stderr).toContain(dataTokenTemplateUrl());
+    expect(res.stderr).toContain("or to an existing active R2 Admin Read & Write token");
     expect(res.stderr).not.toContain("revoked-data-token-000");
   });
 

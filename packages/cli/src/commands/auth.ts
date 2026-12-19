@@ -19,7 +19,7 @@ import {
   NO_STORED_AUTH_ENV,
   USE_STORED_AUTH_ENV,
 } from "../cf/auth-resolver.ts";
-import type { TokenScope } from "../cf/blockers.ts";
+import { isAccountStateBlocker, type TokenScope } from "../cf/blockers.ts";
 import { emptyConfig } from "../cf/config-store.ts";
 import {
   checkDeployTokenDetailed,
@@ -219,7 +219,7 @@ async function runAuthLogin(
 
     const detailed = await checkDeployTokenDetailed(token, accountId, io.fetch, retry);
     const nonAccountFails = detailed.checks.filter(
-      (c) => !c.ok && c.blocker !== "r2_not_enabled" && c.blocker !== "email_unverified",
+      (c) => !c.ok && !isAccountStateBlocker(c.blocker),
     );
     if (detailed.status !== "active" || nonAccountFails.length > 0) {
       const reasons = nonAccountFails.map((c) => `${c.name} (${c.fix})`).join("; ");
@@ -295,10 +295,7 @@ async function runAuthLogin(
             () => checkDeployTokenDetailed(candidate, resolvedAccount, io.fetch, retry),
             {
               onSuccess: (r) => {
-                const fails = r.checks.filter(
-                  (c) =>
-                    !c.ok && c.blocker !== "r2_not_enabled" && c.blocker !== "email_unverified",
-                );
+                const fails = r.checks.filter((c) => !c.ok && !isAccountStateBlocker(c.blocker));
                 return r.status === "active" && fails.length === 0
                   ? "Deploy token verified"
                   : "Deploy token is invalid or missing required permissions";
@@ -307,7 +304,7 @@ async function runAuthLogin(
             },
           );
           const nonAccountFails = detailed.checks.filter(
-            (c) => !c.ok && c.blocker !== "r2_not_enabled" && c.blocker !== "email_unverified",
+            (c) => !c.ok && !isAccountStateBlocker(c.blocker),
           );
           if (detailed.status === "active" && nonAccountFails.length === 0) {
             return {

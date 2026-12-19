@@ -1,5 +1,5 @@
 /**
- * `hapsu quota show|set` (issue #332): the spend bound of an existing instance, the plain-text
+ * `hapsu quota show|set` (issue #332): the ingest cap of an existing instance, the plain-text
  * variables QUOTA_DAILY_BYTES and QUOTA_HOURLY_BYTES of `<instance>-ingest` (bytes per write key,
  * decompressed; apps/ingest/src/quota/config.ts).
  *
@@ -14,7 +14,7 @@
 import { EXIT_FAILED, EXIT_OK, type Io, Redactor, UsageError } from "../io.ts";
 import { CloudflareApi, type DurableObjectNamespaceInfo, type WorkerBinding } from "./api.ts";
 import type { Tokens } from "./context.ts";
-import { formatBytes } from "./init-args.ts";
+import { formatBytes, worstCaseUsdPerDay } from "./init-args.ts";
 import { QUOTA_CLASS } from "./instance.ts";
 import { extractWorkerMarker, WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import type { InstanceNames } from "./naming.ts";
@@ -139,8 +139,8 @@ async function runShow(o: QuotaOptions, rawIo: Io): Promise<number> {
   }
   rawIo.stdout(
     [
-      `Spend bound of ${o.names.worker.ingest} (per write key, decompressed):`,
-      `  daily   ${describe(loaded.values.daily_bytes)}`,
+      `Ingest cap of ${o.names.worker.ingest} (per write key, decompressed):`,
+      `  daily   ${describe(loaded.values.daily_bytes)}${loaded.values.daily_bytes === null ? "" : ` (at most ~$${worstCaseUsdPerDay(loaded.values.daily_bytes).toFixed(2)}/day per key)`}`,
       `  hourly  ${describe(loaded.values.hourly_bytes)}`,
       "Over it, ingest answers 429 quota_exceeded.",
       ...perKeyLines(o, loaded.namespace),
@@ -243,7 +243,7 @@ async function runSet(o: QuotaOptions, rawIo: Io): Promise<number> {
   rawIo.stdout(
     `${[
       ...head,
-      `Spend bound of ${worker} (per write key, decompressed):`,
+      `Ingest cap of ${worker} (per write key, decompressed):`,
       ...rows.map(
         (r) =>
           `  ${r.label.padEnd(7)} ${r.from === r.to ? `${describe(r.to)} (unchanged)` : `${describe(r.from)} -> ${describe(r.to)}`}`,

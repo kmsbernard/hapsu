@@ -1,5 +1,5 @@
 /**
- * Copy-paste client configuration printed at the end of `hapsu init`, by `hapsu keys add` and by
+ * Copy-paste client configuration printed by `hapsu keys add` and by
  * `hapsu snippets`.
  */
 
@@ -30,7 +30,7 @@ Remove this instance and all its data: hapsu teardown --name ${v.names.instance}
 export function lostMcpTokenNote(names: InstanceNames): string {
   return `Lost the MCP token? Replace it (every client using the old one gets 401 until updated):
   hapsu mcp-token rotate --name ${names.instance}
-  Zero-downtime rotation: https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md#3-credential-rotation-runbook`;
+  Zero-downtime rotation: https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/#3-credential-rotation-runbook`;
 }
 
 /** The MCP client snippets (Claude Code, mcp.json): Bearer token, or an Access Service Token. */

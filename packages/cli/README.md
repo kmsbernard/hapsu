@@ -32,7 +32,7 @@ npm install -g @hapsu/cli
 hapsu init
 ```
 
-`npx @hapsu/cli init` sends one verification event (`hapsu_init_check`) and prints your Ingest URL, MCP URL, one-time Write key and MCP token, and ready-to-paste setup snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor. When you are done testing, run `npx @hapsu/cli teardown --name <instance>` to remove every provisioned Cloudflare resource cleanly.
+`npx @hapsu/cli init` sends verification events (`hapsu_init_check` and `$identify`) and prints your Ingest URL, MCP URL, the next steps (`hapsu snippets --name <instance>` prints ready-to-paste snippets for Segment, PostHog, Mixpanel, Claude Code, and Cursor), then your Write key (shown again any time by `hapsu keys list`) and one-time MCP token. When you are done testing, run `npx @hapsu/cli teardown --name <instance>` to remove every provisioned Cloudflare resource cleanly.
 
 ## Common Commands
 
@@ -103,7 +103,7 @@ Read the full documentation at **[kmsbernard.github.io/hapsu](https://kmsbernard
 - [Connecting SDKs (Segment, PostHog, and Mixpanel) & RevenueCat Webhooks](https://kmsbernard.github.io/hapsu/send/sdks/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sdks.md))
 - [Agent & Analyst SQL Guide](https://kmsbernard.github.io/hapsu/analyze/sql-guide/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sql-guide.md))
 - [Production Operations](https://kmsbernard.github.io/hapsu/operate/operations/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md))
-- [Costs, Spend Bounds & Scaling](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/costs-and-quotas.md))
+- [Costs, Ingest Cap & Scaling](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/costs-and-quotas.md))
 - [Privacy, Security, TTL & GDPR](https://kmsbernard.github.io/hapsu/operate/privacy-security-gdpr/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/privacy-security-gdpr.md))
 - [Migrating from PostHog](https://kmsbernard.github.io/hapsu/operate/migrating-from-posthog/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-posthog.md))
 - [Migrating from Mixpanel](https://kmsbernard.github.io/hapsu/operate/migrating-from-mixpanel/) ([GitHub](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-mixpanel.md))

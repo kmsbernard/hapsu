@@ -12,6 +12,8 @@ import { ApiError, CloudflareApi } from "./api.ts";
 import {
   type Blocker,
   buildPreflightBlocker,
+  isAccountStateBlocker,
+  moveDataTokenLinkOut,
   type TokenScope,
   tokenEditLinks,
 } from "./blockers.ts";
@@ -76,7 +78,9 @@ export function renderBlockerNote(ui: WizardUi, blocker: Blocker, stepPrefix?: s
   const body = [blocker.explanation, "", ...blocker.steps.map((s, i) => `${i + 1}. ${s}`)].join(
     "\n",
   );
-  ui.note(body, heading);
+  const { text, link } = moveDataTokenLinkOut(body);
+  ui.note(text, heading);
+  if (link) ui.link(link);
   if (blocker.displayUrl) {
     ui.link(blocker.displayUrl);
   }
@@ -423,9 +427,15 @@ export async function runAccountPreflightWithRepair(
       { onError: () => "Preflight check failed" },
     );
 
+    // Containers answers a Free account with 401 code 1000 "requires the Workers Paid plan".
+    const containersNeedPaid = evaluated.checks.some(
+      (c) => !c.ok && c.blocker === "workers_paid_required",
+    );
+    // "I already have Workers Paid" dismisses only the subscription advisory, not Containers.
     const hasPaidAdvisory =
-      !dismissedPaidAdvisory &&
-      evaluated.checks.some((c) => c.advisory && c.blocker === "workers_paid_required");
+      containersNeedPaid ||
+      (!dismissedPaidAdvisory &&
+        evaluated.checks.some((c) => c.advisory && c.blocker === "workers_paid_required"));
 
     // In --dry-run mode, never mutate account state; show checks and return immediately.
     if (options.dryRun || (evaluated.ok && !hasPaidAdvisory)) {
@@ -497,7 +507,7 @@ export async function runAccountPreflightWithRepair(
       continue;
     }
 
-    // 2. Deploy token invalid or missing permissions (excluding R2 10042!)
+    // 2. Deploy token invalid or missing permissions (not account state: R2 10042, Paid 1000)
     const tokenFailChecks = evaluated.checks.filter(
       (c) => !c.ok && c.blocker === "deploy_token_invalid",
     );
@@ -624,7 +634,7 @@ export async function runAccountPreflightWithRepair(
         // Verify against the SAME accountId and require zero non-account permission failures before committing!
         const verified = await checkDeployTokenDetailed(candidate, accountId, fetchImpl, retry);
         const nonAccountFails = verified.checks.filter(
-          (c) => !c.ok && c.blocker !== "r2_not_enabled" && c.blocker !== "email_unverified",
+          (c) => !c.ok && !isAccountStateBlocker(c.blocker),
         );
         if (verified.status === "active" && nonAccountFails.length === 0) {
           deployToken = candidate;
@@ -688,6 +698,7 @@ export async function runAccountPreflightWithRepair(
       }
       if (act === "continue") {
         dismissedPaidAdvisory = true;
+        cachedDeployChecks = undefined;
         continue;
       }
       if (act === "browser") {
@@ -700,22 +711,40 @@ export async function runAccountPreflightWithRepair(
             ...(accountName ? { accountName } : {}),
           });
         }
+        let tokenFault = false;
         const waited = await ui.waitForCondition({
           message: "Waiting for Workers Paid subscription...",
-          resolvedMessage: () => "Workers Paid plan detected",
+          resolvedMessage: () =>
+            tokenFault ? "Containers now reports a token problem" : "Workers Paid plan detected",
           probe: async (signal) => {
+            if (containersNeedPaid) {
+              // Wait until the same token reaches Containers, not only until billing shows Paid.
+              const c = await probeSinglePath(
+                deployToken,
+                accountId,
+                "/containers/applications",
+                fetchImpl,
+                retry,
+                signal,
+              );
+              if (c.status === "unknown" && c.rateLimited) return { ok: false, rateLimited: true };
+              // A real permission denial now: stop waiting so preflight offers token repair.
+              tokenFault = c.status === "blocked" && c.blocker === "deploy_token_invalid";
+              return { ok: c.status === "ok" || tokenFault };
+            }
             const p = await probeWorkersPaidPlan(deployToken, accountId, fetchImpl, retry, signal);
             if (p.status === "paid") return { ok: true };
             if (p.status === "unknown" && p.rateLimited) return { ok: false, rateLimited: true };
             return { ok: false };
           },
         });
-        if (waited.kind === "resolved") {
+        if (waited.kind === "resolved" && !tokenFault) {
           upgradedPaidInSession = true;
           markAccountMutated();
           dismissedPaidAdvisory = true;
         }
       }
+      cachedDeployChecks = undefined;
       continue;
     }
 
@@ -1212,6 +1241,7 @@ export async function remediateStepFailure(
 
     if (choice === "swap_deploy" || choice === "swap_data") {
       const kind = choice === "swap_deploy" ? "deploy" : "data";
+      const wasSingle = session.tokens.single;
       const label = kind === "deploy" ? "Cloudflare deploy token" : DATA_TOKEN_ENV;
       const candidate = (
         await ui.password({
@@ -1229,7 +1259,14 @@ export async function remediateStepFailure(
           onError: () => `Verification failed for replacement ${label}`,
         },
       );
-      if (committed.ok) return { kind: "retry" };
+      if (committed.ok) {
+        if (wasSingle && !session.tokens.single) {
+          ui.info(
+            `Separate tokens are now in use: for later or CI runs, omit --single-token and set ${DATA_TOKEN_ENV}.`,
+          );
+        }
+        return { kind: "retry" };
+      }
       ui.error(committed.error);
       const failedChecks = (committed.checks ?? []).filter((c) => !c.ok);
       if (failedChecks.length > 0) {

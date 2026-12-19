@@ -12,8 +12,10 @@ import {
   buildPreflightBlocker,
   classifyProbeError,
   classifyStepFailure,
+  dataTokenTemplateUrl,
   dnsRecordsLinks,
   extractCodesFromText,
+  isAccountStateBlocker,
   tokenEditLinks,
   toRemediationJson,
   zeroTrustLinks,
@@ -70,6 +72,26 @@ describe("Stage 1: blockers & dashboard URLs", () => {
     });
   });
 
+  it("data token fixes name both accepted tokens and label the R2 page link as the R2 Admin option", () => {
+    const invalid = buildPreflightBlocker("data_token_invalid", { accountId: CF_ACCOUNT });
+    const rejected = classifyStepFailure({
+      stepId: "sink_events",
+      stepLabel: "create events sink",
+      output: "catalog token invalid",
+      accountId: CF_ACCOUNT,
+    });
+    expect(rejected.code).toBe("data_token_write_denied");
+    for (const blocker of [invalid, rejected]) {
+      const steps = blocker.steps.join("\n");
+      expect(steps).toContain(dataTokenTemplateUrl());
+      expect(steps).toContain(
+        "Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read",
+      );
+      expect(steps).toMatch(/existing R2 Admin Read & Write token.*R2 > Manage R2 API Tokens/);
+      expect(blocker.displayUrl).toBe("https://dash.cloudflare.com/?to=/:account/r2/api-tokens");
+    }
+  });
+
   it("toRemediationJson never exposes raw accountId or interactive-only prompts", () => {
     const blocker = buildPreflightBlocker("workers_paid_required", {
       accountId: CF_ACCOUNT,
@@ -120,6 +142,34 @@ describe("Stage 1: blockers & dashboard URLs", () => {
         authBlocker: "data_token_invalid",
       }),
     ).toBeUndefined();
+  });
+
+  it("classifies the Free-account Containers 401/1000 as Workers Paid, row by row", () => {
+    const paidText =
+      '1000 {"error":"Unauthorized: You do not have access to Cloudflare Containers. Deploying containers requires the Workers Paid plan. Upgrade your plan at https://dash.cloudflare.com/?to=/:account/workers/plans"}';
+    const rows: [string, number, number[], string, string | undefined][] = [
+      ["/containers/applications", 401, [1000], paidText, "workers_paid_required"],
+      ["/containers/applications", 401, [1000], "1000 Unauthorized", "deploy_token_invalid"],
+      ["/containers/applications", 401, [10000], paidText, "deploy_token_invalid"],
+      ["/containers/applications", 403, [1000], paidText, "deploy_token_invalid"],
+      ["/pipelines/v1/streams?per_page=1", 401, [1000], paidText, "deploy_token_invalid"],
+      [
+        "/r2/buckets?per_page=1",
+        403,
+        [10042],
+        "10042 Please enable R2 through the Cloudflare Dashboard.",
+        "r2_not_enabled",
+      ],
+    ];
+    for (const [probePath, status, codes, message, expected] of rows) {
+      expect(classifyProbeError({ probePath, status, codes, message }), probePath).toBe(expected);
+    }
+    for (const code of ["r2_not_enabled", "email_unverified", "workers_paid_required"] as const) {
+      expect(isAccountStateBlocker(code)).toBe(true);
+    }
+    for (const code of ["deploy_token_invalid", "env_token_missing_perm", undefined] as const) {
+      expect(isAccountStateBlocker(code)).toBe(false);
+    }
   });
 
   it("classifies step failures from full unredacted output across all blocker types", () => {

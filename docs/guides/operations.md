@@ -129,11 +129,11 @@ Native OAuth on the Worker is not supported.
 - `<instance>-jobs` is always private (`workers_dev: false`, `preview_urls: false`).
 - `hapsu upgrade` reads each Worker's remote `workers.dev` state before deploying (failing closed if unreadable) so upgrades never re-enable it.
 
-### Step 4: Tune spend bounds, privacy variables, and write keys
+### Step 4: Tune the ingest cap, privacy variables, and write keys
 
 | Setting | Worker | Recommendation |
 |---|---|---|
-| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key ($10/day worst case at Pipelines' $0.10/GB combined sink + SQL transform rate). Lower for smaller apps with `hapsu quota set --daily <size> --hourly <size> --name <instance>` (no redeploy). See [Costs & quotas](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
+| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | The ingest cap. Default `100GB`/`12GB` per key ($10/day worst case at Pipelines' $0.10/GB combined sink + SQL transform rate). Lower for smaller apps with `hapsu quota set --daily <size> --hourly <size> --name <instance>` (no redeploy). See [Costs & quotas](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
 | `INGEST_WRITE_KEYS` | `<instance>-ingest` | Plain-text variable managed with `hapsu keys add` / `remove`. Create separate keys per platform and environment. See [Write keys](./sdks.md#write-keys-and-multi-project-routing). |
 | `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, `PRIVACY_STRIP_URL_QUERY` | `<instance>-ingest` | Defaults: `false`, `true`, `false`. Must be exact `"true"` or `"false"` (any other value, including empty string, returns `503`). See [Privacy, security & retention](./privacy-security-gdpr.md#ip-address-and-geolocation-policy). |
 | `DEFAULT_PROJECT_ID` | `<instance>-mcp` | Optional default `project_id` for convenience tools. Not a security boundary. |
@@ -313,7 +313,7 @@ No `hapsu` command replaces this token (`hapsu init` and `hapsu upgrade` leave e
 **Before you start:** create the replacement token, keep the old token active until step 8, and export `CLOUDFLARE_API_TOKEN` (the token running the commands) and `CLOUDFLARE_ACCOUNT_ID`.
 
 - **Shared-token instance:** give the new token account permissions for Workers Scripts Write, Workers R2 Storage Write, Workers R2 Data Catalog Write, **Workers R2 SQL Read**, Pipelines Write, Workers Containers Write, Billing Read, and Account Analytics Read. Use it as both `CLOUDFLARE_API_TOKEN` and `<new-data-token>`.
-- **Separate data token:** run the commands with your deploy token (`CLOUDFLARE_API_TOKEN`), and use a new R2 Admin Read & Write token as `<new-data-token>`.
+- **Separate data token:** run the commands with your deploy token (`CLOUDFLARE_API_TOKEN`), and use as `<new-data-token>` a new account API token with Workers R2 Storage Write, Workers R2 Data Catalog Write and **Workers R2 SQL Read** (the page `hapsu init` opens for the data token pre-selects these). An R2 Admin Read & Write token also works.
 
 1. **Update `BASIN_SQL_TOKEN` on `<instance>-mcp`** (skip if a separate `HAPSU_SQL_TOKEN` was set at init):
    ```bash

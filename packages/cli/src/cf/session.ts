@@ -19,7 +19,7 @@
 import type { Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
 import { CloudflareApi } from "./api.ts";
-import type { TokenScope } from "./blockers.ts";
+import { isAccountStateBlocker, type TokenScope } from "./blockers.ts";
 import {
   type Check,
   checkDataToken,
@@ -264,7 +264,7 @@ export class InitSession {
       );
       // Accept a valid deploy token even if account-state blockers (R2 10042, email 10034) exist.
       const nonAccountFails = detailed.checks.filter(
-        (c) => !c.ok && c.blocker !== "r2_not_enabled" && c.blocker !== "email_unverified",
+        (c) => !c.ok && !isAccountStateBlocker(c.blocker),
       );
       if (detailed.status !== "active" || nonAccountFails.length > 0) {
         return {

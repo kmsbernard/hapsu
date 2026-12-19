@@ -2,6 +2,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { InitSession } from "../src/cf/session.ts";
+import { dataTokenTemplateUrl } from "../src/cf/tokens-guide.ts";
 import { CANCEL_ANSWER, CancelledError, createClackUi } from "../src/cf/ui.ts";
 import {
   classifyRawKeyChunk,
@@ -383,7 +384,7 @@ describe("Stage 2: end-to-end Phase 1A -> 1B -> 1C preflight repair", () => {
         "acme-fresh", // second attempt -> succeeds!
         // Phase 1C: R2 is now enabled -> create HAPSU_DATA_TOKEN
         "create",
-        "y", // open R2 API tokens URL (account-targeted!)
+        "y", // open the pre-filled data token URL
         DATA_TOKEN,
         "reuse", // reuse data token as SQL token
         // Phase 2: setup prompts
@@ -399,7 +400,7 @@ describe("Stage 2: end-to-end Phase 1A -> 1B -> 1C preflight repair", () => {
     expect(fake.workers.size).toBe(3);
     expect(opened).toContain(`https://dash.cloudflare.com/${CF_ACCOUNT}/workers/plans`);
     expect(opened).toContain(`https://dash.cloudflare.com/${CF_ACCOUNT}/r2/overview`);
-    expect(opened).toContain(`https://dash.cloudflare.com/${CF_ACCOUNT}/r2/api-tokens`);
+    expect(opened).toContain(dataTokenTemplateUrl());
     expect(res.stdout).toContain("acme-fresh.workers.dev");
     // No raw account ID or token leaked into terminal output.
     for (const secret of [DEPLOY_TOKEN, DATA_TOKEN, CF_ACCOUNT]) {
@@ -659,5 +660,241 @@ describe("Stage 2: end-to-end Phase 1A -> 1B -> 1C preflight repair", () => {
     expect(res.code).toBe(1);
     expect(res.stderr).not.toContain("Nothing was created");
     expect(res.stderr).toContain("account-level changes completed above remain in place");
+  });
+});
+
+describe("Account prerequisites are not token faults (R2 10042, Containers 401/1000 Workers Paid)", () => {
+  type Prereq = "paid" | "r2" | "both";
+  const cases: readonly Prereq[] = ["paid", "r2", "both"];
+
+  function freshAccount(prereq: Prereq): {
+    fake: FakeCloudflare;
+    opened: string[];
+    deps: Partial<CfDeps>;
+  } {
+    const fake = new FakeCloudflare();
+    fake.paidGatesContainers = true;
+    if (prereq !== "r2") fake.workersPaid = false;
+    if (prereq !== "paid") fake.r2Enabled = false;
+    const opened: string[] = [];
+    const deps: Partial<CfDeps> = {
+      openBrowser: async (url) => {
+        opened.push(url);
+        if (url.includes("/workers/plans")) fake.workersPaid = true;
+        if (url.includes("/r2/overview")) fake.r2Enabled = true;
+        return true;
+      },
+    };
+    return { fake, opened, deps };
+  }
+
+  /** Phase 1B answers: Workers Paid is resolved first, then R2. */
+  function prereqAnswers(prereq: Prereq): string[] {
+    return [...(prereq !== "r2" ? ["browser"] : []), ...(prereq !== "paid" ? ["browser"] : [])];
+  }
+
+  function expectAccountSteps(
+    res: { code: number; stdout: string; stderr: string; prompts: string[] },
+    fake: FakeCloudflare,
+    opened: string[],
+    prereq: Prereq,
+  ) {
+    const out = res.stdout + res.stderr;
+    expect(res.code).toBe(0);
+    expect(fake.workers.size).toBe(3);
+    const prompts = res.prompts.join("\n");
+    expect(prompts).not.toContain("Try pasting a different deploy token?");
+    expect(prompts).not.toContain("How would you like to fix the deploy token?");
+    expect(out).not.toContain("Deploy token check failed");
+    expect(out).not.toContain("grant Account > Containers > Edit");
+    if (prereq !== "r2") {
+      expect(opened).toContain(`https://dash.cloudflare.com/${CF_ACCOUNT}/workers/plans`);
+      expect(out).toContain("Workers Paid plan detected");
+      expect(out).toContain("upgrade to Cloudflare Workers Paid");
+    }
+    if (prereq !== "paid") {
+      expect(opened).toContain(`https://dash.cloudflare.com/${CF_ACCOUNT}/r2/overview`);
+      expect(out).toContain("R2 Object Storage enabled");
+    }
+  }
+
+  for (const prereq of cases) {
+    it(`interactive paste: ${prereq} — keeps the pasted token and walks the account steps`, async () => {
+      const { fake, opened, deps } = freshAccount(prereq);
+      const res = await cf(fake, ["init"], {
+        env: {},
+        interactive: true,
+        openedUrls: opened,
+        deps,
+        answers: [
+          "y", // open deploy token URL
+          DEPLOY_TOKEN, // paste deploy token once
+          ...prereqAnswers(prereq),
+          "create",
+          "y", // open R2 API tokens URL
+          DATA_TOKEN,
+          "reuse",
+          "fresh", // label
+          "prod", // project
+          "standard", // quota
+          "y", // confirm deployment
+          CANCEL_ANSWER, // an unexpected extra prompt fails instead of submitting Enter
+        ],
+      });
+      expectAccountSteps(res, fake, opened, prereq);
+    });
+
+    it(`environment token: ${prereq} — walks the account steps instead of the token fix`, async () => {
+      const { fake, opened, deps } = freshAccount(prereq);
+      const res = await cf(
+        fake,
+        [
+          "init",
+          "--label",
+          "envtok",
+          "--project",
+          "p",
+          "--quota-daily",
+          "10GB",
+          "--quota-hourly",
+          "2GB",
+        ],
+        {
+          env: {
+            CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+            HAPSU_DATA_TOKEN: DATA_TOKEN,
+            CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+          },
+          interactive: true,
+          openedUrls: opened,
+          deps,
+          answers: [...prereqAnswers(prereq), "y", CANCEL_ANSWER],
+        },
+      );
+      expectAccountSteps(res, fake, opened, prereq);
+    });
+  }
+
+  it("interactive paste: a real missing permission on a Free account still asks for another token", async () => {
+    const { fake, opened, deps } = freshAccount("paid");
+    fake.deny.add("/pipelines/");
+    const res = await cf(fake, ["init"], {
+      env: {},
+      interactive: true,
+      openedUrls: opened,
+      deps,
+      answers: ["y", DEPLOY_TOKEN, "n", CANCEL_ANSWER],
+    });
+    const out = res.stdout + res.stderr;
+    expect(res.code).not.toBe(0);
+    expect(out).toContain("Deploy token check failed");
+    expect(res.prompts.join("\n")).toContain("Try pasting a different deploy token?");
+    expect(out).toContain("grant Account > Pipelines > Edit");
+    // The Containers line names the plan, not a permission.
+    expect(out).not.toContain("grant Account > Containers > Edit");
+    expect(out).toContain("upgrade to Cloudflare Workers Paid");
+  });
+
+  it("environment token: a real missing permission on a Free account still offers the token fix", async () => {
+    const { fake, opened, deps } = freshAccount("paid");
+    fake.deny.add("/pipelines/");
+    const res = await cf(
+      fake,
+      [
+        "init",
+        "--label",
+        "envtok",
+        "--project",
+        "p",
+        "--quota-daily",
+        "10GB",
+        "--quota-hourly",
+        "2GB",
+      ],
+      {
+        env: {
+          CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+          HAPSU_DATA_TOKEN: DATA_TOKEN,
+          CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+        },
+        interactive: true,
+        openedUrls: opened,
+        deps,
+        answers: ["stop", CANCEL_ANSWER],
+      },
+    );
+    const out = res.stdout + res.stderr;
+    expect(res.code).not.toBe(0);
+    expect(res.prompts.join("\n")).toContain("How would you like to fix the deploy token?");
+    expect(out).toContain("Pipelines");
+    expect(out).not.toContain("grant Account > Containers > Edit");
+    expect(out).not.toMatch(/missing[^\n]*Containers/);
+  });
+  const ENV_INIT = [
+    "init",
+    "--label",
+    "envtok",
+    "--project",
+    "p",
+    "--quota-daily",
+    "10GB",
+    "--quota-hourly",
+    "2GB",
+  ];
+  const ENV_TOKENS = {
+    CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+    HAPSU_DATA_TOKEN: DATA_TOKEN,
+    CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+  };
+  const PAID_MENU = "Workers Paid ($5/mo) was not detected on this account";
+
+  for (const path of ["interactive paste", "environment token"] as const) {
+    it(`${path}: "I already have Workers Paid" re-checks and brings the Paid menu back while Containers still needs Paid`, async () => {
+      const { fake, opened, deps } = freshAccount("paid");
+      const res = await cf(fake, path === "environment token" ? ENV_INIT : ["init"], {
+        env: path === "environment token" ? ENV_TOKENS : {},
+        interactive: true,
+        openedUrls: opened,
+        deps,
+        answers: [
+          ...(path === "interactive paste" ? ["y", DEPLOY_TOKEN] : []),
+          "continue", // I already have Workers Paid — but Containers still says otherwise
+          "stop",
+          CANCEL_ANSWER,
+        ],
+      });
+      const paidMenus = res.prompts.filter((q) => q.includes(PAID_MENU));
+      expect(paidMenus).toHaveLength(2);
+      expect(res.stdout + res.stderr).toContain("Re-checking account prerequisites");
+      expect(res.prompts.join("\n")).not.toContain("Retry preflight checks?");
+      expect(res.code).not.toBe(0);
+      expect(fake.workers.size).toBe(0);
+    });
+  }
+
+  it("environment token: Paid polling stops when Containers turns into a real permission denial", async () => {
+    const { fake, opened } = freshAccount("paid");
+    const res = await cf(fake, ENV_INIT, {
+      env: ENV_TOKENS,
+      interactive: true,
+      openedUrls: opened,
+      deps: {
+        openBrowser: async (url) => {
+          opened.push(url);
+          // The upgrade lands, but the token turns out to lack Containers access.
+          if (url.includes("/workers/plans")) {
+            fake.workersPaid = true;
+            fake.deny.add("/containers/");
+          }
+          return true;
+        },
+      },
+      answers: ["browser", "stop", CANCEL_ANSWER],
+    });
+    const out = res.stdout + res.stderr;
+    expect(out).toContain("Containers now reports a token problem");
+    expect(out).not.toContain("Workers Paid plan detected");
+    expect(res.prompts.join("\n")).toContain("How would you like to fix the deploy token?");
+    expect(res.code).not.toBe(0);
   });
 });

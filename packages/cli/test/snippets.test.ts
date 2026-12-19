@@ -121,7 +121,7 @@ describe("hapsu init credential rotation note", () => {
 
   it("links the operations rotation runbook", () => {
     expect(out).toContain(
-      "https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md#3-credential-rotation-runbook",
+      "https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/#3-credential-rotation-runbook",
     );
     expect(readFileSync(`${REPO}docs/guides/operations.md`, "utf8")).toContain(
       "## 3. Credential Rotation Runbook",
