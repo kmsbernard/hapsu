@@ -31,7 +31,7 @@ In an interactive terminal, `hapsu init` guides you through every step:
 
 1. Checks prerequisites. If Workers Paid, R2, or `workers.dev` is missing, it opens the exact Cloudflare Dashboard page (or registers `workers.dev` via API), waits for activation, and continues.
 2. Opens pre-filled Cloudflare Dashboard links for the required API tokens, reads each pasted token without echo, and verifies permissions read-only before creating anything.
-3. Prompts for an instance label (such as `demo` → `hapsu-demo`) and confirms the plan before provisioning.
+3. Prompts for an instance label (1–18 lowercase letters or digits, such as `demo` → `hapsu-demo`) and confirms the plan before provisioning. Answering No at the confirmation creates nothing; run `hapsu init` again to answer the questions again, or run the CLI command shown in the plan to skip them. If you type the label of a partial instance (one an earlier run left unfinished), it offers to continue that instance, says which steps are already done, and still shows the plan and the confirmation before it changes anything.
 4. Offers to save a freshly pasted deploy token in your OS keychain (macOS Keychain, Windows Credential Manager, or Linux Secret Service) so later commands work without re-exporting tokens. You can decline, and tokens provided through environment variables are never saved by the wizard. Manage stored credentials with `hapsu auth status`, `hapsu auth login`, and `hapsu auth logout`.
 
 `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally. For CI, headless servers, or manual token setup, see [Manual & CI setup](#manual-and-ci-setup).
@@ -48,11 +48,14 @@ In an interactive terminal, `hapsu init` guides you through every step:
 
 ### What `hapsu init` prints
 
+After the deploy is verified, `hapsu init` asks the optional Custom Domain and Cloudflare Access questions (both default to No). It prints the summary and credentials last, so no question follows the one-time MCP token. If you interrupt a deploy with Ctrl+C, it lists what was created so far, with the commands to resume (`hapsu init --name <instance>`) or remove it (`hapsu teardown --name <instance>`). Running `hapsu init --name <instance>` on a finished instance says it is already complete and changes nothing unless you answer Yes to an optional step.
+
 When provisioning finishes, save the output:
 
 - **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
 - **Write key** (`<WRITE_KEY>`, prefixed `hk_...`). Write keys ship in client apps and are not secret; anyone with Workers read access on your account can view them. List them again anytime with `hapsu keys list --name <instance>`.
 - **MCP token** (`<MCP_TOKEN>`). **Shown once only.** Save it in your secret manager immediately. Hapsu keeps no local copy and the Worker cannot read the secret back. If you lose it, issue a replacement with `hapsu mcp-token rotate --name <instance>` (see [Credential rotation](./operations.md#3-credential-rotation-runbook)).
+- **RevenueCat webhook step:** `hapsu webhook add revenuecat --name <instance>` prints the webhook URL and Authorization header to paste into RevenueCat.
 - **Copy-paste snippets** for Segment, PostHog, Mixpanel, `curl`, Claude Code, and Cursor. Reprint them anytime with `hapsu snippets --name <instance>` (pass `--key <key_id>` when the instance has more than one write key; for bearer-auth MCP endpoints the token appears as `<MCP_TOKEN>`, while Access-protected endpoints print Cloudflare Access client ID and secret placeholders instead).
 
 ## Send a test event (optional)

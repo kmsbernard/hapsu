@@ -1556,6 +1556,29 @@ describe("cf teardown", () => {
     expect(fake.inventory()).toEqual(before);
   });
 
+  it("asks again after a wrong name; Enter then cancels and deletes nothing (F8)", async () => {
+    const { fake, foreign } = await initialized(false);
+    const before = fake.inventory();
+    const cancelled = await cf(fake, ["teardown", "--name", NAME], {
+      interactive: true,
+      answers: ["prod", ""],
+    });
+    expect(cancelled.code).toBe(1);
+    expect(cancelled.prompts).toHaveLength(2);
+    expect(cancelled.prompts[1]).toBe(
+      `That is not ${NAME}. Type it exactly, or press Enter to cancel: `,
+    );
+    expect(cancelled.stderr).toContain("Not confirmed: nothing was deleted.");
+    expect(fake.inventory()).toEqual(before);
+
+    const retried = await cf(fake, ["teardown", "--name", NAME], {
+      interactive: true,
+      answers: ["prod", NAME],
+    });
+    expect(retried.code).toBe(0);
+    expect(fake.inventory()).toEqual(foreign);
+  });
+
   it("typing the name deletes a non-disposable instance", async () => {
     const { fake, foreign } = await initialized(false);
     const res = await cf(fake, ["teardown", "--name", NAME], {
@@ -1642,6 +1665,52 @@ describe("cf status", () => {
     ] as string[];
     for (const v of [...secretValues, DEPLOY_TOKEN, DATA_TOKEN])
       expect(res.stdout).not.toContain(v);
+  });
+
+  it("ends with one plain health line and keeps each container on its own row (F9)", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    // A real jobs Worker has three container applications (jobs, import, gdpr).
+    const jobsApp = fake.containerApps[0];
+    if (!jobsApp) throw new Error("no container app");
+    for (const kind of ["import", "gdpr"]) {
+      fake.containerApps.push({
+        ...jobsApp,
+        id: `c-${kind}`,
+        name: `${N.worker.jobs}-${kind}container`,
+      });
+    }
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(res.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "Health: healthy (every resource present; ingest and mcp /healthz HTTP 200)",
+    );
+    const containerRows = res.stdout.split("\n").filter((l) => l.startsWith("container"));
+    expect(containerRows).toHaveLength(3);
+    const tableLines = (res.stdout.split("\n\n")[0] ?? "").split("\n");
+    expect(tableLines.some((l) => l.startsWith("container"))).toBe(true);
+    // Only the catalog row's own long state text can pass 120 columns; no row widens NAME.
+    for (const line of tableLines.filter((l) => !l.startsWith("catalog")))
+      expect(line.length).toBeLessThanOrEqual(120);
+    // JSON keeps one container resource.
+    const json = JSON.parse((await cf(fake, ["status", "--name", NAME, "--json"])).stdout) as {
+      resources: { kind: string }[];
+    };
+    expect(json.resources.filter((r) => r.kind === "container")).toHaveLength(1);
+
+    const down = await run(["status", "--name", NAME], {
+      env: env(),
+      fetch: async (input, init) => {
+        const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (u === `https://${N.worker.ingest}.${SUBDOMAIN}.workers.dev/healthz`)
+          return new Response("down", { status: 500 });
+        return fake.fetch(input, init);
+      },
+      cf: deps(fake),
+    });
+    expect(down.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "Health: not healthy (ingest /healthz HTTP 500)",
+    );
   });
 
   it("shows the deployed version beside the CLI version (#330)", async () => {

@@ -464,7 +464,7 @@ export async function resolveDeployAuth(
     const savedDefault = savedDefaultId ? storedAccounts[savedDefaultId] : undefined;
     const overrideSuffix =
       savedDefaultId && savedDefault
-        ? ` (overrides saved token for ${savedDefault.name ?? formatShortAccountId(savedDefaultId)})`
+        ? ` (overrides saved token for account ${formatShortAccountId(savedDefaultId)})`
         : "";
     io.stderr(`Auth: environment (${envVarName})${overrideSuffix}\n`);
     if (
@@ -473,7 +473,7 @@ export async function resolveDeployAuth(
       !explicitAccountId(opts.accountIdFlag, io.env)
     ) {
       io.stderr(
-        `warning: ${envVarName} resolved to account ${formatShortAccountId(accountId)}, which differs from saved default account ${savedDefault?.name ?? formatShortAccountId(savedDefaultId)}. Unset ${envVarName} or pass --account-id to be explicit.\n`,
+        `warning: ${envVarName} resolved to account ${formatShortAccountId(accountId)}, which differs from saved default account ${formatShortAccountId(savedDefaultId)}. Unset ${envVarName} or pass --account-id to be explicit.\n`,
       );
     }
 

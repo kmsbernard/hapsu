@@ -153,6 +153,8 @@ export async function tool(args: readonly string[], rawIo: Io): Promise<number> 
     engine,
     namespace,
     maxScanBytes,
+    quarantineUnavailableReason:
+      "not available from the CLI (the counters live in the ingest Worker); call get_status through the MCP server to see them",
     now: now ? () => now : () => rawIo.now(),
     ...(flags.project !== undefined ? { defaultProjectId: flags.project } : {}),
   };

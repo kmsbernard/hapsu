@@ -259,7 +259,6 @@ export async function promptCustomDomains(options: {
   readonly ui: WizardUi;
   readonly names: InstanceNames;
   readonly snapshot: Snapshot;
-  readonly alreadyComplete: boolean;
   readonly keepWorkersDev?: boolean;
   readonly onSpinner?: (spin: SpinnerHandle | undefined) => void;
 }): Promise<{ readonly targets: PlannedDomainTarget[]; readonly disableWorkersDev: boolean }> {
@@ -331,7 +330,7 @@ export async function promptCustomDomains(options: {
     const list = pending.map((t) => `${t.app} (${t.hostname})`).join(", ");
     const finish = await ui.confirm({
       message: `Custom Domains are attached (${list}) but workers.dev is still enabled. Verify /healthz and disable workers.dev now?`,
-      initialValue: true,
+      initialValue: false,
     });
     return finish
       ? { targets: pending, disableWorkersDev: true }
@@ -474,7 +473,7 @@ export async function promptCustomDomains(options: {
     const attach = await ui.confirm({
       message:
         "Attach Custom Domains for ingest and MCP? (recommended for production & enables MCP cache)",
-      initialValue: options.alreadyComplete,
+      initialValue: false,
     });
     if (!attach) return { targets: [], disableWorkersDev: false };
   }

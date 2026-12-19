@@ -98,6 +98,22 @@ describe("hapsu tool call", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it("get_status from the CLI says the quarantine counters are not available here (F13)", async () => {
+    const fake = fakeEngine([]);
+    const res = await run(["tool", "call", "get_status", "{}"], {
+      env: ENV,
+      createEngine: fake.createEngine,
+    });
+    const env = JSON.parse(res.stdout) as {
+      data?: { quarantine?: { available: boolean; unavailable_reason?: string } };
+    };
+    expect(env.data?.quarantine).toMatchObject({
+      available: false,
+      unavailable_reason:
+        "not available from the CLI (the counters live in the ingest Worker); call get_status through the MCP server to see them",
+    });
+  });
+
   it("output is the registry's envelope, byte for byte, and deterministic", async () => {
     vi.spyOn(Date, "now").mockReturnValue(1_764_374_400_000);
     const fake = fakeEngine();

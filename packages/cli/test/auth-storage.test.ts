@@ -1012,8 +1012,10 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir },
     });
-    expect(res.stderr).toContain("overrides saved token for Personal");
-    expect(res.stderr).toContain("differs from saved default account Personal");
+    // F11: the saved account's name (Cloudflare's default carries the login email) is not shown.
+    expect(res.stderr).toContain("overrides saved token for account bbbbbb...bbbb");
+    expect(res.stderr).toContain("differs from saved default account bbbbbb...bbbb");
+    expect(res.stderr).not.toContain("Personal");
   });
 
   it("Redactor unit check: scrubs stored values registered after wrap()", () => {
@@ -1027,7 +1029,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     expect(out.join("")).toBe("oops <deploy> leaked");
   });
 
-  it("teardown picker never pre-selects defaultInstance, whereas status picker does", async () => {
+  it("instance picker preselects only the default instance, never for teardown, and Enter on 'Choose' re-asks (F10)", async () => {
     const cf = new FakeCloudflare();
     for (const name of ["hapsu-alpha", "hapsu-prod"]) {
       const n = instanceNames(name);
@@ -1039,61 +1041,95 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     const api = new CloudflareApi(TOKEN, ACCOUNT, cf.fetch);
     const { io } = fakeIo({ interactive: true });
 
-    const seenInitials: Array<string | undefined> = [];
-    const stubUi: WizardUi = {
-      intro() {},
-      outro() {},
-      info() {},
-      step() {},
-      warn() {},
-      error() {},
-      success() {},
-      note() {},
-      link() {},
-      cancel() {},
-      spinner: () => ({ stop() {}, error() {}, cancel() {} }),
-      async waitForCondition() {
-        return { kind: "cancelled" as const };
-      },
-      async text() {
-        return "";
-      },
-      async password() {
-        return "";
-      },
-      async confirm() {
-        return true;
-      },
-      async select<T>(opts: { initialValue?: T; options: readonly { value: T }[] }): Promise<T> {
-        seenInitials.push(opts.initialValue as string | undefined);
-        return (opts.options[0] as { value: T }).value;
-      },
+    type Seen = { initial: string | undefined; first: string; labels: string[] };
+    const stub = (answers: (string | undefined)[]) => {
+      const seen: Seen[] = [];
+      const ui: WizardUi = {
+        intro() {},
+        outro() {},
+        info() {},
+        step() {},
+        warn() {},
+        error() {},
+        success() {},
+        note() {},
+        link() {},
+        cancel() {},
+        spinner: () => ({ stop() {}, error() {}, cancel() {} }),
+        async waitForCondition() {
+          return { kind: "cancelled" as const };
+        },
+        async text() {
+          return "";
+        },
+        async password() {
+          return "";
+        },
+        async confirm() {
+          return true;
+        },
+        async select<T>(opts: {
+          initialValue?: T;
+          options: readonly { value: T; label: string }[];
+        }): Promise<T> {
+          const first = opts.options[0] as { value: T; label: string };
+          seen.push({
+            initial: opts.initialValue as string | undefined,
+            first: first.value as string,
+            labels: opts.options.map((o) => o.label),
+          });
+          // undefined = the user presses Enter on the highlighted row.
+          const answer = answers.shift();
+          return (answer ?? opts.initialValue ?? first.value) as T;
+        },
+      };
+      return { ui, seen };
     };
+    const pick = (
+      command: string,
+      ui: WizardUi,
+      opts: { teardown?: boolean; defaultInstance?: string } = {},
+    ) =>
+      resolveInstance({
+        command,
+        api,
+        eligibility: { kind: "any" },
+        allowNonInteractiveAutoSelect: !opts.teardown,
+        allowDefaultPreselect: !opts.teardown,
+        ...(opts.defaultInstance ? { defaultInstance: opts.defaultInstance } : {}),
+        nonInteractive: false,
+        ui,
+        io,
+      });
 
-    await resolveInstance({
-      command: "hapsu status",
-      api,
-      eligibility: { kind: "any" },
-      allowNonInteractiveAutoSelect: true,
-      allowDefaultPreselect: true,
-      defaultInstance: "hapsu-prod",
-      nonInteractive: false,
-      ui: stubUi,
-      io,
-    });
-    await resolveInstance({
-      command: "hapsu teardown",
-      api,
-      eligibility: { kind: "any" },
-      allowNonInteractiveAutoSelect: false,
-      allowDefaultPreselect: false,
-      defaultInstance: "hapsu-prod",
-      nonInteractive: false,
-      ui: stubUi,
-      io,
-    });
+    // 1. The default (last set up from this machine) is a candidate: first and preselected.
+    const withDefault = stub([undefined]);
+    const a = await pick("hapsu snippets", withDefault.ui, { defaultInstance: "hapsu-prod" });
+    expect(a.name).toBe("hapsu-prod");
+    expect(withDefault.seen).toEqual([
+      { initial: "hapsu-prod", first: "hapsu-prod", labels: ["hapsu-prod", "hapsu-alpha"] },
+    ]);
 
-    expect(seenInitials).toEqual(["hapsu-prod", undefined]);
+    // 2. No default: the first row is "Choose an instance"; Enter on it asks again.
+    const noDefault = stub([undefined, "hapsu-alpha"]);
+    const b = await pick("hapsu snippets", noDefault.ui);
+    expect(b.name).toBe("hapsu-alpha");
+    expect(noDefault.seen).toHaveLength(2);
+    for (const seen of noDefault.seen) {
+      expect(seen.initial).toBeUndefined();
+      expect(seen.first).toBe("");
+      expect(seen.labels[0]).toBe("Choose an instance (arrow keys, then Enter)");
+    }
+
+    // 3. Teardown never preselects, even with a default; Enter on "Choose" asks again.
+    const teardown = stub([undefined, undefined, "hapsu-prod"]);
+    const c = await pick("hapsu teardown", teardown.ui, {
+      teardown: true,
+      defaultInstance: "hapsu-prod",
+    });
+    expect(c.name).toBe("hapsu-prod");
+    expect(teardown.seen).toHaveLength(3);
+    expect(teardown.seen.every((x) => x.initial === undefined && x.first === "")).toBe(true);
   });
 
   it("teardown removes deleted instance from config.json defaultInstance", async () => {

@@ -206,6 +206,8 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
   // Pre-deploy wizard phase: track whether account-level state changed (Paid/R2/workers.dev)
   // so cancellation copy never falsely claims "Nothing was created."
   let mutatedAccount = false;
+  // True when this run continues an existing instance (`--name`, or the label of a partial one).
+  let resuming = input.nameFlag !== undefined;
   let prepared: {
     readonly tokens: Tokens;
     readonly accountId: string;
@@ -473,15 +475,15 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         if (first) {
           ui.info(
             `Note: found ${partials.length} partial instance${partials.length === 1 ? "" : "s"} in this account (${partials.map((p) => p.name).join(", ")}). ` +
-              `To resume or remove instead of creating a new one: \`hapsu init --name ${first.name}\` or \`hapsu teardown --name ${first.name}\`.`,
+              `To resume it, type its label below or run \`hapsu init --name ${first.name}\`; to remove it: \`hapsu teardown --name ${first.name}\`.`,
           );
         }
       }
       for (;;) {
         const answeredLabel = await ui.text({
           message: input.disposable
-            ? "Disposable instance tag (generates hapsu-<tag><6chars>)"
-            : "Instance label (creates hapsu-<label>, e.g. prod or demo)",
+            ? "Disposable instance tag: 1-12 lowercase letters or digits (generates hapsu-<tag><6chars>)"
+            : "Instance label: 1-18 lowercase letters or digits, no hyphen or underscore (creates hapsu-<label>, e.g. prod)",
           placeholder: input.disposable ? "e2e" : "prod",
           validate: (v) => validateLabel(v, input.disposable === true),
         });
@@ -500,6 +502,22 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
             onError: () => `Failed to inspect ${probeNames.instance}`,
           },
         );
+        if (
+          existing(probeSnapshot, probeNames).length > 0 &&
+          !isComplete(probeSnapshot, probeNames.instance)
+        ) {
+          // The user typed the label of a partial instance (the note above names it): offer to
+          // continue it as `init --name` would. The plan and the Proceed question still follow.
+          const resume = await ui.confirm({
+            message: `${probeNames.instance} is a partial instance in this account. Continue setting it up?`,
+            initialValue: true,
+          });
+          if (!resume) continue;
+          resuming = true;
+          instanceName = checkedName;
+          snapshot = probeSnapshot;
+          break;
+        }
         if (existing(probeSnapshot, probeNames).length > 0) {
           ui.warn(
             `Label "${selectedLabel}" is taken (${probeNames.instance} already exists). ` +
@@ -531,7 +549,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
 
     const foundResources = existing(snapshot, names);
     if (foundResources.length > 0) {
-      if (input.nameFlag === undefined) {
+      if (!resuming) {
         const label = names.instance.slice("hapsu-".length);
         ui.error(
           `The label "${label}" is taken (${names.instance} already exists). ` +
@@ -556,6 +574,14 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
             : "Setup stopped. Nothing was created.",
         );
         return EXIT_FAILED;
+      }
+      // A resumed run says so, and what is already done, before any question.
+      if (!isComplete(snapshot, names.instance)) {
+        const allSteps = steps(names).filter((s) => s.kind !== "verify");
+        const done = allSteps.filter((s) => s.done(snapshot));
+        ui.info(
+          `Continuing ${names.instance}: ${done.length} of ${allSteps.length} setup steps already done${done.length > 0 ? ` (${done.map((s) => s.label).join(", ")})` : ""}.`,
+        );
       }
     }
 
@@ -628,6 +654,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     // If the instance is already complete (and not dry-run), skip prompts and delegate to runInit
     // so "already complete" handling and post-deploy steps (Custom Domains, Cloudflare Access) live in one place.
     if (isComplete(snapshot, names.instance) && !input.dryRun) {
+      ui.success(`${names.instance} is already complete; nothing will be redeployed.`);
       prepared = {
         tokens,
         accountId,
@@ -682,10 +709,8 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
           };
 
       const reproduceCommand = buildInitCommand({
-        ...(input.nameFlag !== undefined ? { instanceName: names.instance } : {}),
-        ...(input.nameFlag === undefined && selectedLabel !== undefined
-          ? { label: selectedLabel }
-          : {}),
+        ...(resuming ? { instanceName: names.instance } : {}),
+        ...(!resuming && selectedLabel !== undefined ? { label: selectedLabel } : {}),
         ...(input.disposable ? { disposable: true } : {}),
         project,
         quota,
@@ -716,10 +741,9 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         notes.push("Set CLOUDFLARE_ACCOUNT_ID first (multiple accounts are visible to your token)");
       }
       const reproduce = {
-        label:
-          input.nameFlag !== undefined
-            ? "Run non-interactively (CI / agents)"
-            : "Create another instance non-interactively (CI / agents)",
+        label: resuming
+          ? "Run non-interactively (CI / agents)"
+          : "Create another instance non-interactively (CI / agents)",
         command: reproduceCommand,
         ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
       };
@@ -754,7 +778,9 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
           initialValue: true,
         });
         if (!proceed) {
-          ui.cancel("Setup cancelled. Nothing was created.");
+          ui.cancel(
+            "Setup cancelled. Nothing was created. Run `hapsu init` again to answer the questions again, or run the CLI command above to skip them.",
+          );
           return EXIT_FAILED;
         }
       }
@@ -820,7 +846,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
       ...(input.repoFlag !== undefined ? { repoFlag: input.repoFlag } : {}),
       ...(input.disposable ? { disposable: true } : {}),
-      requireFresh: input.nameFlag === undefined,
+      requireFresh: !resuming,
     },
     rawIo,
   );

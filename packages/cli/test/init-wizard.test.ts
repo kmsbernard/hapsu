@@ -302,6 +302,44 @@ describe("guided cf init helpers", () => {
     }
   });
 
+  it("Ctrl+C mid-deploy delivered twice (npx forwards it) still lists what exists and how to resume or remove it (F3)", async () => {
+    const fake = new FakeCloudflare();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const baseWrangler = fake.wrangler();
+    let sent = false;
+    let listenersDuringNote = -1;
+    try {
+      const res = await cf(fake, ["init", "--name", NAME], {
+        interactive: true,
+        answers: ["", "standard", "y"],
+        deps: {
+          wrangler: () => ({
+            display: baseWrangler.display,
+            async run(args, opts) {
+              if (args[0] === "deploy" && !sent) {
+                sent = true;
+                process.emit("SIGINT"); // from the terminal
+                listenersDuringNote = process.listenerCount("SIGINT");
+                process.emit("SIGINT"); // forwarded by npm: ignored, never the default action
+              }
+              return baseWrangler.run(args, opts);
+            },
+          }),
+        },
+      });
+      expect(exitSpy).toHaveBeenCalledTimes(1);
+      expect(exitSpy).toHaveBeenCalledWith(130);
+      // A listener stays installed, so a second SIGINT cannot fall back to Node's default kill.
+      expect(listenersDuringNote).toBeGreaterThan(0);
+      expect(res.stderr).toMatch(/Created so far \(\d+\):\n {2}/);
+      expect(res.stderr).toContain(`bucket      ${NAME}`);
+      expect(res.stderr).toContain(`Resume:    hapsu init --name ${NAME}`);
+      expect(res.stderr).toContain(`Tear down: hapsu teardown --name ${NAME}`);
+    } finally {
+      exitSpy.mockRestore();
+    }
+  });
+
   it("createClackUi handles real PassThrough text, select, confirm, and Ctrl+C cancel", async () => {
     const runClack = async (
       keys: string[],
@@ -477,14 +515,86 @@ describe("guided cf init (interactive terminal)", () => {
     const fake = new FakeCloudflare();
     fake.buckets.set("hapsu-taken", new Set());
     fake.seedBucketMarker("hapsu-taken", "hapsu-taken", false);
+    // hapsu-taken is partial (bucket only): declining to continue it asks for another label.
     const res = await cf(fake, ["init"], {
       interactive: true,
-      answers: ["taken", "fresh", "", "", "y"],
+      answers: ["taken", "n", "fresh", "", "", "y"],
     });
     expect(res.code).toBe(0);
-    expect(res.stderr).toContain('Label "taken" is taken');
-    expect(res.stderr).toContain("hapsu init --name hapsu-taken");
+    expect(res.prompts[1]).toContain(
+      "hapsu-taken is a partial instance in this account. Continue setting it up?",
+    );
     expect(res.stdout).toContain("Hapsu instance hapsu-fresh is ready");
+    expect(fake.calls.some((c) => String(c.config?.name).startsWith("hapsu-taken-"))).toBe(false);
+  });
+
+  it("states the label rule in the label prompt before anything is typed (F1)", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init"], {
+      interactive: true,
+      answers: ["demo", "app", "standard", "n"],
+    });
+    expect(res.prompts[0]).toContain(
+      "Instance label: 1-18 lowercase letters or digits, no hyphen or underscore (creates hapsu-<label>, e.g. prod)",
+    );
+  });
+
+  it("offers to continue a partial instance whose label is typed, still behind Proceed (F4/F5)", async () => {
+    const partial = () => {
+      const fake = new FakeCloudflare();
+      fake.buckets.set("hapsu-half", new Set());
+      fake.seedBucketMarker("hapsu-half", "hapsu-half", false);
+      return fake;
+    };
+    // Yes to "Continue?" then No at Proceed: nothing is deployed or created.
+    const declinedFake = partial();
+    const before = declinedFake.inventory();
+    const declined = await cf(declinedFake, ["init"], {
+      interactive: true,
+      answers: ["half", "y", "app", "standard", "n"],
+    });
+    expect(declined.code).toBe(1);
+    expect(declined.stderr).toContain(
+      "found 1 partial instance in this account (hapsu-half). To resume it, type its label below",
+    );
+    expect(declined.prompts.slice(0, 3)).toEqual([
+      expect.stringContaining("Instance label"),
+      expect.stringContaining(
+        "hapsu-half is a partial instance in this account. Continue setting it up?",
+      ),
+      expect.stringContaining("Initial project_id"),
+    ]);
+    const continuing = declined.stderr.indexOf("Continuing hapsu-half: 2 of ");
+    expect(continuing).toBeGreaterThan(-1);
+    expect(declined.stderr).toContain("already done (create R2 bucket, write bucket marker)");
+    const t = declined.transcript;
+    expect(t.indexOf("Continuing hapsu-half")).toBeLessThan(t.indexOf("? Initial project_id"));
+    expect(declined.prompts.at(-1)).toContain("Proceed with deployment?");
+    expect(declinedFake.inventory()).toEqual(before);
+    expect(declinedFake.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+
+    // Yes at Proceed continues hapsu-half like `init --name hapsu-half`.
+    const fake = partial();
+    const res = await cf(fake, ["init"], {
+      interactive: true,
+      answers: ["half", "y", "app", "standard", "y"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain("hapsu init --name hapsu-half");
+    expect(res.stdout).toContain("Hapsu instance hapsu-half is ready");
+  });
+
+  it("refuses to continue a typed partial label whose marker names another instance", async () => {
+    const fake = new FakeCloudflare();
+    fake.buckets.set("hapsu-half", new Set());
+    fake.seedBucketMarker("hapsu-half", "hapsu-other", false);
+    const res = await cf(fake, ["init"], {
+      interactive: true,
+      answers: ["half", "y"],
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("Refusing to continue hapsu-half");
+    expect(fake.calls.some((c) => c.args[0] === "deploy")).toBe(false);
   });
 
   it("applies custom label, project, and custom quotas and re-prompts on invalid input", async () => {
@@ -600,7 +710,13 @@ describe("guided cf init (interactive terminal)", () => {
       answers: ["demo", "app", "standard", "n"],
     });
     expect(declined.code).toBe(1);
-    expect(declined.stderr).toContain("Setup cancelled. Nothing was created.");
+    // F2: no back-navigation; the No path says the questions are asked again.
+    expect(declined.stderr).toContain(
+      "Setup cancelled. Nothing was created. Run `hapsu init` again to answer the questions again, or run the CLI command above to skip them.",
+    );
+    // The command the clause points to is in the plan shown right before the last question.
+    expect(declined.stderr).toContain("CLI command  hapsu init --label demo --project app");
+    expect(declined.prompts.at(-1)).toContain("Proceed with deployment?");
     expect(declinedFake.inventory()).toEqual([]);
 
     const ctrlCFake = new FakeCloudflare();

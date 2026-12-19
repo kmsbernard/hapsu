@@ -41,6 +41,7 @@ import {
   openUrlInBrowser,
   resolveAccount,
 } from "../cf/context.ts";
+import { selectInstance } from "../cf/discovery.ts";
 import { isNonInteractiveInit, shellQuote } from "../cf/init-args.ts";
 import { extractWorkerMarker, WORKER_MARKER_VAR, workerMarkerProblem } from "../cf/marker.ts";
 import { checkInstanceName, INSTANCE_RE, type InstanceNames, instanceNames } from "../cf/naming.ts";
@@ -1219,10 +1220,11 @@ async function runImport(
           "no Hapsu instances found in this Cloudflare account — run `npx @hapsu/cli init` first",
         );
       } else if (ui) {
-        instanceName = await ui.select({
-          message: "Select Hapsu instance",
-          options: discoveredInstances.map((inst) => ({ value: inst, label: inst })),
-        });
+        instanceName = await selectInstance(
+          ui,
+          "Select Hapsu instance",
+          discoveredInstances.map((inst) => ({ value: inst, label: inst })),
+        );
       } else {
         const msg = `multiple Hapsu instances found (${discoveredInstances.join(", ")}); specify one with --name <instance>`;
         if (json) {
