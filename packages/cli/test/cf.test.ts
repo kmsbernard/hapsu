@@ -2192,6 +2192,31 @@ describe("cf upgrade", () => {
     },
   );
 
+  it("keeps a HAPSU_IMPORT_SOURCES Secret that /secrets lists but /settings omits", async () => {
+    const fake = await installed();
+    const jobs = fake.workers.get(N.worker.jobs);
+    if (!jobs) throw new Error("missing jobs Worker");
+    delete (jobs.config.vars as Record<string, string>).HAPSU_IMPORT_SOURCES;
+    jobs.secrets.HAPSU_IMPORT_SOURCES = "operator-secret";
+    const settingsPath = `/workers/scripts/${N.worker.jobs}/settings`;
+    const result = await cf(fake, [...args, "--only", "jobs"], {
+      deps: { dockerAvailable: async () => true },
+      fetch: async (input, init) => {
+        const res = await fake.fetch(input, init);
+        if (!new URL(String(input)).pathname.endsWith(settingsPath) || init?.method === "PATCH")
+          return res;
+        const body = (await res.json()) as { result: { bindings: { name: string }[] } };
+        body.result.bindings = body.result.bindings.filter(
+          (b) => b.name !== "HAPSU_IMPORT_SOURCES",
+        );
+        return Response.json(body, { status: res.status });
+      },
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(fake.calls.map((c) => c.config?.vars)).toEqual([{ HAPSU_INSTANCE: NAME }]);
+    expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_IMPORT_SOURCES).toBe("operator-secret");
+  });
+
   it("dry-run validates the entire plan without any deployment or health traffic", async () => {
     const fake = await installed();
     (fake.workers.get(N.worker.mcp) as { workersDev: boolean }).workersDev = false;

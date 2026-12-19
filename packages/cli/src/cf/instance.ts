@@ -191,10 +191,11 @@ export async function discover(
         markerReadable: bindingsResult.ok,
       };
       if (app === "ingest") writeKeys = writeKeysState(bindingsResult.bindings, secrets);
+      // A Secret of that name counts too, even if a partial settings read omits it.
       if (app === "jobs")
-        jobsHasImportSources = !!bindingsResult.bindings?.some(
-          (b) => b.name === IMPORT_SOURCES_VAR,
-        );
+        jobsHasImportSources =
+          secrets.includes(IMPORT_SOURCES_VAR) ||
+          !!bindingsResult.bindings?.some((b) => b.name === IMPORT_SOURCES_VAR);
       if (app === "mcp" && bindingsResult.bindings) {
         mcpAccessAud = mcpAccessAudOf(bindingsResult.bindings);
         const versionBinding = bindingsResult.bindings.find(

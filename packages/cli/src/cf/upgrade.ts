@@ -183,8 +183,9 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
       for (const { app, config, workersDev } of plan) {
         current = app;
         io.stderr(`Deploying ${o.names.worker[app]}\n`);
-        // --keep-vars: the config names only the marker and version, so every other var
-        // (budgets, ACCESS_AUD, the ingest write keys) stays as it is.
+        // --keep-vars: the config names only the marker, the version and, on a jobs Worker that
+        // lacks it, HAPSU_IMPORT_SOURCES, so every other var (budgets, ACCESS_AUD, the ingest
+        // write keys) stays as it is.
         await deployWorker(wrangler, o.source, app, config, io, undefined, { keepVars: true });
         deployed.push(app);
         if (o.skipVerify) continue;
