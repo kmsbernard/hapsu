@@ -52,7 +52,7 @@ On a real run, Hapsu saves the pair once as `MIXPANEL_SERVICE_ACCOUNT` on `<inst
   ```
 - **Timezone guards:**
   - **First runs** (service account in env or prompt): CLI probes recent exports and refuses if the median gap between event time and receive time exceeds 30 minutes.
-  - **During import:** batch fails with `timezone_mismatch` if > 1% of kept events that have both timestamps are > 5 minutes ahead of receive time.
+  - **During import:** batch fails with `timezone_mismatch` if > 1% of exported rows that have both timestamps are > 5 minutes ahead of receive time.
   - **Repeat runs** using only the stored Worker secret reuse the previous timezone (last 5 Workflow runs, or R2 profile if R2 creds are set) and skip the probe. Pass `--mixpanel-timezone` explicitly on long-gap runs, or export the service account vars to re-probe.
 
 <details>
@@ -71,7 +71,7 @@ The pre-run probe downloads the 2 UTC dates ending yesterday and samples up to 1
    - **Existing live traffic:** pass `--to <cutover-day>` if live events arrived in Hapsu before the days being imported, so a later profile snapshot does not override newer live traits for users last seen earlier (set `HAPSU_SQL_TOKEN` so the CLI can warn when older live rows exist).
 4. **Verify and clean up:** wait >= 48 h after your cutoff UTC day, run final import, wait for `--verify --wait` to report `PASS`, then clean up and revoke the service account in Mixpanel:
    ```bash
-   npx @hapsu/cli@next import mixpanel --name "<instance>" --verify --wait
+   npx @hapsu/cli@next import mixpanel --name "<instance>" --verify --wait &&
    npx @hapsu/cli@next import mixpanel --name "<instance>" --cleanup-secret
    ```
 
