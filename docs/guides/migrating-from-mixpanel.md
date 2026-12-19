@@ -68,8 +68,8 @@ Downloads the 2 UTC dates ending yesterday and samples up to 1,000 events evenly
    ```bash
    npx @hapsu/cli@next import mixpanel --name "<instance>" --verify --wait
    ```
-   Even with `--wait`, a timeout exits `0` with `"ok": true` and `"status": "detached"` — re-attach (`--attach`) on timeout, and in automation require `"status": "verified"` before cleanup.
-5. **Clean up:** after `PASS` (`"status": "verified"`), remove the stored secret and revoke the service account in Mixpanel:
+   Timeout exits 0. Reattach with `--attach`. In automation use `--json` and require `status == "verified"` before cleanup.
+5. **Clean up:** after `PASS` (or `status == "verified"`), remove the stored secret and revoke the service account in Mixpanel:
    ```bash
    npx @hapsu/cli@next import mixpanel --name "<instance>" --cleanup-secret
    ```

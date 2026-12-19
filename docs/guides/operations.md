@@ -133,10 +133,13 @@ Redeploy updated Worker code without touching R2, Basin Catalog, Pipelines, secr
 
 ```bash
 export CLOUDFLARE_API_TOKEN="<deploy-token>"
-
 hapsu upgrade --name <instance> --dry-run   # preview & validate stream schemas
+```
+
+```bash
 hapsu upgrade --name <instance>             # upgrade ingest, mcp, and jobs
-hapsu upgrade --name <instance> --only ingest
+# Single Worker:
+# hapsu upgrade --name <instance> --only ingest
 ```
 
 Non-interactive upgrade changes require `--name` (`--dry-run` can select the sole eligible instance).
@@ -308,15 +311,14 @@ Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloud
    npx wrangler basin pipelines sinks get <prefix>_identity_edges_sink
    npx wrangler basin pipelines get <prefix>_identity_edges_pipeline
    ```
-5. **Update `events` sink and roll its pipeline** (each `PATCH` increments `version` and requires `update_tables`):
+5. **Update `events` sink and roll its pipeline** (each `PATCH` increments `version` and requires `update_tables`; both requests must succeed — check the API results before revoking the old token):
    ```bash
-   curl -X PATCH "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/sinks/<events-sink-id>" \
+   curl --fail-with-body -X PATCH "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/sinks/<events-sink-id>" \
      -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
-     -d '{"config":{"token":"<new-data-token>"}}'
-
-   curl -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/pipelines/<events-pipeline-id>/update_tables" \
+     -d '{"config":{"token":"<new-data-token>"}}' &&
+   curl --fail-with-body -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/pipelines/<events-pipeline-id>/update_tables" \
      -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
-   # Expected: "outdated": false, "status": "running"
+   # Verify both responses: "success": true, incremented "version", "outdated": false, "status": "running"
    ```
 6. **Repeat step 5 for `identity_edges`.**
 7. **Optional check:** `GET .../pipelines/v1/pipelines/<pipeline-id>` shows `"outdated": false` on both pipelines.
@@ -412,14 +414,18 @@ Only successful, non-empty responses are cached (`max-age=<ttl>`); errors and em
 
 ```bash
 hapsu teardown --name <instance> --dry-run    # preview everything to be deleted
-hapsu teardown --name <instance>              # interactive (prompts to re-type non-disposable name)
+```
 
-# Non-interactive (disposable instances only; requires CLOUDFLARE_API_TOKEN in env)
+```bash
+hapsu teardown --name <instance>              # interactive (prompts to re-type non-disposable name)
+```
+
+Non-interactive teardown (disposable instances only; requires `CLOUDFLARE_API_TOKEN` in env, never uses stored keychain credentials, and refuses instances not marked `"disposable": true` unless `--allow-non-disposable` is passed):
+
+```bash
 export CLOUDFLARE_API_TOKEN="<deploy-token>"
 hapsu teardown --name <disposable-instance> --yes
 ```
-
-Non-interactive teardown never uses stored keychain credentials, requires `CLOUDFLARE_API_TOKEN` + `--name <instance>`, and refuses instances not marked `"disposable": true` unless `--allow-non-disposable` is passed.
 
 <details>
 <summary>Exact resources removed by teardown and edge-case warnings</summary>
@@ -433,12 +439,10 @@ Removes containers, Access apps, Custom Domains, Workers/DOs, Workflows, registr
 List instances by full name in either or both sources (applies only to that machine or CI job):
 
 - **Environment variable:** `HAPSU_PROTECTED_INSTANCES="hapsu-prod,hapsu-eu"`
-- **Local file:** `protected-instances.json` in `~/.config/hapsu/` (macOS/Linux, or `$XDG_CONFIG_HOME/hapsu/`), `%APPDATA%\hapsu\` (Windows), or `$HAPSU_CONFIG_DIR`:
+- **Local file:** `protected-instances.json` in `~/.config/hapsu/` (macOS/Linux, or `$XDG_CONFIG_HOME/hapsu/`), `%APPDATA%\hapsu\` (Windows), or `$HAPSU_CONFIG_DIR`. Merge into the existing `protectedInstances` array (do not overwrite existing names) and set mode `600` on POSIX (`chmod 600 ~/.config/hapsu/protected-instances.json`):
 
-```bash
-mkdir -p ~/.config/hapsu
-echo '{ "protectedInstances": ["hapsu-prod"] }' > ~/.config/hapsu/protected-instances.json
-chmod 600 ~/.config/hapsu/protected-instances.json
+```json
+{ "protectedInstances": ["hapsu-prod"] }
 ```
 
 `hapsu teardown`, `hapsu init`, and `hapsu upgrade` refuse any protected instance (even with `--dry-run`) and name the source — temporarily remove the name to upgrade or reconfigure, then add it back. A malformed, symlinked, or (on POSIX) other-user-readable file makes these commands refuse every instance until fixed.

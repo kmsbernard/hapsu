@@ -86,7 +86,7 @@ Once old-build traffic stops:
    hapsu import posthog --name "<instance>" --verify --wait &&
    hapsu tool call get_status '{}' --pretty
    ```
-   Confirm `Verify (posthog-hogql) [<from>..<to>]: PASS` covers your final window (`--verify` defaults to the saved watermark and can pass for an earlier window). Even with `--wait`, a timeout exits `0` with `"ok": true` and `"status": "detached"` — re-attach (`--attach`) on timeout, and in automation require `"status": "verified"` before cleanup.
+   Confirm `Verify (posthog-hogql) [<from>..<to>]: PASS` covers your final window (`--verify` defaults to the saved watermark and can pass for an earlier window). Timeout exits 0. Reattach with `--attach`. In automation use `--json` and require `status == "verified"` before cleanup.
 3. After a `PASS` covering the final window, delete `POSTHOG_API_KEY` from `<instance>-jobs` and revoke it in PostHog (**Settings → Personal API Keys**):
    ```bash
    hapsu import posthog --name "<instance>" --cleanup-secret

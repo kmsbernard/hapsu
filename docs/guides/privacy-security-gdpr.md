@@ -86,9 +86,14 @@ export CLOUDFLARE_API_TOKEN="<token-with-r2-read-write>"
 export CLOUDFLARE_ACCOUNT_ID="<account-id>"
 
 hapsu queue-delete-user add "user-42" --project app-prod --name <instance> --dry-run
-hapsu queue-delete-user add "user-42" --project app-prod --name <instance>        # interactive confirm
-hapsu queue-delete-user add "user-42" --project app-prod --name <instance> --yes  # scripts / CI
-hapsu queue-delete-user add --project app-prod --name <instance> --yes -- "-legacy-id-9"
+```
+
+Queue interactively (uncomment a `--yes` line for scripts or leading-`-` IDs):
+
+```bash
+hapsu queue-delete-user add "user-42" --project app-prod --name <instance>
+# hapsu queue-delete-user add "user-42" --project app-prod --name <instance> --yes
+# hapsu queue-delete-user add --project app-prod --name <instance> --yes -- "-legacy-id-9"
 ```
 
 > [!IMPORTANT]
@@ -101,8 +106,9 @@ Refuses buckets whose `_hapsu/instance.json` belongs to another instance or is m
 
 ```bash
 hapsu queue-delete-user list --name <instance>                # optional: --project app-prod --json
-hapsu queue-delete-user cancel req_01J... --name <instance>   # only before weekly job claims it
 hapsu queue-delete-user history --name <instance>             # latest 20 batches; optional: --json
+# Cancel a pending request (only before weekly job claims it):
+# hapsu queue-delete-user cancel req_01J... --name <instance>
 ```
 
 ```text
@@ -125,9 +131,15 @@ b_01J...   2026-12-13T18:52:10Z  2         1,204           6              no
 ### Manual trigger (advanced)
 
 ```bash
+# Preview TTL drops (read-only)
 npx wrangler workflows trigger <instance>-jobs-ttl '{"dryRun":true,"retentionDays":90}'
-npx wrangler workflows trigger <instance>-jobs-ttl '{}'
-npx wrangler workflows trigger <instance>-jobs-gdpr '{}'
+```
+
+Execute TTL or GDPR immediately (uncomment one to run):
+
+```bash
+# npx wrangler workflows trigger <instance>-jobs-ttl '{}'
+# npx wrangler workflows trigger <instance>-jobs-gdpr '{}'
 ```
 
 > [!NOTE]

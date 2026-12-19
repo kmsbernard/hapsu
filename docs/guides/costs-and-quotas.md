@@ -58,7 +58,8 @@ Inspect or adjust deployment-wide caps later (no redeploy; `--dry-run` previews 
 
 ```bash
 hapsu quota show --name hapsu-prod
-hapsu quota set --daily 50GB --name hapsu-prod
+# Change daily/hourly cap (--dry-run previews first):
+# hapsu quota set --daily 50GB --name hapsu-prod
 ```
 
 - Updates plain-text `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` on `<instance>-ingest` without redeploying (new isolates pick up changes within seconds). Lowering does not prompt (`429` over cap; raising reverses it).
@@ -74,17 +75,15 @@ WHERE period IN ('day:' || strftime('%Y-%m-%d', 'now'), 'hour:' || strftime('%Y-
 -- Recent usage
 SELECT * FROM usage ORDER BY period DESC;
 
--- Raise daily budget (bytes)
-INSERT OR REPLACE INTO budget VALUES ('day', 300000000000);
-
--- Stop new budget grants for this key (429 quota_exceeded once granted chunks run out)
-INSERT OR REPLACE INTO budget VALUES ('day', 0);
-
--- Reset to deployment defaults
-DELETE FROM budget;
-
--- Reset one period after a spike
-UPDATE usage SET bytes = 0 WHERE period = 'day:2026-11-29';
+-- Uncomment one change below when needed:
+-- Raise daily budget (bytes):
+-- INSERT OR REPLACE INTO budget VALUES ('day', 300000000000);
+-- Stop new budget grants for this key (429 quota_exceeded once granted chunks run out):
+-- INSERT OR REPLACE INTO budget VALUES ('day', 0);
+-- Reset to deployment defaults:
+-- DELETE FROM budget;
+-- Reset one period after a spike:
+-- UPDATE usage SET bytes = 0 WHERE period = 'day:2026-11-29';
 ```
 
 A zero budget stops new grants, though isolates can still spend already-granted bytes until exhausted or the UTC hour ends; after a refusal, isolates recheck within 10 seconds. If setting one key far below the deployment budget, also lower `QUOTA_CHUNK_BYTES`.
