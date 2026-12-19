@@ -737,6 +737,7 @@ describe("Account prerequisites are not token faults (R2 10042, Containers 401/1
           "prod", // project
           "standard", // quota
           "y", // confirm deployment
+          CANCEL_ANSWER, // an unexpected extra prompt fails instead of submitting Enter
         ],
       });
       expectAccountSteps(res, fake, opened, prereq);
@@ -766,7 +767,7 @@ describe("Account prerequisites are not token faults (R2 10042, Containers 401/1
           interactive: true,
           openedUrls: opened,
           deps,
-          answers: [...prereqAnswers(prereq), "y"],
+          answers: [...prereqAnswers(prereq), "y", CANCEL_ANSWER],
         },
       );
       expectAccountSteps(res, fake, opened, prereq);
@@ -781,7 +782,7 @@ describe("Account prerequisites are not token faults (R2 10042, Containers 401/1
       interactive: true,
       openedUrls: opened,
       deps,
-      answers: ["y", DEPLOY_TOKEN, "n"],
+      answers: ["y", DEPLOY_TOKEN, "n", CANCEL_ANSWER],
     });
     const out = res.stdout + res.stderr;
     expect(res.code).not.toBe(0);
@@ -818,7 +819,7 @@ describe("Account prerequisites are not token faults (R2 10042, Containers 401/1
         interactive: true,
         openedUrls: opened,
         deps,
-        answers: ["stop"],
+        answers: ["stop", CANCEL_ANSWER],
       },
     );
     const out = res.stdout + res.stderr;
@@ -827,5 +828,72 @@ describe("Account prerequisites are not token faults (R2 10042, Containers 401/1
     expect(out).toContain("Pipelines");
     expect(out).not.toContain("grant Account > Containers > Edit");
     expect(out).not.toMatch(/missing[^\n]*Containers/);
+  });
+  const ENV_INIT = [
+    "init",
+    "--label",
+    "envtok",
+    "--project",
+    "p",
+    "--quota-daily",
+    "10GB",
+    "--quota-hourly",
+    "2GB",
+  ];
+  const ENV_TOKENS = {
+    CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+    HAPSU_DATA_TOKEN: DATA_TOKEN,
+    CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+  };
+  const PAID_MENU = "Workers Paid ($5/mo) was not detected on this account";
+
+  for (const path of ["interactive paste", "environment token"] as const) {
+    it(`${path}: "I already have Workers Paid" re-checks and brings the Paid menu back while Containers still needs Paid`, async () => {
+      const { fake, opened, deps } = freshAccount("paid");
+      const res = await cf(fake, path === "environment token" ? ENV_INIT : ["init"], {
+        env: path === "environment token" ? ENV_TOKENS : {},
+        interactive: true,
+        openedUrls: opened,
+        deps,
+        answers: [
+          ...(path === "interactive paste" ? ["y", DEPLOY_TOKEN] : []),
+          "continue", // I already have Workers Paid — but Containers still says otherwise
+          "stop",
+          CANCEL_ANSWER,
+        ],
+      });
+      const paidMenus = res.prompts.filter((q) => q.includes(PAID_MENU));
+      expect(paidMenus).toHaveLength(2);
+      expect(res.stdout + res.stderr).toContain("Re-checking account prerequisites");
+      expect(res.prompts.join("\n")).not.toContain("Retry preflight checks?");
+      expect(res.code).not.toBe(0);
+      expect(fake.workers.size).toBe(0);
+    });
+  }
+
+  it("environment token: Paid polling stops when Containers turns into a real permission denial", async () => {
+    const { fake, opened } = freshAccount("paid");
+    const res = await cf(fake, ENV_INIT, {
+      env: ENV_TOKENS,
+      interactive: true,
+      openedUrls: opened,
+      deps: {
+        openBrowser: async (url) => {
+          opened.push(url);
+          // The upgrade lands, but the token turns out to lack Containers access.
+          if (url.includes("/workers/plans")) {
+            fake.workersPaid = true;
+            fake.deny.add("/containers/");
+          }
+          return true;
+        },
+      },
+      answers: ["browser", "stop", CANCEL_ANSWER],
+    });
+    const out = res.stdout + res.stderr;
+    expect(out).toContain("Containers now reports a token problem");
+    expect(out).not.toContain("Workers Paid plan detected");
+    expect(res.prompts.join("\n")).toContain("How would you like to fix the deploy token?");
+    expect(res.code).not.toBe(0);
   });
 });

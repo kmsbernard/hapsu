@@ -428,8 +428,11 @@ export async function runAccountPreflightWithRepair(
     const containersNeedPaid = evaluated.checks.some(
       (c) => !c.ok && c.blocker === "workers_paid_required",
     );
+    // "I already have Workers Paid" dismisses only the subscription advisory, not Containers.
     const hasPaidAdvisory =
-      !dismissedPaidAdvisory && evaluated.checks.some((c) => c.blocker === "workers_paid_required");
+      containersNeedPaid ||
+      (!dismissedPaidAdvisory &&
+        evaluated.checks.some((c) => c.advisory && c.blocker === "workers_paid_required"));
 
     // In --dry-run mode, never mutate account state; show checks and return immediately.
     if (options.dryRun || (evaluated.ok && !hasPaidAdvisory)) {
@@ -692,6 +695,7 @@ export async function runAccountPreflightWithRepair(
       }
       if (act === "continue") {
         dismissedPaidAdvisory = true;
+        cachedDeployChecks = undefined;
         continue;
       }
       if (act === "browser") {
@@ -704,9 +708,11 @@ export async function runAccountPreflightWithRepair(
             ...(accountName ? { accountName } : {}),
           });
         }
+        let tokenFault = false;
         const waited = await ui.waitForCondition({
           message: "Waiting for Workers Paid subscription...",
-          resolvedMessage: () => "Workers Paid plan detected",
+          resolvedMessage: () =>
+            tokenFault ? "Containers now reports a token problem" : "Workers Paid plan detected",
           probe: async (signal) => {
             if (containersNeedPaid) {
               // Wait until the same token reaches Containers, not only until billing shows Paid.
@@ -719,7 +725,9 @@ export async function runAccountPreflightWithRepair(
                 signal,
               );
               if (c.status === "unknown" && c.rateLimited) return { ok: false, rateLimited: true };
-              return { ok: c.status === "ok" };
+              // A real permission denial now: stop waiting so preflight offers token repair.
+              tokenFault = c.status === "blocked" && c.blocker === "deploy_token_invalid";
+              return { ok: c.status === "ok" || tokenFault };
             }
             const p = await probeWorkersPaidPlan(deployToken, accountId, fetchImpl, retry, signal);
             if (p.status === "paid") return { ok: true };
@@ -727,7 +735,7 @@ export async function runAccountPreflightWithRepair(
             return { ok: false };
           },
         });
-        if (waited.kind === "resolved") {
+        if (waited.kind === "resolved" && !tokenFault) {
           upgradedPaidInSession = true;
           markAccountMutated();
           dismissedPaidAdvisory = true;
