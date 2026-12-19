@@ -42,7 +42,15 @@ import {
   preflightCustomDomains,
   targetsFromConfig,
 } from "./domains.ts";
-import { issuesWriteKey, resumeMarkerProblems, runInit, steps, workerComplete } from "./init.ts";
+import {
+  continuingLine,
+  issuesWriteKey,
+  resumeMarkerProblems,
+  runInit,
+  steps,
+  takenNextStep,
+  workerComplete,
+} from "./init.ts";
 import {
   buildInitCommand,
   defaultQuotaBudgets,
@@ -86,37 +94,36 @@ function formatCostHint(dailyBytes: number, prefix = ""): string {
   return `${prefix}~$${usd}/day per key at most`;
 }
 
+/** First option of a resumed run's spend-bound question: Enter on it asks again. */
+const CHOOSE_QUOTA = "choose";
+
+/**
+ * Asks for the spend bound the flags leave open. `resumed` is a run that continues a partial
+ * instance whose ingest Worker is not deployed yet: the bound the earlier run chose is not
+ * readable there, so no bound is preselected and Enter does not accept one.
+ */
 async function promptForQuotas(
   ui: WizardUi,
   defaultQuota: { readonly dailyBytes: number; readonly hourlyBytes: number },
   quotaDailyFlag: number | undefined,
   quotaHourlyFlag: number | undefined,
+  resumed = false,
 ): Promise<QuotaBudgets> {
   let dailyBytes = quotaDailyFlag;
   let hourlyBytes = quotaHourlyFlag;
+  // A resumed run's single-size question has no default either.
+  const sizeDefault = (bytes: number) => (resumed ? {} : { defaultValue: formatFlagSize(bytes) });
 
   if (dailyBytes === undefined && hourlyBytes === undefined) {
-    const preset = await ui.select<QuotaPresetId>({
-      message: "Per-write-key spend bound (Pipelines output byte quota)",
-      initialValue: "standard",
-      options: [
-        {
-          value: "standard",
-          label: `Standard — ${formatBytes(defaultQuota.dailyBytes)}/day · ${formatBytes(defaultQuota.hourlyBytes)}/hour`,
-          hint: formatCostHint(defaultQuota.dailyBytes, "default, "),
-        },
-        ...EXTRA_QUOTA_PRESETS.map((p) => ({
-          value: p.id as QuotaPresetId,
-          label: `${p.title} — ${formatBytes(p.dailyBytes)}/day · ${formatBytes(p.hourlyBytes)}/hour`,
-          hint: formatCostHint(p.dailyBytes),
-        })),
-        {
-          value: "custom",
-          label: "Custom...",
-          hint: "enter daily and hourly byte limits",
-        },
-      ],
-    });
+    let preset: QuotaPresetId | typeof CHOOSE_QUOTA;
+    for (;;) {
+      preset = await selectQuotaPreset(ui, defaultQuota, resumed);
+      if (preset !== CHOOSE_QUOTA) break;
+      ui.warn(
+        "Choose a spend bound: the earlier run's choice cannot be read yet, so none is preselected. " +
+          "Pass --quota-daily and --quota-hourly to skip this question.",
+      );
+    }
     const matched = EXTRA_QUOTA_PRESETS.find((p) => p.id === preset);
     if (matched) {
       dailyBytes = matched.dailyBytes;
@@ -144,7 +151,7 @@ async function promptForQuotas(
     const rawDaily = await ui.text({
       message: "Daily byte limit per write key (UTC day, e.g. 100GB)",
       placeholder: dailyDefault,
-      defaultValue: dailyDefault,
+      ...sizeDefault(defaultQuota.dailyBytes),
       validate: (v) => validateQuotaSize("quota-daily", v),
     });
     dailyBytes = parseSize("quota-daily", rawDaily);
@@ -153,7 +160,7 @@ async function promptForQuotas(
     const rawHourly = await ui.text({
       message: "Hourly byte limit per write key (UTC hour, e.g. 12GB)",
       placeholder: hourlyDefault,
-      defaultValue: hourlyDefault,
+      ...sizeDefault(defaultQuota.hourlyBytes),
       validate: (v) => validateQuotaSize("quota-hourly", v),
     });
     hourlyBytes = parseSize("quota-hourly", rawHourly);
@@ -163,6 +170,43 @@ async function promptForQuotas(
     ...(dailyBytes !== undefined ? { dailyBytes } : {}),
     ...(hourlyBytes !== undefined ? { hourlyBytes } : {}),
   };
+}
+
+function selectQuotaPreset(
+  ui: WizardUi,
+  defaultQuota: { readonly dailyBytes: number; readonly hourlyBytes: number },
+  resumed: boolean,
+): Promise<QuotaPresetId | typeof CHOOSE_QUOTA> {
+  return ui.select<QuotaPresetId | typeof CHOOSE_QUOTA>({
+    message: "Per-write-key spend bound (Pipelines output byte quota)",
+    ...(resumed ? {} : { initialValue: "standard" }),
+    options: [
+      ...(resumed
+        ? [
+            {
+              value: CHOOSE_QUOTA as typeof CHOOSE_QUOTA,
+              label: "Choose a bound below",
+              hint: "the earlier run's bound cannot be read yet, so none is preselected",
+            },
+          ]
+        : []),
+      {
+        value: "standard",
+        label: `Standard — ${formatBytes(defaultQuota.dailyBytes)}/day · ${formatBytes(defaultQuota.hourlyBytes)}/hour`,
+        hint: formatCostHint(defaultQuota.dailyBytes, "default, "),
+      },
+      ...EXTRA_QUOTA_PRESETS.map((p) => ({
+        value: p.id as QuotaPresetId,
+        label: `${p.title} — ${formatBytes(p.dailyBytes)}/day · ${formatBytes(p.hourlyBytes)}/hour`,
+        hint: formatCostHint(p.dailyBytes),
+      })),
+      {
+        value: "custom",
+        label: "Custom...",
+        hint: "enter daily and hourly byte limits",
+      },
+    ],
+  });
 }
 
 export interface GuidedInitInput {
@@ -206,6 +250,8 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
   // Pre-deploy wizard phase: track whether account-level state changed (Paid/R2/workers.dev)
   // so cancellation copy never falsely claims "Nothing was created."
   let mutatedAccount = false;
+  // True when this run continues an existing instance (`--name`, or the label of a partial one).
+  let resuming = input.nameFlag !== undefined;
   let prepared: {
     readonly tokens: Tokens;
     readonly accountId: string;
@@ -473,15 +519,15 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         if (first) {
           ui.info(
             `Note: found ${partials.length} partial instance${partials.length === 1 ? "" : "s"} in this account (${partials.map((p) => p.name).join(", ")}). ` +
-              `To resume or remove instead of creating a new one: \`hapsu init --name ${first.name}\` or \`hapsu teardown --name ${first.name}\`.`,
+              `To resume it, type its label below or run \`hapsu init --name ${first.name}\`; to remove it: \`hapsu teardown --name ${first.name}\`.`,
           );
         }
       }
       for (;;) {
         const answeredLabel = await ui.text({
           message: input.disposable
-            ? "Disposable instance tag (generates hapsu-<tag><6chars>)"
-            : "Instance label (creates hapsu-<label>, e.g. prod or demo)",
+            ? "Disposable instance tag: 1-12 lowercase letters or digits (generates hapsu-<tag><6chars>)"
+            : "Instance label: 1-18 lowercase letters or digits, no hyphen or underscore, not ingest/mcp/jobs (creates hapsu-<label>, e.g. prod)",
           placeholder: input.disposable ? "e2e" : "prod",
           validate: (v) => validateLabel(v, input.disposable === true),
         });
@@ -500,11 +546,25 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
             onError: () => `Failed to inspect ${probeNames.instance}`,
           },
         );
+        if (
+          existing(probeSnapshot, probeNames).length > 0 &&
+          !isComplete(probeSnapshot, probeNames.instance)
+        ) {
+          // The user typed the label of a partial instance (the note above names it): offer to
+          // continue it as `init --name` would. The plan and the Proceed question still follow.
+          const resume = await ui.confirm({
+            message: `${probeNames.instance} is a partial instance in this account. Continue setting it up?`,
+            initialValue: true,
+          });
+          if (!resume) continue;
+          resuming = true;
+          instanceName = checkedName;
+          snapshot = probeSnapshot;
+          break;
+        }
         if (existing(probeSnapshot, probeNames).length > 0) {
-          ui.warn(
-            `Label "${selectedLabel}" is taken (${probeNames.instance} already exists). ` +
-              `Choose another label, or run \`hapsu init --name ${probeNames.instance}\` to continue that instance.`,
-          );
+          // A partial instance was offered above, so this one is complete.
+          ui.warn(`Label "${selectedLabel}" is taken${takenNextStep(probeNames.instance, true)}`);
           continue;
         }
         instanceName = checkedName;
@@ -531,11 +591,10 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
 
     const foundResources = existing(snapshot, names);
     if (foundResources.length > 0) {
-      if (input.nameFlag === undefined) {
+      if (!resuming) {
         const label = names.instance.slice("hapsu-".length);
         ui.error(
-          `The label "${label}" is taken (${names.instance} already exists). ` +
-            `Choose another label, or run \`hapsu init --name ${names.instance}\` to continue that instance.`,
+          `The label "${label}" is taken${takenNextStep(names.instance, isComplete(snapshot, names.instance))}`,
         );
         ui.cancel(
           mutatedAccount
@@ -557,6 +616,8 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         );
         return EXIT_FAILED;
       }
+      // A resumed run says so, and what is already done, before any question.
+      if (!isComplete(snapshot, names.instance)) ui.info(continuingLine(snapshot, names));
     }
 
     const defaultQuota = defaultQuotaBudgets(input.source, names);
@@ -628,6 +689,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     // If the instance is already complete (and not dry-run), skip prompts and delegate to runInit
     // so "already complete" handling and post-deploy steps (Custom Domains, Cloudflare Access) live in one place.
     if (isComplete(snapshot, names.instance) && !input.dryRun) {
+      ui.success(`${names.instance} is already complete; nothing will be redeployed.`);
       prepared = {
         tokens,
         accountId,
@@ -675,17 +737,21 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
 
       // 5. Spend-bound byte quotas
       const quota = newIngest
-        ? await promptForQuotas(ui, defaultQuota, input.quotaDailyFlag, input.quotaHourlyFlag)
+        ? await promptForQuotas(
+            ui,
+            defaultQuota,
+            input.quotaDailyFlag,
+            input.quotaHourlyFlag,
+            foundResources.length > 0,
+          )
         : {
             ...(input.quotaDailyFlag !== undefined ? { dailyBytes: input.quotaDailyFlag } : {}),
             ...(input.quotaHourlyFlag !== undefined ? { hourlyBytes: input.quotaHourlyFlag } : {}),
           };
 
       const reproduceCommand = buildInitCommand({
-        ...(input.nameFlag !== undefined ? { instanceName: names.instance } : {}),
-        ...(input.nameFlag === undefined && selectedLabel !== undefined
-          ? { label: selectedLabel }
-          : {}),
+        ...(resuming ? { instanceName: names.instance } : {}),
+        ...(!resuming && selectedLabel !== undefined ? { label: selectedLabel } : {}),
         ...(input.disposable ? { disposable: true } : {}),
         project,
         quota,
@@ -716,10 +782,9 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         notes.push("Set CLOUDFLARE_ACCOUNT_ID first (multiple accounts are visible to your token)");
       }
       const reproduce = {
-        label:
-          input.nameFlag !== undefined
-            ? "Run non-interactively (CI / agents)"
-            : "Create another instance non-interactively (CI / agents)",
+        label: resuming
+          ? "Run non-interactively (CI / agents)"
+          : "Create another instance non-interactively (CI / agents)",
         command: reproduceCommand,
         ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
       };
@@ -754,7 +819,9 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
           initialValue: true,
         });
         if (!proceed) {
-          ui.cancel("Setup cancelled. Nothing was created.");
+          ui.cancel(
+            `${mutatedAccount ? "Setup cancelled (account-level changes completed above remain in place; no Hapsu instance resources were created)." : "Setup cancelled. Nothing was created."} Run \`hapsu init\` again to answer the questions again, or run the CLI command above to skip them.`,
+          );
           return EXIT_FAILED;
         }
       }
@@ -820,7 +887,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
       ...(input.repoFlag !== undefined ? { repoFlag: input.repoFlag } : {}),
       ...(input.disposable ? { disposable: true } : {}),
-      requireFresh: input.nameFlag === undefined,
+      requireFresh: !resuming,
     },
     rawIo,
   );

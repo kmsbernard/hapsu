@@ -96,6 +96,7 @@ import {
 } from "./source.ts";
 import { runTeardown } from "./teardown.ts";
 import { CancelledError, type SpinnerHandle, type WizardUi } from "./ui.ts";
+import { webhookSecretName } from "./webhook.ts";
 import { runWranglerWithRetry, tail } from "./wrangler.ts";
 import {
   hasWriteKeys,
@@ -234,7 +235,8 @@ function keptCredentials(issued: IssuedCredentials | undefined): CredentialName[
 
 /**
  * The credential lines of an init summary. The write key stays readable in the ingest Worker's
- * variable, so `hapsu keys list` shows it again; the MCP token is a secret and is shown once.
+ * variable, so `hapsu keys list` shows it again; the MCP token is a secret, shown only in this
+ * run's output (the client snippets above it carry it too).
  */
 function credentialLines(
   issued: IssuedCredentials,
@@ -248,7 +250,7 @@ function credentialLines(
         `  ${CREDENTIAL[name].label}   ${issued[name]}\n` +
         (name === "write_key"
           ? `              (shown again any time: hapsu keys list --name ${instanceNames.instance})\n`
-          : "              (shown once: Hapsu stores no copy; keep it in a secret manager)\n"),
+          : "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)\n"),
     )
     .join("");
 }
@@ -968,8 +970,58 @@ interface InitReporter {
   alreadyComplete(instance: string): void;
   finished(instance: string, totalMs: number): void;
   dryRunFinished(): void;
-  interrupted(instance: string, resumeCmd: string, teardownCmd: string): void;
+  interrupted(
+    instance: string,
+    have: readonly string[],
+    stepInFlight: boolean,
+    resumeCmd: string,
+    teardownCmd: string,
+  ): void;
   failedEnd(): void;
+}
+
+/** "Continuing <instance>: N of M setup steps already done (…)." for a resumed run. */
+export function continuingLine(snapshot: Snapshot, names: InstanceNames): string {
+  const all = steps(names).filter((s) => s.kind !== "verify");
+  const done = all.filter((s) => s.done(snapshot));
+  return `Continuing ${names.instance}: ${done.length} of ${all.length} setup steps already done${done.length > 0 ? ` (${done.map((s) => s.label).join(", ")})` : ""}.`;
+}
+
+/**
+ * The rest of a "label is taken" message: a complete instance has nothing to continue, so it
+ * points to `hapsu status`; a partial one can be continued with `hapsu init --name`.
+ */
+export function takenNextStep(instance: string, complete: boolean): string {
+  return complete
+    ? `: ${instance} is already set up. Choose another label, or run \`hapsu status --name ${instance}\` to see that instance.`
+    : ` (${instance} already exists). Choose another label, or run \`hapsu init --name ${instance}\` to continue that instance.`;
+}
+
+/**
+ * The `hapsu webhook add revenuecat` hint, only while no RevenueCat webhook is configured:
+ * running it replaces the secret, so deliveries fail until the new header is pasted. The
+ * ingest Worker's secret names tell (`status` reads the same). An unreadable list hides it;
+ * with no ingest Worker state it shows only when `whenUnknown` is set (a first setup).
+ */
+function revenueCatLine(names: InstanceNames, snapshot: Snapshot, whenUnknown: boolean): string {
+  const ingest = snapshot.workers.ingest;
+  // An ingest Worker whose secret list could not be read may hold a working webhook.
+  const show = ingest
+    ? !ingest.secretsUnreadable && !ingest.secrets.includes(webhookSecretName("revenuecat"))
+    : whenUnknown;
+  return show
+    ? `RevenueCat webhook: hapsu webhook add revenuecat --name ${names.instance} (prints the URL and Authorization header for RevenueCat)\n`
+    : "";
+}
+
+/** What was confirmed to exist when a run is interrupted, for the resume/teardown note. */
+function createdSoFar(have: readonly string[], stepInFlight: boolean): string {
+  return (
+    (have.length > 0
+      ? `Confirmed so far (${have.length}):\n${have.map((l) => `  ${l}`).join("\n")}\n`
+      : "No resource was confirmed yet.\n") +
+    (stepInFlight ? "The step in progress may also have completed.\n" : "")
+  );
 }
 
 function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
@@ -1027,9 +1079,9 @@ function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
     },
     finished() {},
     dryRunFinished() {},
-    interrupted(_instance, resumeCmd, teardownCmd) {
+    interrupted(_instance, have, stepInFlight, resumeCmd, teardownCmd) {
       io.stderr(
-        `\nInterrupted. Resume with:  ${resumeCmd}\nOr tear down with:         ${teardownCmd}\n`,
+        `\nInterrupted. ${createdSoFar(have, stepInFlight)}Resume with:       ${resumeCmd}\nOr tear down with: ${teardownCmd}\n`,
       );
     },
     failedEnd() {},
@@ -1094,8 +1146,11 @@ function createUiReporter(ui: WizardUi): InitReporter {
     dryRunFinished() {
       ui.outro("Dry run complete — nothing was created.");
     },
-    interrupted(_instance, resumeCmd, teardownCmd) {
-      ui.note(`Resume:    ${resumeCmd}\nTear down: ${teardownCmd}`, "Interrupted");
+    interrupted(_instance, have, stepInFlight, resumeCmd, teardownCmd) {
+      ui.note(
+        `${createdSoFar(have, stepInFlight)}Resume:    ${resumeCmd}\nTear down: ${teardownCmd}`,
+        "Interrupted",
+      );
       ui.cancel("Interrupted before deployment completed.");
     },
     failedEnd() {
@@ -1166,7 +1221,6 @@ export type InitResult =
       readonly customDomains?: readonly DomainOutcome[];
       readonly access?: AccessOutcome;
       readonly postDeployFailure?: PostDeployFailure;
-      readonly summaryAlreadyPrinted?: boolean;
     }
   | {
       readonly kind: "failed";
@@ -1349,13 +1403,19 @@ async function planInit(
   if (foundResources.length > 0) {
     if (o.requireFresh) {
       const label = o.names.instance.slice("hapsu-".length);
+      // A complete instance has nothing to continue.
+      const complete = isComplete(snapshot, o.names.instance);
       const check: Check = {
         name: "instance label available",
         ok: false,
         detail:
           `the label "${label}" is taken (${o.names.instance} already has: ${foundResources.join(", ")}); ` +
-          `choose another, or run \`hapsu init --name ${o.names.instance}\` to continue that instance`,
-        fix: `choose another --label, or run hapsu init --name ${o.names.instance}`,
+          (complete
+            ? `it is already set up: choose another, or run \`hapsu status --name ${o.names.instance}\` to see it`
+            : `choose another, or run \`hapsu init --name ${o.names.instance}\` to continue that instance`),
+        fix: complete
+          ? `choose another --label, or run hapsu status --name ${o.names.instance}`
+          : `choose another --label, or run hapsu init --name ${o.names.instance}`,
       };
       checks.push(check);
       reporter.preflight({ ok: false, checks: [check] }, o.tokens.single, elapsed());
@@ -1787,6 +1847,7 @@ function renderAppliedTextSummary(
   reporter.finished(o.names.instance, result.totalSeconds * 1000);
   const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
   const staleEnvNote = staleLine ? `\n${staleLine}\n` : "";
+  const revenueCat = revenueCatLine(o.names, result.snapshot, true);
   if (result.credentials) {
     const reproBlock = deriveReproduceBlock(
       o.reproduce,
@@ -1828,7 +1889,6 @@ function renderAppliedTextSummary(
         `${credentials.write_key ? `  Project     ${o.project}\n` : ""}\n` +
         domainBlock +
         accessBlock +
-        credBlock +
         spendBlock +
         staleEnvNote +
         reproBlock +
@@ -1841,7 +1901,10 @@ function renderAppliedTextSummary(
               names: o.names,
               accessProtected,
             })}`
-          : ""),
+          : "") +
+        `\n${revenueCat}${revenueCat ? "\n" : ""}` +
+        // The credentials block is the last output of the setup.
+        credBlock,
     );
   } else {
     const accessBlock = result.access ? `\n${formatAccessBlock(result.access)}` : "";
@@ -1852,6 +1915,7 @@ function renderAppliedTextSummary(
           : "") +
         accessBlock +
         staleEnvNote +
+        revenueCat +
         "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n" +
         keptCredentialsNote(o.names, CREDENTIAL_NAMES),
     );
@@ -2010,7 +2074,6 @@ function renderInitResult(
   options: {
     readonly printedCredentials?: ReadonlySet<CredentialName>;
     readonly replacedEnvTokens?: readonly string[];
-    readonly prePrintedEnvTokens?: ReadonlySet<string>;
     readonly singleToken?: boolean;
     readonly pastedTokens?: readonly string[];
   } = {},
@@ -2142,7 +2205,7 @@ function renderInitResult(
           const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
           const staleBlock = staleLine ? `\n${staleLine}\n` : "";
           out.stdout(
-            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}`,
+            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}\n${revenueCatLine(o.names, result.snapshot, false)}`,
           );
         }
         return EXIT_OK;
@@ -2150,8 +2213,9 @@ function renderInitResult(
       reporter.alreadyComplete(result.instance);
       if (!o.json) {
         const keptNote = keptCredentialsNote(o.names, CREDENTIAL_NAMES);
-        if (o.ui) o.ui.info(keptNote.trimEnd());
-        else io.stderr(keptNote);
+        const revenueCat = revenueCatLine(o.names, result.snapshot, false);
+        if (o.ui) o.ui.info(`${keptNote}${revenueCat}`.trimEnd());
+        else io.stderr(`${keptNote}${revenueCat}`);
         const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
         if (staleLine) {
           if (o.ui) o.ui.warn(staleLine);
@@ -2266,68 +2330,11 @@ function renderInitResult(
         return fail?.failExit ? EXIT_FAILED : EXIT_OK;
       }
 
-      if (result.summaryAlreadyPrinted) {
-        // Core summary (and credentials) were already printed immediately after deploy.
-        const hasDomains = Boolean(result.customDomains && result.customDomains.length > 0);
-        if (hasDomains && result.customDomains) {
-          out.stdout(
-            `\nCustom Domains attached — updated endpoints:\n${formatDomainLines(result.customDomains)}\n\n` +
-              (result.urls.ingest ? `  Ingest URL  ${result.urls.ingest}\n` : "") +
-              (result.urls.mcp ? `  MCP URL     ${result.urls.mcp}\n` : ""),
-          );
-        }
-        if (result.access) {
-          out.stdout(`\n${formatAccessBlock(result.access)}`);
-        }
-        const postReplaced = (options.replacedEnvTokens ?? []).filter(
-          (k) => !options.prePrintedEnvTokens?.has(k),
-        );
-        if (postReplaced.length > 0) {
-          out.stdout(
-            `\nNote: your shell environment still holds the old ${postReplaced.join(", ")} — update it before running hapsu status, upgrade, or teardown.\n`,
-          );
-        }
-        if (
-          (hasDomains || result.access) &&
-          result.credentials &&
-          result.urls.ingest &&
-          result.urls.mcp &&
-          !fail
-        ) {
-          out.stdout(
-            `\n${snippets({
-              ingest: result.urls.ingest,
-              mcp: result.urls.mcp,
-              writeKey: result.credentials.write_key ?? "<WRITE_KEY>",
-              mcpToken: result.credentials.mcp_token ?? "<MCP_TOKEN>",
-              names: o.names,
-              accessProtected: Boolean(result.access) || isMcpAccessProtected(result.snapshot),
-            })}`,
-          );
-        }
-        if (fail) {
-          if (o.ui) {
-            o.ui.warn(`${fail.stepLabel} did not complete: ${fail.error}`);
-            o.ui.info(`Your instance is live. Retry with: ${fail.retryCommand}`);
-          } else {
-            io.stderr(`error: ${fail.stepLabel} failed: ${fail.error}\n`);
-            io.stderr(`Retry with: ${fail.retryCommand}\n`);
-          }
-          return fail.failExit ? EXIT_FAILED : EXIT_OK;
-        }
-        if ((hasDomains || result.access) && o.ui) {
-          o.ui.outro(
-            hasDomains && result.access
-              ? `Edge hardening (Custom Domains + Cloudflare Access) ready for ${o.names.instance}.`
-              : result.access
-                ? `Cloudflare Access ready for ${o.names.instance}.`
-                : `Custom Domains ready for ${o.names.instance}.`,
-          );
-        }
-        return EXIT_OK;
+      // An optional guided step that failed is reported before the summary, which stays last.
+      if (fail && !fail.failExit && o.ui) {
+        o.ui.warn(`${fail.stepLabel} did not complete: ${fail.error}`);
+        o.ui.info(`Your instance is live. Retry with: ${fail.retryCommand}`);
       }
-
-      // Summary was not pre-printed (e.g. non-interactive / explicit post-deploy flags).
       if (!fail?.tornDown) {
         renderAppliedTextSummary(result, o, out, reporter, {
           ...(options.printedCredentials ? { printedCredentials: options.printedCredentials } : {}),
@@ -2337,6 +2344,7 @@ function renderInitResult(
         });
       }
       if (fail) {
+        if (o.ui && !fail.failExit) return EXIT_OK;
         if (o.ui) {
           o.ui.error(`${fail.stepLabel} failed: ${fail.error}`);
           if (!fail.tornDown) o.ui.info(`Retry with: ${fail.retryCommand}`);
@@ -2400,6 +2408,10 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     return renderInitResult(plan, o, session.progressIo, session.outIo, reporter);
   }
   session.syncFromSnapshot(plan.snapshot);
+  // The guided wizard prints this line itself, before its questions.
+  if (!o.ui && !o.json && !plan.freshInstance && !plan.alreadyComplete) {
+    session.progressIo.stderr(`${continuingLine(plan.snapshot, o.names)}\n`);
+  }
   const ctx: Ctx = {
     o,
     session,
@@ -2434,7 +2446,13 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     session.outIo.stdout(`${banner}\n${credentialLines(issued, unprinted, o.names)}`);
     markPrinted();
   };
+  // `process.on`, not `once`: npm (npx) forwards a second SIGINT, and with no listener left
+  // Node's default action would kill the process before this note is printed.
+  let interrupted = false;
   const onSignal = (code: number) => () => {
+    if (interrupted) return;
+    interrupted = true;
+    const stepInFlight = activeSpin !== undefined;
     activeSpin?.cancel("Interrupted");
     activeSpin = undefined;
     const issued = issuedCredentials(ctx);
@@ -2455,7 +2473,8 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     } else {
       emitCredentials("Interrupted after deploy. Save these credentials:");
     }
-    reporter.interrupted(o.names.instance, resumeCmd, teardownCmd);
+    const have = existing(ctx.snapshot, o.names);
+    reporter.interrupted(o.names.instance, have, stepInFlight, resumeCmd, teardownCmd);
     process.exit(code);
   };
   const onSigint = onSignal(130);
@@ -2466,32 +2485,25 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   ];
   const installSignals = !o.dryRun;
   if (installSignals) {
-    for (const [sig, fn] of signalHandlers) process.once(sig, fn);
+    for (const [sig, fn] of signalHandlers) process.on(sig, fn);
   }
 
   try {
-    let result = await applyInit(plan, ctx, rawIo, reporter, elapsed, setActiveSpin, {
+    const result = await applyInit(plan, ctx, rawIo, reporter, elapsed, setActiveSpin, {
       setResumeCmd,
       emitCredentials,
       onInterrupt: onSigint,
     });
 
-    // In guided interactive mode without explicit post-deploy flags, print the full deploy summary
-    // and credentials BEFORE running optional post-deploy prompts/spinners so SIGHUP, crashes,
-    // or Ctrl+C during zone/Access lookup can never lose newly generated credentials.
-    const hasExplicitPostDeploy =
-      plan.plannedDomains.length > 0 || plan.plannedAccess !== undefined;
-    const prePrintedEnvTokens = new Set<string>();
-    if (result.kind === "applied" && !o.json && o.ui && !hasExplicitPostDeploy) {
-      for (const k of session.replacedEnvTokens) prePrintedEnvTokens.add(k);
-      renderAppliedTextSummary(result, o, session.outIo, reporter, {
-        printedCredentials,
-        replacedEnvTokens: session.replacedEnvTokens,
-        singleToken: session.tokens.single,
-        pastedTokens: session.pastedTokens,
-      });
-      markPrinted();
-      result = { ...result, summaryAlreadyPrinted: true };
+    // The summary and credentials print last, after the optional post-deploy questions, so no
+    // question follows the one-time MCP token. Signals and thrown errors still print them
+    // (emitCredentials above and in the catch below).
+    if (result.kind === "applied" && o.ui && !o.json) {
+      o.ui.success(
+        result.credentials
+          ? "Deployed and verified. The credentials are printed at the end."
+          : "Deployed and verified.",
+      );
     }
 
     const finalResult = await runPostDeploySteps(
@@ -2510,11 +2522,14 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         setActiveSpin,
         setResumeCmd,
         onInterrupt: onSigint,
-        summaryAlreadyPrinted: result.kind === "applied" && result.summaryAlreadyPrinted === true,
       },
       [customDomainsPostDeployStep, cloudflareAccessPostDeployStep],
     );
-    if (!o.dryRun && (finalResult.kind === "applied" || finalResult.kind === "complete")) {
+    // A rerun on a complete instance that changed nothing keeps the saved default instance.
+    const changedComplete =
+      finalResult.kind === "complete" &&
+      (Boolean(finalResult.customDomains?.length) || Boolean(finalResult.access));
+    if (!o.dryRun && (finalResult.kind === "applied" || changedComplete)) {
       recordInstanceInLocalConfig(rawIo, {
         accountId: o.accountId,
         ...(o.accountName ? { accountName: o.accountName } : {}),
@@ -2526,7 +2541,6 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     return renderInitResult(finalResult, o, session.progressIo, session.outIo, reporter, {
       printedCredentials,
       replacedEnvTokens: session.replacedEnvTokens,
-      prePrintedEnvTokens,
       singleToken: session.tokens.single,
       pastedTokens: session.pastedTokens,
     });
@@ -2594,7 +2608,6 @@ interface PostDeployContext {
   readonly setActiveSpin: (spin: SpinnerHandle | undefined) => void;
   readonly setResumeCmd: (cmd: string) => void;
   readonly onInterrupt: () => void;
-  readonly summaryAlreadyPrinted: boolean;
 }
 
 interface PostDeployState {
@@ -2713,6 +2726,7 @@ const customDomainsPostDeployStep: PostDeployStep = {
     } else if (o.ui) {
       try {
         const choice = await promptCustomDomains({
+          ...(baseKind === "complete" ? { alreadyComplete: true } : {}),
           api: session.api,
           session,
           openBrowser: d.openBrowser,
@@ -2721,7 +2735,6 @@ const customDomainsPostDeployStep: PostDeployStep = {
           ui: o.ui,
           names: o.names,
           snapshot: state.snapshot,
-          alreadyComplete: baseKind === "complete",
           ...(o.domains?.keepWorkersDev ? { keepWorkersDev: true } : {}),
           onSpinner: setActiveSpin,
         });
@@ -2896,7 +2909,6 @@ const cloudflareAccessPostDeployStep: PostDeployStep = {
           ui: o.ui,
           names: o.names,
           snapshot: state.snapshot,
-          alreadyComplete: baseKind === "complete",
           ...(o.domains?.keepWorkersDev || state.keptWorkersDev ? { keepWorkersDev: true } : {}),
           onSpinner: setActiveSpin,
         });

@@ -41,6 +41,7 @@ import {
   openUrlInBrowser,
   resolveAccount,
 } from "../cf/context.ts";
+import { selectInstance } from "../cf/discovery.ts";
 import { isNonInteractiveInit, shellQuote } from "../cf/init-args.ts";
 import { extractWorkerMarker, WORKER_MARKER_VAR, workerMarkerProblem } from "../cf/marker.ts";
 import { checkInstanceName, INSTANCE_RE, type InstanceNames, instanceNames } from "../cf/naming.ts";
@@ -1219,10 +1220,19 @@ async function runImport(
           "no Hapsu instances found in this Cloudflare account — run `npx @hapsu/cli init` first",
         );
       } else if (ui) {
-        instanceName = await ui.select({
-          message: "Select Hapsu instance",
-          options: discoveredInstances.map((inst) => ({ value: inst, label: inst })),
-        });
+        // Same rule as the other pickers: the instance last set up on this machine comes first.
+        const saved = isStoredAuthDisabled(io.env)
+          ? undefined
+          : createStoredAuthManager(io).loadConfig().config.accounts[accountId];
+        const preselect = discoveredInstances.find((inst) => inst === saved?.defaultInstance);
+        instanceName = await selectInstance(
+          ui,
+          "Select Hapsu instance",
+          [...discoveredInstances]
+            .sort((a, b) => Number(b === preselect) - Number(a === preselect))
+            .map((inst) => ({ value: inst, label: inst })),
+          preselect,
+        );
       } else {
         const msg = `multiple Hapsu instances found (${discoveredInstances.join(", ")}); specify one with --name <instance>`;
         if (json) {

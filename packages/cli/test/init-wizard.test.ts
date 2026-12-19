@@ -302,6 +302,45 @@ describe("guided cf init helpers", () => {
     }
   });
 
+  it("Ctrl+C mid-deploy delivered twice (npx forwards it) still lists what exists and how to resume or remove it (F3)", async () => {
+    const fake = new FakeCloudflare();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const baseWrangler = fake.wrangler();
+    let sent = false;
+    let listenersDuringNote = -1;
+    try {
+      const res = await cf(fake, ["init", "--name", NAME], {
+        interactive: true,
+        answers: ["", "standard", "y"],
+        deps: {
+          wrangler: () => ({
+            display: baseWrangler.display,
+            async run(args, opts) {
+              if (args[0] === "deploy" && !sent) {
+                sent = true;
+                process.emit("SIGINT"); // from the terminal
+                listenersDuringNote = process.listenerCount("SIGINT");
+                process.emit("SIGINT"); // forwarded by npm: ignored, never the default action
+              }
+              return baseWrangler.run(args, opts);
+            },
+          }),
+        },
+      });
+      expect(exitSpy).toHaveBeenCalledTimes(1);
+      expect(exitSpy).toHaveBeenCalledWith(130);
+      // A listener stays installed, so a second SIGINT cannot fall back to Node's default kill.
+      expect(listenersDuringNote).toBeGreaterThan(0);
+      expect(res.stderr).toMatch(/Confirmed so far \(\d+\):\n {2}/);
+      expect(res.stderr).toContain("The step in progress may also have completed.");
+      expect(res.stderr).toContain(`bucket      ${NAME}`);
+      expect(res.stderr).toContain(`Resume:    hapsu init --name ${NAME}`);
+      expect(res.stderr).toContain(`Tear down: hapsu teardown --name ${NAME}`);
+    } finally {
+      exitSpy.mockRestore();
+    }
+  });
+
   it("createClackUi handles real PassThrough text, select, confirm, and Ctrl+C cancel", async () => {
     const runClack = async (
       keys: string[],
@@ -477,14 +516,86 @@ describe("guided cf init (interactive terminal)", () => {
     const fake = new FakeCloudflare();
     fake.buckets.set("hapsu-taken", new Set());
     fake.seedBucketMarker("hapsu-taken", "hapsu-taken", false);
+    // hapsu-taken is partial (bucket only): declining to continue it asks for another label.
     const res = await cf(fake, ["init"], {
       interactive: true,
-      answers: ["taken", "fresh", "", "", "y"],
+      answers: ["taken", "n", "fresh", "", "", "y"],
     });
     expect(res.code).toBe(0);
-    expect(res.stderr).toContain('Label "taken" is taken');
-    expect(res.stderr).toContain("hapsu init --name hapsu-taken");
+    expect(res.prompts[1]).toContain(
+      "hapsu-taken is a partial instance in this account. Continue setting it up?",
+    );
     expect(res.stdout).toContain("Hapsu instance hapsu-fresh is ready");
+    expect(fake.calls.some((c) => String(c.config?.name).startsWith("hapsu-taken-"))).toBe(false);
+  });
+
+  it("states the label rule in the label prompt before anything is typed (F1)", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init"], {
+      interactive: true,
+      answers: ["demo", "app", "standard", "n"],
+    });
+    expect(res.prompts[0]).toContain(
+      "Instance label: 1-18 lowercase letters or digits, no hyphen or underscore, not ingest/mcp/jobs (creates hapsu-<label>, e.g. prod)",
+    );
+  });
+
+  it("offers to continue a partial instance whose label is typed, still behind Proceed (F4/F5)", async () => {
+    const partial = () => {
+      const fake = new FakeCloudflare();
+      fake.buckets.set("hapsu-half", new Set());
+      fake.seedBucketMarker("hapsu-half", "hapsu-half", false);
+      return fake;
+    };
+    // Yes to "Continue?" then No at Proceed: nothing is deployed or created.
+    const declinedFake = partial();
+    const before = declinedFake.inventory();
+    const declined = await cf(declinedFake, ["init"], {
+      interactive: true,
+      answers: ["half", "y", "app", "standard", "n"],
+    });
+    expect(declined.code).toBe(1);
+    expect(declined.stderr).toContain(
+      "found 1 partial instance in this account (hapsu-half). To resume it, type its label below",
+    );
+    expect(declined.prompts.slice(0, 3)).toEqual([
+      expect.stringContaining("Instance label"),
+      expect.stringContaining(
+        "hapsu-half is a partial instance in this account. Continue setting it up?",
+      ),
+      expect.stringContaining("Initial project_id"),
+    ]);
+    const continuing = declined.stderr.indexOf("Continuing hapsu-half: 2 of ");
+    expect(continuing).toBeGreaterThan(-1);
+    expect(declined.stderr).toContain("already done (create R2 bucket, write bucket marker)");
+    const t = declined.transcript;
+    expect(t.indexOf("Continuing hapsu-half")).toBeLessThan(t.indexOf("? Initial project_id"));
+    expect(declined.prompts.at(-1)).toContain("Proceed with deployment?");
+    expect(declinedFake.inventory()).toEqual(before);
+    expect(declinedFake.calls.some((c) => c.args[0] === "deploy")).toBe(false);
+
+    // Yes at Proceed continues hapsu-half like `init --name hapsu-half`.
+    const fake = partial();
+    const res = await cf(fake, ["init"], {
+      interactive: true,
+      answers: ["half", "y", "app", "standard", "y"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain("hapsu init --name hapsu-half");
+    expect(res.stdout).toContain("Hapsu instance hapsu-half is ready");
+  });
+
+  it("refuses to continue a typed partial label whose marker names another instance", async () => {
+    const fake = new FakeCloudflare();
+    fake.buckets.set("hapsu-half", new Set());
+    fake.seedBucketMarker("hapsu-half", "hapsu-other", false);
+    const res = await cf(fake, ["init"], {
+      interactive: true,
+      answers: ["half", "y"],
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("Refusing to continue hapsu-half");
+    expect(fake.calls.some((c) => c.args[0] === "deploy")).toBe(false);
   });
 
   it("applies custom label, project, and custom quotas and re-prompts on invalid input", async () => {
@@ -600,7 +711,13 @@ describe("guided cf init (interactive terminal)", () => {
       answers: ["demo", "app", "standard", "n"],
     });
     expect(declined.code).toBe(1);
-    expect(declined.stderr).toContain("Setup cancelled. Nothing was created.");
+    // F2: no back-navigation; the No path says the questions are asked again.
+    expect(declined.stderr).toContain(
+      "Setup cancelled. Nothing was created. Run `hapsu init` again to answer the questions again, or run the CLI command above to skip them.",
+    );
+    // The command the clause points to is in the plan shown right before the last question.
+    expect(declined.stderr).toContain("CLI command  hapsu init --label demo --project app");
+    expect(declined.prompts.at(-1)).toContain("Proceed with deployment?");
     expect(declinedFake.inventory()).toEqual([]);
 
     const ctrlCFake = new FakeCloudflare();
@@ -817,5 +934,160 @@ describe("non-interactive & agent parity for cf init", () => {
     expect(ingestVars.QUOTA_HOURLY_BYTES).toBe(String(2e9));
     const keys = JSON.parse(ingestVars.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
     expect(Object.values(keys)).toEqual(["billing"]);
+  });
+});
+
+describe("guided init: the spend bound of a resumed run (N3)", () => {
+  /** A partial instance an earlier run left: bucket and marker only, no ingest Worker yet. */
+  const partial = () => {
+    const fake = new FakeCloudflare();
+    fake.buckets.set("hapsu-half", new Set());
+    fake.seedBucketMarker("hapsu-half", "hapsu-half", false);
+    return fake;
+  };
+  const ingestVars = (fake: FakeCloudflare) => {
+    const ingest = fake.calls.find(
+      (c) => c.args[0] === "deploy" && String(c.config?.name).endsWith("-ingest"),
+    );
+    return (ingest?.config?.vars ?? {}) as Record<string, string>;
+  };
+  const NOT_PRESELECTED =
+    "Choose a spend bound: the earlier run's choice cannot be read yet, so none is preselected.";
+
+  it("typed-label resume: no bound is preselected, and Enter asks again", async () => {
+    const fake = partial();
+    const res = await cf(fake, ["init"], {
+      interactive: true,
+      // label, continue, project, Enter at the spend bound, then Light, Proceed.
+      answers: ["half", "y", "app", "", "light", "y"],
+    });
+    expect(res.code).toBe(0);
+    const bound = res.prompts.filter((p) => p.includes("spend bound"));
+    expect(bound).toHaveLength(2);
+    // The first option is the one Enter lands on, and it chooses nothing.
+    expect(bound[0]).toContain("[1]");
+    expect(res.stderr).toContain("1) Choose a bound below");
+    expect(res.stderr).toContain(NOT_PRESELECTED);
+    expect(res.stderr).toContain("2) Standard — 100 GB/day · 12 GB/hour");
+    expect(ingestVars(fake).QUOTA_DAILY_BYTES).toBe(String(10e9));
+    expect(ingestVars(fake).QUOTA_HOURLY_BYTES).toBe(String(2e9));
+    expect(res.stderr).toContain(
+      "hapsu init --name hapsu-half --project app --quota-daily 10GB --quota-hourly 2GB",
+    );
+  });
+
+  it("init --name resume: no bound is preselected, and Enter asks again", async () => {
+    const fake = partial();
+    const res = await cf(fake, ["init", "--name", "hapsu-half"], {
+      interactive: true,
+      answers: ["app", "", "light", "y"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.prompts.filter((p) => p.includes("spend bound"))).toHaveLength(2);
+    expect(res.stderr).toContain(NOT_PRESELECTED);
+    expect(ingestVars(fake).QUOTA_DAILY_BYTES).toBe(String(10e9));
+    expect(ingestVars(fake).QUOTA_HOURLY_BYTES).toBe(String(2e9));
+  });
+
+  it("init --name resume with one size flag: the other size has no default", async () => {
+    const fake = partial();
+    const res = await cf(fake, ["init", "--name", "hapsu-half", "--quota-daily", "10GB"], {
+      interactive: true,
+      answers: ["app", "", "2GB", "y"],
+    });
+    expect(res.code).toBe(0);
+    const hourly = res.prompts.filter((p) => p.includes("Hourly byte limit"));
+    expect(hourly).toHaveLength(2);
+    expect(hourly[0]).not.toContain("[12GB]");
+    expect(res.stderr).toContain("invalid: --quota-hourly");
+    expect(ingestVars(fake).QUOTA_HOURLY_BYTES).toBe(String(2e9));
+  });
+
+  it("the resume command's quota flags carry the bound, on both paths, with no question", async () => {
+    const flags = ["--quota-daily", "10GB", "--quota-hourly", "2GB"];
+    const byName = partial();
+    const named = await cf(byName, ["init", "--name", "hapsu-half", ...flags], {
+      interactive: true,
+      answers: ["app", "y"],
+    });
+    expect(named.code).toBe(0);
+    expect(named.prompts.some((p) => p.includes("spend bound"))).toBe(false);
+    expect(ingestVars(byName).QUOTA_DAILY_BYTES).toBe(String(10e9));
+    expect(ingestVars(byName).QUOTA_HOURLY_BYTES).toBe(String(2e9));
+
+    const byLabel = partial();
+    const typed = await cf(byLabel, ["init", ...flags], {
+      interactive: true,
+      answers: ["half", "y", "app", "y"],
+    });
+    expect(typed.code).toBe(0);
+    expect(typed.prompts.some((p) => p.includes("spend bound"))).toBe(false);
+    expect(ingestVars(byLabel).QUOTA_DAILY_BYTES).toBe(String(10e9));
+  });
+
+  it("a deployed ingest Worker keeps its bound, with no question", async () => {
+    const fake = new FakeCloudflare();
+    expect(
+      (
+        await cf(fake, ["init", "--label", "dev", "--project", "p1"], {
+          interactive: true,
+          answers: ["light", "y"],
+        })
+      ).code,
+    ).toBe(0);
+    fake.pipelines.clear();
+    const res = await cf(fake, ["init", "--name", "hapsu-dev"], {
+      interactive: true,
+      answers: ["y", "n"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.prompts.some((p) => p.includes("spend bound"))).toBe(false);
+    const vars = fake.workers.get("hapsu-dev-ingest")?.config.vars as Record<string, string>;
+    expect(vars.QUOTA_DAILY_BYTES).toBe(String(10e9));
+  });
+
+  it("a new instance keeps Standard preselected", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["app", "", "y"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stderr).not.toContain("Choose a bound below");
+    expect(res.prompts.filter((p) => p.includes("spend bound"))).toHaveLength(1);
+    expect(ingestVars(fake).QUOTA_DAILY_BYTES).toBe(String(100e9));
+  });
+});
+
+describe("guided init: a taken label (N7)", () => {
+  it("for a complete instance, says it is already set up and points to hapsu status", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--label", "prod", "--yes"])).code).toBe(0);
+    const typed = await cf(fake, ["init"], {
+      interactive: true,
+      answers: ["prod", CANCEL_ANSWER],
+    });
+    expect(typed.stderr).toContain(
+      'Label "prod" is taken: hapsu-prod is already set up. Choose another label, or run `hapsu status --name hapsu-prod` to see that instance.',
+    );
+    expect(typed.stderr).not.toContain("to continue that instance");
+
+    const flagged = await cf(fake, ["init", "--label", "prod"], { interactive: true });
+    expect(flagged.code).toBe(1);
+    expect(flagged.stderr).toContain(
+      'The label "prod" is taken: hapsu-prod is already set up. Choose another label, or run `hapsu status --name hapsu-prod` to see that instance.',
+    );
+    expect(flagged.stderr).not.toContain("to continue that instance");
+  });
+
+  it("for a partial instance, keeps the wording that offers to continue it", async () => {
+    const fake = new FakeCloudflare();
+    fake.buckets.set("hapsu-half", new Set());
+    fake.seedBucketMarker("hapsu-half", "hapsu-half", false);
+    const res = await cf(fake, ["init", "--label", "half"], { interactive: true });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain(
+      'The label "half" is taken (hapsu-half already exists). Choose another label, or run `hapsu init --name hapsu-half` to continue that instance.',
+    );
   });
 });

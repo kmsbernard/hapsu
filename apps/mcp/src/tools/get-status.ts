@@ -347,7 +347,8 @@ async function readQuarantineStatus(
   if (!ctx.quarantineStore) {
     return {
       status: unavailableQuarantineStatus(
-        "quarantine counter store is not configured in this environment",
+        ctx.quarantineUnavailableReason ??
+          "quarantine counter store is not configured in this environment",
         { now },
       ),
     };

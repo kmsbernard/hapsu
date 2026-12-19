@@ -608,6 +608,32 @@ describe("Stage 2: end-to-end Phase 1A -> 1B -> 1C preflight repair", () => {
     expect(fake.workers.size).toBe(3);
   });
 
+  it("Proceed No after an account change uses the account-change wording (F2)", async () => {
+    const fake = new FakeCloudflare();
+    fake.workersPaid = false;
+    const res = await cf(fake, ["init"], {
+      env: {
+        CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+        HAPSU_DATA_TOKEN: DATA_TOKEN,
+        CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+      },
+      interactive: true,
+      deps: {
+        openBrowser: async (url) => {
+          if (url.includes("/workers/plans")) fake.workersPaid = true;
+          return true;
+        },
+      },
+      answers: ["browser", "demo", "app", "standard", "n"],
+    });
+    expect(res.code).toBe(1);
+    expect(res.prompts.at(-1)).toContain("Proceed with deployment?");
+    expect(res.stderr).not.toContain("Nothing was created");
+    expect(res.stderr).toContain(
+      "Setup cancelled (account-level changes completed above remain in place; no Hapsu instance resources were created). Run `hapsu init` again",
+    );
+  });
+
   it("does not misreport 'Nothing was created' when Ctrl+C happens mid-1B after account mutation (P1-2)", async () => {
     const fake = new FakeCloudflare();
     fake.workersPaid = false;

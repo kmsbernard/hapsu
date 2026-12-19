@@ -352,13 +352,17 @@ describe("cf init", () => {
     expect(mcpToken).toMatch(/^[0-9a-f]{64}$/);
     expect(res.stdout).toContain(`Write key   ${writeKey}`);
     expect(res.stdout).toContain(`MCP token   ${mcpToken}`);
-    // The write key can be shown again; only the MCP token is shown once (#320).
+    // The write key can be shown again; the MCP token only in this output (#320). The client
+    // snippets above carry it too, so the note does not say "shown once" (N5).
     expect(res.stdout).toContain(
       `Write key   ${writeKey}\n              (shown again any time: hapsu keys list --name ${NAME})`,
     );
     expect(res.stdout).toContain(
-      `MCP token   ${mcpToken}\n              (shown once: Hapsu stores no copy`,
+      `MCP token   ${mcpToken}\n              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)`,
     );
+    expect(res.stdout.split(mcpToken).length).toBeGreaterThan(2);
+    expect(res.stdout).not.toContain("shown once");
+    expect(res.stdout).toContain(`hapsu mcp-token rotate --name ${NAME}`);
     expect(res.stdout).not.toContain("Credentials, shown once");
     expect(res.stdout).toContain(`claude mcp add --transport http hapsu`);
     // Progress output never shows the credentials, and nothing shows a token or the account.
@@ -1556,6 +1560,29 @@ describe("cf teardown", () => {
     expect(fake.inventory()).toEqual(before);
   });
 
+  it("asks again after a wrong name; Enter then cancels and deletes nothing (F8)", async () => {
+    const { fake, foreign } = await initialized(false);
+    const before = fake.inventory();
+    const cancelled = await cf(fake, ["teardown", "--name", NAME], {
+      interactive: true,
+      answers: ["prod", ""],
+    });
+    expect(cancelled.code).toBe(1);
+    expect(cancelled.prompts).toHaveLength(2);
+    expect(cancelled.prompts[1]).toBe(
+      `That is not ${NAME}. Type it exactly, or press Enter to cancel: `,
+    );
+    expect(cancelled.stderr).toContain("Not confirmed: nothing was deleted.");
+    expect(fake.inventory()).toEqual(before);
+
+    const retried = await cf(fake, ["teardown", "--name", NAME], {
+      interactive: true,
+      answers: ["prod", NAME],
+    });
+    expect(retried.code).toBe(0);
+    expect(fake.inventory()).toEqual(foreign);
+  });
+
   it("typing the name deletes a non-disposable instance", async () => {
     const { fake, foreign } = await initialized(false);
     const res = await cf(fake, ["teardown", "--name", NAME], {
@@ -1642,6 +1669,52 @@ describe("cf status", () => {
     ] as string[];
     for (const v of [...secretValues, DEPLOY_TOKEN, DATA_TOKEN])
       expect(res.stdout).not.toContain(v);
+  });
+
+  it("ends with one plain health line and keeps each container on its own row (F9)", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    // A real jobs Worker has three container applications (jobs, import, gdpr).
+    const jobsApp = fake.containerApps[0];
+    if (!jobsApp) throw new Error("no container app");
+    for (const kind of ["import", "gdpr"]) {
+      fake.containerApps.push({
+        ...jobsApp,
+        id: `c-${kind}`,
+        name: `${N.worker.jobs}-${kind}container`,
+      });
+    }
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(res.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "Health: healthy (every resource present; ingest /healthz HTTP 200, mcp /healthz HTTP 200)",
+    );
+    const containerRows = res.stdout.split("\n").filter((l) => l.startsWith("container"));
+    expect(containerRows).toHaveLength(3);
+    const tableLines = (res.stdout.split("\n\n")[0] ?? "").split("\n");
+    expect(tableLines.some((l) => l.startsWith("container"))).toBe(true);
+    // Only the catalog row's own long state text can pass 120 columns; no row widens NAME.
+    for (const line of tableLines.filter((l) => !l.startsWith("catalog")))
+      expect(line.length).toBeLessThanOrEqual(120);
+    // JSON keeps one container resource.
+    const json = JSON.parse((await cf(fake, ["status", "--name", NAME, "--json"])).stdout) as {
+      resources: { kind: string }[];
+    };
+    expect(json.resources.filter((r) => r.kind === "container")).toHaveLength(1);
+
+    const down = await run(["status", "--name", NAME], {
+      env: env(),
+      fetch: async (input, init) => {
+        const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (u === `https://${N.worker.ingest}.${SUBDOMAIN}.workers.dev/healthz`)
+          return new Response("down", { status: 500 });
+        return fake.fetch(input, init);
+      },
+      cf: deps(fake),
+    });
+    expect(down.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "Health: not healthy (ingest /healthz HTTP 500)",
+    );
   });
 
   it("shows the deployed version beside the CLI version (#330)", async () => {
