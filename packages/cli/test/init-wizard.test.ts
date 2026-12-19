@@ -1067,7 +1067,7 @@ describe("guided init: the ingest cap of a resumed run (N3)", () => {
     expect(ingestVars(fake).QUOTA_DAILY_BYTES).toBe(String(100e9));
   });
 
-  it("words every preset as an ingest cap with its plain ceiling, row by row", async () => {
+  it("words every preset as an ingest cap, capacity only, row by row", async () => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, ["init", "--name", NAME], {
       interactive: true,
@@ -1075,15 +1075,18 @@ describe("guided init: the ingest cap of a resumed run (N3)", () => {
     });
     expect(res.code).toBe(0);
     for (const row of [
-      "1) Standard — 100 GB/day · 12 GB/hour (default; at most ~$10.00/day per key)",
-      "2) Light / Dev — 10 GB/day · 2 GB/hour (at most ~$1.00/day per key)",
-      "3) High volume — 500 GB/day · 60 GB/hour (at most ~$50.00/day per key)",
+      "1) Standard — 100 GB/day · 12 GB/hour (default)\n",
+      "2) Light / Dev — 10 GB/day · 2 GB/hour\n",
+      "3) High volume — 500 GB/day · 60 GB/hour\n",
       "4) Custom... (enter daily and hourly ingest caps)",
     ])
       expect(res.stderr).toContain(row);
-    expect(res.stderr).toContain(
-      "Ingest cap   100 GB/day, 12 GB/hour per key (at most ~$10.00/day per key)",
-    );
+    expect(res.stderr).toMatch(/Ingest cap {3}100 GB\/day, 12 GB\/hour per key *(?:│ *)?\n/);
+    // --json keeps the worst-case field (also pinned by the init --json parity fixture).
+    const json = await cf(new FakeCloudflare(), ["init", "--name", NAME, "--json"]);
+    expect(
+      (JSON.parse(json.stdout) as { quota: Record<string, unknown> }).quota.worst_case_usd_per_day,
+    ).toBe(10);
     for (const banned of [
       "runaway",
       "abused",
@@ -1091,6 +1094,8 @@ describe("guided init: the ingest cap of a resumed run (N3)", () => {
       "normal use is far lower",
       "spend bound",
       "Spend bound",
+      "~$",
+      "/day per key",
     ]) {
       expect(res.stderr).not.toContain(banned);
       expect(res.stdout).not.toContain(banned);

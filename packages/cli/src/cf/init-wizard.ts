@@ -7,7 +7,7 @@
  *      (offering a picker when multiple accounts are visible).
  *   2. Runs read-only preflight checks under `withSpinner` BEFORE asking setup questions.
  *   3. Prompts only for unspecified configuration (label, project, ingest cap) with
- *      defaults, inline validation, and dollar-impact hints.
+ *      defaults and inline validation.
  *   4. Shows a concise deployment plan + equivalent non-interactive CLI command, asks to
  *      confirm, and delegates execution (plus optional Custom Domain setup) to `runInit`
  *      sharing the same `Redactor` and `WizardUi`.
@@ -62,7 +62,6 @@ import {
   validateLabel,
   validateProject,
   validateQuotaSize,
-  worstCaseUsdPerDay,
 } from "./init-args.ts";
 import { discover, existing, isComplete } from "./instance.ts";
 import { APPS, assertInstanceOperationAllowed, instanceNames } from "./naming.ts";
@@ -88,11 +87,6 @@ const EXTRA_QUOTA_PRESETS: readonly QuotaPresetDef[] = [
   { id: "light", title: "Light / Dev", dailyBytes: 10e9, hourlyBytes: 2e9 },
   { id: "high", title: "High volume", dailyBytes: 500e9, hourlyBytes: 60e9 },
 ];
-
-function formatCostHint(dailyBytes: number, prefix = ""): string {
-  const usd = worstCaseUsdPerDay(dailyBytes).toFixed(2);
-  return `${prefix}at most ~$${usd}/day per key`;
-}
 
 /** First option of a resumed run's ingest cap question: Enter on it asks again. */
 const CHOOSE_QUOTA = "choose";
@@ -193,12 +187,11 @@ function selectQuotaPreset(
       {
         value: "standard",
         label: `Standard — ${formatBytes(defaultQuota.dailyBytes)}/day · ${formatBytes(defaultQuota.hourlyBytes)}/hour`,
-        hint: formatCostHint(defaultQuota.dailyBytes, "default; "),
+        hint: "default",
       },
       ...EXTRA_QUOTA_PRESETS.map((p) => ({
         value: p.id as QuotaPresetId,
         label: `${p.title} — ${formatBytes(p.dailyBytes)}/day · ${formatBytes(p.hourlyBytes)}/hour`,
-        hint: formatCostHint(p.dailyBytes),
       })),
       {
         value: "custom",

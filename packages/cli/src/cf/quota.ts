@@ -14,7 +14,7 @@
 import { EXIT_FAILED, EXIT_OK, type Io, Redactor, UsageError } from "../io.ts";
 import { CloudflareApi, type DurableObjectNamespaceInfo, type WorkerBinding } from "./api.ts";
 import type { Tokens } from "./context.ts";
-import { formatBytes } from "./init-args.ts";
+import { formatBytes, worstCaseUsdPerDay } from "./init-args.ts";
 import { QUOTA_CLASS } from "./instance.ts";
 import { extractWorkerMarker, WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import type { InstanceNames } from "./naming.ts";
@@ -140,7 +140,7 @@ async function runShow(o: QuotaOptions, rawIo: Io): Promise<number> {
   rawIo.stdout(
     [
       `Ingest cap of ${o.names.worker.ingest} (per write key, decompressed):`,
-      `  daily   ${describe(loaded.values.daily_bytes)}`,
+      `  daily   ${describe(loaded.values.daily_bytes)}${loaded.values.daily_bytes === null ? "" : ` (at most ~$${worstCaseUsdPerDay(loaded.values.daily_bytes).toFixed(2)}/day per key)`}`,
       `  hourly  ${describe(loaded.values.hourly_bytes)}`,
       "Over it, ingest answers 429 quota_exceeded.",
       ...perKeyLines(o, loaded.namespace),

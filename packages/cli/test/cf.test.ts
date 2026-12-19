@@ -637,7 +637,13 @@ describe("cf init", () => {
     expect(fake.calls).toEqual([]);
     const dry = await cf(fake, ["init", "--name", NAME, "--dry-run", "--quota-hourly", "50MB"]);
     expect(dry.stdout).toContain("Ingest cap (WriteKeyQuota Durable Object");
-    expect(dry.stdout).toContain("100 GB/day, 50 MB/hour per key (at most ~$10.00/day per key)");
+    expect(dry.stdout).toContain("100 GB/day, 50 MB/hour per key.\n");
+    expect(dry.stdout).not.toContain("~$");
+    // The --quota-daily help keeps the worst-case figure.
+    const help = await cf(fake, ["init", "--help"]);
+    expect(help.stdout.replace(/\s+/g, " ")).toContain(
+      "--quota-daily <size> Per-write-key ingest cap per UTC day, decompressed (default 100GB, at most ~$10/day per key",
+    );
     expect((await cf(fake, ["status", "--name", NAME, "--quota-daily", "1GB"])).stderr).toContain(
       "--quota-daily does not apply to hapsu status",
     );

@@ -439,8 +439,9 @@ describe("hapsu quota show", () => {
     const fake = await instance();
     const res = await cf(fake, ["quota", "show"]);
     expect(res.code, res.stderr).toBe(0);
-    expect(res.stdout).toContain("  daily   100 GB");
-    expect(res.stdout).toContain("  hourly  12 GB");
+    // The worst-case dollar figure lives here, not on the wizard screens.
+    expect(res.stdout).toContain("  daily   100 GB (at most ~$10.00/day per key)\n");
+    expect(res.stdout).toContain("  hourly  12 GB\n");
     expect(res.stdout).toContain(
       `dashboard > Durable Objects > ${N.worker.ingest}_WriteKeyQuota > Data Studio`,
     );
