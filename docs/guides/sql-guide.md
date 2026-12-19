@@ -94,7 +94,7 @@ When counting, filtering, or following people, keep **person rows only** and exc
 - The `NOT IN` predicate also excludes `$posthog_cookieless` rows written by early prereleases (`0.1.0-rc.2` and earlier) as `'anonymous'`.
 - Shared-ID rows count as events (e.g. page views), not unique users, funnels, retention, or sessions.
 - `run_sql` emits static warnings (`distinct_id_count_without_person_kinds`, `distinct_id_count_without_shared_id_exclusion`) when a `SELECT` counts `distinct_id` on `events` without these filters in its own `WHERE`/`ON` (not checked over CTE outputs).
-- **Backend PostHog rows:** `posthog-python` `capture()` and `set()` store `distinct_id_kind = 'unknown'` and `user_id = NULL`, so never filter `distinct_id_kind = 'user'` for all account or server events. `set()` writes a `track` event named `$set` (`platform = 'server'`) with traits in `traits`, so read user traits with `event_kind <> 'group'` rather than `event_kind = 'identify'`.
+- **Backend PostHog rows:** ordinary `posthog-python` `capture()` and `set()` store `distinct_id_kind = 'unknown'` and `user_id = NULL`, so never filter `distinct_id_kind = 'user'` for all account or server events. `set()` writes a `track` event named `$set` (`platform = 'server'`) with traits in `traits`, so read user traits with `event_kind <> 'group'` rather than `event_kind = 'identify'`.
 
 ### Rule 3: Deduplicate `at-least-once` delivery
 
@@ -186,7 +186,7 @@ ORDER BY events DESC
 
 Inspect one person without joining `identity_edges`:
 
-1. Call `resolve_identity` with `project_id` and any `user_id` or `anonymous_id` (returns linked IDs and `data.timeline_sql`).
+1. Call `resolve_identity` with `project_id` and `id` (a `user_id` or `anonymous_id`); returns linked IDs and `data.timeline_sql` (omitted for shared IDs or linked values that cannot be expressed safely in SQL).
 2. Query `hapsu.events` with `distinct_id IN (...)` and a bounded `__ingest_ts` window:
 
 ```sql
