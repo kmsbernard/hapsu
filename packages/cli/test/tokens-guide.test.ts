@@ -2,6 +2,8 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it } from "vitest";
+import { buildPreflightBlocker, classifyStepFailure } from "../src/cf/blockers.ts";
+import { renderBlockerNote } from "../src/cf/remediate.ts";
 import {
   dataTokenTemplateUrl,
   deployTokenTemplateUrl,
@@ -9,8 +11,14 @@ import {
   sqlTokenTemplateUrl,
   validateTokenInput,
 } from "../src/cf/tokens-guide.ts";
-import { CANCEL_ANSWER, CancelledError, createClackUi } from "../src/cf/ui.ts";
-import { type CfDeps, Redactor } from "../src/io.ts";
+import {
+  CANCEL_ANSWER,
+  CancelledError,
+  createClackUi,
+  createPromptUi,
+  type WizardUi,
+} from "../src/cf/ui.ts";
+import { type CfDeps, type Io, Redactor } from "../src/io.ts";
 import {
   CF_ACCOUNT,
   DATA_TOKEN,
@@ -436,5 +444,70 @@ describe("D8 browser-guided token creation in cf init", () => {
     expect(rejected.stderr).not.toContain("0 visible to the token");
     expect(rejected.stderr).not.toContain(badToken);
     expect(rejected.stderr).toContain("Cloudflare shows the token value once");
+  });
+});
+
+describe("the pre-filled data token link survives Clack notes at 80 columns", () => {
+  // Prompts stay scripted; notes and links go through the real Clack renderer at 80 columns.
+  const clackNotes = (io: Io): WizardUi => {
+    const clack = createClackUi(io, { columns: 80 });
+    return { ...createPromptUi(io), note: clack.note, link: clack.link };
+  };
+  const expectWholeLink = (output: string) => {
+    const lines = stripVTControlCharacters(output).split("\n");
+    const url = dataTokenTemplateUrl();
+    expect(lines.some((l) => l.trim() === url)).toBe(true);
+    // No broken fragment of the URL is left inside a box.
+    expect(lines.filter((l) => l.includes("permissionGroupKeys"))).toEqual([url]);
+  };
+
+  it("after a rejected paste", async () => {
+    const res = await cf(new FakeCloudflare(), ["init"], {
+      env: {},
+      interactive: true,
+      deps: { ui: clackNotes },
+      answers: [
+        "n", // do not open deploy token URL
+        DEPLOY_TOKEN,
+        "create", // dedicated data token
+        "n", // do not open the data token URL
+        "revoked-data-token-000", // rejected paste
+        CANCEL_ANSWER, // stop at "Try pasting a different HAPSU_DATA_TOKEN?"
+      ],
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("HAPSU_DATA_TOKEN check failed");
+    expectWholeLink(res.stderr.split("HAPSU_DATA_TOKEN check failed")[1] ?? "");
+  });
+
+  it("after the environment token fails", async () => {
+    const res = await cf(new FakeCloudflare(), ["init"], {
+      env: { CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN, HAPSU_DATA_TOKEN: "revoked-data-token-000" },
+      interactive: true,
+      deps: { ui: clackNotes },
+      answers: [CANCEL_ANSWER],
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("HAPSU_DATA_TOKEN check failed");
+    expectWholeLink(res.stderr);
+  });
+
+  it("in both data token blocker notes", () => {
+    for (const blocker of [
+      buildPreflightBlocker("data_token_invalid", { accountId: CF_ACCOUNT }),
+      classifyStepFailure({
+        stepId: "sink_events",
+        stepLabel: "create events sink",
+        output: "catalog token invalid",
+        accountId: CF_ACCOUNT,
+      }),
+    ]) {
+      const { io, err } = fakeIo({ interactive: true, stderrIsTty: true, env: { NO_COLOR: "1" } });
+      renderBlockerNote(createClackUi(io, { columns: 80 }), blocker);
+      const output = err.join("");
+      expectWholeLink(output);
+      expect(stripVTControlCharacters(output)).toMatch(/the pre-filled link[\s│]+below/);
+      expect(output).toContain(blocker.displayUrl);
+    }
   });
 });

@@ -150,6 +150,20 @@ export function dataTokenTemplateUrl(name = "Hapsu Data Token"): string {
   );
 }
 
+/**
+ * Clack wraps note bodies at the terminal width and would split the long pre-filled URL across box
+ * borders. Note renderers replace it with words and print the returned link below the box.
+ */
+export function moveDataTokenLinkOut(text: string): {
+  readonly text: string;
+  readonly link?: string;
+} {
+  const url = dataTokenTemplateUrl();
+  return text.includes(url)
+    ? { text: text.replaceAll(url, "the pre-filled link below"), link: url }
+    : { text };
+}
+
 export const DATA_TOKEN_PERMISSIONS =
   "Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read";
 

@@ -19,6 +19,7 @@ import {
   DATA_TOKEN_PERMISSIONS,
   dataTokenTemplateUrl,
   isAccountStateBlocker,
+  moveDataTokenLinkOut,
   PERMISSION_GROUP_IDS,
   type TemplatePermission,
   type TokenScope,
@@ -144,6 +145,12 @@ export function formatAccountOption(account: CloudflareAccount): SelectOption<st
   return { value: account.id, label: account.id };
 }
 
+function noteFailedChecks(ui: WizardUi, io: Io, checks: readonly Check[], title: string): void {
+  const { text, link } = moveDataTokenLinkOut(formatFailedChecks(io, checks));
+  ui.note(text, title);
+  if (link) ui.link(link);
+}
+
 function formatFailedChecks(io: Io, checks: readonly Check[]): string {
   return checks
     .filter((c) => !c.ok)
@@ -245,7 +252,7 @@ export async function pasteAndVerify<T>(opts: {
 
     if (outcome.ok) return { token: candidate, value: outcome.value };
     if (outcome.checks) {
-      ui.note(formatFailedChecks(io, outcome.checks), opts.failTitle);
+      noteFailedChecks(ui, io, outcome.checks, opts.failTitle);
     } else if (outcome.error) {
       ui.error(outcome.error);
     }
@@ -667,7 +674,7 @@ export async function resolveDataAndSqlTokens(
     if (envDataChecks.every((c) => c.ok)) {
       dataChecks = envDataChecks;
     } else if (!opts.dryRun) {
-      ui.note(formatFailedChecks(io, envDataChecks), `${DATA_TOKEN_ENV} check failed`);
+      noteFailedChecks(ui, io, envDataChecks, `${DATA_TOKEN_ENV} check failed`);
       const act = await ui.select<"paste" | "single" | "stop">({
         message: `${DATA_TOKEN_ENV} from your environment failed verification`,
         initialValue: "paste",
@@ -742,7 +749,7 @@ export async function resolveDataAndSqlTokens(
       if (envSqlChecks.every((c) => c.ok) || opts.dryRun) {
         sqlChecks = envSqlChecks;
       } else {
-        ui.note(formatFailedChecks(io, envSqlChecks), `${SQL_TOKEN_ENV} check failed`);
+        noteFailedChecks(ui, io, envSqlChecks, `${SQL_TOKEN_ENV} check failed`);
         const act = await ui.select<"paste" | "reuse" | "stop">({
           message: `${SQL_TOKEN_ENV} from your environment failed verification`,
           initialValue: "paste",
