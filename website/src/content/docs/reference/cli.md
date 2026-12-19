@@ -149,7 +149,8 @@ Options:
   --teardown-on-failure    If a step fails, delete the whole instance (for CI).
   --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
   --quota-daily <size>     Per-write-key byte budget per UTC day, decompressed (default
-                           100GB, at most ~$6/day per key at the Pipelines sink price).
+                           100GB, at most ~$10/day per key at the Pipelines sink plus
+                           transform price).
   --quota-hourly <size>    Per-write-key byte budget per UTC hour (default 12GB). Sizes are
                            bytes or decimal KB/MB/GB/TB, e.g. 50MB. Over budget, ingest
                            answers 429 quota_exceeded.

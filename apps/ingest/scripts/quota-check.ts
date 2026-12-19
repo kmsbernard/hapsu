@@ -9,7 +9,7 @@
  *
  * The keys come from the environment only and are never printed. Every byte accepted is a
  * real event written to the instance's stream (at most the budget plus the measured
- * overshoot, billed at ~$0.06/GB).
+ * overshoot, billed at ~$0.10/GB: Pipelines sink plus transform).
  *
  * Phases, from one machine:
  *
