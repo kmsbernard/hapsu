@@ -433,7 +433,9 @@ function buildProbeCheck(params: {
       ? "enable R2 Object Storage in the Cloudflare Dashboard (Storage & databases > R2 > Overview)"
       : blocker === "email_unverified"
         ? "verify your Cloudflare account email address"
-        : `grant ${permission}`;
+        : blocker === "workers_paid_required"
+          ? "upgrade to Cloudflare Workers Paid ($5/mo) in Dashboard > Workers & Pages > Plans"
+          : `grant ${permission}`;
   return {
     name: label,
     ok: false,
