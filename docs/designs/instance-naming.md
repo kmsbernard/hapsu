@@ -88,7 +88,7 @@ Rules that follow:
 
 `--label` means "create", `--name` means "continue", as today, and the difference is now enforced:
 
-- `init --label x`: if any resource of `hapsu-x` exists, stop before changing anything: "the label is taken; choose another, or run `hapsu init --name hapsu-x` to continue that instance".
+- `init --label x`: if any resource of `hapsu-x` exists, stop before changing anything: "the label is taken; choose another, or run `hapsu init --name hapsu-x` to continue that instance". When `hapsu-x` is already complete there is nothing to continue, so the message says it is already set up and points to `hapsu status --name hapsu-x` instead.
 - `init --name hapsu-x`: continues only an instance that carries the marker (or has nothing but an empty bucket). This is the existing resume path.
 - The guided `init` checks the label when it is entered and asks again if it is taken.
 

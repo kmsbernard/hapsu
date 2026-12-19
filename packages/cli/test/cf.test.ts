@@ -352,13 +352,17 @@ describe("cf init", () => {
     expect(mcpToken).toMatch(/^[0-9a-f]{64}$/);
     expect(res.stdout).toContain(`Write key   ${writeKey}`);
     expect(res.stdout).toContain(`MCP token   ${mcpToken}`);
-    // The write key can be shown again; only the MCP token is shown once (#320).
+    // The write key can be shown again; the MCP token only in this output (#320). The client
+    // snippets above carry it too, so the note does not say "shown once" (N5).
     expect(res.stdout).toContain(
       `Write key   ${writeKey}\n              (shown again any time: hapsu keys list --name ${NAME})`,
     );
     expect(res.stdout).toContain(
-      `MCP token   ${mcpToken}\n              (shown once: Hapsu stores no copy`,
+      `MCP token   ${mcpToken}\n              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)`,
     );
+    expect(res.stdout.split(mcpToken).length).toBeGreaterThan(2);
+    expect(res.stdout).not.toContain("shown once");
+    expect(res.stdout).toContain(`hapsu mcp-token rotate --name ${NAME}`);
     expect(res.stdout).not.toContain("Credentials, shown once");
     expect(res.stdout).toContain(`claude mcp add --transport http hapsu`);
     // Progress output never shows the credentials, and nothing shows a token or the account.

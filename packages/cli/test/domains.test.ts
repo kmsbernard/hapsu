@@ -1406,3 +1406,73 @@ describe("DNS wait before the first local lookup of a new Custom Domain (issue #
     }
   });
 });
+
+describe("init: the RevenueCat hint only while no RevenueCat webhook is configured (N6)", () => {
+  const HINT = `RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`;
+  const addWebhook = (fake: FakeCloudflare) => {
+    const ingest = fake.workers.get(N.worker.ingest);
+    if (!ingest) throw new Error("no ingest Worker");
+    ingest.secrets.INGEST_WEBHOOK_REVENUECAT = "[]";
+  };
+
+  it("a first setup names the step", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["default", "", "y", "n"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain(HINT);
+    const plain = await cf(new FakeCloudflare(), ["init", "--name", NAME, "--yes"]);
+    expect(plain.stdout).toContain(HINT);
+  });
+
+  it("a rerun on a finished instance names it without a webhook and leaves it out with one", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    const without = await cf(fake, ["init", "--name", NAME], { interactive: true, answers: [""] });
+    expect(without.code).toBe(0);
+    expect(without.transcript).toContain(HINT);
+
+    addWebhook(fake);
+    const withHook = await cf(fake, ["init", "--name", NAME], { interactive: true, answers: [""] });
+    expect(withHook.code).toBe(0);
+    expect(withHook.stderr).toContain(`${NAME} is already complete — nothing to do.`);
+    expect(withHook.stderr).toContain("The existing write keys and MCP token were kept.");
+    expect(withHook.transcript).not.toContain("webhook add revenuecat");
+
+    const plain = await cf(fake, ["init", "--name", NAME, "--yes"]);
+    expect(plain.code).toBe(0);
+    expect(plain.stderr + plain.stdout).not.toContain("webhook add revenuecat");
+  });
+
+  it("leaves it out after Custom Domains on a finished instance that has the webhook", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    addWebhook(fake);
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["y", "events.example.com", "mcp.example.com", "y"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("Custom Domains configured for");
+    expect(res.transcript).not.toContain("webhook add revenuecat");
+  });
+
+  it("leaves it out of a repair of an instance that has the webhook", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    addWebhook(fake);
+    fake.pipelines.clear();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["y", "n"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain(`Continuing ${NAME}:`);
+    expect(res.stdout).toContain("credentials were left unchanged");
+    expect(res.transcript).not.toContain("webhook add revenuecat");
+    expect(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WEBHOOK_REVENUECAT).toBe("[]");
+  });
+});

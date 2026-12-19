@@ -377,9 +377,22 @@ describe("N1 §3.4: taken label refusal and --name resume rules", () => {
     const second = await cf(fake, ["init", "--label", "prod"]);
     expect(second.code).toBe(1);
     expect(second.stderr).toContain('label "prod" is taken');
-    expect(second.stderr).toContain("hapsu init --name hapsu-prod");
+    // A complete instance has nothing to continue (N7).
+    expect(second.stderr).toContain(
+      "it is already set up: choose another, or run `hapsu status --name hapsu-prod` to see it",
+    );
+    expect(second.stderr).not.toContain("to continue that instance");
     expect(fake.inventory()).toEqual(before);
     expect(fake.calls.length).toBe(callsBefore);
+
+    // A partial one can still be continued.
+    fake.buckets.set("hapsu-half", new Set());
+    fake.seedBucketMarker("hapsu-half", "hapsu-half", false);
+    const half = await cf(fake, ["init", "--label", "half"]);
+    expect(half.code).toBe(1);
+    expect(half.stderr).toContain(
+      "choose another, or run `hapsu init --name hapsu-half` to continue that instance",
+    );
   });
 
   it("init --name resumes a marked instance and refuses an unmarked one", async () => {
