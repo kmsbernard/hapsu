@@ -2120,6 +2120,7 @@ function renderInitResult(
                 ...keptCredentialsJson(o.names, CREDENTIAL_NAMES),
                 failed_step: fail.stepId,
                 error: fail.error,
+                ...(fail.tornDown ? {} : { retry_command: fail.retryCommand }),
                 ...(result.records ? { steps: result.records } : {}),
                 ...(result.totalSeconds !== undefined
                   ? { total_seconds: result.totalSeconds }
@@ -2315,6 +2316,7 @@ function renderInitResult(
             ? {
                 failed_step: fail.stepId,
                 error: fail.error,
+                ...(fail.tornDown ? {} : { retry_command: fail.retryCommand }),
                 torn_down: fail.tornDown,
               }
             : {}),

@@ -197,7 +197,7 @@ describe("hapsu domains add", () => {
         answers: ["n"],
       },
     );
-    expect(no.code).toBe(1);
+    expect(no.code).toBe(0);
     expect(no.prompts).toHaveLength(1);
     expect(no.prompts[0]).toContain("Apply this change?");
     // The confirmation lists exactly what changes: each host to attach and workers.dev off.
@@ -366,7 +366,7 @@ describe("hapsu cf-access enable", () => {
       interactive: true,
       answers: ["n"],
     });
-    expect(no.code).toBe(1);
+    expect(no.code).toBe(0);
     expect(no.prompts).toHaveLength(1);
     expect(no.stderr).toContain(
       `Access app ${N.worker.mcp} on https://mcp.example.com is created with policies: Allow team (@example.com), Allow Service Tokens.`,
@@ -423,6 +423,23 @@ describe("review fixes (PR #393)", () => {
     const before = writes(fake).length;
     const res = await cf(fake, domainsAdd(...BOTH, "--yes"));
     expect(res.code).toBe(1);
+    expect(res.stderr).toContain("the deploy token lacks Zone > Zone > Read");
+    expect(writes(fake)).toHaveLength(before);
+    expect(fake.domains).toEqual([]);
+    expect(fake.workers.get(N.worker.ingest)?.workersDev).toBe(true);
+  });
+
+  it("domains add in a terminal without host flags refuses before any question when Zone Read is denied", async () => {
+    const fake = await finished();
+    fake.deny.add("/zones");
+    const before = writes(fake).length;
+    // Answers for manual entry, should any question be asked: they must not be used.
+    const res = await cf(fake, ["domains", "add", "--name", NAME], {
+      interactive: true,
+      answers: ["manual", "events.example.com", "mcp.other.org", "y", "y"],
+    });
+    expect(res.code).toBe(1);
+    expect(res.prompts).toEqual([]);
     expect(res.stderr).toContain("the deploy token lacks Zone > Zone > Read");
     expect(writes(fake)).toHaveLength(before);
     expect(fake.domains).toEqual([]);
@@ -559,6 +576,51 @@ describe("hapsu init: retry hints and the finished-instance rerun", () => {
     expect(res.stderr).toContain(
       `Retry with: hapsu domains add --name ${NAME} --mcp mcp.example.com && hapsu cf-access enable --name ${NAME} --allow @example.com\n`,
     );
+  });
+
+  it("init --json names the retry when MCP /healthz answers 503: first setup and a finished rerun", async () => {
+    const env = { HAPSU_DATA_TOKEN: DATA_TOKEN, HAPSU_SQL_TOKEN: SQL_TOKEN };
+    const domainFlags = [
+      "--ingest-domain",
+      "events.example.com",
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access-allow",
+      "@example.com",
+      "--verify-timeout",
+      "0",
+      "--yes",
+      "--json",
+    ];
+    const expected = `hapsu domains add --name ${NAME} --mcp mcp.example.com --verify-timeout 0 && hapsu cf-access enable --name ${NAME} --allow @example.com --verify-timeout 0`;
+    const withBusyMcp = (fake: FakeCloudflare) =>
+      (async (input, init) => {
+        const u = input instanceof Request ? input.url : String(input);
+        if (u === "https://mcp.example.com/healthz") return new Response("busy", { status: 503 });
+        return fake.fetch(input, init);
+      }) as typeof globalThis.fetch;
+
+    const first = new FakeCloudflare();
+    first.zones = [ZONE];
+    first.zeroTrustEnabled = true;
+    const a = await cf(first, ["init", "--name", NAME, ...domainFlags], {
+      env,
+      fetch: withBusyMcp(first),
+    });
+    const bodyA = JSON.parse(a.stdout) as { failed_step: string; retry_command: string };
+    expect(bodyA.failed_step).toBeTruthy();
+    expect(bodyA.retry_command).toBe(expected);
+
+    const rerun = await finished((f) => {
+      f.zeroTrustEnabled = true;
+    });
+    const b = await cf(rerun, ["init", "--name", NAME, ...domainFlags], {
+      env,
+      fetch: withBusyMcp(rerun),
+    });
+    const bodyB = JSON.parse(b.stdout) as { failed_step: string; retry_command: string };
+    expect(bodyB.failed_step).toBeTruthy();
+    expect(bodyB.retry_command).toBe(expected);
   });
 
   it("a rerun of init with the domain and Access flags on a finished instance still applies them", async () => {

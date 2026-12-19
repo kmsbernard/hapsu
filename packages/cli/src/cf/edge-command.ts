@@ -17,6 +17,7 @@ import {
   type PlannedAccessConfig,
   preflightAccess,
 } from "./access.ts";
+import { ApiError } from "./api.ts";
 import { recordInstanceInLocalConfig } from "./auth-resolver.ts";
 import type { TokenScope } from "./blockers.ts";
 import { deps, type Tokens } from "./context.ts";
@@ -151,15 +152,22 @@ export async function runEdgeCommand(o: EdgeCommandOptions, rawIo: Io): Promise<
     let planLines: string[] = [];
     if (o.kind === "domains") {
       const targets = targetsFromConfig(o.domains, ["ingest", "mcp"]);
+      // Init attaches without the zone check; this command writes only to verified zones,
+      // so it refuses without Zone Read before any question, flags or not.
+      const noZoneRead =
+        "cannot check that the hostnames are in this account's active zones: the deploy token lacks Zone > Zone > Read (GET /zones answered 403). Grant it on the deploy token and run again.";
+      if (targets.length === 0) {
+        try {
+          await session.api.listActiveZones();
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 403) return refuse(noZoneRead);
+          return refuse(err instanceof Error ? err.message : String(err));
+        }
+      }
       if (targets.length > 0) {
         try {
           const checked = await preflightCustomDomains({ api: session.api, names, targets });
-          // Init attaches without the zone check; this command writes only to verified zones.
-          if (checked.zonesUnavailable) {
-            return refuse(
-              "cannot check that the hostnames are in this account's active zones: the deploy token lacks Zone > Zone > Read (GET /zones answered 403). Grant it on the deploy token and run again.",
-            );
-          }
+          if (checked.zonesUnavailable) return refuse(noZoneRead);
           plannedDomains = checked.targets;
         } catch (err) {
           return refuse(err instanceof Error ? err.message : String(err));
@@ -207,7 +215,7 @@ export async function runEdgeCommand(o: EdgeCommandOptions, rawIo: Io): Promise<
       ui.note(planLines.join("\n"), `${command} ${instance}`);
       if (!(await ui.confirm({ message: "Apply this change?", initialValue: false }))) {
         ui.cancel("Nothing changed.");
-        return EXIT_FAILED;
+        return EXIT_OK;
       }
     }
 

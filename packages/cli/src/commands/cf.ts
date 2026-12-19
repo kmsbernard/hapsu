@@ -392,7 +392,7 @@ workers.dev is turned off, and asks before changing anything. Without a terminal
 Refused before any change: a protected instance, an instance that is not complete (finish it
 with hapsu init --name <instance>), a Worker without this instance's HAPSU_INSTANCE marker, and
 a hostname outside the account's active zones or attached to another Worker. Without Zone Read
-on the deploy token, host flags are refused, since the zones cannot be checked. When one host
+on the deploy token it refuses, with or without host flags, since the zones cannot be checked. When one host
 answers and another fails, the first stays and the retry names only the other.
 
 Options:
