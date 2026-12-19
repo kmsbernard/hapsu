@@ -12,6 +12,7 @@ import {
   buildPreflightBlocker,
   classifyProbeError,
   classifyStepFailure,
+  dataTokenTemplateUrl,
   dnsRecordsLinks,
   extractCodesFromText,
   isAccountStateBlocker,
@@ -69,6 +70,26 @@ describe("Stage 1: blockers & dashboard URLs", () => {
       displayUrl: "https://dash.cloudflare.com/profile/api-tokens",
       browserUrl: "https://dash.cloudflare.com/profile/api-tokens",
     });
+  });
+
+  it("data token fixes name both accepted tokens and label the R2 page link as the R2 Admin option", () => {
+    const invalid = buildPreflightBlocker("data_token_invalid", { accountId: CF_ACCOUNT });
+    const rejected = classifyStepFailure({
+      stepId: "sink_events",
+      stepLabel: "create events sink",
+      output: "catalog token invalid",
+      accountId: CF_ACCOUNT,
+    });
+    expect(rejected.code).toBe("data_token_write_denied");
+    for (const blocker of [invalid, rejected]) {
+      const steps = blocker.steps.join("\n");
+      expect(steps).toContain(dataTokenTemplateUrl());
+      expect(steps).toContain(
+        "Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read",
+      );
+      expect(steps).toMatch(/existing R2 Admin Read & Write token.*R2 > Manage R2 API Tokens/);
+      expect(blocker.displayUrl).toBe("https://dash.cloudflare.com/?to=/:account/r2/api-tokens");
+    }
   });
 
   it("toRemediationJson never exposes raw accountId or interactive-only prompts", () => {

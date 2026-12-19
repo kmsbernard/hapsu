@@ -7,14 +7,30 @@
  * token without echo (`ui.password`), registers every attempt in the shared value-keyed
  * `Redactor`, and verifies it read-only before anything is created.
  *
- * Canonical permission group IDs below were verified live against Cloudflare's
+ * Canonical permission group IDs (`PERMISSION_GROUP_IDS` in `blockers.ts`) were verified live against Cloudflare's
  * `GET /accounts/{account_id}/tokens/permission_groups` endpoint (2026-12-04).
  */
 
 import { TOKEN_ENV } from "../config.ts";
 import type { Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
-import { isAccountStateBlocker, type TokenScope } from "./blockers.ts";
+import {
+  accountTokenTemplateUrl,
+  DATA_TOKEN_PERMISSIONS,
+  dataTokenTemplateUrl,
+  isAccountStateBlocker,
+  PERMISSION_GROUP_IDS,
+  type TemplatePermission,
+  type TokenScope,
+} from "./blockers.ts";
+
+export {
+  accountTokenTemplateUrl,
+  dataTokenTemplateUrl,
+  PERMISSION_GROUP_IDS,
+  type TemplatePermission,
+} from "./blockers.ts";
+
 import {
   ANALYTICS_TOKEN_ENV,
   type Check,
@@ -35,26 +51,6 @@ import {
 } from "./context.ts";
 import { CancelledError, paint, type SelectOption, type WizardUi, withSpinner } from "./ui.ts";
 
-/** Live-verified Cloudflare Account API Token permission group IDs. */
-export const PERMISSION_GROUP_IDS = {
-  workersScriptsWrite: "e086da7e2179491d91ee5f35b3ca210a",
-  workersR2StorageWrite: "bf7481a1826f439697cb59a20b22293e",
-  workersR2StorageRead: "b4992e1108244f5d8bfbd5744320c2e1",
-  workersR2DataCatalogWrite: "d229766a2f7f4d299f20eaa8c9b1fde9",
-  workersR2DataCatalogRead: "45db74139a62490b9b60eb7c4f34994b",
-  workersR2SqlRead: "f45430d92e2b4a6cb9f94f2594c141b8",
-  pipelinesWrite: "e34111af393449539859485aa5ddd5bd",
-  workersContainersWrite: "bdbcd690c763475a985e8641dddc09f7",
-  zoneRead: "c8fed203ed3043cba015a93ad1616f1f",
-  /** Account > Billing > Read (verified against live Account API token + Cloudflare permission catalog). */
-  billingRead: "7cf72faf220841aabcfdfab81c43c4f6",
-} as const;
-
-export interface TemplatePermission {
-  readonly key: string;
-  readonly type: "read" | "edit";
-}
-
 export interface DeployTokenTemplateOptions {
   readonly name?: string;
   /** Include Zone: Read so guided `hapsu init` can list active zones for Custom Domains (default true). */
@@ -65,19 +61,6 @@ export interface DeployTokenTemplateOptions {
   readonly billing?: boolean;
   /** Additional Cloudflare permission keys to include in the template URL. */
   readonly extraPermissions?: readonly TemplatePermission[];
-}
-
-/**
- * Builds a Cloudflare Account API Token template URL.
- * Account-token URLs accept both canonical 32-hex permission group IDs and documented short keys.
- */
-export function accountTokenTemplateUrl(
-  permissions: readonly TemplatePermission[],
-  name: string,
-): string {
-  const encodedPermissions = encodeURIComponent(JSON.stringify(permissions));
-  const encodedName = encodeURIComponent(name);
-  return `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodedPermissions}&name=${encodedName}`;
 }
 
 /**
@@ -109,25 +92,6 @@ export function deployTokenTemplateUrl(
   ];
   return accountTokenTemplateUrl(permissions, opts.name ?? "Hapsu Deploy Token");
 }
-
-/**
- * Pre-filled Account API Token template URL for `HAPSU_DATA_TOKEN`. Hapsu derives S3 credentials
- * from any account token (id + sha256(value)), so this replaces the R2 page's Admin Read & Write
- * preset. SQL Read keeps the default "reuse the data token as HAPSU_SQL_TOKEN" working.
- */
-export function dataTokenTemplateUrl(name = "Hapsu Data Token"): string {
-  return accountTokenTemplateUrl(
-    [
-      { key: PERMISSION_GROUP_IDS.workersR2StorageWrite, type: "edit" },
-      { key: PERMISSION_GROUP_IDS.workersR2DataCatalogWrite, type: "edit" },
-      { key: PERMISSION_GROUP_IDS.workersR2SqlRead, type: "read" },
-    ],
-    name,
-  );
-}
-
-const DATA_TOKEN_PERMISSIONS =
-  "Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read";
 
 /** Pre-filled Account API Token template URL for `hapsu import posthog` (Workers Scripts Edit only). */
 export function importTokenTemplateUrl(name = "Hapsu Import Token"): string {

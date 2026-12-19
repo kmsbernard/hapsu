@@ -34,7 +34,13 @@ import {
   formatEnvelopeErrors,
   hasWorkersPaidSubscription,
 } from "./api.ts";
-import { type BlockerCode, classifyProbeError, type TokenScope } from "./blockers.ts";
+import {
+  type BlockerCode,
+  classifyProbeError,
+  DATA_TOKEN_PERMISSIONS,
+  dataTokenTemplateUrl,
+  type TokenScope,
+} from "./blockers.ts";
 import { TABLES } from "./naming.ts";
 import type { DeploySource } from "./source.ts";
 import { createPromptUi } from "./ui.ts";
@@ -846,7 +852,8 @@ export async function checkDataToken(
     fix:
       dataStatus === "unreachable"
         ? "check your network connection to api.cloudflare.com and retry"
-        : `set ${DATA_TOKEN_ENV} to an active R2 Admin Read & Write token`,
+        : `set ${DATA_TOKEN_ENV} to an active account API token with ${DATA_TOKEN_PERMISSIONS} ` +
+          `(create one at ${dataTokenTemplateUrl()}), or to an existing active R2 Admin Read & Write token`,
     detail: `status ${dataStatus}`,
     ...(dataStatus !== "active" && dataStatus !== "unreachable"
       ? { blocker: "data_token_invalid" as const }
