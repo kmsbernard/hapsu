@@ -100,7 +100,16 @@ curl -i -H "content-type: application/json" \
   "<INGEST_URL>/track?verbose=1" \
   -d '[{"event":"Smoke Check","properties":{"token":"<WRITE_KEY>","distinct_id":"user-1","source":"curl"}}]'
 # Expected: HTTP/2 200  {"status":1,"error":null}
+
+# RevenueCat webhook (Authorization: Bearer from hapsu webhook add revenuecat)
+curl -i -H "authorization: Bearer <WEBHOOK_TOKEN>" \
+  -H "content-type: application/json" \
+  "<INGEST_URL>/webhooks/revenuecat" \
+  -d '{"api_version":"1.0","event":{"id":"<EVENT_ID>","type":"INITIAL_PURCHASE","period_type":"NORMAL","app_user_id":"<USER_ID>","environment":"SANDBOX","product_id":"<PRODUCT_ID>"}}'
+# Expected: HTTP/2 200  {"ok":true}  (stored as rc_initial_purchase_event)
 ```
+
+If `signing_secret` is configured in `INGEST_WEBHOOK_REVENUECAT`, also send `X-RevenueCat-Webhook-Signature: t=<unix-seconds>,v1=<hmac-sha256-hex>` (HMAC-SHA256 of `<unix-seconds>.<raw-body>`, with `t` within ±300 s of the Worker's clock), or the request returns `401`.
 
 </details>
 
