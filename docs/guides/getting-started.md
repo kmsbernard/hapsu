@@ -53,7 +53,7 @@ When setup finishes, `hapsu init` prints one short screen with your URLs, next s
 - **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
 - **Write key** (`<WRITE_KEY>`, `hk_...`): public key for client apps. List keys anytime with `hapsu keys list --name <instance>`.
 - **MCP token** (`<MCP_TOKEN>`): **shown once, at the end of this output.** Save it in your secret manager immediately — Hapsu keeps no local copy. If lost, see [Credential rotation](./operations.md#3-credential-rotation-runbook).
-- **Snippets:** run `hapsu snippets --name <instance>` for SDK and MCP client configs; see the [`hapsu snippets` reference](https://kmsbernard.github.io/hapsu/reference/cli/#hapsu-snippets).
+- **Snippets:** run `hapsu snippets --name <instance>` for SDK and MCP client configs; see [`hapsu snippets`](https://kmsbernard.github.io/hapsu/reference/cli/#hapsu-snippets), or [Connecting MCP clients behind Cloudflare Access](./operations.md#connecting-mcp-clients-behind-cloudflare-access) for Access-protected endpoints.
 - **RevenueCat (optional):** to connect RevenueCat webhooks, see [RevenueCat webhooks](./sdks.md#revenuecat-webhooks).
 
 ## Send a test event (optional)
@@ -176,7 +176,7 @@ hapsu tool call get_status --pretty
 hapsu tool call list_events '{"days": 1}' --pretty
 ```
 
-`--pretty` formats rows, metadata, warnings, and executed SQL for reading; omit it for raw JSON. See the [MCP tools reference](https://kmsbernard.github.io/hapsu/reference/mcp-tools/) for tool fields.
+`--pretty` formats rows, metadata, warnings, and executed SQL for reading; omit it for raw JSON. See the [MCP tools reference](https://kmsbernard.github.io/hapsu/reference/mcp-tools/) for tool descriptions and parameters.
 
 ### Next steps
 
