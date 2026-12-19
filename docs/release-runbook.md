@@ -1,7 +1,7 @@
 # Release Runbook
 
 > **Maintainer runbook:** For publishing the `@hapsu/cli` npm package and `hapsu-jobs` container image. Self-hosters do not need this file — see [Getting Started](./guides/getting-started.md).
-> **Status:** Pre-release (`v0.1.0-rc.1` published via OIDC on 2026-12-10, `v0.1.0-rc.2` and `v0.1.0-rc.3` on 2026-12-12, `v0.1.0-rc.4` on 2026-12-13, `v0.1.0-rc.5` on 2026-12-14; `packages/cli/package.json` bumped to `0.1.0-rc.6` on `main` for the `v0.1.0-rc.6` prerelease, which is prepared but not yet published (the maintainer pushes its tag after the bump merges); `v0.1.0` GA pending). G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09). Stable `v0.1.0` publishing happens only after **M3 fresh-account verification and human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
+> **Status:** Pre-release (`v0.1.0-rc.1` published via OIDC on 2026-12-10, `v0.1.0-rc.2` and `v0.1.0-rc.3` on 2026-12-12, `v0.1.0-rc.4` on 2026-12-13, `v0.1.0-rc.5` on 2026-12-14, `v0.1.0-rc.6` on 2026-12-18; `packages/cli/package.json` bumped to `0.1.0` on `main` for `v0.1.0`; the maintainer pushes the tag after the bump merges; `v0.1.0` GA pending). G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09). Stable `v0.1.0` publishing happens only after **M3 fresh-account verification and human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
 > **Workflow:** `Release` ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) · **Work tracking:** [issue tracking](issue-tracking.md)
 
 This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-jobs` container image** and **npm `@hapsu/cli` package**, which installs the `hapsu` command) and run the final fresh-account verification.
@@ -156,9 +156,9 @@ The package is scoped because the npm registry rejected the unscoped name `hapsu
 - [x] **D5 complete**: Resolve all remaining `TODO(G2)` / `TODO(M3)` markers in `docs/guides/` and `README.md` (no `TODO(G1)`, `TODO(G2)`, or `TODO(M3)` markers remain as of 2026-12-10)
 - [x] **Review Cloudflare Terraform Provider changelog** (re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
 - [x] **Apply production resource naming policy**: Single-form `hapsu-<label>` naming, ownership markers (`_hapsu/instance.json` + `HAPSU_INSTANCE`), `--disposable`, and `--allow-non-disposable` landed in N1 (`#57`)
-- [ ] **Update publish metadata in `packages/cli/package.json`**:
+- [x] **Update publish metadata in `packages/cli/package.json`**:
   - [x] Remove `"private": true`
-  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.6"` or `"0.1.0"`). `packages/cli/package.json` is at `0.1.0-rc.6` (for `v0.1.0-rc.6`; `0.1.0-rc.5` was published via `v0.1.0-rc.5`); bump it to `0.1.0` on `main` before pushing `v0.1.0`, because `prepare` rejects a tag that does not match
+  - [x] Set `"version"` to the release version (e.g., `"0.1.0-rc.6"` or `"0.1.0"`). `packages/cli/package.json` bumped to `0.1.0` on `main` for `v0.1.0` (`0.1.0-rc.6` was published via `v0.1.0-rc.6`); the maintainer pushes the tag after the bump merges, because `prepare` rejects a tag that does not match
   - [x] Add `"repository"` (`{ "type": "git", "url": "git+https://github.com/kmsbernard/hapsu.git", "directory": "packages/cli" }`), `"homepage"`, `"bugs"`, and `"keywords"` ([#173](https://github.com/kmsbernard/hapsu/issues/173))
   - [x] Confirm `packages/cli/README.md` and `LICENSE` inclusion (`files`: `["dist", "README.md", "LICENSE"]`, parity-tested in `package-source.test.ts`)
 - [x] **Confirm Docker Hub namespace**: `kmsbernard/hapsu-jobs` matches `packages/cli/build.mjs` and is public (verified 2026-12-10)
