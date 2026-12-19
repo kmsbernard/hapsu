@@ -56,31 +56,27 @@ When setup finishes, `hapsu init` prints one short screen with your URLs, next s
 - **Snippets:** run `hapsu snippets --name <instance>` for SDK and MCP client configs; see the [`hapsu snippets` reference](https://kmsbernard.github.io/hapsu/reference/cli/#hapsu-snippets).
 - **RevenueCat (optional):** to connect RevenueCat webhooks, see [RevenueCat webhooks](./sdks.md#revenuecat-webhooks).
 
-## Send a test event (optional)
+<a id="send-a-test-event-optional"></a>
 
-`hapsu init` already sent `hapsu_init_check` and `$identify`. To verify a specific protocol right away, send one request with `curl`:
+## Connect an SDK
 
-```bash
-# Segment (HTTP Basic Auth: write key as username, empty password)
-curl -i -u "<WRITE_KEY>:" \
-  -H "content-type: application/json" \
-  "<INGEST_URL>/v1/track" \
-  -d '{"event":"Signed Up","userId":"user-1","properties":{"plan":"pro"}}'
-# Expected: HTTP/2 200 ... {"success":true}
+Run `hapsu snippets --name <instance>` to print ready-to-paste snippets with your `<WRITE_KEY>`, `<INGEST_URL>` (no trailing slash), and `<INGEST_HOST>` (hostname without `https://`) filled in. For example, on the web:
 
-# PostHog Capture v1 (Authorization: Bearer write key)
-curl -i -H "authorization: Bearer <WRITE_KEY>" \
-  -H "content-type: application/json" \
-  "<INGEST_URL>/i/v1/analytics/events" \
-  -d '{"created_at":"2026-12-10T00:00:00Z","batch":[{"event":"signed_up","distinct_id":"user-1","properties":{"plan":"pro"}}]}'
-# Expected: HTTP/2 200 ... {"results":{}}
+```js
+// PostHog (posthog-js)
+posthog.init("<WRITE_KEY>", { api_host: "<INGEST_URL>", disable_external_dependency_loading: true })
 
-# Mixpanel /track (token inside properties)
-curl -i -H "content-type: application/json" \
-  "<INGEST_URL>/track?verbose=1" \
-  -d '[{"event":"Signed Up","properties":{"token":"<WRITE_KEY>","distinct_id":"user-1","plan":"pro"}}]'
-# Expected: HTTP/2 200 ... {"status":1,"error":null}
+// Mixpanel (mixpanel-browser)
+mixpanel.init("<WRITE_KEY>", { api_host: "<INGEST_URL>" })
+
+// Segment (@segment/analytics-next)
+AnalyticsBrowser.load(
+  { writeKey: "<WRITE_KEY>", cdnURL: "<INGEST_URL>" },
+  { integrations: { "Segment.io": { apiKey: "<WRITE_KEY>", apiHost: "<INGEST_HOST>/v1", protocol: "https" } } },
+)
 ```
+
+For React Native, Python, Node, and RevenueCat webhooks — plus `curl` smoke tests — see [Verify your integration](./sdks.md#verify-your-integration) and the per-SDK guides: [Segment](./sdks.md#2-segment-sdks), [PostHog](./sdks.md#posthog-sdks), [Mixpanel](./sdks.md#mixpanel-sdks), and [RevenueCat](./sdks.md#revenuecat-webhooks).
 
 > [!NOTE]
 > **Ingestion lag (~2 minutes):** Pipelines rolls files every 60 seconds plus commit propagation. Newly sent events become queryable after about 2 minutes.
@@ -141,11 +137,11 @@ For team access or web connectors protected by Cloudflare Access (Service Tokens
 
 ### Run your first prompt
 
-Once about 2 minutes have passed since `hapsu init` (or your `curl` test), ask your agent:
+Once about 2 minutes have passed since `hapsu init` (or your first SDK events), ask your agent:
 
 > *"Check Hapsu status and list the events we've received today."*
 
-Your agent calls `get_status` and `list_events`, returning `hapsu_init_check` plus any test event you sent.
+Your agent calls `get_status` and `list_events`, returning `hapsu_init_check` plus any events you sent.
 
 ### See charts, funnels, and timelines in the chat
 
