@@ -55,7 +55,7 @@
   // Input limits (src/shell/config.ts). MAX_BODY_BYTES is after decompression and may not
   // exceed 5,000,000 (brief 6.2).
   // Quota budgets per write key, decompressed bytes (src/quota/config.ts): 100 GB a day
-  // ($6.00/day at $0.06/GB) and 12 GB an hour, from ~30 GB/day assumed for one app's key.
+  // ($10.00/day at $0.10/GB, Pipelines sink plus transform) and 12 GB an hour, from ~30 GB/day assumed for one app's key.
   // QUOTA_CHUNK_BYTES is the most an isolate reserves at a time; with lowered budgets that
   // shrinks to hourly / 1,500 or daily / 12,500, whichever is smaller.
   // Per-key overrides live in the object (Data Studio; src/quota/object.ts).

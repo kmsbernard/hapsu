@@ -593,7 +593,7 @@ describe("cf init", () => {
     expect(out.quota).toEqual({
       daily_bytes: 200_000_000,
       hourly_bytes: 12_000_000_000,
-      worst_case_usd_per_day: 0.01,
+      worst_case_usd_per_day: 0.02,
       object_name: quotaObjectName(out.credentials.write_key),
     });
     expect(out.steps.find((s) => s.id === "verify")?.detail).toContain(
@@ -607,7 +607,7 @@ describe("cf init", () => {
     expect(res.code).toBe(0);
     const writeKey = Object.keys(fake.writeKeys(N.worker.ingest))[0] as string;
     expect(res.stdout).toContain(
-      "Spend bound: 100 GB/day and 12 GB/hour per write key (~$6.00/day per key at most)",
+      "Spend bound: 100 GB/day and 12 GB/hour per write key (~$10.00/day per key at most)",
     );
     expect(res.stdout).toContain(`${N.worker.ingest}_WriteKeyQuota > Data Studio`);
     expect(res.stdout).toContain(`object ${quotaObjectName(writeKey)}`);

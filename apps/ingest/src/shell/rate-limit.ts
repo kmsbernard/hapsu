@@ -27,14 +27,15 @@
  *
  * - Requests (the brief's formula): 300 req/s × 5,000,000 B × 86,400 = 129.6 TB/day. The
  *   request limit alone does not bound spend, which is why the byte limit exists.
- * - Bytes: 5 MB/s × 86,400 = 432 GB/day, $25.92/day at the Pipelines sink price of $0.06 per
- *   uncompressed GB (≤ $28.51/day with the one-request overshoot a window allows).
+ * - Bytes: 5 MB/s × 86,400 = 432 GB/day, $43.20/day at the Pipelines price of $0.10 per
+ *   uncompressed GB, sink plus transform (≤ $47.52/day with the one-request overshoot a
+ *   window allows).
  *
  * They do not hold it. Measured on a deployed instance from one client in one location
  * (November 2026; `scripts/rate-limit-check.ts` repeats it): traffic at 2x a limit was never
  * rejected over 90 s, with a 10 s or a 60 s period; at 8x the IP limit, 7.8x was let through
  * per window (first 429 after 2,843 requests, 7.2 s); at 81x the byte limit, 10-14x was let
- * through, ~61 MB/s, ~5.2 TB/day, ~$315/day, and the allowance grows with the offered rate.
+ * through, ~61 MB/s, ~5.2 TB/day, ~$520/day, and the allowance grows with the offered rate.
  * The platform documents counts as approximate, per location and eventually consistent, and
  * points to Durable Objects for a strict limit. So these limiters shed floods and protect the
  * Worker; they are not the denial-of-wallet bound the brief asks for (6.8 risk 2).

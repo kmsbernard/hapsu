@@ -17,8 +17,8 @@ import { type DeploySource, type QuotaBudgets, quotaBudgets, workerConfig } from
 
 export const PROJECT_RE = /^[A-Za-z0-9._-]{1,64}$/;
 export const DEFAULT_VERIFY_TIMEOUT_SECONDS = 120;
-/** Pipelines sink price per uncompressed byte ($0.06 / GB). */
-export const SINK_USD_PER_BYTE = 0.06e-9;
+/** Pipelines price per uncompressed byte: $0.06/GB sink plus $0.04/GB SQL transform. */
+export const PIPELINES_USD_PER_BYTE = 0.1e-9;
 
 const SIZE_UNITS: Readonly<Record<string, number>> = {
   "": 1,
@@ -146,9 +146,9 @@ export function isNonInteractiveInit(
   );
 }
 
-/** Worst-case USD/day per write key at Pipelines sink pricing. */
+/** Worst-case USD/day per write key at Pipelines sink plus transform pricing. */
 export function worstCaseUsdPerDay(dailyBytes: number): number {
-  return Math.round(dailyBytes * SINK_USD_PER_BYTE * 100) / 100;
+  return Math.round(dailyBytes * PIPELINES_USD_PER_BYTE * 100) / 100;
 }
 
 /** Committed default per-key quota budgets from the ingest Worker config. */
