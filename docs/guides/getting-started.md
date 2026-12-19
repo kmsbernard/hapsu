@@ -62,14 +62,21 @@ When setup finishes, `hapsu init` prints one short screen with your URLs, next s
 
 Run `hapsu snippets --name <instance>` to print ready-to-paste snippets with your `<WRITE_KEY>`, `<INGEST_URL>` (no trailing slash), and `<INGEST_HOST>` (hostname without `https://`) filled in. For example, on the web:
 
+**PostHog (`posthog-js`):**
+
 ```js
-// PostHog (posthog-js)
 posthog.init("<WRITE_KEY>", { api_host: "<INGEST_URL>", disable_external_dependency_loading: true })
+```
 
-// Mixpanel (mixpanel-browser)
+**Mixpanel Web (`mixpanel-browser`):**
+
+```js
 mixpanel.init("<WRITE_KEY>", { api_host: "<INGEST_URL>" })
+```
 
-// Segment (@segment/analytics-next)
+**Segment Web (`@segment/analytics-next`):**
+
+```js
 AnalyticsBrowser.load(
   { writeKey: "<WRITE_KEY>", cdnURL: "<INGEST_URL>" },
   { integrations: { "Segment.io": { apiKey: "<WRITE_KEY>", apiHost: "<INGEST_HOST>/v1", protocol: "https" } } },
