@@ -1027,7 +1027,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     expect(res.stdout).toContain(
       `RevenueCat webhook hapsu webhook add revenuecat --name ${NAME}\n`,
     );
-    expect(res.stdout).toContain("credentials were left unchanged");
+    expect(res.stdout).toContain("The existing write keys and MCP token were kept.");
 
     // Plain (non-interactive) mode says it is continuing too.
     fake.pipelines.clear();
@@ -1523,7 +1523,7 @@ describe("init: the RevenueCat hint only while no RevenueCat webhook is configur
     });
     expect(res.code).toBe(0);
     expect(res.stderr).toContain(`Continuing ${NAME}:`);
-    expect(res.stdout).toContain("credentials were left unchanged");
+    expect(res.stdout).toContain("The existing write keys and MCP token were kept.");
     expect(res.transcript).not.toContain("webhook add revenuecat");
     expect(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WEBHOOK_REVENUECAT).toBe("[]");
   });

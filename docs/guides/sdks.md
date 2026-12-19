@@ -25,7 +25,7 @@ Before configuring an SDK, get your `<INGEST_URL>` (no trailing slash, such as `
 }
 ```
 
-- **Write keys are not secret.** They ship inside client apps, and anyone with Workers read access on your Cloudflare account can view them (including backend-only keys). Per-key byte quotas, not secrecy, bound what a leaked key can cost.
+- **Write keys are not secret.** They ship inside client apps, and anyone with Workers read access on your Cloudflare account can view them (including backend-only keys). The per-key ingest cap, not secrecy, bounds what a leaked key can cost.
 - **Multiple keys per project:** create separate keys per platform (mobile, web, backend) and environment (`app-prod`, `app-staging`) so you can revoke one key without disrupting others.
 - **Not a security boundary:** `project_id` organizes data and scopes GDPR deletions, but any authenticated MCP client can query every project in the instance. See [Privacy, security & retention](./privacy-security-gdpr.md).
 - **No logging of keys:** request bodies strip `writeKey`, `api_key`, `token`, and `$token` before normalization; logs record only a non-secret 32-hex SHA-256 prefix (`key_id`).
@@ -531,7 +531,7 @@ All three SDK protocols map into the same `events` and `identity_edges` schema (
 
 **Retry summary:**
 
-- Revoked/unknown keys return `401` (or `200 {"status": 0, "error": "invalid token"}` on Mixpanel). Keys over byte quota return `429` (`quota_exceeded`, `Retry-After <= 60 s`).
+- Revoked/unknown keys return `401` (or `200 {"status": 0, "error": "invalid token"}` on Mixpanel). Keys over the ingest cap return `429` (`quota_exceeded`, `Retry-After <= 60 s`).
 - `posthog-react-native` 5.x honors `Retry-After` and persists across restarts; PostHog 4.x RN, Python, and Node drop after 4 attempts.
 - Segment RN `2.24.x` retries up to its cap (never use `<= 2.22.x`); Segment Python re-queues for up to 30 minutes.
 - Mixpanel `/track`, `/engage`, and `/groups` return `{"status": 0, "error": "<code>"}` for non-5xx errors (`200` for bad token/body so mobile drops cleanly while Python raises `MixpanelException`).

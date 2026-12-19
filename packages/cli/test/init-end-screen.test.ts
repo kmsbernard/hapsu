@@ -117,6 +117,11 @@ describe("init end screen", () => {
       expect(res.transcript.split(mcpToken)).toHaveLength(2);
       expect(res.stdout.split(mcpToken)).toHaveLength(2);
       expect(res.stderr).not.toContain(mcpToken);
+      // Progress lines say "ingest cap"; only the --json step record keeps its wording.
+      expect(res.transcript).toContain(
+        "WriteKeyQuota Durable Object namespace exists (per-key ingest cap)",
+      );
+      expect(res.transcript).not.toContain("byte quota");
     }
   });
 
@@ -191,6 +196,44 @@ describe("init end screen", () => {
     expect(res.stdout).toContain("Next:\n  SDK setup          hapsu snippets --name");
     expect(res.stdout).toContain("The existing write keys and MCP token were kept.");
     expect(res.stdout).not.toContain("Credentials:");
+  });
+
+  it("a partial resume that changes Access and workers.dev promises only the kept credentials", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+    fake.pipelines.clear();
+    const res = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--yes",
+    ]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.stdout).toContain("(set on MCP Worker)");
+    expect(fake.workers.get(N.worker.mcp)?.workersDev).toBe(false);
+    expect(res.stdout).not.toContain("variables");
+    expect(res.stdout).not.toContain("workers.dev settings");
+    expect(res.stdout).toContain("The existing write keys and MCP token were kept.");
+  });
+
+  it("a partial --single-token resume that kept both credentials still prints the reminder", async () => {
+    const fake = new FakeCloudflare();
+    const argv = ["init", "--name", NAME, "--single-token", "--yes"];
+    expect((await cf(fake, argv, {}, {})).code).toBe(0);
+    fake.pipelines.clear();
+    const res = await cf(fake, argv, {}, {});
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.stdout).not.toContain("Credentials:");
+    expect(res.stdout).toContain(
+      "Note: --single-token (evaluation only): your deploy token is stored in the sinks and Workers.\n" +
+        "  Rotation runbook: https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/\n\n" +
+        "The existing write keys and MCP token were kept.",
+    );
   });
 });
 

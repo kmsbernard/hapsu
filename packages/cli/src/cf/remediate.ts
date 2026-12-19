@@ -1238,6 +1238,7 @@ export async function remediateStepFailure(
 
     if (choice === "swap_deploy" || choice === "swap_data") {
       const kind = choice === "swap_deploy" ? "deploy" : "data";
+      const wasSingle = session.tokens.single;
       const label = kind === "deploy" ? "Cloudflare deploy token" : DATA_TOKEN_ENV;
       const candidate = (
         await ui.password({
@@ -1255,7 +1256,14 @@ export async function remediateStepFailure(
           onError: () => `Verification failed for replacement ${label}`,
         },
       );
-      if (committed.ok) return { kind: "retry" };
+      if (committed.ok) {
+        if (wasSingle && !session.tokens.single) {
+          ui.info(
+            `Separate tokens are now in use: for later or CI runs, omit --single-token and set ${DATA_TOKEN_ENV}.`,
+          );
+        }
+        return { kind: "retry" };
+      }
       ui.error(committed.error);
       const failedChecks = (committed.checks ?? []).filter((c) => !c.ok);
       if (failedChecks.length > 0) {

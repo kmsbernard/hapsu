@@ -242,6 +242,7 @@ function credentialLines(
   names: readonly CredentialName[],
   instanceNames: InstanceNames,
   project: string,
+  accessProtected: boolean,
 ): string {
   return names
     .filter((name) => issued[name] !== undefined)
@@ -250,7 +251,10 @@ function credentialLines(
         `  ${CREDENTIAL[name].label}   ${issued[name]}\n` +
         (name === "write_key"
           ? `              (project: ${project}; shown again any time: hapsu keys list --name ${instanceNames.instance})\n`
-          : "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)\n"),
+          : accessProtected
+            ? "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager.\n" +
+              "               Behind Cloudflare Access, clients authenticate with Access Service Tokens or Managed OAuth.)\n"
+            : "              (shown only in this output: Hapsu stores no copy; keep it in a secret manager)\n"),
     )
     .join("");
 }
@@ -916,7 +920,7 @@ async function verify(ctx: Ctx): Promise<string> {
   if (!quotaNamespace(s, o.names))
     gaps.push(`no ${QUOTA_CLASS} Durable Object namespace for ${o.names.worker.ingest}`);
   if (gaps.length) throw new StepError(gaps.join("; "));
-  results.push(`${QUOTA_CLASS} Durable Object namespace exists (per-key byte quota)`);
+  results.push(`${QUOTA_CLASS} Durable Object namespace exists ${QUOTA_DETAIL_JSON}`);
   results.push(
     `jobs Worker, Workflows ${o.names.workflows.join(", ")} and container applications exist`,
   );
@@ -924,6 +928,11 @@ async function verify(ctx: Ctx): Promise<string> {
 }
 
 // --- Reporters (plain vs. guided) ------------------------------------------------------------
+
+/** The --json step record keeps its wording; progress lines say "ingest cap". */
+const QUOTA_DETAIL_JSON = "(per-key byte quota)";
+const humanDetail = (detail: string | undefined) =>
+  detail?.replace(QUOTA_DETAIL_JSON, "(per-key ingest cap)");
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
@@ -1635,7 +1644,7 @@ async function applyInit(
           ...(detail ? { detail } : {}),
         });
         setActiveSpin(undefined);
-        reporter.stepDone(spin, step.label, status, took, detail);
+        reporter.stepDone(spin, step.label, status, took, humanDetail(detail));
         break;
       } catch (err) {
         setActiveSpin(undefined);
@@ -1848,6 +1857,11 @@ function renderAppliedTextSummary(
   const accessProtected = Boolean(result.access) || isMcpAccessProtected(result.snapshot);
   const revenueCat = revenueCatLine(o.names, result.snapshot, true) !== "";
   const next = `${nextLines(o.names, accessProtected, revenueCat)}\n`;
+  const singleTokenNote =
+    (options.singleToken ?? o.tokens.single)
+      ? "Note: --single-token (evaluation only): your deploy token is stored in the sinks and Workers.\n" +
+        `  Rotation runbook: ${DOCS}/operate/upgrades-and-rotation/\n\n`
+      : "";
   const ready = `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n`;
   if (result.credentials) {
     const domainBlock =
@@ -1862,11 +1876,6 @@ function renderAppliedTextSummary(
       (name) => credentials[name] !== undefined && options.printedCredentials?.has(name),
     );
     const keptNote = keptCredentialsNote(o.names, keptCredentials(credentials));
-    const singleTokenNote =
-      (options.singleToken ?? o.tokens.single)
-        ? "Note: --single-token (evaluation only): your deploy token is stored in the sinks and Workers.\n" +
-          `  Rotation runbook: ${DOCS}/operate/upgrades-and-rotation/\n\n`
-        : "";
     const off = "(workers.dev off and no Custom Domain)";
     out.stdout(
       `${ready}\n  Ingest URL  ${result.urls.ingest ?? off}\n  MCP URL     ${result.urls.mcp ?? off}\n\n` +
@@ -1881,7 +1890,7 @@ function renderAppliedTextSummary(
           : "") +
         // The credentials block is the last output of the setup.
         (unprinted.length > 0
-          ? `Credentials:\n${credentialLines(credentials, unprinted, o.names, o.project)}`
+          ? `Credentials:\n${credentialLines(credentials, unprinted, o.names, o.project, accessProtected)}`
           : ""),
     );
   } else {
@@ -1890,8 +1899,7 @@ function renderAppliedTextSummary(
         (result.customDomains && result.customDomains.length > 0
           ? `  Ingest URL  ${result.urls.ingest}\n  MCP URL     ${result.urls.mcp}\n`
           : "") +
-        `\n${accessBlock}${next}${staleEnvNote}` +
-        "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n" +
+        `\n${accessBlock}${next}${staleEnvNote}${singleTokenNote}` +
         keptCredentialsNote(o.names, CREDENTIAL_NAMES),
     );
   }
@@ -2418,7 +2426,9 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     const issued = issuedCredentials(ctx);
     const unprinted = [...ctx.uploaded].filter((name) => !printedCredentials.has(name));
     if (!issued || unprinted.length === 0 || o.json) return;
-    session.outIo.stdout(`${banner}\n${credentialLines(issued, unprinted, o.names, o.project)}`);
+    session.outIo.stdout(
+      `${banner}\n${credentialLines(issued, unprinted, o.names, o.project, isMcpAccessProtected(ctx.snapshot))}`,
+    );
     markPrinted();
   };
   // `process.on`, not `once`: npm (npx) forwards a second SIGINT, and with no listener left

@@ -298,7 +298,7 @@ export function workerConfig(
     if (!cls || exported[cls]?.type !== "durable-object" || exported[cls]?.storage !== "sqlite") {
       throw new UsageError(
         `apps/ingest/wrangler.jsonc: the ${QUOTA_BINDING} Durable Object binding and its SQLite ` +
-          "export are required (the per-key byte quota)",
+          "export are required (the per-key ingest cap)",
       );
     }
     const quarantineBinding = objects.bindings?.find((b) => b.name === QUARANTINE_BINDING);

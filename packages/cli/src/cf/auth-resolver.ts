@@ -49,7 +49,7 @@ import { CancelledError, type WizardUi, withSpinner } from "./ui.ts";
 export const NO_STORED_AUTH_ENV = "HAPSU_NO_STORED_AUTH";
 /** Manual runbook for the token an instance made with --single-token holds in several places. */
 export const SINGLE_TOKEN_RUNBOOK_URL =
-  "https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md#4-r2-data--catalog-token-hapsu_data_token--multi-location-update";
+  "https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/#4-r2-data--catalog-token-hapsu_data_token--multi-location-update";
 export const USE_STORED_AUTH_ENV = "HAPSU_USE_STORED_AUTH";
 
 type Env = Readonly<Record<string, string | undefined>>;
