@@ -101,6 +101,72 @@ export function toRemediationJson(blocker: Blocker, instanceName?: string): Reme
 
 // --- Dashboard URL builders ------------------------------------------------------------------
 
+/** Cloudflare Account API Token permission group IDs, verified live against `GET /accounts/{account_id}/tokens/permission_groups` (2026-12-04). */
+export const PERMISSION_GROUP_IDS = {
+  workersScriptsWrite: "e086da7e2179491d91ee5f35b3ca210a",
+  workersR2StorageWrite: "bf7481a1826f439697cb59a20b22293e",
+  workersR2StorageRead: "b4992e1108244f5d8bfbd5744320c2e1",
+  workersR2DataCatalogWrite: "d229766a2f7f4d299f20eaa8c9b1fde9",
+  workersR2DataCatalogRead: "45db74139a62490b9b60eb7c4f34994b",
+  workersR2SqlRead: "f45430d92e2b4a6cb9f94f2594c141b8",
+  pipelinesWrite: "e34111af393449539859485aa5ddd5bd",
+  workersContainersWrite: "bdbcd690c763475a985e8641dddc09f7",
+  zoneRead: "c8fed203ed3043cba015a93ad1616f1f",
+  /** Account > Billing > Read (verified against live Account API token + Cloudflare permission catalog). */
+  billingRead: "7cf72faf220841aabcfdfab81c43c4f6",
+} as const;
+
+export interface TemplatePermission {
+  readonly key: string;
+  readonly type: "read" | "edit";
+}
+
+/**
+ * Builds a Cloudflare Account API Token template URL.
+ * Account-token URLs accept both canonical 32-hex permission group IDs and documented short keys.
+ */
+export function accountTokenTemplateUrl(
+  permissions: readonly TemplatePermission[],
+  name: string,
+): string {
+  const encodedPermissions = encodeURIComponent(JSON.stringify(permissions));
+  const encodedName = encodeURIComponent(name);
+  return `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodedPermissions}&name=${encodedName}`;
+}
+
+/**
+ * Pre-filled Account API Token template URL for `HAPSU_DATA_TOKEN`. Hapsu derives S3 credentials
+ * from any account token (id + sha256(value)), so this replaces the R2 page's Admin Read & Write
+ * preset. SQL Read keeps the default "reuse the data token as HAPSU_SQL_TOKEN" working.
+ */
+export function dataTokenTemplateUrl(name = "Hapsu Data Token"): string {
+  return accountTokenTemplateUrl(
+    [
+      { key: PERMISSION_GROUP_IDS.workersR2StorageWrite, type: "edit" },
+      { key: PERMISSION_GROUP_IDS.workersR2DataCatalogWrite, type: "edit" },
+      { key: PERMISSION_GROUP_IDS.workersR2SqlRead, type: "read" },
+    ],
+    name,
+  );
+}
+
+/**
+ * Clack wraps note bodies at the terminal width and would split the long pre-filled URL across box
+ * borders. Note renderers replace it with words and print the returned link below the box.
+ */
+export function moveDataTokenLinkOut(text: string): {
+  readonly text: string;
+  readonly link?: string;
+} {
+  const url = dataTokenTemplateUrl();
+  return text.includes(url)
+    ? { text: text.replaceAll(url, "the pre-filled link below"), link: url }
+    : { text };
+}
+
+export const DATA_TOKEN_PERMISSIONS =
+  "Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read";
+
 export interface DashboardLinks {
   readonly displayUrl: string;
   readonly browserUrl: string;
@@ -513,13 +579,14 @@ export function classifyStepFailure(input: StepFailureInput): Blocker {
       code: "data_token_write_denied",
       title: "R2 / Basin Catalog token (HAPSU_DATA_TOKEN) was rejected",
       explanation:
-        "The catalog or sink rejected HAPSU_DATA_TOKEN. It must be an R2 Admin Read & Write token created in the same Cloudflare account.",
+        "The catalog or sink rejected HAPSU_DATA_TOKEN. It must be an account API token from the same Cloudflare account with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read. An existing R2 Admin Read & Write token also works.",
       mode: "token_fix",
       steps: [
-        "Verify HAPSU_DATA_TOKEN is an active R2 Admin Read & Write 'Token value' (not Access Key ID) in this account.",
+        `Verify HAPSU_DATA_TOKEN is an active token value (not an Access Key ID) in this account, with ${DATA_TOKEN_PERMISSIONS}. To create one, open ${dataTokenTemplateUrl()}.`,
+        "Or use an existing R2 Admin Read & Write token. The dashboard link shown with this fix (R2 > Manage R2 API Tokens) is for that option.",
       ],
       nonInteractiveFix:
-        "Set HAPSU_DATA_TOKEN to an active R2 Admin Read & Write token in this account and re-run `hapsu init --name <instance>`.",
+        "Set HAPSU_DATA_TOKEN to an active token in this account with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read (or R2 Admin Read & Write), and re-run `hapsu init --name <instance>`.",
       ...links,
       pollable: false,
       detail: input.stepLabel,
@@ -550,12 +617,12 @@ export function classifyStepFailure(input: StepFailureInput): Blocker {
         "Edit your deploy token in Cloudflare Dashboard to add the missing Edit permission (do not click Roll — Edit keeps the same token value), or paste a replacement token.",
         ...(ambiguous
           ? [
-              "If your deploy token already has Catalog/Pipelines Edit, check that HAPSU_DATA_TOKEN is an R2 Admin Read & Write token.",
+              "If your deploy token already has Catalog/Pipelines Edit, check that HAPSU_DATA_TOKEN has Workers R2 Storage Write and Workers R2 Data Catalog Write (an R2 Admin Read & Write token also works).",
             ]
           : []),
       ],
       nonInteractiveFix: ambiguous
-        ? "Grant Edit permissions on CLOUDFLARE_API_TOKEN (R2 Data Catalog / Pipelines) and verify HAPSU_DATA_TOKEN has R2 Admin Read & Write, then re-run `hapsu init --name <instance>`."
+        ? "Grant Edit permissions on CLOUDFLARE_API_TOKEN (R2 Data Catalog / Pipelines) and verify HAPSU_DATA_TOKEN has Workers R2 Storage Write and Workers R2 Data Catalog Write (or R2 Admin Read & Write), then re-run `hapsu init --name <instance>`."
         : "Grant the required Edit permission on CLOUDFLARE_API_TOKEN (see `hapsu init --help`) and re-run `hapsu init --name <instance>`.",
       ...links,
       pollable: false,
@@ -736,13 +803,14 @@ export function buildPreflightBlocker(
         code,
         title: `HAPSU_DATA_TOKEN is invalid or missing R2 permissions${acctLabel}`,
         explanation:
-          "HAPSU_DATA_TOKEN must be an active R2 Admin Read & Write 'Token value' (not Access Key ID) created in this Cloudflare account.",
+          "HAPSU_DATA_TOKEN must be an active token value (not an Access Key ID) created in this Cloudflare account, with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read. An existing R2 Admin Read & Write token also works.",
         mode: "token_fix",
         steps: [
-          "Create or check an R2 Admin Read & Write token in R2 > Manage R2 API Tokens and paste its 'Token value'.",
+          `Create an account API token with ${DATA_TOKEN_PERMISSIONS} at ${dataTokenTemplateUrl()} and paste its token value.`,
+          "Or use an existing R2 Admin Read & Write token. The dashboard link shown with this fix (R2 > Manage R2 API Tokens) is for that option.",
         ],
         nonInteractiveFix:
-          "Set HAPSU_DATA_TOKEN to an active R2 Admin Read & Write token for this account.",
+          "Set HAPSU_DATA_TOKEN to an active token for this account with Workers R2 Storage Write, Workers R2 Data Catalog Write and Workers R2 SQL Read (or R2 Admin Read & Write).",
         ...links,
         pollable: false,
         ...(options.detail ? { detail: options.detail } : {}),

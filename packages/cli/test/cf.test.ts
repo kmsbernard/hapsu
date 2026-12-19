@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import pkg from "../package.json" with { type: "json" };
+import { dataTokenTemplateUrl } from "../src/cf/blockers.ts";
 import { formatBytes, quotaObjectName } from "../src/cf/init.ts";
 import { parseJsonc } from "../src/cf/jsonc.ts";
 import {
@@ -713,6 +714,9 @@ describe("cf init preflight", () => {
     });
     expect(res.code).toBe(1);
     expect(res.stderr).toContain("FAIL HAPSU_DATA_TOKEN is valid");
+    // The fix names both accepted tokens: the pre-filled account token and an R2 Admin token.
+    expect(res.stderr).toContain(dataTokenTemplateUrl());
+    expect(res.stderr).toContain("or to an existing active R2 Admin Read & Write token");
     expect(res.stderr).not.toContain("revoked-data-token-000");
   });
 

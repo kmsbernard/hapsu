@@ -13,6 +13,7 @@ import {
   type Blocker,
   buildPreflightBlocker,
   isAccountStateBlocker,
+  moveDataTokenLinkOut,
   type TokenScope,
   tokenEditLinks,
 } from "./blockers.ts";
@@ -77,7 +78,9 @@ export function renderBlockerNote(ui: WizardUi, blocker: Blocker, stepPrefix?: s
   const body = [blocker.explanation, "", ...blocker.steps.map((s, i) => `${i + 1}. ${s}`)].join(
     "\n",
   );
-  ui.note(body, heading);
+  const { text, link } = moveDataTokenLinkOut(body);
+  ui.note(text, heading);
+  if (link) ui.link(link);
   if (blocker.displayUrl) {
     ui.link(blocker.displayUrl);
   }
