@@ -971,17 +971,32 @@ interface InitReporter {
   interrupted(
     instance: string,
     have: readonly string[],
+    stepInFlight: boolean,
     resumeCmd: string,
     teardownCmd: string,
   ): void;
   failedEnd(): void;
 }
 
-/** What exists of the instance when a run is interrupted, for the resume/teardown note. */
-function createdSoFar(have: readonly string[]): string {
-  return have.length > 0
-    ? `Created so far (${have.length}):\n${have.map((l) => `  ${l}`).join("\n")}\n`
-    : "Nothing was created yet.\n";
+/** "Continuing <instance>: N of M setup steps already done (…)." for a resumed run. */
+export function continuingLine(snapshot: Snapshot, names: InstanceNames): string {
+  const all = steps(names).filter((s) => s.kind !== "verify");
+  const done = all.filter((s) => s.done(snapshot));
+  return `Continuing ${names.instance}: ${done.length} of ${all.length} setup steps already done${done.length > 0 ? ` (${done.map((s) => s.label).join(", ")})` : ""}.`;
+}
+
+function revenueCatLine(names: InstanceNames): string {
+  return `RevenueCat webhook: hapsu webhook add revenuecat --name ${names.instance} (prints the URL and Authorization header for RevenueCat)\n`;
+}
+
+/** What was confirmed to exist when a run is interrupted, for the resume/teardown note. */
+function createdSoFar(have: readonly string[], stepInFlight: boolean): string {
+  return (
+    (have.length > 0
+      ? `Confirmed so far (${have.length}):\n${have.map((l) => `  ${l}`).join("\n")}\n`
+      : "No resource was confirmed yet.\n") +
+    (stepInFlight ? "The step in progress may also have completed.\n" : "")
+  );
 }
 
 function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
@@ -1039,9 +1054,9 @@ function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
     },
     finished() {},
     dryRunFinished() {},
-    interrupted(_instance, have, resumeCmd, teardownCmd) {
+    interrupted(_instance, have, stepInFlight, resumeCmd, teardownCmd) {
       io.stderr(
-        `\nInterrupted. ${createdSoFar(have)}Resume with:       ${resumeCmd}\nOr tear down with: ${teardownCmd}\n`,
+        `\nInterrupted. ${createdSoFar(have, stepInFlight)}Resume with:       ${resumeCmd}\nOr tear down with: ${teardownCmd}\n`,
       );
     },
     failedEnd() {},
@@ -1106,9 +1121,9 @@ function createUiReporter(ui: WizardUi): InitReporter {
     dryRunFinished() {
       ui.outro("Dry run complete — nothing was created.");
     },
-    interrupted(_instance, have, resumeCmd, teardownCmd) {
+    interrupted(_instance, have, stepInFlight, resumeCmd, teardownCmd) {
       ui.note(
-        `${createdSoFar(have)}Resume:    ${resumeCmd}\nTear down: ${teardownCmd}`,
+        `${createdSoFar(have, stepInFlight)}Resume:    ${resumeCmd}\nTear down: ${teardownCmd}`,
         "Interrupted",
       );
       ui.cancel("Interrupted before deployment completed.");
@@ -1842,8 +1857,6 @@ function renderAppliedTextSummary(
         `${credentials.write_key ? `  Project     ${o.project}\n` : ""}\n` +
         domainBlock +
         accessBlock +
-        `RevenueCat webhook: hapsu webhook add revenuecat --name ${o.names.instance} (prints the URL and Authorization header for RevenueCat)\n\n` +
-        credBlock +
         spendBlock +
         staleEnvNote +
         reproBlock +
@@ -1856,7 +1869,10 @@ function renderAppliedTextSummary(
               names: o.names,
               accessProtected,
             })}`
-          : ""),
+          : "") +
+        `\n${revenueCatLine(o.names)}\n` +
+        // The credentials block is the last output of the setup.
+        credBlock,
     );
   } else {
     const accessBlock = result.access ? `\n${formatAccessBlock(result.access)}` : "";
@@ -1867,6 +1883,7 @@ function renderAppliedTextSummary(
           : "") +
         accessBlock +
         staleEnvNote +
+        revenueCatLine(o.names) +
         "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n" +
         keptCredentialsNote(o.names, CREDENTIAL_NAMES),
     );
@@ -2358,6 +2375,10 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     return renderInitResult(plan, o, session.progressIo, session.outIo, reporter);
   }
   session.syncFromSnapshot(plan.snapshot);
+  // The guided wizard prints this line itself, before its questions.
+  if (!o.ui && !o.json && !plan.freshInstance && !plan.alreadyComplete) {
+    session.progressIo.stderr(`${continuingLine(plan.snapshot, o.names)}\n`);
+  }
   const ctx: Ctx = {
     o,
     session,
@@ -2398,6 +2419,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   const onSignal = (code: number) => () => {
     if (interrupted) return;
     interrupted = true;
+    const stepInFlight = activeSpin !== undefined;
     activeSpin?.cancel("Interrupted");
     activeSpin = undefined;
     const issued = issuedCredentials(ctx);
@@ -2418,7 +2440,8 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     } else {
       emitCredentials("Interrupted after deploy. Save these credentials:");
     }
-    reporter.interrupted(o.names.instance, existing(ctx.snapshot, o.names), resumeCmd, teardownCmd);
+    const have = existing(ctx.snapshot, o.names);
+    reporter.interrupted(o.names.instance, have, stepInFlight, resumeCmd, teardownCmd);
     process.exit(code);
   };
   const onSigint = onSignal(130);
@@ -2443,7 +2466,11 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     // question follows the one-time MCP token. Signals and thrown errors still print them
     // (emitCredentials above and in the catch below).
     if (result.kind === "applied" && o.ui && !o.json) {
-      o.ui.success("Deployed and verified. The credentials are printed at the end.");
+      o.ui.success(
+        result.credentials
+          ? "Deployed and verified. The credentials are printed at the end."
+          : "Deployed and verified.",
+      );
     }
 
     const finalResult = await runPostDeploySteps(
@@ -2465,7 +2492,11 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
       },
       [customDomainsPostDeployStep, cloudflareAccessPostDeployStep],
     );
-    if (!o.dryRun && (finalResult.kind === "applied" || finalResult.kind === "complete")) {
+    // A rerun on a complete instance that changed nothing keeps the saved default instance.
+    const changedComplete =
+      finalResult.kind === "complete" &&
+      (Boolean(finalResult.customDomains?.length) || Boolean(finalResult.access));
+    if (!o.dryRun && (finalResult.kind === "applied" || changedComplete)) {
       recordInstanceInLocalConfig(rawIo, {
         accountId: o.accountId,
         ...(o.accountName ? { accountName: o.accountName } : {}),
@@ -2662,6 +2693,7 @@ const customDomainsPostDeployStep: PostDeployStep = {
     } else if (o.ui) {
       try {
         const choice = await promptCustomDomains({
+          ...(baseKind === "complete" ? { alreadyComplete: true } : {}),
           api: session.api,
           session,
           openBrowser: d.openBrowser,

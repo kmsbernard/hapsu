@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   batchTag,
@@ -18,7 +21,13 @@ import {
   stageStepName,
   watermarkStepName,
 } from "../../../apps/jobs/src/import-commands.ts";
-import type { SpinnerHandle, WaitForConditionOptions, WizardUi } from "../src/cf/ui.ts";
+import { loadConfig, saveConfig, upsertAccountInConfig } from "../src/cf/config-store.ts";
+import {
+  CancelledError,
+  type SpinnerHandle,
+  type WaitForConditionOptions,
+  type WizardUi,
+} from "../src/cf/ui.ts";
 import { runWaitController } from "../src/cf/wait-controller.ts";
 import {
   type ImportCommandDeps,
@@ -233,6 +242,59 @@ function createScriptedUi(script: {
   };
   return { ui, notes, links, infos, warns, errors };
 }
+
+describe("import instance picker (F10)", () => {
+  it("puts the saved default instance first and preselects it; without one, Enter on Choose re-asks", async () => {
+    const pickerRuns: { initial?: string; values: string[] }[][] = [];
+    for (const withDefault of [true, false]) {
+      const cf = new FakeCloudflare();
+      setupRemoteInstance(cf, { instance: "hapsu-alpha" });
+      setupRemoteInstance(cf, { instance: "hapsu-prod" });
+      const dir = mkdtempSync(join(tmpdir(), "hapsu-import-picker-"));
+      if (withDefault) {
+        const loaded = loadConfig({}, { overrideDir: dir });
+        const now = new Date();
+        saveConfig(
+          loaded,
+          upsertAccountInConfig(loaded.config, ACCOUNT_ID, { defaultInstance: "hapsu-prod", now }),
+          { now },
+        );
+      }
+      const { io } = makeIo(combinedFetch(cf, okPostHogHandler()), {
+        env: {
+          CLOUDFLARE_API_TOKEN: CF_TOKEN,
+          CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+          POSTHOG_API_KEY: PH_KEY,
+          HAPSU_CONFIG_DIR: dir,
+        },
+      });
+      const seen: { initial?: string; values: string[] }[] = [];
+      const { ui } = createScriptedUi({});
+      // Enter on the highlighted row, twice at most, then stop the run.
+      ui.select = async <T extends string>(opts: {
+        options: readonly { value: T }[];
+        initialValue?: T;
+      }) => {
+        seen.push({
+          ...(opts.initialValue ? { initial: opts.initialValue } : {}),
+          values: opts.options.map((o) => o.value),
+        });
+        if (seen.length > 2) throw new CancelledError();
+        return (opts.initialValue ?? opts.options[0]?.value) as T;
+      };
+      await importCommand(["posthog", "--posthog-project", "12345"], io, { ui }).catch(() => 0);
+      pickerRuns.push(seen.filter((x) => x.values.includes("hapsu-alpha")));
+    }
+    const [withDefault, without] = pickerRuns;
+    expect(withDefault?.[0]).toEqual({
+      initial: "hapsu-prod",
+      values: ["hapsu-prod", "hapsu-alpha"],
+    });
+    expect(without?.length).toBeGreaterThanOrEqual(2);
+    expect(without?.[0]).toEqual({ values: ["", "hapsu-alpha", "hapsu-prod"] });
+    expect(without?.[1]).toEqual({ values: ["", "hapsu-alpha", "hapsu-prod"] });
+  });
+});
 
 describe("PostHog URL parsing & key scope/region probes", () => {
   it("parses bare project IDs and full PostHog Cloud / self-hosted project URLs", () => {

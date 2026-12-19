@@ -42,7 +42,14 @@ import {
   preflightCustomDomains,
   targetsFromConfig,
 } from "./domains.ts";
-import { issuesWriteKey, resumeMarkerProblems, runInit, steps, workerComplete } from "./init.ts";
+import {
+  continuingLine,
+  issuesWriteKey,
+  resumeMarkerProblems,
+  runInit,
+  steps,
+  workerComplete,
+} from "./init.ts";
 import {
   buildInitCommand,
   defaultQuotaBudgets,
@@ -483,7 +490,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         const answeredLabel = await ui.text({
           message: input.disposable
             ? "Disposable instance tag: 1-12 lowercase letters or digits (generates hapsu-<tag><6chars>)"
-            : "Instance label: 1-18 lowercase letters or digits, no hyphen or underscore (creates hapsu-<label>, e.g. prod)",
+            : "Instance label: 1-18 lowercase letters or digits, no hyphen or underscore, not ingest/mcp/jobs (creates hapsu-<label>, e.g. prod)",
           placeholder: input.disposable ? "e2e" : "prod",
           validate: (v) => validateLabel(v, input.disposable === true),
         });
@@ -576,13 +583,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         return EXIT_FAILED;
       }
       // A resumed run says so, and what is already done, before any question.
-      if (!isComplete(snapshot, names.instance)) {
-        const allSteps = steps(names).filter((s) => s.kind !== "verify");
-        const done = allSteps.filter((s) => s.done(snapshot));
-        ui.info(
-          `Continuing ${names.instance}: ${done.length} of ${allSteps.length} setup steps already done${done.length > 0 ? ` (${done.map((s) => s.label).join(", ")})` : ""}.`,
-        );
-      }
+      if (!isComplete(snapshot, names.instance)) ui.info(continuingLine(snapshot, names));
     }
 
     const defaultQuota = defaultQuotaBudgets(input.source, names);
@@ -779,7 +780,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         });
         if (!proceed) {
           ui.cancel(
-            "Setup cancelled. Nothing was created. Run `hapsu init` again to answer the questions again, or run the CLI command above to skip them.",
+            `${mutatedAccount ? "Setup cancelled (account-level changes completed above remain in place; no Hapsu instance resources were created)." : "Setup cancelled. Nothing was created."} Run \`hapsu init\` again to answer the questions again, or run the CLI command above to skip them.`,
           );
           return EXIT_FAILED;
         }

@@ -260,6 +260,8 @@ export async function promptCustomDomains(options: {
   readonly names: InstanceNames;
   readonly snapshot: Snapshot;
   readonly keepWorkersDev?: boolean;
+  /** A finished instance: no confirmation defaults to a change. */
+  readonly alreadyComplete?: boolean;
   readonly onSpinner?: (spin: SpinnerHandle | undefined) => void;
 }): Promise<{ readonly targets: PlannedDomainTarget[]; readonly disableWorkersDev: boolean }> {
   const { ui, names, snapshot, keepWorkersDev, onSpinner } = options;
@@ -580,7 +582,7 @@ export async function promptCustomDomains(options: {
       ? false
       : await ui.confirm({
           message: "Disable workers.dev on Workers with verified Custom Domains? (recommended)",
-          initialValue: true,
+          initialValue: options.alreadyComplete !== true,
         });
 
   return { targets, disableWorkersDev };

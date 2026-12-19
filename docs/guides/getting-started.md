@@ -48,7 +48,7 @@ In an interactive terminal, `hapsu init` guides you through every step:
 
 ### What `hapsu init` prints
 
-After the deploy is verified, `hapsu init` asks the optional Custom Domain and Cloudflare Access questions (both default to No). It prints the summary and credentials last, so no question follows the one-time MCP token. If you interrupt a deploy with Ctrl+C, it lists what was created so far, with the commands to resume (`hapsu init --name <instance>`) or remove it (`hapsu teardown --name <instance>`). Running `hapsu init --name <instance>` on a finished instance says it is already complete and changes nothing unless you answer Yes to an optional step.
+After the deploy is verified, `hapsu init` asks the optional Custom Domain and Cloudflare Access questions (both default to No). Then it prints the summary, the snippets and the RevenueCat step, and the credentials block last, so no question follows the one-time MCP token. One exception: when verification fails, the new credentials are printed right away, before the recovery questions, so they are never lost. If you interrupt a deploy with Ctrl+C, it lists the resources confirmed so far, warns that the step in progress may also have completed, and gives the commands to resume (`hapsu init --name <instance>`) or remove it (`hapsu teardown --name <instance>`). Running `hapsu init --name <instance>` on a finished instance says it is already complete, changes nothing unless you answer Yes to an optional step, and then also leaves the saved default instance as it was.
 
 When provisioning finishes, save the output:
 

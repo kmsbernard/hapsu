@@ -1220,10 +1220,16 @@ async function runImport(
           "no Hapsu instances found in this Cloudflare account — run `npx @hapsu/cli init` first",
         );
       } else if (ui) {
+        // Same rule as the other pickers: the instance last set up on this machine comes first.
+        const saved = createStoredAuthManager(io).loadConfig().config.accounts[accountId];
+        const preselect = discoveredInstances.find((inst) => inst === saved?.defaultInstance);
         instanceName = await selectInstance(
           ui,
           "Select Hapsu instance",
-          discoveredInstances.map((inst) => ({ value: inst, label: inst })),
+          [...discoveredInstances]
+            .sort((a, b) => Number(b === preselect) - Number(a === preselect))
+            .map((inst) => ({ value: inst, label: inst })),
+          preselect,
         );
       } else {
         const msg = `multiple Hapsu instances found (${discoveredInstances.join(", ")}); specify one with --name <instance>`;

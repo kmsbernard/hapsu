@@ -331,7 +331,8 @@ describe("guided cf init helpers", () => {
       expect(exitSpy).toHaveBeenCalledWith(130);
       // A listener stays installed, so a second SIGINT cannot fall back to Node's default kill.
       expect(listenersDuringNote).toBeGreaterThan(0);
-      expect(res.stderr).toMatch(/Created so far \(\d+\):\n {2}/);
+      expect(res.stderr).toMatch(/Confirmed so far \(\d+\):\n {2}/);
+      expect(res.stderr).toContain("The step in progress may also have completed.");
       expect(res.stderr).toContain(`bucket      ${NAME}`);
       expect(res.stderr).toContain(`Resume:    hapsu init --name ${NAME}`);
       expect(res.stderr).toContain(`Tear down: hapsu teardown --name ${NAME}`);
@@ -535,7 +536,7 @@ describe("guided cf init (interactive terminal)", () => {
       answers: ["demo", "app", "standard", "n"],
     });
     expect(res.prompts[0]).toContain(
-      "Instance label: 1-18 lowercase letters or digits, no hyphen or underscore (creates hapsu-<label>, e.g. prod)",
+      "Instance label: 1-18 lowercase letters or digits, no hyphen or underscore, not ingest/mcp/jobs (creates hapsu-<label>, e.g. prod)",
     );
   });
 

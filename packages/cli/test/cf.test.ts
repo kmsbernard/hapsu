@@ -1683,7 +1683,7 @@ describe("cf status", () => {
     const res = await cf(fake, ["status", "--name", NAME]);
     expect(res.code).toBe(0);
     expect(res.stdout.trimEnd().split("\n").at(-1)).toBe(
-      "Health: healthy (every resource present; ingest and mcp /healthz HTTP 200)",
+      "Health: healthy (every resource present; ingest /healthz HTTP 200, mcp /healthz HTTP 200)",
     );
     const containerRows = res.stdout.split("\n").filter((l) => l.startsWith("container"));
     expect(containerRows).toHaveLength(3);
