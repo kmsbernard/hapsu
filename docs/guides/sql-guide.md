@@ -43,22 +43,22 @@ When a `project_id` filter matches no rows, tools return an explicit warning (`u
 
 ## Mandatory query rules
 
-Both tables live in the `hapsu` namespace (`HAPSU_NAMESPACE`), partitioned by `day(__ingest_ts)` with 365-day retention. Every column, enum value, and `context` path is documented in the [Tables reference](https://kmsbernard.github.io/hapsu/reference/schema/).
+Both tables live in `hapsu` (`HAPSU_NAMESPACE`), partitioned by `day(__ingest_ts)` with 365-day retention. See the [Tables reference](https://kmsbernard.github.io/hapsu/reference/schema/) for every column, enum, and `context` path.
 
-Before reading the rules, three terms used throughout:
+Key terms:
 
-- **Person rows:** events belonging to an individual person — rows where `distinct_id_kind IN ('user', 'anonymous', 'unknown')`. Excludes synthetic group actors (`'group'`) and shared visitor IDs (`'shared'`).
-- **Shared ID:** a fixed `distinct_id` shared by many anonymous visitors — `$posthog_cookieless` (PostHog `cookieless_mode`) or `$mp_exempt` (Mixpanel `consent_mode: 'exempt'` before consent). Marked `distinct_id_kind = 'shared'`.
-- **Tombstone:** a random placeholder `hapsu:erased:<16 hex>` written into `identity_edges` when one owner of a shared device is erased under GDPR, so that device's anonymous events are not reassigned to another user.
+- **Person rows:** individual-person events (`distinct_id_kind IN ('user', 'anonymous', 'unknown')`), excluding synthetic group actors (`'group'`) and shared visitor IDs (`'shared'`).
+- **Shared ID:** a fixed `distinct_id` shared across many visitors — `$posthog_cookieless` (PostHog `cookieless_mode`) or `$mp_exempt` (Mixpanel `consent_mode: 'exempt'` before consent), marked `distinct_id_kind = 'shared'`.
+- **Tombstone:** a placeholder `hapsu:erased:<16 hex>` written into `identity_edges` when one owner of a shared device is erased under GDPR, preventing reassignment of that device's anonymous events.
 
 ### Rule 1: Bound `__ingest_ts` on every `events` scan
 
-Every `SELECT` reading `hapsu.events` (including CTEs and subqueries) must include a lower bound on `__ingest_ts` in its own `WHERE` clause. `run_sql` rejects queries without one.
+Every `SELECT` reading `hapsu.events` (including CTEs and subqueries) needs a lower bound on `__ingest_ts` in its own `WHERE`; `run_sql` rejects queries without one.
 
-`__ingest_ts` is the partition key (`day(__ingest_ts)`); filtering only on `occurred_at` or `received_at` scans every manifest. Because `received_at - 30 days <= occurred_at <= received_at + 5 minutes`, an analytical window `occurred_at IN [a, b)` maps safely to:
+`__ingest_ts` is the partition key (`day(__ingest_ts)`), so filtering only `occurred_at` or `received_at` scans every manifest. Since `received_at - 30 days <= occurred_at <= received_at + 5 minutes`, an analytical window `occurred_at IN [a, b)` maps safely to:
 
 - `__ingest_ts >= a - INTERVAL '5 minutes'`
-- `__ingest_ts < b + INTERVAL '30 days' + INTERVAL '10 minutes'` (omit the upper bound for "last N days" up to `now()`)
+- `__ingest_ts < b + INTERVAL '30 days' + INTERVAL '10 minutes'` (omit for "last N days" up to `now()`)
 
 Keep both predicates: `__ingest_ts` prunes Parquet files, and `occurred_at` defines the analytical window.
 
@@ -81,30 +81,30 @@ Sample output:
 
 ### Rule 2: Key users by `(project_id, distinct_id)` and keep person rows only
 
-Within a project, `distinct_id` is the only universal actor key. Filtering on `user_id` or `anonymous_id` alone silently drops PostHog and Mixpanel rows where those columns are `NULL`; `run_sql` warns whenever a query does so. Include `project_id` in `WHERE`, `GROUP BY`, and `JOIN` keys whenever multiple projects share an instance.
+`distinct_id` is the only universal actor key within a project; filtering on `user_id` or `anonymous_id` alone drops PostHog and Mixpanel rows where those columns are `NULL` (`run_sql` warns). Include `project_id` in `WHERE`, `GROUP BY`, and `JOIN` keys on multi-project instances.
 
-When counting, filtering, or following people, always keep **person rows only** and exclude shared IDs explicitly:
+When counting, filtering, or following people, keep **person rows only** and exclude shared IDs explicitly:
 
 ```sql
   AND distinct_id_kind IN ('user', 'anonymous', 'unknown')
   AND distinct_id NOT IN ('$posthog_cookieless', '$mp_exempt')
 ```
 
-- The first predicate excludes synthetic group actors (Mixpanel `/groups` and PostHog server `$groupidentify` rows marked `'group'`) and shared IDs (`'shared'`). Segment `group` rows and PostHog client `$groupidentify` rows carry a real person's `distinct_id` and keep a person kind.
-- The second predicate also excludes `$posthog_cookieless` rows stored by early prereleases (`0.1.0-rc.2` and earlier) under `'anonymous'`.
-- Shared-ID events count as events (such as page views), but unique users, funnels, retention, and sessions cannot be computed for them.
-- `run_sql` attaches static warnings (`distinct_id_count_without_person_kinds`, `distinct_id_count_without_shared_id_exclusion`) when a `SELECT` counts `distinct_id` on `events` without these filters. These checks inspect the `SELECT`'s own `WHERE`/`ON` clauses and do not check counts over a CTE's output.
-- **Backend PostHog rows:** ordinary `posthog-python` `capture()` and `set()` rows have `distinct_id_kind = 'unknown'` and `user_id = NULL`. Never filter `distinct_id_kind = 'user'` when you want all account or server events. Also note that `posthog-python` `set()` stores a `track` event named `$set` with traits in `traits` (`platform = 'server'`), so read user traits with `event_kind <> 'group'` rather than `event_kind = 'identify'`.
+- Excludes synthetic group actors (Mixpanel `/groups`, PostHog server `$groupidentify`, marked `'group'`) and shared IDs (`'shared'`). Segment `group` and PostHog client `$groupidentify` keep a person kind.
+- The `NOT IN` predicate also excludes `$posthog_cookieless` rows written by early prereleases (`0.1.0-rc.2` and earlier) as `'anonymous'`.
+- Shared-ID rows count as events (e.g. page views), not unique users, funnels, retention, or sessions.
+- `run_sql` emits static warnings (`distinct_id_count_without_person_kinds`, `distinct_id_count_without_shared_id_exclusion`) when a `SELECT` counts `distinct_id` on `events` without these filters in its own `WHERE`/`ON` (not checked over CTE outputs).
+- **Backend PostHog rows:** `posthog-python` `capture()` and `set()` store `distinct_id_kind = 'unknown'` and `user_id = NULL`, so never filter `distinct_id_kind = 'user'` for all account or server events. `set()` writes a `track` event named `$set` (`platform = 'server'`) with traits in `traits`, so read user traits with `event_kind <> 'group'` rather than `event_kind = 'identify'`.
 
 ### Rule 3: Deduplicate `at-least-once` delivery
 
-Retries can produce duplicate rows for the same event with different `received_at`, `occurred_at`, or `__ingest_ts`. Always deduplicate on `(project_id, event_id)` — never on `(event_id, occurred_at)`.
+Retries can produce duplicate rows with different `received_at`, `occurred_at`, or `__ingest_ts`. Deduplicate on `(project_id, event_id)` — never `(event_id, occurred_at)`.
 
 | Metric | Rule |
 |---|---|
-| Unique users (DAU/MAU, funnels, retention) | No extra deduplication needed (`COUNT(DISTINCT ...)` or `approx_distinct(...)`). |
-| Event counts | Use `COUNT(DISTINCT event_id)` (exact) or `approx_distinct(event_id)` (estimate). Never `COUNT(*)`. |
-| Sums and revenue | Reduce to one row per `(project_id, event_id)` first with `QUALIFY ROW_NUMBER() ... = 1` or `GROUP BY`, then `SUM(...)`. |
+| Unique users (DAU/MAU, funnels, retention) | No extra deduplication (`COUNT(DISTINCT ...)` or `approx_distinct(...)`). |
+| Event counts | `COUNT(DISTINCT event_id)` (exact) or `approx_distinct(event_id)` (estimate); never `COUNT(*)`. |
+| Sums and revenue | Deduplicate per `(project_id, event_id)` first via `QUALIFY ROW_NUMBER() ... = 1` or `GROUP BY`, then `SUM(...)`. |
 
 ```sql
 -- Exact deduplicated revenue sum using QUALIFY
@@ -132,11 +132,11 @@ Sample output:
 
 ### Rule 4: Standard identity merge (`first_edge` CTE)
 
-To attribute pre-login anonymous events to a user's account ID, join `events` to `first_edge`:
+Join `events` to `first_edge` to attribute pre-login anonymous events to a user's account ID:
 
-- Keep only `edge_type IN ('identify', 'observed')` (`alias` is stored for audit only and not merged).
-- Skip any edge carrying a shared ID on either side (`from_id` or `to_id`).
-- Drop any `from_id` that also appears as a `to_id` of an `identify`/`observed` edge (`NOT EXISTS`) to block user-to-user cycles.
+- Keep only `edge_type IN ('identify', 'observed')` (`alias` is audit-only and not merged).
+- Skip edges with a shared ID on either side (`from_id` or `to_id`).
+- Drop any `from_id` that also appears as a `to_id` of an `identify`/`observed` edge (`NOT EXISTS`) to block cycles.
 - Pick the earliest link per `(project_id, from_id)` by `received_at`, ranking GDPR tombstones (`hapsu:erased:%`) first on ties, then `to_id`.
 - Use `ROW_NUMBER()` — Basin SQL does not support `MIN_BY` (`HTTP 400`).
 
@@ -184,9 +184,9 @@ ORDER BY events DESC
 
 ### Rule 5: Two-step user timeline (7-day default)
 
-To inspect one person's activity without scanning `identity_edges` in a join:
+Inspect one person without joining `identity_edges`:
 
-1. Call `resolve_identity` with `project_id` and any known `user_id` or `anonymous_id` (returns all linked IDs plus a ready-to-run `data.timeline_sql`).
+1. Call `resolve_identity` with `project_id` and any `user_id` or `anonymous_id` (returns linked IDs and `data.timeline_sql`).
 2. Query `hapsu.events` with `distinct_id IN (...)` and a bounded `__ingest_ts` window:
 
 ```sql
@@ -204,13 +204,13 @@ LIMIT 200
 
 ### Rule 6: Typed JSON getters, unified `context`, and promoted columns
 
-`properties`, `traits`, and `context` are JSON strings. Basin SQL requires the getter matching each value's type; a wrong getter silently returns `NULL`. Call `list_property_keys` first to inspect exact types and copy-paste getter expressions.
+`properties`, `traits`, and `context` are JSON strings. Basin SQL requires the type-matching getter (a wrong getter silently returns `NULL`); call `list_property_keys` first for exact types and expressions.
 
 | Value type | Basin SQL function | Notes |
 |---|---|---|
 | String | `json_get_str(col, 'key', ...)` | Returns `NULL` for numbers or booleans. |
 | Integer | `json_get_int(col, 'key', ...)` | Whole numbers only. |
-| Float or mixed int/float | `json_get_float(col, 'key', ...)` | Use for decimals or mixed numeric keys. |
+| Float or mixed int/float | `json_get_float(col, 'key', ...)` | Decimals or mixed numeric keys. |
 | Boolean | `json_get_bool(col, 'key', ...)` | `true` / `false`. |
 
 ```sql
@@ -227,8 +227,8 @@ WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
 LIMIT 20
 ```
 
-- **Unified `context` paths:** Segment, PostHog, and Mixpanel device, OS, app, screen, library, page, and campaign metadata live in `context` on Segment paths (`os.name`, `app.version`, `device.model`, `page.url`, `campaign.source`, and Hapsu-defined keys under `hapsu.*`). Do not query `properties` for PostHog or Mixpanel `$os`, `$app_version`, `$device_model`, or `$current_url` — they moved to `context`. (Mixpanel keys without a context path, such as `$browser`, `$carrier`, and `$initial_referrer`, stay in `properties`.)
-- **Prefer promoted columns:** `events` promotes 10 top-level columns (`platform`, `os_name`, `os_version`, `app_version`, `country_code`, `view_name`, `session_id`, `page_host`, `page_path`, `referrer_host`) so Parquet reads skip the JSON columns entirely. Note that server SDKs leave device columns and `country_code` as `NULL`; Segment web leaves `os_name`/`os_version` and `session_id` `NULL` by default; PostHog web `$pageview` leaves `view_name` `NULL` (group web pages by `(page_host, page_path)`).
+- **Unified `context` paths:** Segment, PostHog, and Mixpanel device, OS, app, screen, library, page, and campaign fields live in `context` on Segment paths (`os.name`, `app.version`, `device.model`, `page.url`, `campaign.source`, `hapsu.*`). Query `context`, not `properties`, for moved PostHog/Mixpanel keys (`$os`, `$app_version`, `$device_model`, `$current_url`); unmapped Mixpanel keys (`$browser`, `$carrier`, `$initial_referrer`) stay in `properties`.
+- **Promoted columns:** `events` promotes 10 top-level columns (`platform`, `os_name`, `os_version`, `app_version`, `country_code`, `view_name`, `session_id`, `page_host`, `page_path`, `referrer_host`) so Parquet reads skip JSON columns. Server SDKs leave device columns and `country_code` `NULL`; Segment web leaves `os_name`/`os_version` and `session_id` `NULL` by default; PostHog web `$pageview` leaves `view_name` `NULL` (group web pages by `(page_host, page_path)`).
 
 ---
 
@@ -1171,14 +1171,14 @@ LIMIT 100
 
 ### Basin SQL cost optimization
 
-Basin SQL bills **$0.0025 per GB scanned** (10 MB minimum per query). Four engine rules keep queries fast and cheap:
+Basin SQL bills **$0.0025 per GB scanned** (10 MB minimum per query). Four rules keep queries fast and cheap:
 
-1. **CTEs are inlined on every reference.** Basin SQL does not materialize CTEs: referencing a CTE over `events` three times scans `events` three times. Reference any large `events` CTE once and compute multiple steps inside one scan with `CASE` aggregates.
-2. **Avoid table-reading scalar subqueries in `SELECT`.** `run_sql` rejects scalar subqueries over tables because Basin SQL executes them during planning, hiding their scan cost from `EXPLAIN`. Put each subquery in `FROM` and join them.
-3. **Engine scan budget (`HTTP 422`, code `40015`) and `approx_distinct`.** Basin SQL refuses heavy plans before execution (such as `COUNT(DISTINCT ...)` over an identity-merge join, multiple `COUNT(DISTINCT ...)` expressions in one query, or long-range window functions).
-   - Switch to `approx_distinct(...)` (never refused) or add a `GROUP BY`.
-   - `approx_distinct` is an estimate: expect roughly 0.3–1.0% error on large groups and up to ±1 on small groups (38–177). Use exact `COUNT(DISTINCT ...)` when an exact number matters and the plan is accepted.
-4. **Never split unique-user counts or funnels by month and sum them.** Summing monthly unique users double-counts people active across months, and splitting funnels misses conversions crossing month boundaries. Query the full window in one statement.
+1. **CTEs are inlined on every reference.** Basin SQL does not materialize CTEs; referencing an `events` CTE three times scans `events` three times. Reference a large `events` CTE once and compute steps with `CASE` aggregates.
+2. **No table-reading scalar subqueries in `SELECT`.** `run_sql` rejects them because Basin SQL runs them during planning, hiding scan cost from `EXPLAIN`. Put subqueries in `FROM` and join them.
+3. **Engine scan budget (`HTTP 422`, code `40015`) and `approx_distinct`.** Basin SQL refuses heavy plans before execution (e.g. `COUNT(DISTINCT ...)` over an identity-merge join, multiple `COUNT(DISTINCT ...)` expressions, or long-range window functions).
+   - Switch to `approx_distinct(...)` (never refused in 100M-row tests) or add `GROUP BY`.
+   - `approx_distinct` is an estimate (~0.3–1.0% error on large groups, up to ±1 on small groups of 38–177); use `COUNT(DISTINCT ...)` when exact counts matter and the plan is accepted.
+4. **Never split unique-user counts or funnels by month and sum them.** That double-counts users active across months and misses cross-month conversions; query the full window in one statement.
 
 ```sql
 WITH first_edge AS (
@@ -1224,13 +1224,13 @@ GROUP BY e.project_id
 | Read-only single statement | Enforced | Fixed | Rejects DDL/DML, multi-statement SQL, and table-reading scalar subqueries. |
 | `__ingest_ts` lower bound | Enforced on `events` | Fixed | Rejects any `events` scan missing a syntactic `__ingest_ts` lower bound. |
 | `user_id` / `anonymous_id` check | Warning | Fixed | Warns when filtered without `distinct_id`. |
-| `EXPLAIN` scan-byte ceiling | `200 GB` (`~$0.50` worst case) | `MAX_SCAN_BYTES` / `--max-scan-bytes` | Sums post-pruning file sizes across all scans (upper bound since `EXPLAIN` ignores column projection); fails closed if a scan is missing. |
-| Row limit | `500` (max `10,000`) | `LIMIT` / `OFFSET` | Appends `LIMIT 500` when omitted; rejects `LIMIT > 10,000`. |
+| `EXPLAIN` scan-byte ceiling | `200 GB` (`~$0.50` worst case) | `MAX_SCAN_BYTES` / `--max-scan-bytes` | Sums post-pruning file sizes across all scans (upper bound, since `EXPLAIN` ignores column projection); fails closed if a scan is missing. |
+| Row limit | `500` (max `10,000`) | `LIMIT` / `OFFSET` | Appends `LIMIT 500` when omitted; clamps `LIMIT > 10,000` to `10,000` with a warning. |
 | Timeout | `30` seconds | Fixed | Shared across `EXPLAIN` and execution. |
 
 ### Querying Directly with External Engines (DuckDB)
 
-Because Hapsu stores standard **Apache Iceberg v2 (Parquet)** on R2 with **$0 egress**, you can query the exact same tables directly from DuckDB, ClickHouse, Trino, or Spark for notebooks, large exports, or BI dashboards outside MCP's 30-second / 10,000-row limits:
+Hapsu stores standard **Apache Iceberg v2 (Parquet)** on R2 with **$0 egress**, so DuckDB, ClickHouse, Trino, or Spark can query the same tables directly for notebooks, large exports, or external BI outside MCP's 30-second / 10,000-row limits:
 
 ```sql
 INSTALL iceberg;
@@ -1255,4 +1255,4 @@ ORDER BY 3 DESC
 LIMIT 20;
 ```
 
-DuckDB uses standard JSON functions such as `json_extract_string` instead of Basin SQL's `json_get_str`, and still benefits from filtering on `__ingest_ts` for partition pruning.
+DuckDB uses standard JSON functions such as `json_extract_string` instead of Basin SQL's `json_get_str`, and still uses `__ingest_ts` for partition pruning.
