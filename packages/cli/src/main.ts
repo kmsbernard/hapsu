@@ -84,7 +84,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     run: snippetsCommand,
   },
   quota: {
-    summary: "Show or change the ingest Worker's per-write-key byte quotas (show, set)",
+    summary: "Show or change the ingest Worker's per-write-key ingest cap (show, set)",
     help: QUOTA_HELP,
     run: quotaCommand,
   },

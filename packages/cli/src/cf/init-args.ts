@@ -185,7 +185,7 @@ export function quotaSummary(
     daily_bytes: b.dailyBytes,
     hourly_bytes: b.hourlyBytes,
     worst_case_usd_per_day: usd,
-    text: `${formatBytes(b.dailyBytes)}/day and ${formatBytes(b.hourlyBytes)}/hour per write key (~$${usd.toFixed(2)}/day per key at most)`,
+    text: `${formatBytes(b.dailyBytes)}/day, ${formatBytes(b.hourlyBytes)}/hour per key (at most ~$${usd.toFixed(2)}/day per key)`,
   };
 }
 

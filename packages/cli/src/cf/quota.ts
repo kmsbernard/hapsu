@@ -1,5 +1,5 @@
 /**
- * `hapsu quota show|set` (issue #332): the spend bound of an existing instance, the plain-text
+ * `hapsu quota show|set` (issue #332): the ingest cap of an existing instance, the plain-text
  * variables QUOTA_DAILY_BYTES and QUOTA_HOURLY_BYTES of `<instance>-ingest` (bytes per write key,
  * decompressed; apps/ingest/src/quota/config.ts).
  *
@@ -139,7 +139,7 @@ async function runShow(o: QuotaOptions, rawIo: Io): Promise<number> {
   }
   rawIo.stdout(
     [
-      `Spend bound of ${o.names.worker.ingest} (per write key, decompressed):`,
+      `Ingest cap of ${o.names.worker.ingest} (per write key, decompressed):`,
       `  daily   ${describe(loaded.values.daily_bytes)}`,
       `  hourly  ${describe(loaded.values.hourly_bytes)}`,
       "Over it, ingest answers 429 quota_exceeded.",
@@ -243,7 +243,7 @@ async function runSet(o: QuotaOptions, rawIo: Io): Promise<number> {
   rawIo.stdout(
     `${[
       ...head,
-      `Spend bound of ${worker} (per write key, decompressed):`,
+      `Ingest cap of ${worker} (per write key, decompressed):`,
       ...rows.map(
         (r) =>
           `  ${r.label.padEnd(7)} ${r.from === r.to ? `${describe(r.to)} (unchanged)` : `${describe(r.from)} -> ${describe(r.to)}`}`,

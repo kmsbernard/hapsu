@@ -337,8 +337,10 @@ describe("D10 Cloudflare Access in non-interactive / agent cf init", () => {
     expect(textRes.code).toBe(0);
     expect(textRes.stdout).toContain("Cloudflare Access:");
     expect(textRes.stdout).toContain("ACCESS_AUD");
-    expect(textRes.stdout).toContain("CF-Access-Client-Id");
-    expect(textRes.stdout).toContain("CF-Access-Client-Secret");
+    // Behind Access, "Connect an agent" points to the Access section, not the Bearer setup.
+    expect(textRes.stdout).toContain(
+      "  Connect an agent   https://kmsbernard.github.io/hapsu/operate/operations/#connecting-mcp-clients-behind-cloudflare-access\n",
+    );
   });
 
   it("can add Cloudflare Access to an already-complete instance (disabling lingering workers.dev) and is idempotent on re-run", async () => {
@@ -538,7 +540,7 @@ describe("D10 Cloudflare Access in guided interactive cf init", () => {
     expect(fake.accessApps).toHaveLength(1);
     expect(fake.accessApps[0]?.name).toBe(N.worker.mcp);
     expect(res.stdout).toContain("Cloudflare Access:");
-    expect(res.stdout).toContain("CF-Access-Client-Id");
+    expect(res.stdout).toContain("#connecting-mcp-clients-behind-cloudflare-access");
   });
 
   it("Ctrl+C during optional Access prompt skips Access without losing deployed credentials", async () => {

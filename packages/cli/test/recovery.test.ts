@@ -342,10 +342,10 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
     });
 
     expect(res.code).toBe(0);
-    // Reproduce command must NO LONGER suggest --single-token and must tell user to export HAPSU_DATA_TOKEN!
-    expect(res.stdout).toContain("Run non-interactively");
-    expect(res.stdout).not.toContain("--single-token --yes");
-    expect(res.stdout).toContain("Set HAPSU_DATA_TOKEN in your environment");
+    // The end screen no longer warns about --single-token once the run swapped it out, and it
+    // repeats no non-interactive command (the plan box showed one before the confirmation).
+    expect(res.stdout).not.toContain("--single-token");
+    expect(res.stdout).not.toContain("Run non-interactively");
     expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_CATALOG_TOKEN).toBe(NEW_DATA);
   });
 

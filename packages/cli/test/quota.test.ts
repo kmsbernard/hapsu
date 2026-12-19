@@ -108,9 +108,7 @@ describe("hapsu quota set", () => {
     expect(fake.settingsPatches).toHaveLength(1);
     // Nothing is redeployed: no Wrangler call.
     expect(fake.calls).toEqual([]);
-    expect(res.stdout).toContain(
-      `Spend bound of ${N.worker.ingest} (per write key, decompressed):`,
-    );
+    expect(res.stdout).toContain(`Ingest cap of ${N.worker.ingest} (per write key, decompressed):`);
     expect(res.stdout).toContain("  daily   100 GB -> 50 GB");
     expect(res.stdout).toContain("  hourly  12 GB (unchanged)");
     expect(res.stdout).toContain("New isolates use it within seconds");
@@ -467,7 +465,7 @@ describe("hapsu quota show", () => {
     const res = await cf(fake, ["status", "--name", NAME]);
     expect(res.code, res.stderr).toBe(0);
     expect(res.stdout).not.toContain("QUOTA_DAILY_BYTES");
-    expect(res.stdout).not.toContain("Spend bound");
+    expect(res.stdout).not.toContain("Ingest cap of");
   });
 });
 

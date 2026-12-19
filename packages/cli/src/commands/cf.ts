@@ -86,25 +86,26 @@ export const INIT_HELP = `Usage:
 Creates or resumes one complete Hapsu deployment in your Cloudflare account:
 an R2 bucket with an ownership marker (_hapsu/instance.json) and Basin Catalog (compaction
 on, snapshot expiration 1 day), two streams, sinks and pipelines (events, identity_edges),
-and the Workers <instance>-ingest (with its per-write-key byte quota Durable Object, the
-spend bound), <instance>-mcp and <instance>-jobs (with its Workflows and containers), each
+and the Workers <instance>-ingest (with its per-write-key ingest cap Durable Object),
+<instance>-mcp and <instance>-jobs (with its Workflows and containers), each
 carrying HAPSU_INSTANCE=<instance>.
 
 In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), guides
 missing token creation via pre-filled Cloudflare dashboard links (hidden paste, verified
 immediately), runs read-only preflight first, asks for any unspecified options (label,
-project, spend-bound quotas), confirms before creating anything, and after verification
+project, ingest cap), confirms before creating anything, and after verification
 optionally attaches Custom Domains and disables workers.dev. Without a terminal on stdin
 and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE is set, it never
 prompts and requires --label, --name, or --disposable (there is no default label).
 
 Creates what is missing, deploys the three Workers with the real stream IDs and their
 secrets, and verifies them (health, one event through ingest with the new write key, an
-authenticated MCP tools/list). It prints the ingest and MCP URLs, the new write key (shown
-again any time by hapsu keys list) and, once only, the MCP token, with client snippets. Re-running with --name resumes a marked instance
-after a failure or attaches Custom Domains on an existing complete instance. One track
-event (hapsu_init_check) and one $identify event (initializing identity_edges) are written
-by verification.
+authenticated MCP tools/list). It prints the ingest and MCP URLs, what to do next (hapsu
+snippets for SDK and agent setup, hapsu status), and last the new write key (shown again any
+time by hapsu keys list) and, once only, the MCP token. Re-running with --name resumes a
+marked instance after a failure or attaches Custom Domains on an existing complete instance.
+One track event (hapsu_init_check) and one $identify event (initializing identity_edges) are
+written by verification.
 
 Options:
   --name <instance>        Instance to create or resume (hapsu-<label>).
@@ -133,11 +134,11 @@ Options:
                            (e.g. @example.com,alice@example.com). Implies --access.
   --teardown-on-failure    If a step fails, delete the whole instance (for CI).
   --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
-  --quota-daily <size>     Per-write-key byte budget per UTC day, decompressed (default
+  --quota-daily <size>     Per-write-key ingest cap per UTC day, decompressed (default
                            100GB, at most ~$10/day per key at the Pipelines sink plus
                            transform price).
-  --quota-hourly <size>    Per-write-key byte budget per UTC hour (default 12GB). Sizes are
-                           bytes or decimal KB/MB/GB/TB, e.g. 50MB. Over budget, ingest
+  --quota-hourly <size>    Per-write-key ingest cap per UTC hour (default 12GB). Sizes are
+                           bytes or decimal KB/MB/GB/TB, e.g. 50MB. Over the cap, ingest
                            answers 429 quota_exceeded.
   -y, --yes                Do not prompt; use defaults for omitted options and proceed
                            immediately (for scripts and AI agents in a TTY).
@@ -331,13 +332,13 @@ export const QUOTA_HELP = `Usage:
   hapsu quota set [--daily <size>] [--hourly <size>] [--name <instance>]
                   [--dry-run] [--json] [--account-id <id>]
 
-Shows or changes the spend bound of <instance>-ingest: the plain-text Worker variables
-QUOTA_DAILY_BYTES and QUOTA_HOURLY_BYTES, the byte budget per write key per UTC day and per
-UTC hour (decompressed). Over budget, ingest answers 429 quota_exceeded.
+Shows or changes the ingest cap of <instance>-ingest: the plain-text Worker variables
+QUOTA_DAILY_BYTES and QUOTA_HOURLY_BYTES, the bytes each write key may send per UTC day and per
+UTC hour (decompressed). Over the cap, ingest answers 429 quota_exceeded.
 
-  show     Print the two budgets and where per-key overrides and usage live (the quota
+  show     Print the two caps and where per-key overrides and usage live (the quota
            Durable Object's tables budget and usage, in the dashboard's Data Studio).
-  set      Change one or both budgets (at least one flag). One Workers settings call that
+  set      Change one or both caps (at least one flag). One Workers settings call that
            keeps every other binding (the write keys, secrets and HAPSU_INSTANCE marker
            included), then reads the values back; nothing is redeployed, and new isolates use
            them within seconds. Lowering asks no confirmation: the change is undone by setting
@@ -351,9 +352,9 @@ once.
 Options:
   --name <instance>        Instance to inspect or change (hapsu-<label>; optional in TTY, and
                            for show when only one instance is found).
-  --daily <size>           set: per-write-key byte budget per UTC day (hapsu init's
+  --daily <size>           set: per-write-key ingest cap per UTC day (hapsu init's
                            --quota-daily, same sizes).
-  --hourly <size>          set: per-write-key byte budget per UTC hour (hapsu init's
+  --hourly <size>          set: per-write-key ingest cap per UTC hour (hapsu init's
                            --quota-hourly). Sizes are bytes or decimal KB/MB/GB/TB, e.g. 50MB.
   --dry-run                set: show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
