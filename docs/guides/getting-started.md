@@ -37,7 +37,7 @@ In an interactive terminal, `hapsu init` guides you through every step:
 
 `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally. For CI, manual tokens, keychain management, or resuming an interrupted setup, see [Manual & CI setup](#manual-and-ci-setup) and [Resuming and failure recovery](#resuming-and-failure-recovery).
 
-<details>
+<details id="what-hapsu-init-creates">
 <summary>What <code>hapsu init</code> creates</summary>
 
 - An **R2 bucket** with R2 Data Catalog (Basin Catalog) enabled, automatic compaction on, 1-day snapshot expiration, and an ownership marker (`_hapsu/instance.json`).
@@ -50,9 +50,11 @@ In an interactive terminal, `hapsu init` guides you through every step:
 
 </details>
 
+<a id="what-hapsu-init-prints"></a>
+
 ### Save your output
 
-After verification, `hapsu init` asks the optional Custom Domain and Cloudflare Access questions (both default to No), then prints one short screen: URLs, a **Next** list (`hapsu snippets`, connecting an agent, optional RevenueCat, and `hapsu status`), and credentials **last** so no prompt follows the one-time MCP token.
+After verification, `hapsu init` may ask optional Custom Domain (skipped with no active zones) and Cloudflare Access (skipped without an MCP custom domain) questions — both default to No — then prints one short screen: URLs, a **Next** list (`hapsu snippets`, connecting an agent, optional RevenueCat, and `hapsu status`), and credentials **last** so no prompt follows the one-time MCP token.
 
 - **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
 - **Write key** (`<WRITE_KEY>`, `hk_...`): ships in client apps and is not secret (anyone with Workers read access can view it). List keys anytime with `hapsu keys list --name <instance>`.
@@ -260,13 +262,13 @@ hapsu-<label>   # e.g. hapsu-prod, hapsu-demo
 ### Resuming and failure recovery
 
 - **Account steps vs. token faults:** during deploy-token verification, two responses mean the account needs activation rather than a different token — R2 not enabled (HTTP 403, code `10042`, "Please enable R2") and no Workers Paid (Containers HTTP 401, code `1000`, "requires the Workers Paid plan"). The wizard keeps the token and proceeds to the prerequisite check.
-- **Declining the plan:** answering No at the plan confirmation creates nothing. Run `hapsu init` again to re-answer prompts, or run the CLI command printed in the plan to skip them.
-- **Step failures and recovery menu:** in interactive mode, if a step fails (missing permission, unactivated service, DNS conflict), `hapsu init` opens an inline recovery menu so you can fix the issue and retry without restarting. If post-deploy verification fails after Workers are deployed, Hapsu prints your write key and MCP token right away before the recovery menu so credentials are never lost.
+- **Declining the plan:** answering No at the plan confirmation creates no instance resources (earlier account changes, such as a registered `workers.dev` subdomain, remain). Run `hapsu init` again to re-answer prompts, or run the CLI command printed in the plan to skip them.
+- **Step failures and recovery menu:** in interactive mode, if a step fails (missing permission, unactivated service, DNS conflict), `hapsu init` opens an inline recovery menu so you can fix the issue and retry without restarting. If post-deploy verification fails after Workers are deployed, Hapsu prints any newly issued credentials not yet shown before the recovery menu so they are never lost (a resume cannot reprint a kept MCP token).
 - **Interrupting with `Ctrl+C`:** interrupting a deploy lists the resources confirmed so far, warns that the step in progress may also have completed, and prints commands to resume (`hapsu init --name <instance>`) or remove it (`hapsu teardown --name <instance>`).
 - **Resuming a partial instance:** after a network error or unfinished run, re-run `hapsu init --name <instance>` (or type the partial instance's label in the wizard). It offers to continue without recreating existing resources, lists steps already done, and still confirms the plan before changing anything. When the ingest Worker is not deployed yet, the ingest-cap prompt has nothing preselected — choose it again (pressing Enter on the first line asks again). If the printed resume command carries `--quota-daily` or `--quota-hourly`, reuse those flags; it prints only sizes that differ from the default, so choose any missing size when prompted.
-- **Re-running on a finished instance:** typing a finished instance's label says it is already set up and points to `hapsu status --name <instance>`. Running `hapsu init --name <instance>` on a finished instance says it is already complete, changes nothing unless you answer Yes to an optional step, and then also leaves the saved default instance as it was.
+- **Re-running on a finished instance:** typing a finished instance's label says it is already set up and points to `hapsu status --name <instance>`. Running `hapsu init --name <instance>` on a finished instance says it is already complete; a no-op rerun leaves the saved default instance unchanged, while applying a Custom Domain or Access change can make that instance the default.
 - **Replacing an env token mid-session:** if you replace an environment-provided token during recovery, update your shell environment before running `status`, `upgrade`, or `teardown`.
-- **CI cleanup:** pass `--teardown-on-failure` in CI to delete partial resources automatically when an init step fails.
+- **CI cleanup:** pass `--teardown-on-failure` in CI to delete partial resources automatically when an init step fails (skips an existing non-disposable instance on resume).
 
 ### Deploying from a local checkout
 
