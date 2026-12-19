@@ -56,7 +56,7 @@ Or run interactively on an instance that already has an MCP Custom Domain:
 hapsu cf-access enable --name <instance>
 ```
 
-- **Service Token policy:** the Access app always gets a policy allowing any valid Service Token (`non_identity`); without `--allow` it is Service-Token-only. Narrow it to specific tokens in **Zero Trust > Access > Applications** if other apps share the account.
+- **Service Token policy:** the Access app always gets a policy allowing any valid Service Token (`non_identity`). For Service Tokens only on a new app, leave the email prompt blank, or use `--yes` without `--allow`. Narrow it to specific tokens in **Zero Trust > Access > Applications** if other apps share the account.
 - **Existing Access apps:** `--allow` applies only on creation; run `hapsu cf-access enable` without `--allow` on later runs to preserve Zero Trust policies.
 
 #### Connecting MCP clients behind Cloudflare Access
