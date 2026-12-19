@@ -1,13 +1,13 @@
 # Quick start
 
-Deploy Hapsu into your Cloudflare account (~5 minutes to provision; ~10 minutes end-to-end including prerequisites, ~2 minutes of ingestion lag, and your first query).
+Deploy Hapsu into your Cloudflare account and run your first query in about 10 minutes.
 
 ## Prerequisites
 
 - **Node.js 22.12 or later** (Node 24 recommended).
-- A **Cloudflare Workers Paid** account ($5/month, includes Pipelines and Containers) with **R2 enabled** (requires a payment method on file) and a **`workers.dev` subdomain**.
+- A **Cloudflare Workers Paid** account ($5/month, includes Pipelines and Containers) with **R2 enabled** (payment method on file) and a **`workers.dev` subdomain**.
 
-No repository clone or local Docker is needed (`@hapsu/cli` bundles the Workers and uses the public `docker.io/kmsbernard/hapsu-jobs` image).
+No repository clone or local Docker is needed. `@hapsu/cli` bundles the Workers and uses the public `docker.io/kmsbernard/hapsu-jobs` container image.
 
 ## Deploy with `hapsu init`
 
@@ -27,15 +27,9 @@ hapsu init
 > [!NOTE]
 > **Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is published as a prerelease under the `@next` dist-tag; `latest` points to the same release candidate.
 
-In an interactive terminal, `hapsu init` guides you through every step:
+In an interactive terminal, `hapsu init` walks you through creating any missing Cloudflare deploy or R2 data tokens via pre-filled Dashboard links, checks that Workers Paid, R2, and `workers.dev` are active, lets you pick an instance label, project ID, and ingest cap, and deploys and verifies the instance.
 
-1. Opens a pre-filled Cloudflare Dashboard link for the deploy token, reads it without echo, and checks permissions read-only before creating anything.
-2. Checks Workers Paid, R2, and `workers.dev`. If any are missing, it opens the exact Dashboard page (or registers `workers.dev` via API), waits for activation, checks again, and continues.
-3. Offers to save a freshly pasted deploy token in your OS keychain (optional; environment-variable tokens are never saved).
-4. When `HAPSU_DATA_TOKEN` is not set, opens a pre-filled link for the R2 data token (needs R2 enabled first) and checks it read-only.
-5. Prompts for an instance label (1–18 lowercase letters or digits, such as `demo` → `hapsu-demo`), project ID, and ingest cap (shown as capacity only on the wizard screens), confirms the plan, deploys, and verifies the instance.
-
-`HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` are never stored locally. For CI, manual tokens, keychain management, or resuming an interrupted setup, see [Manual & CI setup](#manual-and-ci-setup) and [Resuming and failure recovery](#resuming-and-failure-recovery).
+The wizard can save a pasted deploy token in your OS keychain; environment-variable tokens, `HAPSU_DATA_TOKEN`, and `HAPSU_SQL_TOKEN` are never stored locally. For CI, manual tokens, or resuming an interrupted setup, see [Manual & CI setup](#manual-and-ci-setup) and [Resuming and failure recovery](#resuming-and-failure-recovery).
 
 <details id="what-hapsu-init-creates">
 <summary>What <code>hapsu init</code> creates</summary>
@@ -54,13 +48,13 @@ In an interactive terminal, `hapsu init` guides you through every step:
 
 ### Save your output
 
-After verification, `hapsu init` may ask optional Custom Domain (skipped with no active zones) and Cloudflare Access (skipped without an MCP custom domain) questions — both default to No — then prints one short screen: URLs, a **Next** list (`hapsu snippets`, connecting an agent, optional RevenueCat, and `hapsu status`), and credentials **last** so no prompt follows the one-time MCP token.
+When setup finishes, `hapsu init` prints one short screen with your URLs, next steps, and credentials **last** so no prompt follows the MCP token:
 
 - **Ingest URL** (`<INGEST_URL>`) and **MCP URL** (`<MCP_URL>`, ending in `/mcp`).
-- **Write key** (`<WRITE_KEY>`, `hk_...`): ships in client apps and is not secret (anyone with Workers read access can view it). List keys anytime with `hapsu keys list --name <instance>`.
-- **MCP token** (`<MCP_TOKEN>`): **shown only in this output**, once. Save it in your secret manager immediately — Hapsu keeps no local copy and the Worker cannot read it back. If lost, replace it with `hapsu mcp-token rotate --name <instance>` ([Credential rotation](./operations.md#3-credential-rotation-runbook)).
-- **Snippets:** run `hapsu snippets --name <instance>` for SDK and client configs (pass `--key <key_id>` with multiple write keys; MCP snippets use `<MCP_TOKEN>` for bearer auth or Cloudflare Access client ID/secret placeholders behind Access).
-- **RevenueCat (optional):** shown under **Next** only while no RevenueCat webhook is configured; re-running `hapsu webhook add revenuecat --name <instance>` replaces the secret, so deliveries fail until the new header is pasted into RevenueCat.
+- **Write key** (`<WRITE_KEY>`, `hk_...`): public key for client apps. List keys anytime with `hapsu keys list --name <instance>`.
+- **MCP token** (`<MCP_TOKEN>`): **shown once, at the end of this output.** Save it in your secret manager immediately — Hapsu keeps no local copy. If lost, see [Credential rotation](./operations.md#3-credential-rotation-runbook).
+- **Snippets:** run `hapsu snippets --name <instance>` for SDK and MCP client configs; see the [`hapsu snippets` reference](https://kmsbernard.github.io/hapsu/reference/cli/#hapsu-snippets).
+- **RevenueCat (optional):** to connect RevenueCat webhooks, see [RevenueCat webhooks](./sdks.md#revenuecat-webhooks).
 
 ## Send a test event (optional)
 
@@ -292,3 +286,5 @@ See [`hapsu init` in the CLI reference](https://kmsbernard.github.io/hapsu/refer
 | `--access` / `--access-allow <rules>` | off | Put Cloudflare Access in front of the MCP Custom Domain (`--access-allow @example.com` adds an email Allow policy). |
 | `--verify-timeout <s>` | `120` | Whole seconds (`0`–`3600`) to wait for deployed URL verification. |
 | `--dry-run` / `--json` / `--yes` | off | Preview, output JSON on stdout (progress on stderr), or skip prompts. |
+
+After verification in interactive mode, `hapsu init` may ask optional Custom Domain (skipped with no active zones) and Cloudflare Access (skipped without an MCP custom domain) questions; both default to No.
