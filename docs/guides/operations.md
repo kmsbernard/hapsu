@@ -52,7 +52,7 @@ hapsu init --name <instance> \
 hapsu init --name <instance> --access-allow @example.com --yes
 ```
 
-- **Service-Token-only policy:** pass `--access` without `--access-allow` to allow any valid Service Token (`non_identity`); narrow it to specific tokens in **Zero Trust > Access > Applications** if other apps share the account.
+- **Service Token policy:** both `--access` and `--access-allow` add a policy allowing any valid Service Token (`non_identity`); pass `--access` alone for Service-Token-only access, and narrow it to specific tokens in **Zero Trust > Access > Applications** if other apps share the account.
 - **Existing Access apps:** `--access-allow` applies only on creation; pass `--access` on later runs to preserve Zero Trust policies. Under Service-Token-only policies, missing tokens return `403`, wrong tokens return `401`, and new tokens can return `401` for a few seconds.
 - **Runtime verification:** `hapsu-mcp` verifies `ctx.access.aud` (never trusting raw `Cf-Access-*` headers) and accepts Access callers without a Bearer token. `hapsu status` checks `ACCESS_AUD`, `hapsu upgrade` handles Access challenges on `/healthz`, and `hapsu teardown` deletes the Access app.
 - **Missing permission:** without `Access: Apps and Policies > Edit`, Cloudflare returns an empty list rather than an error (`hapsu status` reports "could not be checked"; `hapsu teardown` warns you to delete the Access app manually).
@@ -130,9 +130,9 @@ Native OAuth on the Worker is not supported.
 
 | Setting | Worker | Recommendation |
 |---|---|---|
-| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key (`$10/day` worst case). Adjust without redeploying via `hapsu quota set` ([Costs & quotas](./costs-and-quotas.md#how-to-tune-write-key-budgets)). |
+| `QUOTA_DAILY_BYTES` / `QUOTA_HOURLY_BYTES` | `<instance>-ingest` | Default `100GB`/`12GB` per key (`~$10/day` per key for Pipelines at the daily cap). Adjust without redeploying via `hapsu quota set` ([Costs & quotas](./costs-and-quotas.md#how-to-tune-write-key-budgets)). |
 | `INGEST_WRITE_KEYS` | `<instance>-ingest` | Plain-text variable managed with `hapsu keys add` / `remove`. Use separate keys per platform and environment ([Write keys](./sdks.md#write-keys-and-multi-project-routing)). |
-| `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, `PRIVACY_STRIP_URL_QUERY` | `<instance>-ingest` | Defaults: `false`, `true`, `false`. Must be exact `"true"` or `"false"` (anything else, including empty string, returns `503`). See [Privacy, security & retention](./privacy-security-gdpr.md#ip-address-and-geolocation-policy). |
+| `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, `PRIVACY_STRIP_URL_QUERY` | `<instance>-ingest` | Defaults: `false`, `true`, `false`. Must be `"true"` or `"false"` (case/spaces ignored; anything else, including empty string, returns `503`). See [Privacy, security & retention](./privacy-security-gdpr.md#ip-address-and-geolocation-policy). |
 | `DEFAULT_PROJECT_ID` | `<instance>-mcp` | Optional default `project_id` for convenience tools; not a security boundary. |
 | `MAX_SCAN_BYTES` | `<instance>-mcp` | Default `200000000000` (200 GB ≈ `$0.50` worst case per query). |
 | Billing notifications | Account | Enable usage alerts in **Cloudflare Dashboard > Notifications** (Cloudflare has no account-wide spending cap). |
@@ -394,17 +394,17 @@ hapsu status --name <instance> --json
 
 What `hapsu status` checks:
 
-- **Core resources & imports:** R2 bucket, Basin Catalog, streams, sinks, pipelines, all three Workers (Custom Domains, Access, webhook names), and active or last completed import watermark.
+- **Core resources & imports:** R2 bucket, Basin Catalog, streams, sinks, pipelines, all three Workers (Custom Domains, Access, webhook names), and active import progress or the latest available completed-day watermark.
 - **URLs, version & import keys:** public URLs, deployed vs. CLI version, and an `Import key` reminder whenever `POSTHOG_API_KEY` or `MIXPANEL_SERVICE_ACCOUNT` is still stored on `<instance>-jobs`.
 - **Pipelines drops:** sampled 24h (or `--hours`) counts for `events` and `identity_edges` (may read `0` at low volume; `unavailable` without `Account Analytics Read`).
-- **`Config` & `Health`:** `Config: complete` (governs exit code) requires all core resources and ownership markers; advisory warnings (such as non-default compaction target or `ACCESS_AUD` mismatch) do not mark it incomplete. `Health:` probes `/healthz` (an Access challenge such as HTTP `302` counts as reachable).
+- **`Config` & `Health`:** `Config: complete` (governs exit code) requires all core resources and Worker ownership markers (the bucket marker stays unverified and still exits `0` when only the deploy token is available); advisory warnings (such as non-default compaction target or `ACCESS_AUD` mismatch) do not mark it incomplete. `Health:` probes `/healthz` (an Access challenge such as HTTP `302` counts as reachable).
 
 ### Runtime signals
 
 | Signal | Where | What to watch |
 |---|---|---|
 | `GET /healthz` | `<instance>-ingest`, `<instance>-mcp` | Unauthenticated liveness probe (`{"ok":true,"service":"..."}`). `<instance>-jobs` has no public URL. |
-| `ingest.quarantine_sample` | `npx wrangler tail <instance>-ingest` | Rejected events: logs `(stage, stream, reason)`, schema issue codes, counts, `project_id`, and `key_id` — never payloads, user IDs, keys, or IPs. Sampled at `QUARANTINE_SAMPLE_RATE` (default `0.1`, always first per isolate). |
+| `ingest.quarantine_sample` | `npx wrangler tail <instance>-ingest` | Rejected events: logs `(stage, stream, reason)`, schema issue codes, counts, `project_id`, and `key_id` — never payloads, user IDs, keys, or IPs. Sampled at `QUARANTINE_SAMPLE_RATE` (default `0.1`; when `> 0`, always logs the first per isolate). |
 | `ingest.not_found` | `npx wrangler tail <instance>-ingest` | One `warn` line per `404` with `method` and a sanitized path (no headers, query string, body, or IP). |
 | `get_status` | MCP / `hapsu tool call` | Freshness (`latest_ingest_ts`), lag, 365-day retention, approximate row counts, quarantine counts, `reset_past` warnings, and unknown/inferred SDK counts. |
 | `serverInfo.version` | MCP `initialize` response | Deployed version (`0.0.0` if deployed without the CLI; set by `hapsu upgrade`). |
@@ -423,7 +423,7 @@ Activates MCP metadata caching automatically on both `*.workers.dev` and Custom 
 It caches `get_status` (5 min), `resolve_identity` (5 min), `get_user_timeline` (5 min), `list_projects` (5 min), `list_events` (10 min), `metric_timeseries` (10 min), `funnel` (10 min), and `list_property_keys` (15 min).
 `get_schema`, `run_sql`, and `render_chart` are not cached.
 
-- Only successful, non-empty responses are cached (`max-age=<ttl>`); errors and empty/all-zero results use `no-store` so new events appear immediately.
+- Only successful, non-empty responses are cached (`max-age=<ttl>`); errors and empty/all-zero results use `no-store` (a non-empty `get_status` result can be cached for up to 5 minutes).
 - Auth and MCP transport responses are never cached; deploys start cold, and caching is off in local dev and `hapsu tool call`.
 
 ### Monitoring weekly TTL and GDPR jobs
@@ -512,4 +512,4 @@ echo '{ "protectedInstances": ["hapsu-prod"] }' > ~/.config/hapsu/protected-inst
 chmod 600 ~/.config/hapsu/protected-instances.json
 ```
 
-`hapsu teardown`, `hapsu init`, and `hapsu upgrade` refuse any protected instance (even with `--dry-run`) and name the source. Remove the name temporarily to upgrade or reconfigure, then add it back. A malformed, symlinked, or other-user-readable file makes these commands refuse every instance until fixed. Protection applies only to the machine or CI job where it is set.
+`hapsu teardown`, `hapsu init`, and `hapsu upgrade` refuse any protected instance (even with `--dry-run`) and name the source. Remove the name temporarily to upgrade or reconfigure, then add it back. A malformed, symlinked, or (on POSIX) other-user-readable file makes these commands refuse every instance until fixed. Protection applies only to the machine or CI job where it is set.
