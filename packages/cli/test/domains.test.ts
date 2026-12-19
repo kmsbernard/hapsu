@@ -384,6 +384,7 @@ describe("D9 interactive Custom Domain wizard", () => {
     expect(res.stdout).toContain("Custom Domains configured for");
     expect(res.stdout).toContain("Ingest URL  https://events.example.com");
     expect(res.stdout).toContain("MCP URL     https://mcp.example.com/mcp");
+    expect(res.stdout).toContain(`RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`);
   });
 
   it("a no-op rerun on a finished instance keeps the saved default instance (F10)", async () => {
@@ -444,6 +445,7 @@ describe("D9 interactive Custom Domain wizard", () => {
       t.indexOf("\n? "),
     );
     expect(res.stderr).toContain(`${NAME} is already complete — nothing to do.`);
+    expect(t).toContain(`RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`);
     expect(res.stdout).not.toContain("Custom Domains configured");
     expect(fake.domains).toHaveLength(0);
     expect(fake.calls.length).toBe(callsBefore);

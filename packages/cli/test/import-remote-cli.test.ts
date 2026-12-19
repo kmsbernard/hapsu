@@ -244,9 +244,13 @@ function createScriptedUi(script: {
 }
 
 describe("import instance picker (F10)", () => {
-  it("puts the saved default instance first and preselects it; without one, Enter on Choose re-asks", async () => {
+  it("puts the saved default instance first and preselects it; without one, or with HAPSU_NO_STORED_AUTH=1, Enter on Choose re-asks", async () => {
     const pickerRuns: { initial?: string; values: string[] }[][] = [];
-    for (const withDefault of [true, false]) {
+    for (const [withDefault, noStoredAuth] of [
+      [true, false],
+      [false, false],
+      [true, true],
+    ]) {
       const cf = new FakeCloudflare();
       setupRemoteInstance(cf, { instance: "hapsu-alpha" });
       setupRemoteInstance(cf, { instance: "hapsu-prod" });
@@ -266,6 +270,7 @@ describe("import instance picker (F10)", () => {
           CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
           POSTHOG_API_KEY: PH_KEY,
           HAPSU_CONFIG_DIR: dir,
+          ...(noStoredAuth ? { HAPSU_NO_STORED_AUTH: "1" } : {}),
         },
       });
       const seen: { initial?: string; values: string[] }[] = [];
@@ -285,7 +290,7 @@ describe("import instance picker (F10)", () => {
       await importCommand(["posthog", "--posthog-project", "12345"], io, { ui }).catch(() => 0);
       pickerRuns.push(seen.filter((x) => x.values.includes("hapsu-alpha")));
     }
-    const [withDefault, without] = pickerRuns;
+    const [withDefault, without, noStoredAuth] = pickerRuns;
     expect(withDefault?.[0]).toEqual({
       initial: "hapsu-prod",
       values: ["hapsu-prod", "hapsu-alpha"],
@@ -293,6 +298,8 @@ describe("import instance picker (F10)", () => {
     expect(without?.length).toBeGreaterThanOrEqual(2);
     expect(without?.[0]).toEqual({ values: ["", "hapsu-alpha", "hapsu-prod"] });
     expect(without?.[1]).toEqual({ values: ["", "hapsu-alpha", "hapsu-prod"] });
+    // A populated config is ignored when stored auth is disabled.
+    expect(noStoredAuth?.[0]).toEqual({ values: ["", "hapsu-alpha", "hapsu-prod"] });
   });
 });
 

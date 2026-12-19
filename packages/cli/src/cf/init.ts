@@ -2173,7 +2173,7 @@ function renderInitResult(
           const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
           const staleBlock = staleLine ? `\n${staleLine}\n` : "";
           out.stdout(
-            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}`,
+            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}\n${revenueCatLine(o.names)}`,
           );
         }
         return EXIT_OK;
@@ -2181,8 +2181,8 @@ function renderInitResult(
       reporter.alreadyComplete(result.instance);
       if (!o.json) {
         const keptNote = keptCredentialsNote(o.names, CREDENTIAL_NAMES);
-        if (o.ui) o.ui.info(keptNote.trimEnd());
-        else io.stderr(keptNote);
+        if (o.ui) o.ui.info(`${keptNote.trimEnd()}\n${revenueCatLine(o.names).trimEnd()}`);
+        else io.stderr(`${keptNote}${revenueCatLine(o.names)}`);
         const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
         if (staleLine) {
           if (o.ui) o.ui.warn(staleLine);

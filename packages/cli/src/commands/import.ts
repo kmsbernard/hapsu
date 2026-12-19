@@ -1221,7 +1221,9 @@ async function runImport(
         );
       } else if (ui) {
         // Same rule as the other pickers: the instance last set up on this machine comes first.
-        const saved = createStoredAuthManager(io).loadConfig().config.accounts[accountId];
+        const saved = isStoredAuthDisabled(io.env)
+          ? undefined
+          : createStoredAuthManager(io).loadConfig().config.accounts[accountId];
         const preselect = discoveredInstances.find((inst) => inst === saved?.defaultInstance);
         instanceName = await selectInstance(
           ui,
