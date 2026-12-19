@@ -2,6 +2,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { InitSession } from "../src/cf/session.ts";
+import { dataTokenTemplateUrl } from "../src/cf/tokens-guide.ts";
 import { CANCEL_ANSWER, CancelledError, createClackUi } from "../src/cf/ui.ts";
 import {
   classifyRawKeyChunk,
@@ -383,7 +384,7 @@ describe("Stage 2: end-to-end Phase 1A -> 1B -> 1C preflight repair", () => {
         "acme-fresh", // second attempt -> succeeds!
         // Phase 1C: R2 is now enabled -> create HAPSU_DATA_TOKEN
         "create",
-        "y", // open R2 API tokens URL (account-targeted!)
+        "y", // open the pre-filled data token URL
         DATA_TOKEN,
         "reuse", // reuse data token as SQL token
         // Phase 2: setup prompts
@@ -399,7 +400,7 @@ describe("Stage 2: end-to-end Phase 1A -> 1B -> 1C preflight repair", () => {
     expect(fake.workers.size).toBe(3);
     expect(opened).toContain(`https://dash.cloudflare.com/${CF_ACCOUNT}/workers/plans`);
     expect(opened).toContain(`https://dash.cloudflare.com/${CF_ACCOUNT}/r2/overview`);
-    expect(opened).toContain(`https://dash.cloudflare.com/${CF_ACCOUNT}/r2/api-tokens`);
+    expect(opened).toContain(dataTokenTemplateUrl());
     expect(res.stdout).toContain("acme-fresh.workers.dev");
     // No raw account ID or token leaked into terminal output.
     for (const secret of [DEPLOY_TOKEN, DATA_TOKEN, CF_ACCOUNT]) {

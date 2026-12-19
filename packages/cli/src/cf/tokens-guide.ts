@@ -7,14 +7,31 @@
  * token without echo (`ui.password`), registers every attempt in the shared value-keyed
  * `Redactor`, and verifies it read-only before anything is created.
  *
- * Canonical permission group IDs below were verified live against Cloudflare's
+ * Canonical permission group IDs (`PERMISSION_GROUP_IDS` in `blockers.ts`) were verified live against Cloudflare's
  * `GET /accounts/{account_id}/tokens/permission_groups` endpoint (2026-12-04).
  */
 
 import { TOKEN_ENV } from "../config.ts";
 import type { Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
-import { isAccountStateBlocker, r2ApiTokensLinks, type TokenScope } from "./blockers.ts";
+import {
+  accountTokenTemplateUrl,
+  DATA_TOKEN_PERMISSIONS,
+  dataTokenTemplateUrl,
+  isAccountStateBlocker,
+  moveDataTokenLinkOut,
+  PERMISSION_GROUP_IDS,
+  type TemplatePermission,
+  type TokenScope,
+} from "./blockers.ts";
+
+export {
+  accountTokenTemplateUrl,
+  dataTokenTemplateUrl,
+  PERMISSION_GROUP_IDS,
+  type TemplatePermission,
+} from "./blockers.ts";
+
 import {
   ANALYTICS_TOKEN_ENV,
   type Check,
@@ -35,26 +52,6 @@ import {
 } from "./context.ts";
 import { CancelledError, paint, type SelectOption, type WizardUi, withSpinner } from "./ui.ts";
 
-/** Live-verified Cloudflare Account API Token permission group IDs. */
-export const PERMISSION_GROUP_IDS = {
-  workersScriptsWrite: "e086da7e2179491d91ee5f35b3ca210a",
-  workersR2StorageWrite: "bf7481a1826f439697cb59a20b22293e",
-  workersR2StorageRead: "b4992e1108244f5d8bfbd5744320c2e1",
-  workersR2DataCatalogWrite: "d229766a2f7f4d299f20eaa8c9b1fde9",
-  workersR2DataCatalogRead: "45db74139a62490b9b60eb7c4f34994b",
-  workersR2SqlRead: "f45430d92e2b4a6cb9f94f2594c141b8",
-  pipelinesWrite: "e34111af393449539859485aa5ddd5bd",
-  workersContainersWrite: "bdbcd690c763475a985e8641dddc09f7",
-  zoneRead: "c8fed203ed3043cba015a93ad1616f1f",
-  /** Account > Billing > Read (verified against live Account API token + Cloudflare permission catalog). */
-  billingRead: "7cf72faf220841aabcfdfab81c43c4f6",
-} as const;
-
-export interface TemplatePermission {
-  readonly key: string;
-  readonly type: "read" | "edit";
-}
-
 export interface DeployTokenTemplateOptions {
   readonly name?: string;
   /** Include Zone: Read so guided `hapsu init` can list active zones for Custom Domains (default true). */
@@ -65,19 +62,6 @@ export interface DeployTokenTemplateOptions {
   readonly billing?: boolean;
   /** Additional Cloudflare permission keys to include in the template URL. */
   readonly extraPermissions?: readonly TemplatePermission[];
-}
-
-/**
- * Builds a Cloudflare Account API Token template URL.
- * Account-token URLs accept both canonical 32-hex permission group IDs and documented short keys.
- */
-export function accountTokenTemplateUrl(
-  permissions: readonly TemplatePermission[],
-  name: string,
-): string {
-  const encodedPermissions = encodeURIComponent(JSON.stringify(permissions));
-  const encodedName = encodeURIComponent(name);
-  return `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodedPermissions}&name=${encodedName}`;
 }
 
 /**
@@ -108,14 +92,6 @@ export function deployTokenTemplateUrl(
     ...(opts.extraPermissions ?? []),
   ];
   return accountTokenTemplateUrl(permissions, opts.name ?? "Hapsu Deploy Token");
-}
-
-/**
- * Cloudflare's documented R2 API Tokens dashboard URL for `HAPSU_DATA_TOKEN` (Admin Read & Write).
- * Uses `:account` redirect so no raw account ID is ever printed or scrubbed into a broken URL.
- */
-export function dataTokenDashboardUrl(): string {
-  return "https://dash.cloudflare.com/?to=/:account/r2/api-tokens";
 }
 
 /** Pre-filled Account API Token template URL for `hapsu import posthog` (Workers Scripts Edit only). */
@@ -167,6 +143,12 @@ export function formatAccountOption(account: CloudflareAccount): SelectOption<st
     return { value: account.id, label: account.name, hint: shortId };
   }
   return { value: account.id, label: account.id };
+}
+
+function noteFailedChecks(ui: WizardUi, io: Io, checks: readonly Check[], title: string): void {
+  const { text, link } = moveDataTokenLinkOut(formatFailedChecks(io, checks));
+  ui.note(text, title);
+  if (link) ui.link(link);
 }
 
 function formatFailedChecks(io: Io, checks: readonly Check[]): string {
@@ -270,7 +252,7 @@ export async function pasteAndVerify<T>(opts: {
 
     if (outcome.ok) return { token: candidate, value: outcome.value };
     if (outcome.checks) {
-      ui.note(formatFailedChecks(io, outcome.checks), opts.failTitle);
+      noteFailedChecks(ui, io, outcome.checks, opts.failTitle);
     } else if (outcome.error) {
       ui.error(outcome.error);
     }
@@ -618,7 +600,7 @@ export async function resolveDataAndSqlTokens(
       options: [
         {
           value: "create",
-          label: "Create a dedicated R2 Admin Read & Write token (Recommended)",
+          label: "Create a dedicated data token (Recommended)",
           hint: "keeps your deploy token out of Workers and Pipelines sinks",
         },
         {
@@ -633,17 +615,15 @@ export async function resolveDataAndSqlTokens(
       single = true;
       data = deploy;
     } else {
-      const r2Links = r2ApiTokensLinks(accountId);
       await offerBrowserOpen(
         ui,
         openBrowser,
-        r2Links.displayUrl,
+        dataTokenTemplateUrl(),
         `Create R2 data token (${DATA_TOKEN_ENV})`,
-        "1. Click 'Create Account API Token' (or 'Create API token' under Account API Tokens).\n" +
-          "2. Select 'Admin Read & Write' permissions (includes Basin Catalog write + S3 credentials).\n" +
-          "3. Copy the 'Token value' (not Access Key ID) and paste it below.",
+        `1. Review the pre-selected permissions: ${DATA_TOKEN_PERMISSIONS}.\n` +
+          "2. Click 'Continue to summary', then 'Create Token'.\n" +
+          "3. Copy the token value and paste it below.",
         {
-          browserUrl: r2Links.browserUrl,
           ...(opts.accountName ? { accountName: opts.accountName } : {}),
           isSsh,
         },
@@ -655,7 +635,7 @@ export async function resolveDataAndSqlTokens(
         redactor,
         secretLabel: "data",
         tokenKind: "data",
-        promptMessage: `Paste your R2 Admin Read & Write token (${DATA_TOKEN_ENV}, hidden)`,
+        promptMessage: `Paste your data token (${DATA_TOKEN_ENV}, hidden)`,
         retryMessage: `Try pasting a different ${DATA_TOKEN_ENV}?`,
         failTitle: `${DATA_TOKEN_ENV} check failed`,
         verify: async (candidate) => {
@@ -663,7 +643,7 @@ export async function resolveDataAndSqlTokens(
             return {
               ok: false,
               error:
-                "This is the same value as your deploy token. Paste a dedicated R2 Admin Read & Write token so your deploy token stays out of Workers, or re-run with --single-token for evaluation.",
+                "This is the same value as your deploy token. Paste a dedicated data token so your deploy token stays out of Workers, or re-run with --single-token for evaluation.",
             };
           }
           const checks = await withSpinner(
@@ -694,7 +674,7 @@ export async function resolveDataAndSqlTokens(
     if (envDataChecks.every((c) => c.ok)) {
       dataChecks = envDataChecks;
     } else if (!opts.dryRun) {
-      ui.note(formatFailedChecks(io, envDataChecks), `${DATA_TOKEN_ENV} check failed`);
+      noteFailedChecks(ui, io, envDataChecks, `${DATA_TOKEN_ENV} check failed`);
       const act = await ui.select<"paste" | "single" | "stop">({
         message: `${DATA_TOKEN_ENV} from your environment failed verification`,
         initialValue: "paste",
@@ -702,7 +682,7 @@ export async function resolveDataAndSqlTokens(
           {
             value: "paste",
             label: `Paste a replacement ${DATA_TOKEN_ENV}`,
-            hint: "opens R2 API Tokens link if needed",
+            hint: "opens a pre-filled Cloudflare token page",
           },
           {
             value: "single",
@@ -719,15 +699,13 @@ export async function resolveDataAndSqlTokens(
         dataChecks = undefined;
         replacedEnvTokens.push(DATA_TOKEN_ENV);
       } else {
-        const r2Links = r2ApiTokensLinks(accountId);
         await offerBrowserOpen(
           ui,
           openBrowser,
-          r2Links.displayUrl,
+          dataTokenTemplateUrl(),
           `Create R2 data token (${DATA_TOKEN_ENV})`,
-          "Create an R2 Admin Read & Write token and copy its 'Token value' (not Access Key ID).",
+          `Review the pre-selected permissions (${DATA_TOKEN_PERMISSIONS}), click 'Continue to summary' → 'Create Token', and copy the token value.`,
           {
-            browserUrl: r2Links.browserUrl,
             ...(opts.accountName ? { accountName: opts.accountName } : {}),
             isSsh,
           },
@@ -771,7 +749,7 @@ export async function resolveDataAndSqlTokens(
       if (envSqlChecks.every((c) => c.ok) || opts.dryRun) {
         sqlChecks = envSqlChecks;
       } else {
-        ui.note(formatFailedChecks(io, envSqlChecks), `${SQL_TOKEN_ENV} check failed`);
+        noteFailedChecks(ui, io, envSqlChecks, `${SQL_TOKEN_ENV} check failed`);
         const act = await ui.select<"paste" | "reuse" | "stop">({
           message: `${SQL_TOKEN_ENV} from your environment failed verification`,
           initialValue: "paste",

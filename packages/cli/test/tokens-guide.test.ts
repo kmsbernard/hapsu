@@ -2,15 +2,23 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it } from "vitest";
+import { buildPreflightBlocker, classifyStepFailure } from "../src/cf/blockers.ts";
+import { renderBlockerNote } from "../src/cf/remediate.ts";
 import {
-  dataTokenDashboardUrl,
+  dataTokenTemplateUrl,
   deployTokenTemplateUrl,
   PERMISSION_GROUP_IDS,
   sqlTokenTemplateUrl,
   validateTokenInput,
 } from "../src/cf/tokens-guide.ts";
-import { CANCEL_ANSWER, CancelledError, createClackUi } from "../src/cf/ui.ts";
-import { type CfDeps, Redactor } from "../src/io.ts";
+import {
+  CANCEL_ANSWER,
+  CancelledError,
+  createClackUi,
+  createPromptUi,
+  type WizardUi,
+} from "../src/cf/ui.ts";
+import { type CfDeps, type Io, Redactor } from "../src/io.ts";
 import {
   CF_ACCOUNT,
   DATA_TOKEN,
@@ -89,9 +97,20 @@ describe("D8 token template URLs and validation", () => {
     expect(minimalKeys.some((k) => k.key === "access")).toBe(false);
   });
 
-  it("dataTokenDashboardUrl uses Cloudflare's documented :account redirect (never embeds raw account ID)", () => {
-    const url = dataTokenDashboardUrl();
-    expect(url).toBe("https://dash.cloudflare.com/?to=/:account/r2/api-tokens");
+  it("dataTokenTemplateUrl pre-selects R2 Storage Write, Data Catalog Write and SQL Read on the account token page", () => {
+    const url = new URL(dataTokenTemplateUrl());
+    expect(url.origin).toBe("https://dash.cloudflare.com");
+    expect(url.searchParams.get("to")).toBe("/:account/api-tokens");
+    expect(url.searchParams.get("name")).toBe("Hapsu Data Token");
+    const keys = JSON.parse(url.searchParams.get("permissionGroupKeys") ?? "[]") as {
+      key: string;
+      type: string;
+    }[];
+    expect(keys).toEqual([
+      { key: "bf7481a1826f439697cb59a20b22293e", type: "edit" }, // Workers R2 Storage Write
+      { key: "d229766a2f7f4d299f20eaa8c9b1fde9", type: "edit" }, // Workers R2 Data Catalog Write
+      { key: "f45430d92e2b4a6cb9f94f2594c141b8", type: "read" }, // Workers R2 SQL Read
+    ]);
   });
 
   it("sqlTokenTemplateUrl pre-selects Basin SQL Read, Catalog Read, and R2 Storage Read", () => {
@@ -152,7 +171,7 @@ describe("D8 browser-guided token creation in cf init", () => {
       answers: [
         "y", // open deploy token URL in browser
         DEPLOY_TOKEN, // paste deploy token
-        "create", // create dedicated R2 Admin data token
+        "create", // create dedicated data token
         "y", // open R2 data token URL in browser
         DATA_TOKEN, // paste data token
         "create", // create dedicated read-only SQL token
@@ -167,11 +186,14 @@ describe("D8 browser-guided token creation in cf init", () => {
     expect(res.code).toBe(0);
     expect(opened).toEqual([
       deployTokenTemplateUrl(),
-      `https://dash.cloudflare.com/${CF_ACCOUNT}/r2/api-tokens`,
+      dataTokenTemplateUrl(),
       sqlTokenTemplateUrl(),
     ]);
-    // Printed URL uses :account redirect so raw account ID never appears in terminal output.
-    expect(res.stderr).toContain(dataTokenDashboardUrl());
+    // The wizard names the three pre-selected permissions so they can be checked on the page.
+    expect(res.stderr).toContain(dataTokenTemplateUrl());
+    expect(res.stderr).toMatch(
+      /Workers R2 Storage Write,\s+Workers R2 Data Catalog Write\s+and\s+Workers R2 SQL Read/,
+    );
     expect(fake.workers.size).toBe(3);
 
     // MCP Worker received the dedicated SQL token; cleanup received DATA_TOKEN; ingest received none.
@@ -422,5 +444,70 @@ describe("D8 browser-guided token creation in cf init", () => {
     expect(rejected.stderr).not.toContain("0 visible to the token");
     expect(rejected.stderr).not.toContain(badToken);
     expect(rejected.stderr).toContain("Cloudflare shows the token value once");
+  });
+});
+
+describe("the pre-filled data token link survives Clack notes at 80 columns", () => {
+  // Prompts stay scripted; notes and links go through the real Clack renderer at 80 columns.
+  const clackNotes = (io: Io): WizardUi => {
+    const clack = createClackUi(io, { columns: 80 });
+    return { ...createPromptUi(io), note: clack.note, link: clack.link };
+  };
+  const expectWholeLink = (output: string) => {
+    const lines = stripVTControlCharacters(output).split("\n");
+    const url = dataTokenTemplateUrl();
+    expect(lines.some((l) => l.trim() === url)).toBe(true);
+    // No broken fragment of the URL is left inside a box.
+    expect(lines.filter((l) => l.includes("permissionGroupKeys"))).toEqual([url]);
+  };
+
+  it("after a rejected paste", async () => {
+    const res = await cf(new FakeCloudflare(), ["init"], {
+      env: {},
+      interactive: true,
+      deps: { ui: clackNotes },
+      answers: [
+        "n", // do not open deploy token URL
+        DEPLOY_TOKEN,
+        "create", // dedicated data token
+        "n", // do not open the data token URL
+        "revoked-data-token-000", // rejected paste
+        CANCEL_ANSWER, // stop at "Try pasting a different HAPSU_DATA_TOKEN?"
+      ],
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("HAPSU_DATA_TOKEN check failed");
+    expectWholeLink(res.stderr.split("HAPSU_DATA_TOKEN check failed")[1] ?? "");
+  });
+
+  it("after the environment token fails", async () => {
+    const res = await cf(new FakeCloudflare(), ["init"], {
+      env: { CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN, HAPSU_DATA_TOKEN: "revoked-data-token-000" },
+      interactive: true,
+      deps: { ui: clackNotes },
+      answers: [CANCEL_ANSWER],
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("HAPSU_DATA_TOKEN check failed");
+    expectWholeLink(res.stderr);
+  });
+
+  it("in both data token blocker notes", () => {
+    for (const blocker of [
+      buildPreflightBlocker("data_token_invalid", { accountId: CF_ACCOUNT }),
+      classifyStepFailure({
+        stepId: "sink_events",
+        stepLabel: "create events sink",
+        output: "catalog token invalid",
+        accountId: CF_ACCOUNT,
+      }),
+    ]) {
+      const { io, err } = fakeIo({ interactive: true, stderrIsTty: true, env: { NO_COLOR: "1" } });
+      renderBlockerNote(createClackUi(io, { columns: 80 }), blocker);
+      const output = err.join("");
+      expectWholeLink(output);
+      expect(stripVTControlCharacters(output)).toMatch(/the pre-filled link[\s│]+below/);
+      expect(output).toContain(blocker.displayUrl);
+    }
   });
 });

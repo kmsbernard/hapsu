@@ -227,7 +227,7 @@ Hapsu separates tokens by blast radius. Tokens are never passed as CLI flags and
 | Variable | Needed for | Stored in Workers? | Where to create |
 |---|---|---|---|
 | `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `init`, `upgrade`, `status`, `keys`, `mcp-token`, `snippets`, `quota`, `instances`, `webhook`, `import`, `teardown` (not offline `get_schema`, SQL calls using `BASIN_SQL_TOKEN`, or `queue-delete-user` using R2 S3 keys) | No | Account API Tokens → Custom Token |
-| `HAPSU_DATA_TOKEN` | `init` (unless `--single-token`) | Yes (sinks, catalog maintenance, `hapsu-jobs`) | R2 Object Storage → Manage R2 API Tokens → Account API Token |
+| `HAPSU_DATA_TOKEN` | `init` (unless `--single-token`) | Yes (sinks, catalog maintenance, `hapsu-jobs`) | Account API Tokens → Custom Token (the wizard opens a pre-filled page) |
 | `HAPSU_SQL_TOKEN` | Optional (recommended for production) | Yes (`hapsu-mcp`) | Account API Tokens → Custom Token (defaults to `HAPSU_DATA_TOKEN`) |
 | `HAPSU_ANALYTICS_TOKEN` | Optional (`status` drop metrics) | No | Account API Tokens → Custom Token (defaults to `CLOUDFLARE_API_TOKEN`) |
 | `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | **Always required** for SQL-backed `hapsu tool call` (accepts `BASIN_ACCOUNT_ID`, `CLOUDFLARE_ACCOUNT_ID`, `CF_ACCOUNT_ID`, or `--account-id`) and `hapsu queue-delete-user` (even with one account in a terminal). For commands with account discovery (`init`, `upgrade`, `status`, `keys`, `import`, `teardown`, etc.), required in non-interactive runs if your token sees multiple accounts (unless `--account-id` is passed); optional otherwise. | No | Account Overview (interactive discovery commands show an account picker) |
@@ -238,7 +238,7 @@ Hapsu separates tokens by blast radius. Tokens are never passed as CLI flags and
   - *Minimum:* Workers Scripts **Edit**, Workers R2 Storage **Edit**, Workers R2 Data Catalog **Edit**, Pipelines **Edit**, Containers **Edit**.
   - *Recommended (included in the interactive link):* Billing **Read** (Workers Paid preflight check), Access: Apps and Policies **Edit** (optional Cloudflare Access setup).
   - *Optional:* Zone **Read** (interactive Custom Domain zone listing).
-- **`HAPSU_DATA_TOKEN`:** R2 **Admin Read & Write** (includes R2 Data Catalog write and S3 credentials).
+- **`HAPSU_DATA_TOKEN` (Account scope):** Workers R2 Storage **Write**, Workers R2 Data Catalog **Write**, and Workers R2 SQL **Read** (SQL Read lets the MCP Worker reuse it when no `HAPSU_SQL_TOKEN` is set). Hapsu derives the S3 credentials from the token itself. An existing R2 **Admin Read & Write** token from R2 → Manage R2 API Tokens also works.
 - **`HAPSU_SQL_TOKEN`:** **Workers R2 SQL Read** (Basin SQL Read), **Workers R2 Data Catalog Read**, and **Workers R2 Storage Read**.
 - **`HAPSU_ANALYTICS_TOKEN`:** **Account Analytics Read**. If neither `HAPSU_ANALYTICS_TOKEN` nor your deploy token has this permission, `hapsu status` prints `unavailable` for Pipelines drop metrics rather than reporting `0`.
 
