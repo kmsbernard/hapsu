@@ -234,7 +234,7 @@ Rotate credentials without downtime using the procedures below. Never commit tok
 
 ### Ingest write keys (`INGEST_WRITE_KEYS`)
 
-`INGEST_WRITE_KEYS` is a plain-text Worker variable (`{"<write-key>": "<project-id>"}`). Each `hapsu keys` call updates settings without redeploying, and new isolates use the new map within seconds. Run only one `hapsu keys` or `hapsu init` command at a time per instance (concurrent writes are not detected and the later write can overwrite the earlier one). If a command reports that the settings write failed, check `hapsu keys list --name <instance>` before retrying.
+`INGEST_WRITE_KEYS` is a plain-text Worker variable (`{"<write-key>": "<project-id>"}`). Each `hapsu keys` call updates settings without redeploying, and new isolates use the new map within seconds. Run only one `hapsu keys` or `hapsu init` command at a time per instance. Right before it writes, `hapsu keys` reads the map again; if the map changed since the command first read it, it writes nothing and fails, and you run it again. Two changes sent within moments of each other can still overwrite one another, and both commands may report success, so after runs that may have overlapped, check the result with `hapsu keys list --name <instance>`. If a command reports that the settings write failed, check `hapsu keys list --name <instance>` before retrying.
 
 1. Add a new key for the same project (existing keys stay active):
    ```bash

@@ -351,8 +351,11 @@ binding; nothing is redeployed, and new isolates use the new map within seconds.
            terminal).
            On an instance that already has the variable, migrate only adds the pasted keys.
 
-Do not run hapsu keys, or hapsu init, against one instance from two places at once: two
-concurrent changes to the map are not detected.
+Run one hapsu keys or hapsu init command at a time against one instance. Right before it
+writes, hapsu keys reads the map again; if the map changed since the command first read it
+(another run's change), it writes nothing and fails: run it again. Two changes sent within
+moments of each other can still overwrite one another, and both commands may report success.
+If two runs may have overlapped, check the result with hapsu keys list.
 
 Rotate a key: hapsu keys add <project>, ship the new key in your apps, then hapsu keys remove
 <old key> once the old app versions are gone.
