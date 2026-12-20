@@ -10,6 +10,7 @@ export const REQUIRED_STAGES = [
   "wait_visibility",
   "mcp_checks",
   "quota_keys",
+  "cf_upgrade",
   "cleanup_ttl",
   "cleanup_gdpr",
   "cf_teardown",

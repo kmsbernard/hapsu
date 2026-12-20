@@ -2298,6 +2298,51 @@ describe("cf upgrade", () => {
     expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_IMPORT_SOURCES).toBe("operator-secret");
   });
 
+  // #372: a Worker whose deployed vars predate the release (each row drops one release var the
+  // Worker never had and changes another one the operator set). The upgrade sends only the
+  // missing var with the release value, plus the marker and version; the changed one is kept.
+  it.each([
+    ["ingest", "MAX_BATCH_EVENTS", "QUOTA_DAILY_BYTES"],
+    ["mcp", "MAX_SCAN_BYTES", "HAPSU_NAMESPACE"],
+    ["jobs", "HAPSU_NAMESPACE", "HAPSU_IMPORT_SOURCES"],
+  ] as const)(
+    "adds a release var %s lacks (%s) and keeps a set one (%s)",
+    async (app, added, kept) => {
+      const fake = await installed();
+      const vars = fake.workers.get(N.worker[app])?.config.vars as Record<string, string>;
+      const release = vars[added];
+      expect(release).toBeTruthy();
+      delete vars[added];
+      vars[kept] = "operator-set";
+      const before = structuredClone(vars);
+      const result = await cf(fake, [...args, "--only", app], {
+        deps: { dockerAvailable: async () => app === "jobs" },
+      });
+      expect(result.code, result.stderr).toBe(0);
+      expect(fake.calls.map((c) => c.config?.vars)).toEqual([
+        {
+          HAPSU_INSTANCE: NAME,
+          ...(app === "mcp" ? { HAPSU_VERSION: pkg.version } : {}),
+          [added]: release,
+        },
+      ]);
+      expect(fake.calls[0]?.args).toContain("--keep-vars");
+      expect(fake.workers.get(N.worker[app])?.config.vars).toEqual({ ...before, [added]: release });
+    },
+  );
+
+  it("sends no release var that the Worker holds as a Secret", async () => {
+    const fake = await installed();
+    const ingest = fake.workers.get(N.worker.ingest);
+    if (!ingest) throw new Error("missing ingest Worker");
+    delete (ingest.config.vars as Record<string, string>).PRIVACY_COLLECT_IP;
+    ingest.secrets.PRIVACY_COLLECT_IP = "operator-secret";
+    const result = await cf(fake, [...args, "--only", "ingest"]);
+    expect(result.code, result.stderr).toBe(0);
+    expect(fake.calls.map((c) => c.config?.vars)).toEqual([{ HAPSU_INSTANCE: NAME }]);
+    expect(ingest.secrets.PRIVACY_COLLECT_IP).toBe("operator-secret");
+  });
+
   it("dry-run validates the entire plan without any deployment or health traffic", async () => {
     const fake = await installed();
     (fake.workers.get(N.worker.mcp) as { workersDev: boolean }).workersDev = false;
