@@ -19,6 +19,7 @@ import {
   prepareChartData,
   prepareDomHeatmap,
   safeParseJsonValue,
+  splitLimitNotice,
   type TimelineEvent,
   timeseriesIntervalOptions,
   truncateMiddle,
@@ -370,5 +371,39 @@ describe("UI pure transforms", () => {
         { parsed: { y: 110 } },
       ]),
     ).toBe("Total: 230");
+  });
+});
+
+describe("splitLimitNotice (render_chart automatic LIMIT, issue #405)", () => {
+  const added = {
+    code: "limit_applied",
+    message: "No LIMIT given; LIMIT 500 was added (maximum 10000).",
+  };
+  const other = { code: "unknown_project", message: "Project x has no rows." };
+
+  it("LIMIT added, rows below the limit: quiet footer note, no banner", () => {
+    const out = splitLimitNotice([added, other], 14, 500);
+    expect(out.footerNote).toBe(added.message);
+    expect(out.banners).toEqual([other]);
+  });
+
+  it("LIMIT added and the result reached it: visible warning banner, no footer note", () => {
+    const out = splitLimitNotice([added, other], 500, 500);
+    expect(out.footerNote).toBeNull();
+    expect(out.banners).toEqual([
+      {
+        code: "limit_applied",
+        message: `${added.message} The result reached it; rows may be missing.`,
+      },
+      other,
+    ]);
+  });
+
+  it("unknown limit (no ui_meta) keeps the banner unchanged", () => {
+    expect(splitLimitNotice([added], 14, null)).toEqual({ banners: [added], footerNote: null });
+  });
+
+  it("without limit_applied leaves warnings untouched", () => {
+    expect(splitLimitNotice([other], 500, 500)).toEqual({ banners: [other], footerNote: null });
   });
 });

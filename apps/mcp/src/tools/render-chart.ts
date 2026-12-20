@@ -378,6 +378,7 @@ export const renderChartTool = defineTool({
         columns,
         rows: slice,
         total_rows: result.rows.length,
+        limit: result.limit,
         ui_truncated: uiTruncated || clipped,
       }));
 

@@ -891,3 +891,30 @@ export function buildChartJsConfig(opts: {
     },
   };
 }
+
+export interface Notice {
+  readonly code: string;
+  readonly message: string;
+}
+
+/**
+ * Splits off the guard's automatic-LIMIT notice (`limit_applied`). When the result stayed below the
+ * added limit nothing was cut, so it becomes a quiet footer note; when the result reached the limit
+ * (or the limit is unknown) it stays a visible warning banner. Other warnings are untouched.
+ */
+export function splitLimitNotice(
+  warnings: readonly Notice[],
+  totalRows: number,
+  limit: number | null,
+): { readonly banners: readonly Notice[]; readonly footerNote: string | null } {
+  const notice = warnings.find((w) => w.code === "limit_applied");
+  if (!notice || limit === null) return { banners: warnings, footerNote: null };
+  if (totalRows < limit) {
+    return { banners: warnings.filter((w) => w !== notice), footerNote: notice.message };
+  }
+  const cut = {
+    ...notice,
+    message: `${notice.message} The result reached it; rows may be missing.`,
+  };
+  return { banners: warnings.map((w) => (w === notice ? cut : w)), footerNote: null };
+}
