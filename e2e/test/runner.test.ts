@@ -903,15 +903,26 @@ describe("runE2e", () => {
       }
     });
 
-    it(`keeps the Durable Object class-mismatch sentence whole (${path} path)`, async () => {
-      const sentence =
-        "has Durable Object classes [QuarantineCounters], but this CLI's ingest config declares [QuarantineCounters, WriteKeyQuota]";
-      const { detail } = await failedDetail(
-        path,
-        `${INSTANCE}-ingest ${sentence}. Run hapsu upgrade --name ${INSTANCE} first, then try again.`,
-      );
-      expect(detail).toBe(`exit=1: ${sentence}`);
-    });
+    it.each([
+      ["well-formed", "[QuarantineCounters]", "[QuarantineCounters, WriteKeyQuota]"],
+      [
+        "malformed, with a password",
+        `[a], password=${SAMPLE} ${encodeURIComponent(`{"password":"${SAMPLE}"}`)}, [b`,
+        `[${encodeURIComponent(SAMPLE)}]`,
+      ],
+    ] as const)(
+      `records only a marker for a %s class-mismatch refusal (${path} path)`,
+      async (_kind, live, wanted) => {
+        const { detail, serialized } = await failedDetail(
+          path,
+          `${INSTANCE}-ingest has Durable Object classes ${live}, but this CLI's ingest config declares ${wanted}. Run hapsu upgrade --name ${INSTANCE} first, then try again.`,
+        );
+        expect(detail).toBe("exit=1: durable object class mismatch");
+        expect(serialized).not.toContain(SAMPLE);
+        expect(serialized).not.toContain(encodeURIComponent(SAMPLE));
+        expect(serialized).not.toContain("QuarantineCounters");
+      },
+    );
 
     it(`keeps only a fixed marker when there is no status or code (${path} path)`, async () => {
       const { detail, serialized } = await failedDetail(

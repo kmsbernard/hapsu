@@ -1,30 +1,27 @@
 import { type CliResult, fetchWithDeadline } from "./clients.ts";
 import type { E2eContext, InstanceInfo } from "./context.ts";
-import { type Redactor, scrubCliTail } from "./redact.ts";
 import { parseJsonObject, toNumber } from "./stage-utils.ts";
 
-/** The CLI's class-mismatch refusal (packages/cli/src/cf/write-keys.ts), kept whole when present. */
-const CLASS_MISMATCH_RE =
-  /has Durable Object classes \[[^\]\n]*\], but this CLI's ingest config declares \[[^\]\n]*\]/;
+/** The CLI's class-mismatch refusal (packages/cli/src/cf/write-keys.ts); only its presence is kept. */
+const CLASS_MISMATCH_RE = /has Durable Object classes .*but this CLI's ingest config declares /;
 
 /**
  * A failed CLI call's reason for the check detail (#397), from the `--json` `error` string, else
  * the stderr. Allowlist only, so no free text (and no payload in any encoding) can carry a
- * secret: the HTTP status, the Cloudflare code (`HTTP 403 (10000 ...`, cf/api.ts apiError) and
- * the scrubbed class-mismatch sentence, or a fixed marker when none of them is there. Empty
- * when the CLI printed nothing.
+ * secret: the HTTP status, the Cloudflare code (`HTTP 403 (10000 ...`, cf/api.ts apiError), a
+ * fixed marker for the class-mismatch refusal, or a fixed marker when none of them is there.
+ * Empty when the CLI printed nothing.
  */
-function cliFailureReason(res: CliResult, redactor: Redactor): string {
+function cliFailureReason(res: CliResult): string {
   const error = parseJsonObject(res.stdout)?.error;
   const raw = typeof error === "string" && error.trim() ? error : res.stderr;
   if (!raw.trim()) return "";
   const status = /\bHTTP (\d{3})\b/.exec(raw)?.[1];
   const code = /\bHTTP \d{3} \((\d{3,6})\b/.exec(raw)?.[1];
-  const mismatch = CLASS_MISMATCH_RE.exec(raw)?.[0];
   const parts = [
     status && `HTTP ${status}`,
     code && `code ${code}`,
-    mismatch && scrubCliTail(mismatch, redactor, 1, 400),
+    CLASS_MISMATCH_RE.test(raw) && "durable object class mismatch",
   ].filter(Boolean);
   return `: ${parts.length > 0 ? parts.join("; ") : "no status or code in CLI output"}`;
 }
@@ -35,7 +32,7 @@ function cliFailureReason(res: CliResult, redactor: Redactor): string {
  * instance this run created and tears down; never on a long-lived or protected one.
  */
 export async function stageQuota(ctx: E2eContext): Promise<boolean> {
-  const { config, deps, cliEnv, runStage, runId, redactor } = ctx;
+  const { config, deps, cliEnv, runStage, runId } = ctx;
   const active = ctx.info as InstanceInfo;
   const cli = (args: string[]) =>
     deps.cli([...args, "--name", active.instance, "--account-id", config.accountId, "--json"], {
@@ -61,7 +58,7 @@ export async function stageQuota(ctx: E2eContext): Promise<boolean> {
     checks.push({
       name: "quota_set_raised_hourly",
       ok: setOk,
-      detail: `exit=${set.code}${setOk ? "" : cliFailureReason(set, redactor)}`,
+      detail: `exit=${set.code}${setOk ? "" : cliFailureReason(set)}`,
     });
 
     const list = await cli(["keys", "list"]);
@@ -73,7 +70,7 @@ export async function stageQuota(ctx: E2eContext): Promise<boolean> {
     checks.push({
       name: "keys_list_still_has_key",
       ok: listOk,
-      detail: `exit=${list.code}${listOk ? "" : cliFailureReason(list, redactor)}`,
+      detail: `exit=${list.code}${listOk ? "" : cliFailureReason(list)}`,
     });
 
     const res = await fetchWithDeadline(
