@@ -150,6 +150,8 @@ export class FakeCloudflare {
   readonly streamSchemas = new Map<string, unknown>();
   readonly sinks = new Map<string, string>();
   readonly pipelines = new Map<string, string>();
+  /** Run state per pipeline name for GET `/pipelines/v1/pipelines/:id` (default `running`). */
+  readonly pipelineStatus = new Map<string, { status: string; failure_reason?: string }>();
   readonly workers = new Map<string, Worker>();
   readonly workflows = new Map<string, string>();
   /** Workflow instances keyed by workflow name (GET/POST/PATCH `/workflows/:name/instances`). */
@@ -583,6 +585,16 @@ export class FakeCloudflare {
         const entry = [...map.entries()].find(([, rid]) => rid === seg[3]);
         return entry
           ? this.json({ id: entry[1], name: entry[0], schema: this.streamSchemas.get(entry[0]) })
+          : this.json(null, 404);
+      }
+      if (m === "GET" && kind === "pipelines" && seg[3]) {
+        const entry = [...map.entries()].find(([, rid]) => rid === seg[3]);
+        return entry
+          ? this.json({
+              id: entry[1],
+              name: entry[0],
+              ...(this.pipelineStatus.get(entry[0]) ?? { status: "running" }),
+            })
           : this.json(null, 404);
       }
       if (m === "DELETE" && seg[3]) {

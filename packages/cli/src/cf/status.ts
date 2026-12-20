@@ -3,7 +3,7 @@
 import type { ImportSource } from "../import/scope.ts";
 import { formatWorkflowProgress, importSourceOfRun } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
-import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts";
+import { describeNetworkError, fetchWithRetry, type RetryDeps, redactSecrets } from "../net.ts";
 import { table } from "../text.ts";
 import { CloudflareApi, isWorkflowNonTerminal, type WorkflowInstanceSummary } from "./api.ts";
 import type { AuthSourceKind } from "./auth-resolver.ts";
@@ -132,6 +132,16 @@ export async function runStatus(
           },
         }
       : {},
+  );
+  // Issue #411: a pipeline whose sink token is dead goes `failed` while ingest keeps answering
+  // 200, so its run state is read here; a read failure reports the state as unknown.
+  const pipelineStatesPromise = Promise.all(
+    TABLES.map(async (t) => {
+      const p = s.pipelines[t];
+      if (!p) return [t, null] as const;
+      const state = await api.getPipelineStatus(p.id).catch(() => null);
+      return [t, state ?? { status: null, failureReason: null }] as const;
+    }),
   );
   const dropsPromise = fetchPipelineDrops({
     accountId: o.accountId,
@@ -310,10 +320,37 @@ export async function runStatus(
     return `${s.catalog.status}, compaction ${s.catalog.compaction ?? "?"}${targetNote}, snapshot expiration ${s.catalog.snapshotExpiration ?? "?"} (${ageNote}${retainNote})`;
   })();
   rows.push(["catalog", n.bucket, catalogState]);
+  const pipelineStates = new Map(await pipelineStatesPromise);
+  const pipelineProblems: string[] = [];
+  const knownSecrets = [
+    o.tokens.deploy,
+    o.tokens.data,
+    o.tokens.sql,
+    o.tokens.analytics,
+    o.accountId,
+  ];
   for (const t of TABLES) {
     rows.push(["stream", n.stream[t], yes(s.streams[t] !== undefined)]);
     rows.push(["sink", n.sink[t], yes(s.sinks[t] !== undefined)]);
-    rows.push(["pipeline", n.pipeline[t], yes(s.pipelines[t] !== undefined)]);
+    const ps = pipelineStates.get(t);
+    const run = ps?.status?.toLowerCase();
+    let pipelineState = yes(s.pipelines[t] !== undefined);
+    if (ps && run === undefined) {
+      pipelineState = "yes (status unknown: could not read it)";
+      pipelineProblems.push(`pipeline ${n.pipeline[t]} status unknown`);
+    } else if (ps && run === "failed") {
+      // Cloudflare's text is shown as-is, so scrub secrets, flatten it to one line, then cap it.
+      const reason =
+        redactSecrets(ps.failureReason ?? "", knownSecrets)
+          .replace(/\p{Cc}+/gu, " ")
+          .trim()
+          .slice(0, 512) || "no reason given";
+      pipelineState = `yes (FAILED: ${reason})`;
+      pipelineProblems.push(`pipeline ${n.pipeline[t]} failed: ${reason}`);
+    } else if (ps && run !== "running") {
+      pipelineState = `yes (${ps.status})`;
+    }
+    rows.push(["pipeline", n.pipeline[t], pipelineState]);
   }
   const workerSubdomains: Partial<Record<(typeof APPS)[number], boolean | null>> = {};
   await Promise.all(
@@ -323,7 +360,7 @@ export async function runStatus(
     }),
   );
   const workers: Record<string, unknown> = {};
-  const healthProblems: string[] = [];
+  const healthProblems: string[] = [...pipelineProblems];
   const healthSeen: string[] = [];
   const primaryUrls: Partial<Record<(typeof APPS)[number], string | null>> = {};
   for (const app of APPS) {
