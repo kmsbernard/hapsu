@@ -1,6 +1,30 @@
-import { fetchWithDeadline } from "./clients.ts";
+import { type CliResult, fetchWithDeadline } from "./clients.ts";
 import type { E2eContext, InstanceInfo } from "./context.ts";
 import { parseJsonObject, toNumber } from "./stage-utils.ts";
+
+/** The CLI's class-mismatch refusal (packages/cli/src/cf/write-keys.ts); only its presence is kept. */
+const CLASS_MISMATCH_RE = /has Durable Object classes .*but this CLI's ingest config declares /;
+
+/**
+ * A failed CLI call's reason for the check detail (#397), from the `--json` `error` string, else
+ * the stderr. Allowlist only, so no free text (and no payload in any encoding) can carry a
+ * secret: the HTTP status, the Cloudflare code (`HTTP 403 (10000 ...`, cf/api.ts apiError), a
+ * fixed marker for the class-mismatch refusal, or a fixed marker when none of them is there.
+ * Empty when the CLI printed nothing.
+ */
+function cliFailureReason(res: CliResult): string {
+  const error = parseJsonObject(res.stdout)?.error;
+  const raw = typeof error === "string" && error.trim() ? error : res.stderr;
+  if (!raw.trim()) return "";
+  const status = /\bHTTP (\d{3})\b/.exec(raw)?.[1];
+  const code = /\bHTTP \d{3} \((\d{3,6})\b/.exec(raw)?.[1];
+  const parts = [
+    status && `HTTP ${status}`,
+    code && `code ${code}`,
+    CLASS_MISMATCH_RE.test(raw) && "durable object class mismatch",
+  ].filter(Boolean);
+  return `: ${parts.length > 0 ? parts.join("; ") : "no status or code in CLI output"}`;
+}
 
 /**
  * `hapsu quota set` on the run's own disposable instance (issue #332): raise the hourly budget
@@ -30,21 +54,23 @@ export async function stageQuota(ctx: E2eContext): Promise<boolean> {
     const set = await cli(["quota", "set", "--hourly", String(target)]);
     const setJson = parseJsonObject(set.stdout);
     const after = toNumber((setJson?.after as Record<string, unknown> | undefined)?.hourly_bytes);
+    const setOk = set.code === 0 && setJson?.ok === true && after === target;
     checks.push({
       name: "quota_set_raised_hourly",
-      ok: set.code === 0 && setJson?.ok === true && after === target,
-      detail: `exit=${set.code}`,
+      ok: setOk,
+      detail: `exit=${set.code}${setOk ? "" : cliFailureReason(set)}`,
     });
 
     const list = await cli(["keys", "list"]);
     const keys = parseJsonObject(list.stdout)?.keys;
+    const listOk =
+      list.code === 0 &&
+      Array.isArray(keys) &&
+      keys.some((k) => (k as { key?: unknown }).key === active.writeKey);
     checks.push({
       name: "keys_list_still_has_key",
-      ok:
-        list.code === 0 &&
-        Array.isArray(keys) &&
-        keys.some((k) => (k as { key?: unknown }).key === active.writeKey),
-      detail: `exit=${list.code}`,
+      ok: listOk,
+      detail: `exit=${list.code}${listOk ? "" : cliFailureReason(list)}`,
     });
 
     const res = await fetchWithDeadline(
