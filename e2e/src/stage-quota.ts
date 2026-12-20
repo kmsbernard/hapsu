@@ -9,27 +9,24 @@ const CLASS_MISMATCH_RE =
 
 /**
  * A failed CLI call's reason for the check detail (#397), from the `--json` `error` string, else
- * the stderr. The HTTP status, the Cloudflare code (`HTTP 403 (10000 ...`, cf/api.ts apiError)
- * and the class-mismatch sentence always come first; then a bounded tail of the rest, cut at
- * the first `{`, `[` or escaped quote so no serialized payload is ever kept. All of it goes
- * through the strict CLI scrubber (#114). Empty when there is no text.
+ * the stderr. Allowlist only, so no free text (and no payload in any encoding) can carry a
+ * secret: the HTTP status, the Cloudflare code (`HTTP 403 (10000 ...`, cf/api.ts apiError) and
+ * the scrubbed class-mismatch sentence, or a fixed marker when none of them is there. Empty
+ * when the CLI printed nothing.
  */
 function cliFailureReason(res: CliResult, redactor: Redactor): string {
   const error = parseJsonObject(res.stdout)?.error;
-  const raw = typeof error === "string" && error.trim() ? error : res.stderr.trim();
-  if (!raw) return "";
+  const raw = typeof error === "string" && error.trim() ? error : res.stderr;
+  if (!raw.trim()) return "";
   const status = /\bHTTP (\d{3})\b/.exec(raw)?.[1];
   const code = /\bHTTP \d{3} \((\d{3,6})\b/.exec(raw)?.[1];
   const mismatch = CLASS_MISMATCH_RE.exec(raw)?.[0];
-  const cut = raw.search(/[{[]|\\"/);
-  const rest = (cut >= 0 ? raw.slice(0, cut) : raw).trim();
   const parts = [
     status && `HTTP ${status}`,
     code && `code ${code}`,
     mismatch && scrubCliTail(mismatch, redactor, 1, 400),
-    rest && scrubCliTail(rest, redactor, 3, 300).replace(/\n/g, " | "),
   ].filter(Boolean);
-  return parts.length > 0 ? `: ${parts.join("; ")}` : "";
+  return `: ${parts.length > 0 ? parts.join("; ") : "no status or code in CLI output"}`;
 }
 
 /**

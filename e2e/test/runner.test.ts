@@ -45,8 +45,8 @@ interface HarnessOverrides {
   gdprQueueRemaining?: number;
   quotaSetFail?: boolean;
   keysListWithoutKey?: boolean;
-  /** `hapsu keys list` exits 1 with only a stderr line (no JSON on stdout). */
-  keysListStderrOnly?: boolean;
+  /** `hapsu keys list` exits 1 with this stderr and no JSON on stdout. */
+  keysListStderr?: string;
   /** `hapsu quota set` exits 1 with this `--json` error string. */
   quotaSetError?: string;
   quotaEventStatus?: number;
@@ -345,12 +345,8 @@ function makeHarness(overrides: HarnessOverrides = {}) {
           stderr: "",
         };
       }
-      if (args[0] === "keys" && args[1] === "list" && overrides.keysListStderrOnly) {
-        return {
-          code: 1,
-          stdout: "",
-          stderr: `progress\nhapsu keys list failed: account ${SECRETS.accountId} answered HTTP 503\n`,
-        };
+      if (args[0] === "keys" && args[1] === "list" && overrides.keysListStderr !== undefined) {
+        return { code: 1, stdout: "", stderr: overrides.keysListStderr };
       }
       if (args[0] === "keys" && args[1] === "list") {
         const key = overrides.keysListWithoutKey ? "hk_other_key_0123456789" : SECRETS.writeKey;
@@ -847,81 +843,92 @@ describe("runE2e", () => {
     assertNoSecrets(report);
   });
 
-  it.each([
-    [{ quotaSetFail: true }, "quota_set_raised_hourly", "exit=1: x"],
-    [{ keysListWithoutKey: true }, "keys_list_still_has_key", "exit=0"],
-    [
-      { keysListStderrOnly: true },
-      "keys_list_still_has_key",
-      "exit=1: HTTP 503; progress | hapsu keys list failed: account <cf-account-id> answered HTTP 503",
-    ],
-  ] as const)(
-    "a failed quota_keys check (%j) carries the CLI's reason",
-    async (o, check, detail) => {
-      const h = makeHarness(o);
-      const report = await runE2e(h.config, h.deps);
-      const stage = report.stages.find((s) => s.id === "quota_keys");
-      expect(stage?.checks.find((c) => c.name === check)).toEqual({
-        name: check,
-        ok: false,
-        detail,
-      });
-      assertNoSecrets(report);
-    },
-  );
-
-  const quotaSetDetail = async (error: string) => {
-    const h = makeHarness({ quotaSetError: error });
+  /** The failing check's detail and the serialized report, for a CLI error on either path. */
+  const failedDetail = async (path: "json" | "stderr", text: string) => {
+    const h = makeHarness(
+      path === "json" ? { quotaSetError: text } : { keysListStderr: `progress\n${text}\n` },
+    );
     const report = await runE2e(h.config, h.deps);
     assertNoSecrets(report);
     expect(h.getWrittenReport()).toEqual(report);
-    return {
-      report,
-      detail: report.stages
-        .find((s) => s.id === "quota_keys")
-        ?.checks.find((c) => c.name === "quota_set_raised_hourly")?.detail,
-    };
+    const check = path === "json" ? "quota_set_raised_hourly" : "keys_list_still_has_key";
+    const found = report.stages
+      .find((s) => s.id === "quota_keys")
+      ?.checks.find((c) => c.name === check);
+    expect(found?.ok).toBe(false);
+    return { detail: found?.detail, serialized: JSON.stringify(report) };
   };
 
-  it("redacts a token-shaped string in a failed quota set reason", async () => {
-    const { detail } = await quotaSetDetail(
-      `GET failed (HTTP 429) token=${SECRETS.apiToken} Bearer ${SECRETS.apiToken} ${"Z".repeat(40)}`,
-    );
-    expect(detail).toMatch(/^exit=1: HTTP 429; GET failed \(HTTP 429\) /);
-    expect(detail).not.toContain("Z".repeat(32));
-    expect(detail).not.toContain(SECRETS.apiToken);
+  it("a key missing from keys list fails with only the exit code", async () => {
+    const h = makeHarness({ keysListWithoutKey: true });
+    const report = await runE2e(h.config, h.deps);
+    const stage = report.stages.find((s) => s.id === "quota_keys");
+    expect(stage?.checks.find((c) => c.name === "keys_list_still_has_key")?.detail).toBe("exit=0");
   });
 
-  it("never keeps a serialized request body from a failed quota set reason", async () => {
-    const { report, detail } = await quotaSetDetail(
-      'PATCH /accounts/x/workers/scripts/w/settings: HTTP 400 (10021 invalid) request={"body":"{\\"password\\":\\"hunt3r2\\",\\"note\\":\\"n\\"}"} \\"pwd\\":\\"hunt3r2\\"',
-    );
-    expect(detail).toBe(
-      "exit=1: HTTP 400; code 10021; PATCH /accounts/x/workers/scripts/w/settings: HTTP 400 (10021 invalid) request=",
-    );
-    expect(JSON.stringify(report)).not.toContain("hunt3r2");
-  });
-
-  it("keeps the HTTP status and Cloudflare code ahead of a long or multiline message", async () => {
-    for (const message of [
-      `field description ${"must be a short field description; ".repeat(24)}`,
-      "first\nsecond\nthird\nfourth\nfifth",
-    ]) {
-      const { detail } = await quotaSetDetail(
-        `GET /accounts/x/workers/scripts/w/settings: HTTP 403 (10000 Authentication error: ${message})`,
+  const SAMPLE = "hunt3r2-sample";
+  const payloads = [
+    ["literal JSON", `request={"body":{"password":"${SAMPLE}"}}`],
+    [
+      "escaped JSON",
+      `request={"body":"{\\"password\\":\\"${SAMPLE}\\"}"} \\"pwd\\":\\"${SAMPLE}\\"`,
+    ],
+    [
+      "URL-encoded body",
+      `request body=${encodeURIComponent(JSON.stringify({ password: SAMPLE }))}`,
+    ],
+    ["URL-encoded query", `url=https://x.test/p?d=${encodeURIComponent(`password=${SAMPLE}`)}`],
+  ] as const;
+  for (const path of ["json", "stderr"] as const) {
+    it.each(payloads)(`keeps no part of a %s payload (${path} path)`, async (_kind, payload) => {
+      const { detail, serialized } = await failedDetail(
+        path,
+        `PATCH /accounts/${SECRETS.accountId}/workers/scripts/w/settings: HTTP 400 (10021 invalid) ${payload}`,
       );
-      expect(detail).toMatch(/^exit=1: HTTP 403; code 10000; /);
-      expect(detail?.length).toBeLessThan(400);
-    }
-  });
+      expect(detail).toBe("exit=1: HTTP 400; code 10021");
+      expect(serialized).not.toContain(SAMPLE);
+      expect(serialized).not.toContain(encodeURIComponent(SAMPLE));
+    });
 
-  it("keeps the Durable Object class-mismatch sentence whole", async () => {
-    const sentence =
-      "has Durable Object classes [QuarantineCounters], but this CLI's ingest config declares [QuarantineCounters, WriteKeyQuota]";
-    const { detail } = await quotaSetDetail(
-      `${INSTANCE}-ingest ${sentence}. Run hapsu upgrade --name ${INSTANCE} first, then try again.`,
+    it(`keeps the HTTP status and Cloudflare code of a long or multiline message (${path} path)`, async () => {
+      for (const message of [
+        `field description ${"must be a short field description; ".repeat(24)}`,
+        "first\nsecond\nthird\nfourth\nfifth",
+      ]) {
+        const { detail } = await failedDetail(
+          path,
+          `GET /accounts/x/workers/scripts/w/settings: HTTP 403 (10000 Authentication error: ${message})`,
+        );
+        expect(detail).toBe("exit=1: HTTP 403; code 10000");
+      }
+    });
+
+    it(`keeps the Durable Object class-mismatch sentence whole (${path} path)`, async () => {
+      const sentence =
+        "has Durable Object classes [QuarantineCounters], but this CLI's ingest config declares [QuarantineCounters, WriteKeyQuota]";
+      const { detail } = await failedDetail(
+        path,
+        `${INSTANCE}-ingest ${sentence}. Run hapsu upgrade --name ${INSTANCE} first, then try again.`,
+      );
+      expect(detail).toBe(`exit=1: ${sentence}`);
+    });
+
+    it(`keeps only a fixed marker when there is no status or code (${path} path)`, async () => {
+      const { detail, serialized } = await failedDetail(
+        path,
+        `token=${SECRETS.apiToken} Bearer ${SECRETS.apiToken} ${"Z".repeat(40)} password=${SAMPLE}`,
+      );
+      expect(detail).toBe("exit=1: no status or code in CLI output");
+      expect(serialized).not.toContain(SAMPLE);
+    });
+  }
+
+  it("keeps the status of a 429 without a Cloudflare code", async () => {
+    const { detail } = await failedDetail(
+      "json",
+      `GET failed (HTTP 429) token=${SECRETS.apiToken}`,
     );
-    expect(detail).toBe(`exit=1: ${sentence}; ${INSTANCE}-ingest has Durable Object classes`);
+    expect(detail).toBe("exit=1: HTTP 429");
   });
 
   it("a failed rotate skips the later stages, still tears down, and redacts the error", async () => {
