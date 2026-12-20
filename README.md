@@ -19,12 +19,12 @@ Hapsu receives events from Segment, PostHog, and Mixpanel SDKs — plus RevenueC
 
 ## Features
 
-- **Charts in the chat, no dashboard.** Four [MCP Apps](https://kmsbernard.github.io/hapsu/analyze/visualizations/) views render time series, funnels, timelines, and custom SQL charts in Claude Desktop and `claude.ai`; other MCP clients get JSON.
+- **Charts in the chat.** Four [MCP Apps](https://kmsbernard.github.io/hapsu/analyze/visualizations/) views show time series, funnels, timelines, and custom SQL charts. Verified in Claude Desktop and `claude.ai`. Clients without MCP Apps get JSON.
 - **Zero always-on servers.** Deploys on Cloudflare Workers, Pipelines, R2, Workflows, and Containers — no Kafka, ClickHouse, or Postgres to run.
 - **Drop-in SDK compatibility.** Point existing Segment, PostHog, or Mixpanel SDKs — and RevenueCat webhooks — at your ingest URL without rewriting calls.
 - **Open Iceberg tables, $0 egress.** Events and identity links live as Apache Iceberg v2 Parquet files in R2, readable by [DuckDB](https://kmsbernard.github.io/hapsu/analyze/cost-and-duckdb/) or any Iceberg engine.
 - **Retention, GDPR, and imports built in.** Weekly 365-day TTL drops, batched [GDPR deletion](https://kmsbernard.github.io/hapsu/operate/gdpr-deletion/), and remote imports from [PostHog](https://kmsbernard.github.io/hapsu/operate/migrating-from-posthog/) and [Mixpanel](https://kmsbernard.github.io/hapsu/operate/migrating-from-mixpanel/).
-- **Isolated Workers and spend caps.** Separate credentials for ingest, MCP, and jobs, plus a per-write-key ingest cap and a per-query scan ceiling.
+- **Isolated Workers and usage limits.** Ingest, MCP, and jobs have separate credentials. Hapsu limits ingest per write key and bytes scanned per query.
 
 ## Quick start
 
@@ -34,8 +34,8 @@ Requires Node.js 22.12+ (Node 24 recommended) and a Cloudflare Workers Paid acco
 npx @hapsu/cli init
 ```
 
-- **Connect an SDK:** point your Segment, PostHog, or Mixpanel SDK (or RevenueCat webhook) at the ingest URL ([SDK setup](https://kmsbernard.github.io/hapsu/send/sdks/)).
-- **Connect your agent:** add the MCP URL and bearer token to Claude Code, Cursor, Claude Desktop, or `claude.ai` ([Connect your agent](https://kmsbernard.github.io/hapsu/start/connect-agent/)).
+- **[Connect an SDK](https://kmsbernard.github.io/hapsu/send/sdks/)** using your ingest URL and write key. For [RevenueCat](https://kmsbernard.github.io/hapsu/send/revenuecat/), use the webhook URL and Authorization header from `hapsu webhook add revenuecat`.
+- **[Connect your agent](https://kmsbernard.github.io/hapsu/start/connect-agent/)** with the MCP URL and bearer token in Claude Code, Cursor, or `claude.ai`. For Claude Desktop's custom connector, set up Cloudflare Access Managed OAuth on a custom domain.
 
 ## Works with
 
@@ -63,7 +63,7 @@ Three separate Workers with isolated credentials share two Apache Iceberg v2 tab
 - **~2-minute ingestion lag:** Basin Pipelines rolls files every 60 seconds, so new events appear after about 2 minutes.
 - **Cloudflare only:** runs on Cloudflare Workers, Durable Objects, Pipelines, R2, Workflows, and Containers, not other clouds or on-premises.
 - **No dashboard:** charts, funnels, and user timelines render in the chat through [MCP Apps](https://kmsbernard.github.io/hapsu/analyze/visualizations/) instead of a web UI.
-- **Cost:** modeled monthly cost starts at $5.52 (mostly the $5 Workers Paid plan; pay-as-you-go with ingest and scan caps) — see [Costs & quotas](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/).
+- **Cost** — modeled monthly cost starts at $5.52 for 10M events. See [Costs & quotas](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/) for assumptions and usage limits.
 
 ## More
 
