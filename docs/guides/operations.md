@@ -277,7 +277,29 @@ Use **only** when `HAPSU_SQL_TOKEN` was set separately at init. On a **shared-to
 
 ### 4. R2 Data / Catalog Token (`HAPSU_DATA_TOKEN`) — Multi-Location Update
 
-`hapsu init` stores `HAPSU_DATA_TOKEN` (and the deploy token on a **shared-token instance**) in up to four places. No `hapsu` command rotates it — update each location in place without recreating any sink or pipeline:
+`hapsu init` stores `HAPSU_DATA_TOKEN` (and the deploy token on a **shared-token instance**) in up to four places. **Recommended:** `hapsu data-token rotate` writes the new token into all of them and then checks them. Use it before you revoke the old token, or to recover after the old token expired or was revoked:
+
+1. Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloudflare-api-tokens)). On a shared-token instance, export it as `CLOUDFLARE_API_TOKEN`. Otherwise keep your deploy token there and export the new token as `HAPSU_DATA_TOKEN`.
+   BASIN_SQL_TOKEN rule: `HAPSU_SQL_TOKEN` if it is set, otherwise the data token (as `hapsu init`).
+   - The token that ends up in `BASIN_SQL_TOKEN` needs **Workers R2 SQL Read**.
+   - If `HAPSU_DATA_TOKEN` is unset, the deploy token becomes the data token.
+   - If `HAPSU_SQL_TOKEN` is unset, the resolved data token overwrites `BASIN_SQL_TOKEN`, including a previously separate SQL secret.
+   - If both are unset, the deploy token is written everywhere.
+   - Unlike the manual steps below, which leave a separate `BASIN_SQL_TOKEN` alone, the command always writes `BASIN_SQL_TOKEN`.
+2. Run `npx @hapsu/cli data-token rotate --name <instance>`.
+   - **Initial checks:** it first checks the token: it is active and can list R2 buckets and the catalog (and the same for a separate `HAPSU_SQL_TOKEN`). If those initial checks fail, nothing is written. They do not prove every write permission.
+   - **Writes:** it then writes both sinks (Update Sink, then Update Pipeline Tables), `HAPSU_CATALOG_TOKEN` on `<instance>-jobs`, `BASIN_SQL_TOKEN` on `<instance>-mcp` and the catalog maintenance credential. Compaction (128 MB) and snapshot expiration (1d, keep 5) stay on.
+   - **Failures:** a write counts only when Cloudflare confirms it. A refusal (such as the measured `422` / `1012`, which leaves that sink unchanged) or an unconfirmed answer stops the run, and the output lists what was acknowledged and what is not done yet. Fix the credentials before you run it again.
+3. It then verifies that:
+   - the catalog credential status is valid;
+   - the maintenance settings read back as above;
+   - both pipelines report running and not outdated (it waits up to 180 s);
+   - one uncached R2 SQL query succeeds with the `BASIN_SQL_TOKEN` value.
+
+   The SQL check ran directly against R2 SQL with the token written to BASIN_SQL_TOKEN, not through the MCP Worker. To confirm the MCP Worker, ask a connected agent to run a fresh run_sql query bounded to the last hour (get_status answers from a 5-minute cache).
+4. Revoke the old token only when it prints `Revoke the old token now`. A re-run is not a no-op: it writes every place again, which is a safe re-sync.
+
+The manual steps below do the same by hand. Update each location in place without recreating any sink or pipeline:
 
 | Location | Stored as |
 |---|---|

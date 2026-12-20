@@ -3,6 +3,12 @@ import { type AccessConfig, parseAccessAllowRules } from "../cf/access.ts";
 import { CloudflareApi } from "../cf/api.ts";
 import { resolveDeployAuth } from "../cf/auth-resolver.ts";
 import { deps } from "../cf/context.ts";
+import {
+  DATA_TOKEN_ACTIONS,
+  type DataTokenAction,
+  runDataTokenRotate,
+  SQL_CHECK_NOTE,
+} from "../cf/data-token.ts";
 import { type InstanceEligibility, resolveInstance } from "../cf/discovery.ts";
 import { type CustomDomainConfig, checkHostnameFlag, targetsFromConfig } from "../cf/domains.ts";
 import { runEdgeCommand } from "../cf/edge-command.ts";
@@ -127,8 +133,8 @@ Options:
   --single-token           Reuse the deploy token as data token (stored in the sinks,
                            catalog maintenance and jobs Worker) and, unless HAPSU_SQL_TOKEN
                            is set, as SQL token (MCP Worker). Without it HAPSU_DATA_TOKEN is
-                           required (or created interactively in a terminal). Replacing
-                           it later is a manual update in several places (operations guide).
+                           required (or created interactively in a terminal). To replace
+                           it later, run hapsu data-token rotate.
   --ingest-domain <host>   Attach a Worker Custom Domain to <instance>-ingest (e.g.
                            events.example.com). Verifies /healthz then disables workers.dev
                            unless --keep-workers-dev is set.
@@ -292,6 +298,51 @@ Options:
   --dry-run                Show what would change; write nothing.
   --json                   Print one JSON object on stdout; never prompts.
   --repo <path>            Hapsu checkout whose ingest config to use (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
+export const DATA_TOKEN_HELP = `Usage:
+  hapsu data-token rotate --name <instance> [--json] [--account-id <id>]
+
+Writes a new data token into every place hapsu init stored it, then checks them. Use it to
+replace the token before you revoke it, or to recover after it expired or was revoked.
+
+The new token is HAPSU_DATA_TOKEN, or the deploy token itself when HAPSU_DATA_TOKEN is unset (a
+--single-token instance). It goes into both Pipelines sinks (Update Sink, then Update Pipeline
+Tables), HAPSU_CATALOG_TOKEN on <instance>-jobs, BASIN_SQL_TOKEN on <instance>-mcp, and the
+catalog maintenance credential (compaction 128 MB and snapshot expiration 1d, keep 5, stay on).
+BASIN_SQL_TOKEN rule: HAPSU_SQL_TOKEN if it is set, otherwise the data token (as hapsu init).
+So that token needs Workers R2 SQL Read too. If HAPSU_DATA_TOKEN is unset, the deploy token
+becomes the data token. If HAPSU_SQL_TOKEN is unset, the resolved data token overwrites
+BASIN_SQL_TOKEN, including a previously separate SQL secret. If both are unset, the deploy token
+is written everywhere. The manual steps in the operations guide leave a separate BASIN_SQL_TOKEN
+alone; this command always writes it.
+
+First it checks the token (active, can list R2 buckets and the catalog; the same for a separate
+HAPSU_SQL_TOKEN). If those initial checks fail, nothing is written. They do not prove every
+write permission. A write counts only when Cloudflare confirms it. A refusal (for example HTTP
+422, code 1012, for a sink token the catalog does not accept; that sink stays unchanged) or an
+unconfirmed answer stops the run and lists what was acknowledged and what is not done yet. Fix
+the credentials before you run it again. A re-run is not a no-op: it writes every place again
+(a safe re-sync).
+
+Then it verifies: the catalog credential status is valid, the maintenance settings read back as
+above, both pipelines report running and not outdated (waiting up to 180 s), and one uncached
+R2 SQL query succeeds with the BASIN_SQL_TOKEN value.
+${SQL_CHECK_NOTE.trimEnd()}
+Only then does it print: Revoke the old token now.
+
+In one measured outage (old token revoked for 5 min 38 s, issue #340), Pipelines held the
+records the sinks could not write and delivered them after this kind of update. How long it
+holds them was not measured.
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
+  --json                   Print one JSON object on stdout ({ok, instance, updated, verified}).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
 Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
@@ -579,6 +630,7 @@ type DeployCommand =
   | "webhook"
   | "keys"
   | "mcp-token"
+  | "data-token"
   | "snippets"
   | "quota"
   | "domains"
@@ -624,6 +676,7 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
   keys: ["name", "key", "yes", "dry-run", "json", "repo", "source", "account-id"],
   "mcp-token": ["name", "yes", "dry-run", "json", "account-id"],
+  "data-token": ["name", "json", "account-id"],
   snippets: ["name", "key", "json", "account-id"],
   quota: ["name", "daily", "hourly", "dry-run", "json", "repo", "source", "account-id"],
   domains: [
@@ -640,6 +693,8 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   instances: ["json", "account-id"],
   teardown: ["name", "yes", "allow-non-disposable", "dry-run", "json", "repo", "account-id"],
 };
+
+const ROTATE_DATA_TOKEN = "rotate the data token of";
 
 const EDGE_OPERATION = {
   domains: "attach Custom Domains to",
@@ -662,6 +717,7 @@ const COMMAND_HELP: Readonly<Record<DeployCommand, string>> = {
   webhook: WEBHOOK_HELP,
   keys: KEYS_HELP,
   "mcp-token": MCP_TOKEN_HELP,
+  "data-token": DATA_TOKEN_HELP,
   snippets: SNIPPETS_HELP,
   quota: QUOTA_HELP,
   domains: DOMAINS_HELP,
@@ -685,6 +741,8 @@ export const keysCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("keys", args, io);
 export const mcpTokenCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("mcp-token", args, io);
+export const dataTokenCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("data-token", args, io);
 export const snippetsCommand = (args: readonly string[], io: Io): Promise<number> =>
   runDeployCommand("snippets", args, io);
 export const quotaCommand = (args: readonly string[], io: Io): Promise<number> =>
@@ -728,6 +786,7 @@ async function runDeployCommand(
   let keysAction: KeysAction | undefined;
   let keysTarget: string | undefined;
   let mcpTokenAction: McpTokenAction | undefined;
+  let dataTokenAction: DataTokenAction | undefined;
   let quotaAction: QuotaAction | undefined;
   if (sub === "webhook") {
     if (positionals.length === 0) {
@@ -771,17 +830,17 @@ async function runDeployCommand(
     if (extra !== undefined) throw new UsageError(`unexpected argument "${extra}"`);
     if (flags.key !== undefined && keysAction !== "add")
       throw new UsageError(`--key does not apply to hapsu keys ${keysAction}`);
-  } else if (sub === "mcp-token") {
+  } else if (sub === "mcp-token" || sub === "data-token") {
     const action = positionals[0];
     if (action === undefined) {
       io.stderr(helpText);
       return EXIT_USAGE;
     }
-    if (!(MCP_TOKEN_ACTIONS as readonly string[]).includes(action))
-      throw new UsageError(
-        `unknown hapsu mcp-token action "${action}" (${MCP_TOKEN_ACTIONS.join(", ")})`,
-      );
-    mcpTokenAction = action as McpTokenAction;
+    const actions: readonly string[] = sub === "mcp-token" ? MCP_TOKEN_ACTIONS : DATA_TOKEN_ACTIONS;
+    if (!actions.includes(action))
+      throw new UsageError(`unknown hapsu ${sub} action "${action}" (${actions.join(", ")})`);
+    if (sub === "mcp-token") mcpTokenAction = action as McpTokenAction;
+    else dataTokenAction = action as DataTokenAction;
     if (positionals[1] !== undefined)
       throw new UsageError(`unexpected argument "${positionals[1]}"`);
   } else if (sub === "quota") {
@@ -849,6 +908,8 @@ async function runDeployCommand(
     else if (sub === "init") explicitName = assertInstanceOperationAllowed(flags.name, "init", io);
     else if (sub === "upgrade")
       explicitName = assertInstanceOperationAllowed(flags.name, "upgrade", io);
+    else if (sub === "data-token")
+      explicitName = assertInstanceOperationAllowed(flags.name, ROTATE_DATA_TOKEN, io);
     else if (sub === "domains" || sub === "access")
       explicitName = assertInstanceOperationAllowed(flags.name, EDGE_OPERATION[sub], io);
     else explicitName = checkInstanceName(flags.name);
@@ -1017,13 +1078,15 @@ async function runDeployCommand(
         ? `hapsu keys ${keysAction}`
         : sub === "mcp-token"
           ? `hapsu mcp-token ${mcpTokenAction}`
-          : sub === "quota"
-            ? `hapsu quota ${quotaAction}`
-            : sub === "domains"
-              ? "hapsu domains add"
-              : sub === "access"
-                ? ACCESS_ENABLE
-                : `hapsu ${sub}`;
+          : sub === "data-token"
+            ? `hapsu data-token ${dataTokenAction}`
+            : sub === "quota"
+              ? `hapsu quota ${quotaAction}`
+              : sub === "domains"
+                ? "hapsu domains add"
+                : sub === "access"
+                  ? ACCESS_ENABLE
+                  : `hapsu ${sub}`;
   const isDryRun = flags["dry-run"] === true;
   const ui = !nonInteractive
     ? deps(io).ui(io, { scrub: (t) => io.redactor?.scrub(t) ?? t })
@@ -1033,6 +1096,7 @@ async function runDeployCommand(
   // mcp-token rotate needs it even with --dry-run (the approved rule).
   if (
     (sub === "mcp-token" ||
+      sub === "data-token" ||
       ((sub === "teardown" ||
         sub === "upgrade" ||
         sub === "webhook" ||
@@ -1103,9 +1167,11 @@ async function runDeployCommand(
           ? { kind: "workers", required: ["ingest"] }
           : sub === "mcp-token"
             ? { kind: "workers", required: ["mcp"] }
-            : sub === "snippets" || sub === "domains" || sub === "access"
-              ? { kind: "workers", required: ["ingest", "mcp"] }
-              : { kind: "any" };
+            : sub === "data-token"
+              ? { kind: "workers", required: ["mcp", "jobs"] }
+              : sub === "snippets" || sub === "domains" || sub === "access"
+                ? { kind: "workers", required: ["ingest", "mcp"] }
+                : { kind: "any" };
     const allowNonInteractiveAutoSelect =
       sub === "status" ||
       sub === "snippets" ||
@@ -1131,7 +1197,12 @@ async function runDeployCommand(
                 acceptName: (candidate: string) =>
                   assertInstanceOperationAllowed(candidate, EDGE_OPERATION[sub], io),
               }
-            : {}),
+            : sub === "data-token"
+              ? {
+                  acceptName: (candidate: string) =>
+                    assertInstanceOperationAllowed(candidate, ROTATE_DATA_TOKEN, io),
+                }
+              : {}),
         otherStoredAccountCount: auth.otherStoredAccountCount,
         nonInteractive,
         ...(ui ? { ui } : {}),
@@ -1207,6 +1278,8 @@ async function runDeployCommand(
       },
       io,
     );
+  if (sub === "data-token")
+    return runDataTokenRotate({ names, tokens, accountId, json: flags.json === true }, io);
   if (sub === "domains" || sub === "access")
     return runEdgeCommand(
       {

@@ -152,6 +152,27 @@ export class FakeCloudflare {
   readonly pipelines = new Map<string, string>();
   /** Run state per pipeline name for GET `/pipelines/v1/pipelines/:id` (default `running`). */
   readonly pipelineStatus = new Map<string, { status: string; failure_reason?: string }>();
+  /** The catalog token each sink holds, by sink name (`--catalog-token`, Update Sink). */
+  readonly sinkTokens = new Map<string, string>();
+  readonly sinkVersions = new Map<string, number>();
+  /** Pipelines whose sink changed since the last Update Pipeline Tables. */
+  readonly outdatedPipelines = new Set<string>();
+  /** The catalog maintenance credential, by bucket (`--token`, POST credential). */
+  readonly catalogTokens = new Map<string, string>();
+  /** Overrides the answer to Update Sink (undefined: the default). */
+  sinkPatch?: ((sink: string) => Response | undefined) | undefined;
+  /**
+   * Overrides any account API answer (`path` after /accounts/<id>); undefined: the default.
+   * Lets a test fail one write (5xx, empty 200, malformed JSON) and then recover.
+   */
+  respond?: ((method: string, path: string) => Response | undefined) | undefined;
+  /** Pipeline GETs answered `starting` after each Update Pipeline Tables, before it reports running. */
+  restartGets = 1;
+  private readonly restarting = new Map<string, number>();
+  /** Overrides the pipeline GET body (undefined: the computed one). */
+  pipelineRead?: ((pipeline: string) => Record<string, unknown> | undefined) | undefined;
+  /** Every R2 SQL query received, with the token it carried. */
+  readonly sqlQueries: { readonly token: string; readonly query: string }[] = [];
   readonly workers = new Map<string, Worker>();
   readonly workflows = new Map<string, string>();
   /** Workflow instances keyed by workflow name (GET/POST/PATCH `/workflows/:name/instances`). */
@@ -307,7 +328,11 @@ export class FakeCloudflare {
       }
       const cat = this.catalogs.get(bucket);
       if (!cat) return { code: 1, output: "catalog not enabled" };
-      if (flag("--token")) cat.credential = true;
+      const maintenanceToken = flag("--token");
+      if (maintenanceToken) {
+        cat.credential = true;
+        this.catalogTokens.set(bucket, maintenanceToken);
+      }
       if (c === "compaction") {
         cat.compaction = "enabled";
         const targetSize = flag("--target-size");
@@ -331,6 +356,8 @@ export class FakeCloudflare {
       } else if (c === "sinks" && d === "create" && e) {
         const bucket = flag("--bucket") as string;
         this.sinks.set(e, id());
+        this.sinkTokens.set(e, flag("--catalog-token") as string);
+        this.sinkVersions.set(e, 1);
         this.catalogs.get(bucket)?.tables.add(flag("--table") as string);
       } else if (c === "create" && d) this.pipelines.set(d, id());
       else return { code: 1, output: `unknown ${args.join(" ")}` };
@@ -407,6 +434,7 @@ export class FakeCloudflare {
     const auth = request.headers.get("authorization") ?? "";
     if (url.hostname === "api.cloudflare.com") return this.cfApi(request, url, auth);
     if (url.hostname === "cloudflare-dns.com") return this.dnsQuery(request, url);
+    if (url.hostname === "api.sql.cloudflarestorage.com") return this.sqlQuery(request, auth);
     if (this.subdomain && url.hostname.endsWith(`.${this.subdomain}.workers.dev`))
       return this.workerHttp(request, url, auth);
     const customDomain = this.domains.find((d) => d.hostname === url.hostname.toLowerCase());
@@ -415,6 +443,14 @@ export class FakeCloudflare {
     if (url.hostname === "catalog.fake.test") return this.iceberg(request, url);
     throw new Error(`fake: unexpected ${url.origin}`);
   };
+
+  /** R2 SQL (`POST <account>/basin-sql/query/<bucket>`): an empty result for a live token. */
+  private async sqlQuery(request: Request, auth: string): Promise<Response> {
+    const token = auth.replace(/^Bearer /, "");
+    this.sqlQueries.push({ token, query: ((await request.json()) as { query: string }).query });
+    if (!this.tokens.has(token)) return this.json(null, 401);
+    return this.json({ schema: [{ name: "event_id" }], rows: [] });
+  }
 
   private accessError(status: number, code: number, message: string): Response {
     return Response.json({ success: false, result: null, errors: [{ code, message }] }, { status });
@@ -503,6 +539,8 @@ export class FakeCloudflare {
     const p = path.slice(prefix.length);
     for (const denied of this.deny) if (p.startsWith(denied)) return this.json(null, 403);
     const m = request.method;
+    const responded = this.respond?.(m, p);
+    if (responded) return responded;
     const seg = p.split("/").filter(Boolean);
 
     if (p === "/subscriptions" && m === "GET") {
@@ -544,6 +582,72 @@ export class FakeCloudflare {
         return this.accessError(409, 10409, "WarehouseNotEmpty");
       this.catalogs.delete(seg[1]);
       return new Response(null, { status: 204 });
+    }
+    if (seg[0] === "basin-catalog" && seg[1] && seg[2] === "credential" && m === "GET") {
+      const t = this.catalogTokens.get(seg[1]);
+      return this.json({ status: t && this.tokens.has(t) ? "valid" : "invalid" });
+    }
+    // Current Basin Catalog routes, with the documented wire shapes (issue #340 review).
+    if (
+      seg[0] === "basin-catalog" &&
+      seg[1] &&
+      seg[2] === "credential" &&
+      !seg[3] &&
+      m === "POST"
+    ) {
+      const cat = this.catalogs.get(seg[1]);
+      const body = (await request.json()) as { token?: unknown };
+      if (!cat) return this.json(null, 404);
+      if (typeof body.token !== "string") return this.json(null, 400);
+      cat.credential = true;
+      this.catalogTokens.set(seg[1], body.token);
+      return this.json(null);
+    }
+    if (seg[0] === "basin-catalog" && seg[1] && seg[2] === "maintenance-configs") {
+      const cat = this.catalogs.get(seg[1]);
+      if (!cat) return this.json(null, 404);
+      const config = () => ({
+        compaction: {
+          state: cat.compaction ?? "disabled",
+          target_size_mb: cat.targetSizeMb ?? "128",
+        },
+        snapshot_expiration: {
+          state: cat.snapshot ?? "disabled",
+          max_snapshot_age: cat.age ?? "7d",
+          min_snapshots_to_keep: cat.minSnapshotsToKeep ?? 100,
+        },
+      });
+      if (m === "GET")
+        return this.json({
+          credential_status: cat.credential ? "present" : "absent",
+          maintenance_config: config(),
+        });
+      if (m !== "POST") return this.json(null, 405);
+      const body = (await request.json()) as Record<string, Record<string, unknown> | undefined>;
+      const c = body.compaction;
+      const x = body.snapshot_expiration;
+      const states = ["enabled", "disabled"];
+      if (
+        Object.keys(body).some((k) => k !== "compaction" && k !== "snapshot_expiration") ||
+        (c &&
+          (!states.includes(c.state as string) ||
+            !["64", "128", "256", "512"].includes(c.target_size_mb as string))) ||
+        (x &&
+          (!states.includes(x.state as string) ||
+            typeof x.max_snapshot_age !== "string" ||
+            typeof x.min_snapshots_to_keep !== "number"))
+      )
+        return this.accessError(400, 10001, "invalid maintenance config");
+      if (c) {
+        cat.compaction = c.state as string;
+        cat.targetSizeMb = c.target_size_mb as string;
+      }
+      if (x) {
+        cat.snapshot = x.state as string;
+        cat.age = x.max_snapshot_age as string;
+        cat.minSnapshotsToKeep = x.min_snapshots_to_keep as number;
+      }
+      return this.json(config());
     }
     if (seg[0] === "r2-catalog" && seg[1]) {
       const cat = this.catalogs.get(seg[1]);
@@ -587,15 +691,52 @@ export class FakeCloudflare {
           ? this.json({ id: entry[1], name: entry[0], schema: this.streamSchemas.get(entry[0]) })
           : this.json(null, 404);
       }
-      if (m === "GET" && kind === "pipelines" && seg[3]) {
-        const entry = [...map.entries()].find(([, rid]) => rid === seg[3]);
-        return entry
-          ? this.json({
-              id: entry[1],
-              name: entry[0],
-              ...(this.pipelineStatus.get(entry[0]) ?? { status: "running" }),
-            })
-          : this.json(null, 404);
+      const named = [...map.entries()].find(([, rid]) => rid === seg[3])?.[0];
+      if (kind === "sinks" && m === "PATCH" && named) {
+        const override = this.sinkPatch?.(named);
+        if (override) return override;
+        const t = ((await request.json()) as { config?: { token?: string } }).config?.token;
+        // As seen live (issue #340): a token the catalog refuses is rejected, the sink unchanged.
+        if (!t || !this.tokens.has(t))
+          return this.accessError(
+            422,
+            1012,
+            "could not authenticate against the catalog with the provided token",
+          );
+        this.sinkTokens.set(named, t);
+        this.sinkVersions.set(named, (this.sinkVersions.get(named) ?? 1) + 1);
+        this.outdatedPipelines.add(named.replace(/_sink$/, "_pipeline"));
+        return this.json({ id: seg[3], name: named, version: this.sinkVersions.get(named) });
+      }
+      if (kind === "pipelines" && named && m === "POST" && seg[4] === "update_tables") {
+        this.outdatedPipelines.delete(named);
+        this.restarting.set(named, this.restartGets);
+        return this.json({ id: seg[3], name: named });
+      }
+      if (kind === "pipelines" && named && m === "GET" && !seg[4]) {
+        const read = this.pipelineRead?.(named);
+        if (read) return this.json(read);
+        const t = this.sinkTokens.get(named.replace(/_pipeline$/, "_sink"));
+        const ok = t === undefined || this.tokens.has(t);
+        const set = this.pipelineStatus.get(named);
+        const left = this.restarting.get(named) ?? 0;
+        if (left > 0) {
+          // Not healthy at once: the pipeline restarts after the roll (seen live, ~1 minute).
+          this.restarting.set(named, left - 1);
+          return this.json({ id: seg[3], name: named, status: "starting", outdated: false });
+        }
+        return this.json({
+          id: seg[3],
+          name: named,
+          outdated: this.outdatedPipelines.has(named),
+          ...(set ??
+            (ok
+              ? { status: "running" }
+              : {
+                  status: "failed",
+                  failure_reason: "Basin Catalog: failed to authenticate catalog (Forbidden).",
+                })),
+        });
       }
       if (m === "DELETE" && seg[3]) {
         const entry = [...map.entries()].find(([, rid]) => rid === seg[3]);

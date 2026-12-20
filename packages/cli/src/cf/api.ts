@@ -376,7 +376,7 @@ export class CloudflareApi {
     if (status >= 300 || !body || body.result === undefined || body.success === false)
       throw apiError(method, path, status, body, {
         attempts,
-        secrets: this.secrets,
+        secrets: [...this.secrets, ...(options.extraSecrets ?? [])],
         ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
       });
     return body.result as T;
