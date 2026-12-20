@@ -47,8 +47,8 @@ interface HarnessOverrides {
   keysListWithoutKey?: boolean;
   /** `hapsu keys list` exits 1 with only a stderr line (no JSON on stdout). */
   keysListStderrOnly?: boolean;
-  /** The failing `quota set` error string carries the API token and a long token-shaped run. */
-  quotaSetLeak?: boolean;
+  /** `hapsu quota set` exits 1 with this `--json` error string. */
+  quotaSetError?: string;
   quotaEventStatus?: number;
   teardownLeftovers?: string[];
   teardownExitCode?: number;
@@ -324,10 +324,8 @@ function makeHarness(overrides: HarnessOverrides = {}) {
         };
       }
       if (args[0] === "quota" && args[1] === "set") {
-        if (overrides.quotaSetFail || overrides.quotaSetLeak) {
-          const error = overrides.quotaSetLeak
-            ? `GET failed (HTTP 429) token=${SECRETS.apiToken} Bearer ${SECRETS.apiToken} ${"Z".repeat(40)}`
-            : "x";
+        if (overrides.quotaSetFail || overrides.quotaSetError !== undefined) {
+          const error = overrides.quotaSetError ?? "x";
           return {
             code: 1,
             stdout: JSON.stringify({ ok: false, instance: INSTANCE, error }),
@@ -855,7 +853,7 @@ describe("runE2e", () => {
     [
       { keysListStderrOnly: true },
       "keys_list_still_has_key",
-      "exit=1: progress | hapsu keys list failed: account <cf-account-id> answered HTTP 503",
+      "exit=1: HTTP 503; progress | hapsu keys list failed: account <cf-account-id> answered HTTP 503",
     ],
   ] as const)(
     "a failed quota_keys check (%j) carries the CLI's reason",
@@ -872,16 +870,58 @@ describe("runE2e", () => {
     },
   );
 
-  it("redacts a token-shaped string in a failed quota set reason", async () => {
-    const h = makeHarness({ quotaSetLeak: true });
+  const quotaSetDetail = async (error: string) => {
+    const h = makeHarness({ quotaSetError: error });
     const report = await runE2e(h.config, h.deps);
-    const detail = report.stages
-      .find((s) => s.id === "quota_keys")
-      ?.checks.find((c) => c.name === "quota_set_raised_hourly")?.detail;
-    expect(detail).toMatch(/^exit=1: GET failed \(HTTP 429\) /);
+    assertNoSecrets(report);
+    expect(h.getWrittenReport()).toEqual(report);
+    return {
+      report,
+      detail: report.stages
+        .find((s) => s.id === "quota_keys")
+        ?.checks.find((c) => c.name === "quota_set_raised_hourly")?.detail,
+    };
+  };
+
+  it("redacts a token-shaped string in a failed quota set reason", async () => {
+    const { detail } = await quotaSetDetail(
+      `GET failed (HTTP 429) token=${SECRETS.apiToken} Bearer ${SECRETS.apiToken} ${"Z".repeat(40)}`,
+    );
+    expect(detail).toMatch(/^exit=1: HTTP 429; GET failed \(HTTP 429\) /);
     expect(detail).not.toContain("Z".repeat(32));
     expect(detail).not.toContain(SECRETS.apiToken);
-    assertNoSecrets(report);
+  });
+
+  it("never keeps a serialized request body from a failed quota set reason", async () => {
+    const { report, detail } = await quotaSetDetail(
+      'PATCH /accounts/x/workers/scripts/w/settings: HTTP 400 (10021 invalid) request={"body":"{\\"password\\":\\"hunt3r2\\",\\"note\\":\\"n\\"}"} \\"pwd\\":\\"hunt3r2\\"',
+    );
+    expect(detail).toBe(
+      "exit=1: HTTP 400; code 10021; PATCH /accounts/x/workers/scripts/w/settings: HTTP 400 (10021 invalid) request=",
+    );
+    expect(JSON.stringify(report)).not.toContain("hunt3r2");
+  });
+
+  it("keeps the HTTP status and Cloudflare code ahead of a long or multiline message", async () => {
+    for (const message of [
+      `field description ${"must be a short field description; ".repeat(24)}`,
+      "first\nsecond\nthird\nfourth\nfifth",
+    ]) {
+      const { detail } = await quotaSetDetail(
+        `GET /accounts/x/workers/scripts/w/settings: HTTP 403 (10000 Authentication error: ${message})`,
+      );
+      expect(detail).toMatch(/^exit=1: HTTP 403; code 10000; /);
+      expect(detail?.length).toBeLessThan(400);
+    }
+  });
+
+  it("keeps the Durable Object class-mismatch sentence whole", async () => {
+    const sentence =
+      "has Durable Object classes [QuarantineCounters], but this CLI's ingest config declares [QuarantineCounters, WriteKeyQuota]";
+    const { detail } = await quotaSetDetail(
+      `${INSTANCE}-ingest ${sentence}. Run hapsu upgrade --name ${INSTANCE} first, then try again.`,
+    );
+    expect(detail).toBe(`exit=1: ${sentence}; ${INSTANCE}-ingest has Durable Object classes`);
   });
 
   it("a failed rotate skips the later stages, still tears down, and redacts the error", async () => {
