@@ -442,25 +442,36 @@ Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or confi
 Usage:
   hapsu data-token rotate --name <instance> [--json] [--account-id <id>]
 
-Writes a new data token into every place hapsu init stored it, then checks each one. Use it to
+Writes a new data token into every place hapsu init stored it, then checks them. Use it to
 replace the token before you revoke it, or to recover after it expired or was revoked.
 
-The new token is HAPSU_DATA_TOKEN, or the deploy token itself on a --single-token instance (no
-HAPSU_DATA_TOKEN set). It goes into both Pipelines sinks (Update Sink, then Update Pipeline
+The new token is HAPSU_DATA_TOKEN, or the deploy token itself when HAPSU_DATA_TOKEN is unset (a
+--single-token instance). It goes into both Pipelines sinks (Update Sink, then Update Pipeline
 Tables), HAPSU_CATALOG_TOKEN on <instance>-jobs, BASIN_SQL_TOKEN on <instance>-mcp, and the
-catalog maintenance credential (compaction and snapshot expiration stay on).
+catalog maintenance credential (compaction 128 MB and snapshot expiration 1d, keep 5, stay on).
 BASIN_SQL_TOKEN rule: HAPSU_SQL_TOKEN if it is set, otherwise the data token (as hapsu init).
+So that token needs Workers R2 SQL Read too. With HAPSU_DATA_TOKEN or HAPSU_SQL_TOKEN unset, the
+deploy token replaces a separate data or SQL token the instance had; the manual steps in the
+operations guide leave a separate BASIN_SQL_TOKEN alone, this command always writes it.
 
-The token's permissions are checked first; if they fail, nothing is changed. Cloudflare refuses
-a token the catalog does not accept (HTTP 422), and that sink is left unchanged. Every write is
-a replace, so running the command again is always safe. Records sent while the stored token
-was dead are held by Pipelines and delivered once the sinks have a valid token.
+First it checks the token (active, can list R2 buckets and the catalog; the same for a separate
+HAPSU_SQL_TOKEN). If those initial checks fail, nothing is written. They do not prove every
+write permission. A write counts only when Cloudflare confirms it. A refusal (for example HTTP
+422, code 1012, for a sink token the catalog does not accept; that sink stays unchanged) or an
+unconfirmed answer stops the run and lists what was acknowledged and what is not done yet. Fix
+the credentials before you run it again. A re-run is not a no-op: it writes every place again
+(a safe re-sync).
 
-At the end it checks that the catalog credential is valid, that both pipelines are running and
-not outdated, and that one uncached R2 SQL query succeeds with the BASIN_SQL_TOKEN value.
+Then it verifies: the catalog credential status is valid, the maintenance settings read back as
+above, both pipelines report running and not outdated (waiting up to 180 s), and one uncached
+R2 SQL query succeeds with the BASIN_SQL_TOKEN value.
 The SQL check ran directly against R2 SQL with the token written to BASIN_SQL_TOKEN, not through the MCP Worker.
-To confirm the MCP Worker, run one query from a connected agent (for example, ask it to call get_status).
-Then it prints: Revoke the old token now.
+To confirm the MCP Worker, ask a connected agent to run a fresh run_sql query bounded to the last hour (get_status answers from a 5-minute cache).
+Only then does it print: Revoke the old token now.
+
+In one measured outage (old token revoked for 5 min 38 s, issue #340), Pipelines held the
+records the sinks could not write and delivered them after this kind of update. How long it
+holds them was not measured.
 
 Options:
   --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
