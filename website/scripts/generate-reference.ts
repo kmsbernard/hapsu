@@ -26,7 +26,6 @@ export {
   markdownText,
   splitSentences,
   splitTopLevel,
-  stripParentheticals,
   wordCount,
 } from "./reference-format.ts";
 export {

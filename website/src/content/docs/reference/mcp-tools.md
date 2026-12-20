@@ -10,17 +10,17 @@ Unknown input fields are rejected.
 
 | Tool | What it does | Required input | Cache | MCP Apps view |
 |---|---|---|---|---|
-| [`get_schema`](/hapsu/reference/mcp-tools/#get_schema) | Returns both tables' columns with length limits, personal-data class and an example each, the meaning of every enum value, the documented context paths, and the rules for querying them correctly, each with copy-paste SQL. | — | not cached | — |
+| [`get_schema`](/hapsu/reference/mcp-tools/#get_schema) | Returns both tables' columns (events with its __ingest_ts partition column, and identity_edges) with length limits, personal-data class and an example each, the meaning of every enum value, the documented context paths, and the rules for querying them correctly, each with copy-paste SQL. | — | not cached | — |
 | [`get_status`](/hapsu/reference/mcp-tools/#get_status) | Checks whether data is arriving and what range is queryable. | — | 5 minutes | — |
-| [`list_events`](/hapsu/reference/mcp-tools/#list_events) | Lists the event names that occurred in the last N days with their event_kind, an approximate deduplicated count and first/last occurred_at, most frequent first. | — | 10 minutes | — |
+| [`list_events`](/hapsu/reference/mcp-tools/#list_events) | Lists the event names that occurred in the last N days (default 30) with their event_kind, an approximate deduplicated count (approx_distinct(event_id)) and first/last occurred_at, most frequent first. | — | 10 minutes | — |
 | [`list_property_keys`](/hapsu/reference/mcp-tools/#list_property_keys) | Shows which JSON keys an event carries, so you can read them with the right getter. | `event_name` | 15 minutes | — |
 | [`resolve_identity`](/hapsu/reference/mcp-tools/#resolve_identity) | Finds every distinct_id that belongs to the same person as the given ID, through identity_edges. | `id` | 5 minutes | — |
 | [`run_sql`](/hapsu/reference/mcp-tools/#run_sql) | Runs one read-only SELECT on the events and identity_edges tables (Basin SQL, DataFusion dialect). | `sql` | not cached | — |
-| [`list_projects`](/hapsu/reference/mcp-tools/#list_projects) | Lists the project_ids that have event rows in the retained range, most recently ingested first, with an approximate row count and the oldest and latest __ingest_ts. | — | 5 minutes | — |
+| [`list_projects`](/hapsu/reference/mcp-tools/#list_projects) | Lists the project_ids that have event rows in the retained range (the last 372 days by __ingest_ts), most recently ingested first, with an approximate row count (COUNT(*), at-least-once duplicates included) and the oldest and latest __ingest_ts. | — | 5 minutes | — |
 | [`render_chart`](/hapsu/reference/mcp-tools/#render_chart) | Renders an interactive chart (line, bar, stacked_bar, area, heatmap, table, or kpi) in MCP Apps hosts. | `title`, `chart_type` | not cached | `chart` |
 | [`get_user_timeline`](/hapsu/reference/mcp-tools/#get_user_timeline) | Fetches one person's chronological event timeline (newest first) in one call. | `id` | 5 minutes | `timeline` |
-| [`metric_timeseries`](/hapsu/reference/mcp-tools/#metric_timeseries) | Computes a UTC time-series for active_users, events, or RevenueCat revenue at hour/day/week granularity with empty UTC buckets zero-filled. | `metric` | 10 minutes | `timeseries` |
-| [`funnel`](/hapsu/reference/mcp-tools/#funnel) | Computes an ordered 2- or 3-step conversion funnel using a verified 2-scan Basin SQL template with optional identity_edges merging, over person kinds only. | `steps` | 10 minutes | `funnel` |
+| [`metric_timeseries`](/hapsu/reference/mcp-tools/#metric_timeseries) | Computes a UTC time-series for active_users (approx_distinct over person kinds only, distinct_id_kind IN ('user', 'anonymous', 'unknown'), defaulting to event_kind IN ('track', 'screen', 'page'); events whose distinct_id is shared by many visitors are left out and counted in data.shared_events_excluded), events (approx_distinct event_id), or RevenueCat revenue (source_protocol = 'revenuecat', deduplicated by event_id, PRODUCTION by default) at hour/day/week granularity with empty UTC buckets zero-filled. | `metric` | 10 minutes | `timeseries` |
+| [`funnel`](/hapsu/reference/mcp-tools/#funnel) | Computes an ordered 2- or 3-step conversion funnel using a verified 2-scan Basin SQL template with optional identity_edges merging (default true), over person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')). | `steps` | 10 minutes | `funnel` |
 
 ## get_schema
 
