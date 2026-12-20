@@ -45,6 +45,10 @@ interface HarnessOverrides {
   gdprQueueRemaining?: number;
   quotaSetFail?: boolean;
   keysListWithoutKey?: boolean;
+  /** `hapsu keys list` exits 1 with only a stderr line (no JSON on stdout). */
+  keysListStderrOnly?: boolean;
+  /** The failing `quota set` error string carries the API token and a long token-shaped run. */
+  quotaSetLeak?: boolean;
   quotaEventStatus?: number;
   teardownLeftovers?: string[];
   teardownExitCode?: number;
@@ -320,11 +324,14 @@ function makeHarness(overrides: HarnessOverrides = {}) {
         };
       }
       if (args[0] === "quota" && args[1] === "set") {
-        if (overrides.quotaSetFail) {
+        if (overrides.quotaSetFail || overrides.quotaSetLeak) {
+          const error = overrides.quotaSetLeak
+            ? `GET failed (HTTP 429) token=${SECRETS.apiToken} Bearer ${SECRETS.apiToken} ${"Z".repeat(40)}`
+            : "x";
           return {
             code: 1,
-            stdout: JSON.stringify({ ok: false, instance: INSTANCE, error: "x" }),
-            stderr: "hapsu quota set failed: x\n",
+            stdout: JSON.stringify({ ok: false, instance: INSTANCE, error }),
+            stderr: `hapsu quota set failed: ${error}\n`,
           };
         }
         const hourly = Number(args[args.indexOf("--hourly") + 1]);
@@ -338,6 +345,13 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             dry_run: false,
           }),
           stderr: "",
+        };
+      }
+      if (args[0] === "keys" && args[1] === "list" && overrides.keysListStderrOnly) {
+        return {
+          code: 1,
+          stdout: "",
+          stderr: `progress\nhapsu keys list failed: account ${SECRETS.accountId} answered HTTP 503\n`,
         };
       }
       if (args[0] === "keys" && args[1] === "list") {
@@ -832,6 +846,41 @@ describe("runE2e", () => {
     expect(stage?.checks.find((c) => !c.ok)?.name).toBe(check);
     expect(report.stages.find((s) => s.id === "cleanup_gdpr")?.status).toBe("pass");
     expect(report.teardown_ok).toBe(true);
+    assertNoSecrets(report);
+  });
+
+  it.each([
+    [{ quotaSetFail: true }, "quota_set_raised_hourly", "exit=1: x"],
+    [{ keysListWithoutKey: true }, "keys_list_still_has_key", "exit=0"],
+    [
+      { keysListStderrOnly: true },
+      "keys_list_still_has_key",
+      "exit=1: progress | hapsu keys list failed: account <cf-account-id> answered HTTP 503",
+    ],
+  ] as const)(
+    "a failed quota_keys check (%j) carries the CLI's reason",
+    async (o, check, detail) => {
+      const h = makeHarness(o);
+      const report = await runE2e(h.config, h.deps);
+      const stage = report.stages.find((s) => s.id === "quota_keys");
+      expect(stage?.checks.find((c) => c.name === check)).toEqual({
+        name: check,
+        ok: false,
+        detail,
+      });
+      assertNoSecrets(report);
+    },
+  );
+
+  it("redacts a token-shaped string in a failed quota set reason", async () => {
+    const h = makeHarness({ quotaSetLeak: true });
+    const report = await runE2e(h.config, h.deps);
+    const detail = report.stages
+      .find((s) => s.id === "quota_keys")
+      ?.checks.find((c) => c.name === "quota_set_raised_hourly")?.detail;
+    expect(detail).toMatch(/^exit=1: GET failed \(HTTP 429\) /);
+    expect(detail).not.toContain("Z".repeat(32));
+    expect(detail).not.toContain(SECRETS.apiToken);
     assertNoSecrets(report);
   });
 

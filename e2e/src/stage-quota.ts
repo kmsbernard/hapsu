@@ -1,6 +1,18 @@
-import { fetchWithDeadline } from "./clients.ts";
+import { type CliResult, fetchWithDeadline } from "./clients.ts";
 import type { E2eContext, InstanceInfo } from "./context.ts";
+import { type Redactor, scrubCliTail } from "./redact.ts";
 import { parseJsonObject, toNumber } from "./stage-utils.ts";
+
+/**
+ * A failed CLI call's reason for the check detail (#397): the `--json` `error` string, else a
+ * short stderr tail, both through the strict CLI scrubber (#114). Empty when there is neither.
+ */
+function cliFailureReason(res: CliResult, redactor: Redactor): string {
+  const error = parseJsonObject(res.stdout)?.error;
+  const raw = typeof error === "string" && error.trim() ? error : res.stderr.trim();
+  const reason = raw ? scrubCliTail(raw, redactor, 3, 400).replace(/\n/g, " | ") : "";
+  return reason ? `: ${reason}` : "";
+}
 
 /**
  * `hapsu quota set` on the run's own disposable instance (issue #332): raise the hourly budget
@@ -8,7 +20,7 @@ import { parseJsonObject, toNumber } from "./stage-utils.ts";
  * instance this run created and tears down; never on a long-lived or protected one.
  */
 export async function stageQuota(ctx: E2eContext): Promise<boolean> {
-  const { config, deps, cliEnv, runStage, runId } = ctx;
+  const { config, deps, cliEnv, runStage, runId, redactor } = ctx;
   const active = ctx.info as InstanceInfo;
   const cli = (args: string[]) =>
     deps.cli([...args, "--name", active.instance, "--account-id", config.accountId, "--json"], {
@@ -30,21 +42,23 @@ export async function stageQuota(ctx: E2eContext): Promise<boolean> {
     const set = await cli(["quota", "set", "--hourly", String(target)]);
     const setJson = parseJsonObject(set.stdout);
     const after = toNumber((setJson?.after as Record<string, unknown> | undefined)?.hourly_bytes);
+    const setOk = set.code === 0 && setJson?.ok === true && after === target;
     checks.push({
       name: "quota_set_raised_hourly",
-      ok: set.code === 0 && setJson?.ok === true && after === target,
-      detail: `exit=${set.code}`,
+      ok: setOk,
+      detail: `exit=${set.code}${setOk ? "" : cliFailureReason(set, redactor)}`,
     });
 
     const list = await cli(["keys", "list"]);
     const keys = parseJsonObject(list.stdout)?.keys;
+    const listOk =
+      list.code === 0 &&
+      Array.isArray(keys) &&
+      keys.some((k) => (k as { key?: unknown }).key === active.writeKey);
     checks.push({
       name: "keys_list_still_has_key",
-      ok:
-        list.code === 0 &&
-        Array.isArray(keys) &&
-        keys.some((k) => (k as { key?: unknown }).key === active.writeKey),
-      detail: `exit=${list.code}`,
+      ok: listOk,
+      detail: `exit=${list.code}${listOk ? "" : cliFailureReason(list, redactor)}`,
     });
 
     const res = await fetchWithDeadline(
