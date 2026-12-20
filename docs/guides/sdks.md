@@ -246,6 +246,7 @@ posthog.capture("order_completed", { amount: 49.99, currency: "USD" });
 
 - **CORS:** `<INGEST_URL>` can be on a different origin from your site; every route answers CORS preflights and echoes `Origin`.
 - **Cookieless and memory-only modes:** `cookieless_mode: "always"` (and `"on_reject"` after opt-out) sends the shared ID `$posthog_cookieless`, which counts events but cannot count unique visitors, funnels, or retention. See [Modes that keep no visitor ID](#modes-that-keep-no-visitor-id) for full behavior.
+- **Headless browsers** — The `posthog-js` bot filter can drop events in headless browsers. For tests, set `opt_out_useragent_filter: true` in `posthog.init(...)`.
 
 ### Python (`posthog` 8.x Capture v1 / 7.x v0)
 
@@ -290,6 +291,8 @@ await posthog.shutdown();
 ## Mixpanel SDKs
 
 Hapsu accepts Mixpanel `/track`, `/engage`, and `/groups` requests. Mixpanel sends no wire `sent_at` (so client clock skew cannot be corrected) and leaves `session_id` as `NULL`.
+
+Hapsu stores `/engage` profile updates as `identify` rows and `/groups` updates as `group` rows. Neither route reliably identifies the sender, so `sdk_name` and `sdk_version` are `NULL` and `platform` is `'unknown'`.
 
 ### React Native (`mixpanel-react-native` 4.x)
 
