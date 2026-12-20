@@ -10,7 +10,6 @@ import {
   markdownText,
   splitSentences,
   splitTopLevel,
-  stripParentheticals,
   wordCount,
 } from "./reference-format.ts";
 
@@ -161,7 +160,7 @@ export function summarizeToolDescription(description: string): string {
     const semiParts = splitTopLevel(lead, ";");
     if (semiParts.length > 1 && (semiParts[0]?.length ?? 0) >= 40) lead = `${semiParts[0]}.`;
   }
-  return lead.length > 140 ? stripParentheticals(lead) : lead;
+  return lead;
 }
 
 /** Breaks a dense LLM tool description into a lead paragraph and bullet list without dropping words. */

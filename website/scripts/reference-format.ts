@@ -120,18 +120,3 @@ export function findTopLevelColon(text: string): number {
   });
   return hit;
 }
-
-/** Strips top-level parenthetical clauses `(...)` for compact table summaries only. */
-export function stripParentheticals(text: string): string {
-  let out = "";
-  let depth = 0;
-  for (const ch of text) {
-    if (ch === "(") depth++;
-    else if (ch === ")" && depth > 0) depth--;
-    else if (depth === 0) out += ch;
-  }
-  return out
-    .replace(/\s{2,}/g, " ")
-    .replace(/\s+([,.;:])/g, "$1")
-    .trim();
-}
