@@ -1008,6 +1008,7 @@ describe("wranglerVersion", () => {
       "npm warn exec The following package was not found and will be installed: wrangler@4.169.0\n \u26c5\ufe0f wrangler 4.169.0\n",
       "4.169.0",
     ],
+    ["npm warn deprecated old-tool@1.0.0: please use wrangler 3.0.0\n4.169.0\n", "4.169.0"],
     ["v4.0.0-rc.1\r\n", "4.0.0-rc.1"],
     [
       "npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead\n",

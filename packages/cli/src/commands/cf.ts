@@ -84,7 +84,7 @@ const TOKENS_HELP = `Tokens (environment variables, OS keychain via \`hapsu auth
 const EXIT_STATUS_HELP =
   "Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.";
 const EDGE_EXIT_STATUS_HELP =
-  "Exit status: 0 done (status: complete), 1 failed, incomplete or refused (a blocked operation),\n2 usage or configuration error.";
+  "Exit status: 0 done (status: complete), 1 failed, incomplete or refused (a blocked operation),\n2 usage or configuration error (a protected instance is refused with 2).";
 
 export const INIT_HELP = `Usage:
   hapsu init [--name <instance> | --label <label> | --disposable] [options]

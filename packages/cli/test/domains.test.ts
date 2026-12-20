@@ -446,8 +446,10 @@ describe("D9 interactive Custom Domain wizard", () => {
       `Add Cloudflare Access: hapsu cf-access enable --name ${NAME}`,
       "The existing write keys and MCP token were kept. If one is lost:",
       `RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`,
-    ])
+    ]) {
+      expect(t).toContain(text);
       expect(t.lastIndexOf(text)).toBeLessThan(outro);
+    }
     expect(t.slice(outro).trim()).toBe("Already up to date.");
     expect(res.stderr).toContain(`Inspect status: hapsu status --name ${NAME}`);
     expect(res.stderr).toContain(`Add Custom Domains: hapsu domains add --name ${NAME}`);

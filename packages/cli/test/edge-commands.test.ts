@@ -99,7 +99,7 @@ describe("hapsu domains add / cf-access enable: usage", () => {
       const res = await run([command, "--help"], { env: DEPLOY_ONLY });
       expect(res.code).toBe(0);
       expect(res.stdout).toContain(
-        "Exit status: 0 done (status: complete), 1 failed, incomplete or refused (a blocked operation),\n2 usage or configuration error.",
+        "Exit status: 0 done (status: complete), 1 failed, incomplete or refused (a blocked operation),\n2 usage or configuration error (a protected instance is refused with 2).",
       );
     },
   );

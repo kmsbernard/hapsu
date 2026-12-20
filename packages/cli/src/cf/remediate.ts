@@ -60,7 +60,9 @@ export function validateSubdomainName(raw: string): string | undefined {
  */
 export function wranglerVersion(output: string): string | undefined {
   for (const line of output.split("\n")) {
-    const m = /^(?:.*\bwrangler\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/i.exec(line.trim());
+    const m = /^(?:[^\w\s]*\s*wrangler\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/i.exec(
+      line.trim(),
+    );
     if (m) return m[1];
   }
   return undefined;
