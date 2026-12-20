@@ -54,6 +54,20 @@ export function validateSubdomainName(raw: string): string | undefined {
  * Prints the redactor-safe `:account` URL unwrapped via `ui.link()`, then launches the
  * account-targeted `browserUrl` via `openBrowser()` (never printing the raw account ID).
  */
+/**
+ * The Wrangler version in `wrangler --version` output. npx can mix npm warnings into it on a cold
+ * cache (stdout and stderr are one stream), so only a line that is the version itself counts.
+ */
+export function wranglerVersion(output: string): string | undefined {
+  for (const line of output.split("\n")) {
+    const m = /^(?:[^\w\s]*\s*wrangler\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/i.exec(
+      line.trim(),
+    );
+    if (m) return m[1];
+  }
+  return undefined;
+}
+
 export async function launchDashboardUrl(options: {
   readonly ui: WizardUi;
   readonly openBrowser: (url: string) => Promise<boolean>;
@@ -400,7 +414,7 @@ export async function runAccountPreflightWithRepair(
       const res = await wr.run(["--version"], { timeoutMs: 60_000 });
       const ok = res.code === 0;
       if (ok) wranglerWarmed = true;
-      const detail = ok ? (res.output.trim().split("\n")[0] ?? "ok") : tail(res.output, 4);
+      const detail = ok ? wranglerVersion(res.output) : tail(res.output, 4);
       checks.push({
         name: "Wrangler CLI ready",
         ok,

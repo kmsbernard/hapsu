@@ -1,6 +1,7 @@
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { wranglerVersion } from "../src/cf/remediate.ts";
 import { InitSession } from "../src/cf/session.ts";
 import { dataTokenTemplateUrl } from "../src/cf/tokens-guide.ts";
 import { CANCEL_ANSWER, CancelledError, createClackUi, createPromptUi } from "../src/cf/ui.ts";
@@ -989,5 +990,32 @@ describe("Workers Paid and R2 browser steps: the link once, and what the wait ch
       { message: "Waiting for Workers Paid subscription...", hintLine: HINT },
       { message: "Waiting for R2 Object Storage activation...", hintLine: HINT },
     ]);
+  });
+});
+
+describe("wranglerVersion", () => {
+  it.each([
+    ["4.169.0\n", "4.169.0"],
+    [
+      "npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead\n4.169.0\n",
+      "4.169.0",
+    ],
+    [
+      "4.169.0\nnpm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead\n",
+      "4.169.0",
+    ],
+    [
+      "npm warn exec The following package was not found and will be installed: wrangler@4.169.0\n \u26c5\ufe0f wrangler 4.169.0\n",
+      "4.169.0",
+    ],
+    ["npm warn deprecated old-tool@1.0.0: please use wrangler 3.0.0\n4.169.0\n", "4.169.0"],
+    ["v4.0.0-rc.1\r\n", "4.0.0-rc.1"],
+    [
+      "npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead\n",
+      undefined,
+    ],
+    ["", undefined],
+  ])("reads the version from %j", (output, version) => {
+    expect(wranglerVersion(output)).toBe(version);
   });
 });

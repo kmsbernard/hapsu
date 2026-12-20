@@ -437,8 +437,20 @@ describe("D9 interactive Custom Domain wizard", () => {
     expect(res.code).toBe(0);
     expect(res.prompts).toEqual([]);
     const t = res.transcript;
+    // "already complete" is said once, and every note comes before the closing line.
+    expect(t.split("is already complete").length - 1).toBe(1);
     expect(t).toContain(`${NAME} is already complete; nothing will be redeployed.`);
-    expect(res.stderr).toContain(`${NAME} is already complete — nothing to do.`);
+    const outro = t.indexOf("Already up to date.");
+    expect(outro).toBeGreaterThan(-1);
+    for (const text of [
+      `Add Cloudflare Access: hapsu cf-access enable --name ${NAME}`,
+      "The existing write keys and MCP token were kept. If one is lost:",
+      `RevenueCat webhook: hapsu webhook add revenuecat --name ${NAME}`,
+    ]) {
+      expect(t).toContain(text);
+      expect(t.lastIndexOf(text)).toBeLessThan(outro);
+    }
+    expect(t.slice(outro).trim()).toBe("Already up to date.");
     expect(res.stderr).toContain(`Inspect status: hapsu status --name ${NAME}`);
     expect(res.stderr).toContain(`Add Custom Domains: hapsu domains add --name ${NAME}`);
     expect(res.stderr).toContain(`Add Cloudflare Access: hapsu cf-access enable --name ${NAME}`);
@@ -1451,7 +1463,7 @@ describe("init: the RevenueCat hint only while no RevenueCat webhook is configur
     addWebhook(fake);
     const withHook = await cf(fake, ["init", "--name", NAME], { interactive: true, answers: [""] });
     expect(withHook.code).toBe(0);
-    expect(withHook.stderr).toContain(`${NAME} is already complete — nothing to do.`);
+    expect(withHook.stderr).toContain(`${NAME} is already complete; nothing will be redeployed.`);
     expect(withHook.stderr).toContain("The existing write keys and MCP token were kept.");
     expect(withHook.transcript).not.toContain("webhook add revenuecat");
 
@@ -1484,7 +1496,7 @@ describe("init: the RevenueCat hint only while no RevenueCat webhook is configur
         fetch: unreadable(answer),
       });
       expect(guided.code).toBe(0);
-      expect(guided.stderr).toContain(`${NAME} is already complete — nothing to do.`);
+      expect(guided.stderr).toContain(`${NAME} is already complete; nothing will be redeployed.`);
       expect(guided.transcript).not.toContain("webhook add revenuecat");
       const plain = await cf(fake, ["init", "--name", NAME, "--yes"], {
         fetch: unreadable(answer),

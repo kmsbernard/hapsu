@@ -539,7 +539,8 @@ Options:
 
 Requires only the deploy token (Zone Read lists the zones in a terminal); see `hapsu init --help`.
 
-Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+Exit status: 0 done (status: complete), 1 failed, incomplete or refused (a blocked operation),
+2 usage or configuration error (a protected instance is refused with 2).
 ```
 
 ## hapsu cf-access
@@ -583,7 +584,8 @@ Options:
 
 Requires only the deploy token, with Access: Apps and Policies Edit; see `hapsu init --help`.
 
-Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+Exit status: 0 done (status: complete), 1 failed, incomplete or refused (a blocked operation),
+2 usage or configuration error (a protected instance is refused with 2).
 ```
 
 ## hapsu instances

@@ -83,6 +83,8 @@ const TOKENS_HELP = `Tokens (environment variables, OS keychain via \`hapsu auth
 
 const EXIT_STATUS_HELP =
   "Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.";
+const EDGE_EXIT_STATUS_HELP =
+  "Exit status: 0 done (status: complete), 1 failed, incomplete or refused (a blocked operation),\n2 usage or configuration error (a protected instance is refused with 2).";
 
 export const INIT_HELP = `Usage:
   hapsu init [--name <instance> | --label <label> | --disposable] [options]
@@ -410,7 +412,7 @@ Options:
 
 Requires only the deploy token (Zone Read lists the zones in a terminal); see \`hapsu init --help\`.
 
-${EXIT_STATUS_HELP}
+${EDGE_EXIT_STATUS_HELP}
 `;
 
 export const ACCESS_HELP = `Usage:
@@ -451,7 +453,7 @@ Options:
 
 Requires only the deploy token, with Access: Apps and Policies Edit; see \`hapsu init --help\`.
 
-${EXIT_STATUS_HELP}
+${EDGE_EXIT_STATUS_HELP}
 `;
 
 export const SNIPPETS_HELP = `Usage:
@@ -718,6 +720,7 @@ async function runDeployCommand(
   }
   const allowed = ALLOWED[sub];
   const shownName = sub === "access" ? ACCESS_COMMAND : sub;
+  const edgeAction = sub === "domains" ? "add" : sub === "access" ? "enable" : undefined;
   let webhookSource: WebhookSource | undefined;
   let keysAction: KeysAction | undefined;
   let keysTarget: string | undefined;
@@ -802,7 +805,7 @@ async function runDeployCommand(
     }
   } else if (sub === "domains" || sub === "access") {
     const action = positionals[0];
-    const expected = sub === "domains" ? "add" : "enable";
+    const expected = edgeAction;
     if (action === undefined) {
       io.stderr(helpText);
       return EXIT_USAGE;
@@ -822,7 +825,9 @@ async function runDeployCommand(
   }
   for (const key of Object.keys(flags)) {
     if (!allowed.includes(key))
-      throw new UsageError(`--${key} does not apply to hapsu ${shownName}`);
+      throw new UsageError(
+        `--${key} does not apply to hapsu ${shownName}${edgeAction ? ` ${edgeAction}` : ""}`,
+      );
   }
 
   const sourceKind = flags.source;

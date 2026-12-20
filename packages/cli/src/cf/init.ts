@@ -996,7 +996,8 @@ export interface InitReporter {
   recovery(instance: string, have: readonly string[], resumeCmd: string, teardownCmd: string): void;
   promptTeardown(instance: string): Promise<boolean>;
   tearingDown(instance: string): void;
-  alreadyComplete(instance: string): void;
+  /** `notes` (kept credentials, RevenueCat, stale env token) print before the closing line. */
+  alreadyComplete(instance: string, notes: { readonly kept: string; readonly stale: string }): void;
   finished(instance: string, totalMs: number): void;
   dryRunFinished(): void;
   interrupted(
@@ -1108,9 +1109,11 @@ export function createPlainReporter(io: Io, elapsed: () => number): InitReporter
     tearingDown(instance) {
       io.stderr(`Tearing down ${instance} ...\n`);
     },
-    alreadyComplete(instance) {
+    alreadyComplete(instance, notes) {
       say(`${instance} is already complete; nothing to do. See: hapsu status --name ${instance}`);
       io.stderr(`${laterSteps(instance)}\n`);
+      if (notes.kept) io.stderr(notes.kept);
+      if (notes.stale) io.stderr(`${notes.stale}\n`);
     },
     finished() {},
     dryRunFinished() {},
@@ -1170,9 +1173,11 @@ export function createUiReporter(ui: WizardUi): InitReporter {
     tearingDown(instance) {
       ui.info(`Tearing down ${instance}...`);
     },
-    alreadyComplete(instance) {
-      ui.success(`${instance} is already complete — nothing to do.`);
+    alreadyComplete(instance, notes) {
+      // The wizard has already said "<instance> is already complete; nothing will be redeployed."
       ui.info(`Inspect status: hapsu status --name ${instance}\n${laterSteps(instance)}`);
+      if (notes.kept) ui.info(notes.kept.trimEnd());
+      if (notes.stale) ui.warn(notes.stale);
       ui.outro("Already up to date.");
     },
     finished() {
@@ -2206,18 +2211,15 @@ function renderInitResult(
         }
         return EXIT_OK;
       }
-      reporter.alreadyComplete(result.instance);
-      if (!o.json) {
-        const keptNote = keptCredentialsNote(o.names, CREDENTIAL_NAMES);
-        const revenueCat = revenueCatLine(o.names, result.snapshot, false);
-        if (o.ui) o.ui.info(`${keptNote}${revenueCat}`.trimEnd());
-        else io.stderr(`${keptNote}${revenueCat}`);
-        const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
-        if (staleLine) {
-          if (o.ui) o.ui.warn(staleLine);
-          else io.stderr(`${staleLine}\n`);
-        }
-      }
+      reporter.alreadyComplete(
+        result.instance,
+        o.json
+          ? { kept: "", stale: "" }
+          : {
+              kept: `${keptCredentialsNote(o.names, CREDENTIAL_NAMES)}${revenueCatLine(o.names, result.snapshot, false)}`,
+              stale: formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens),
+            },
+      );
       if (o.json) {
         out.stdout(
           `${JSON.stringify({ ok: true, instance: result.instance, status: "complete", ...keptCredentialsJson(o.names, CREDENTIAL_NAMES) }, null, 2)}\n`,
