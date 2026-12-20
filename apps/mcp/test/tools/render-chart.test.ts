@@ -227,6 +227,29 @@ describe("render_chart execution", () => {
     });
   });
 
+  it("reports the added LIMIT in the text result and the effective limit in ui_meta", async () => {
+    const engine = fakeEngine({ query: () => rowsResult(["day", "n"], [["2026-12-01", 1]]) });
+    const res = expectSuccess(
+      await registry.call(
+        "render_chart",
+        {
+          title: "No limit",
+          chart_type: "line",
+          x: "day",
+          y: ["n"],
+          sql: "SELECT 'a' AS day, 1 AS n FROM hapsu.events WHERE __ingest_ts >= now() - INTERVAL '1 day'",
+        },
+        context(engine),
+        { includeUiMeta: true },
+      ),
+    );
+    expect(res.warnings).toContainEqual({
+      code: "limit_applied",
+      message: "No LIMIT given; LIMIT 500 was added (maximum 10000).",
+    });
+    expect(res.ui_meta).toMatchObject({ total_rows: 1, limit: 500 });
+  });
+
   it("enforces __ingest_ts guard in sql mode", async () => {
     const engine = fakeEngine();
     const res = expectFailure(

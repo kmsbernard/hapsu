@@ -19,6 +19,7 @@ import {
   type KpiCard,
   prepareChartData,
   prepareDomHeatmap,
+  splitLimitNotice,
   toFiniteNumber,
   type ValueFormat,
 } from "../../../src/ui/transforms.ts";
@@ -32,6 +33,8 @@ export interface ChartViewPayload {
   readonly columns: readonly string[];
   readonly rows: readonly (readonly unknown[])[];
   readonly totalRows: number;
+  /** Row limit the SQL ran with (sql mode only); null when the host did not forward ui_meta. */
+  readonly limit: number | null;
   readonly uiTruncated: boolean;
   readonly sourceSql?: string | undefined;
   readonly query: QuerySummary | null;
@@ -87,6 +90,11 @@ export function ChartView({
     });
   }, [spec.kpis, spec.chart_type, columns, rows, yFormat]);
 
+  const { banners, footerNote } = splitLimitNotice(
+    payload.warnings,
+    payload.totalRows,
+    payload.limit,
+  );
   const heatTintHex = isDark ? "#3b82f6" : "#2563eb";
   const hideCellText = (domHeatmap?.xLabels.length ?? 0) > 12;
 
@@ -108,7 +116,7 @@ export function ChartView({
         </div>
       )}
 
-      {payload.warnings.map((w, i) => (
+      {banners.map((w, i) => (
         <div key={i} class="banner banner-warn">
           {w.message}
         </div>
@@ -258,6 +266,7 @@ export function ChartView({
       <MetaFooter
         query={payload.query}
         cache={payload.cache}
+        note={footerNote}
         unverifiedSql={payload.sourceSql}
         dataToggle={
           canPlot

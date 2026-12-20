@@ -132,6 +132,7 @@ function buildChartPayload(
       columns,
       rows,
       totalRows: typeof uiMeta?.total_rows === "number" ? uiMeta.total_rows : rows.length,
+      limit: typeof uiMeta?.limit === "number" ? uiMeta.limit : null,
       uiTruncated: uiMeta?.ui_truncated === true,
       sourceSql:
         typeof uiMeta?.source_sql === "string"

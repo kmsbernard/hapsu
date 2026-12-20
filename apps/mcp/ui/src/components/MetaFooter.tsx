@@ -23,6 +23,8 @@ export interface MetaFooterProps {
   readonly query: QuerySummary | null;
   readonly priorQueries?: readonly QuerySummary[] | undefined;
   readonly cache?: CacheSummary | undefined;
+  /** Quiet informational note shown after the scan metrics (e.g. an automatic LIMIT). */
+  readonly note?: string | null | undefined;
   readonly unverifiedSql?: string | undefined;
   readonly loadingLabel?: string | null | undefined;
   readonly dataToggle?:
@@ -43,6 +45,7 @@ export function MetaFooter({
   query,
   priorQueries,
   cache,
+  note,
   unverifiedSql,
   loadingLabel,
   dataToggle,
@@ -77,6 +80,7 @@ export function MetaFooter({
           {!loadingLabel && cache?.status === "hit" && cache.age_seconds !== undefined && (
             <span> · cached {formatAge(cache.age_seconds)}</span>
           )}
+          {!loadingLabel && note && <span> · {note}</span>}
         </div>
         <div class="meta-actions">
           {dataToggle && (
