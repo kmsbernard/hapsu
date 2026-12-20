@@ -163,7 +163,7 @@ export const analytics = createClient({
 - `proxy` with `useSegmentEndpoints: true` sends batches to `<INGEST_URL>/v1/b` and fetches settings from `<INGEST_URL>/v1/projects/<WRITE_KEY>/settings`.
 - For local HTTP testing against `wrangler dev`, add `allowInsecureProxy: true` (never enable in production).
 - `defaultSettings` lets the SDK flush immediately on cold start; Hapsu also serves `GET /v1/projects/:writeKey/settings` returning `{"integrations":{"Segment.io":{}}}`.
-- With the default configuration, events queued when the app goes to the background are sent on the next foreground or launch. If you need them sent sooner, call `analytics.flush()` when `AppState` changes to `background`, or configure `flushPolicies`.
+- By default, backgrounding the app doesn't trigger a flush. Events may stay queued until the app resumes or restarts. To request a flush sooner, call `analytics.flush()` when `AppState` changes to `background`.
 
 ### Web (`@segment/analytics-next`)
 
