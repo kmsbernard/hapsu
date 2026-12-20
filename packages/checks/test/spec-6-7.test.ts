@@ -168,7 +168,7 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
     }
   });
 
-  it("row 3 (Minimum Spec & Cost): spec 6.7, costs-and-quotas.md, and README.md state the same monthly figures", () => {
+  it("row 3 (Minimum Spec & Cost): spec 6.7 and costs-and-quotas.md state the same monthly figures and README.md states the starting figure", () => {
     const costRow = rows.get("Minimum Spec & Cost") ?? "";
     expect(costRow).toContain("Workers Paid ($5/month)");
     expect(costRow).not.toContain("$15–$44");
@@ -180,15 +180,20 @@ describe("spec 6.7 non-functional, security, and operational requirements (9/9 r
       return { tier, figure: hit?.[1] ?? "" };
     });
 
+    // README carries only the starting (10M) figure and links to the Costs guide,
+    // which carries all three tiers and the six-month-midpoint basis.
     const readme = read("README.md");
-    expect(readme).toContain("modeled monthly cost at the six-month midpoint");
+    const startFigure = tiers[0]?.figure ?? "";
+    expect(startFigure).toMatch(/^\$\d+\.\d{2}$/);
+    expect(readme).toContain(`modeled monthly cost starts at ${startFigure} `);
+    expect(readme).toContain("](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/)");
     expect(readme).not.toContain("$15–$44");
     const costsGuide = read("docs/guides/costs-and-quotas.md");
+    expect(costsGuide).toContain("365-day retention at the 6-month midpoint");
     expect(costsGuide).not.toContain("$15 – $44");
     expect(costsGuide).not.toContain("TBD (PoC 5)");
     for (const { tier, figure } of tiers) {
-      expect(readme).toContain(`**${figure}/month** at ${tier}`);
-      expect(costsGuide).toContain(`**\`${figure.replace("–", " – ")} / mo\`**`);
+      expect(costsGuide).toContain(`| ${tier} | **\`${figure.replace("–", " – ")} / mo\`** |`);
     }
   });
 
