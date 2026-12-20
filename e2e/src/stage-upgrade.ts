@@ -1,5 +1,6 @@
 import { fetchWithDeadline } from "./clients.ts";
 import type { E2eContext, InstanceInfo } from "./context.ts";
+import { scrubCliTail } from "./redact.ts";
 import { parseJsonObject } from "./stage-utils.ts";
 
 const APPS = ["ingest", "mcp", "jobs"];
@@ -34,8 +35,9 @@ export async function stageUpgrade(ctx: E2eContext): Promise<boolean> {
         ok: same(parsed?.deployed) && same(parsed?.verified),
       });
       if (res.code !== 0 && res.stderr.trim()) {
-        const tail = res.stderr.trim().split("\n").slice(-4).join(" | ");
-        checks.push({ name: "upgrade_error_detail", ok: false, detail: redactor.scrubText(tail) });
+        // Scrub before joining lines, so a credential wrapped over lines is wiped whole.
+        const tail = scrubCliTail(res.stderr, redactor, 4).split("\n").join(" | ");
+        checks.push({ name: "upgrade_error_detail", ok: false, detail: tail });
       }
 
       const mcp = await fetchWithDeadline(deps.fetch, active.mcpUrl, {

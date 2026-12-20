@@ -124,6 +124,14 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
               key === WORKER_MARKER_VAR || key === RELEASE_VERSION_VAR || !present.has(key),
           ),
         );
+        // With /secrets unreadable a name may be a Secret that /settings omits: add nothing then.
+        const added = Object.keys(config.vars as object).filter(
+          (key) => key !== WORKER_MARKER_VAR && key !== RELEASE_VERSION_VAR,
+        );
+        if (added.length && snapshot.workers[app]?.secretsUnreadable)
+          throw new Error(
+            `Missing a readable ${o.names.worker[app]} secret list, needed before adding ${added.join(", ")}. Check the deploy token, then inspect the instance with hapsu status --name ${o.names.instance}.`,
+          );
         const workersDev =
           app === "jobs" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
         config.workers_dev = workersDev;

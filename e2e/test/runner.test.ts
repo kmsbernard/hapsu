@@ -333,7 +333,11 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             deployed: code === 0 ? apps : [],
             verified: code === 0 ? (overrides.upgradeVerified ?? apps) : [],
           }),
-          stderr: code === 0 ? "" : `Upgrade failed: jobs: denied ${SECRETS.apiToken}\n`,
+          // A credential intact and one wrapped over two lines.
+          stderr:
+            code === 0
+              ? ""
+              : `Upgrade failed: jobs: denied ${SECRETS.apiToken}\ntoken: ${SECRETS.apiToken.slice(0, 16)}\n${SECRETS.apiToken.slice(16)}\n`,
         };
       }
       if (args[0] === "quota" && args[1] === "show") {
@@ -909,6 +913,8 @@ describe("runE2e", () => {
     expect(report.stages.find((s) => s.id === "cleanup_ttl")?.status).not.toBe("skip");
     expect(report.teardown_ok).toBe(true);
     assertNoSecrets(report);
+    for (const half of [SECRETS.apiToken.slice(0, 16), SECRETS.apiToken.slice(16)])
+      expect(JSON.stringify(report)).not.toContain(half);
   });
 
   /** The failing check's detail and the serialized report, for a CLI error on either path. */

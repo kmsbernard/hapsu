@@ -223,8 +223,10 @@ Preserves existing secrets, plain variables (including quotas, namespace and Acc
 and each Worker's remote workers.dev setting (fails closed if unreadable).
 Before any deploy, both stream schemas must match the selected repo/package assets.
 Schema lookup failures or differences also block --dry-run, --only and --skip-verify.
-A variable the release adds is written with its release value when the Worker lacks it;
-a new default for a variable the Worker already has must be applied explicitly.
+Each Worker gets its HAPSU_INSTANCE marker and MCP the release HAPSU_VERSION. A release
+variable missing from the Worker is restored with its release value unless a binding or
+Secret holds the name, so a default removed on purpose comes back. A new default for a
+variable the Worker already has must be applied explicitly.
 Checks the active deployment and probes /healthz on each public Worker's Custom Domain or workers.dev URL.
 
 Options:
