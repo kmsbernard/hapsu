@@ -93,17 +93,31 @@ describe("hapsu domains add / cf-access enable: usage", () => {
     expect(res.stderr).toContain(hint);
   });
 
+  it.each([["domains"], ["cf-access"]])(
+    "the help of %s says a refusal exits 1 and a usage or configuration error exits 2",
+    async (command) => {
+      const res = await run([command, "--help"], { env: DEPLOY_ONLY });
+      expect(res.code).toBe(0);
+      expect(res.stdout).toContain(
+        "Exit status: 0 done (status: complete), 1 failed, incomplete or refused (a blocked operation),\n2 usage or configuration error.",
+      );
+    },
+  );
+
   it.each([
     [["domains", "remove"], 'unknown hapsu domains action "remove" (add)'],
     [["cf-access", "disable"], 'unknown hapsu cf-access action "disable" (enable)'],
-    [["cf-access", "enable", "--access"], "--access does not apply to hapsu cf-access"],
-    [["domains", "add", "--allow", "x@example.com"], "--allow does not apply to hapsu domains"],
+    [["cf-access", "enable", "--access"], "--access does not apply to hapsu cf-access enable\n"],
+    [
+      ["domains", "add", "--allow", "x@example.com"],
+      "--allow does not apply to hapsu domains add\n",
+    ],
     [domainsAdd("--yes"), "needs --ingest <host> or --mcp <host> without a terminal"],
     [
       domainsAdd("--ingest", "events.example.com", "--dry-run"),
-      "--dry-run does not apply to hapsu domains",
+      "--dry-run does not apply to hapsu domains add\n",
     ],
-    [accessEnable("--dry-run"), "--dry-run does not apply to hapsu cf-access"],
+    [accessEnable("--dry-run"), "--dry-run does not apply to hapsu cf-access enable\n"],
     [domainsAdd("--ingest", "events.example.com", "--json"), "needs --yes without a terminal"],
     [accessEnable("--json"), "needs --yes without a terminal"],
     [["domains", "add", "--ingest", "events.example.com", "--yes"], "requires an explicit --name"],
