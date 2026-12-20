@@ -140,7 +140,7 @@ claude mcp add --transport http hapsu "<MCP_URL>" \
 
 **Codex app (ChatGPT desktop app in Codex mode — inline MCP Apps views):**
 
-Save `<MCP_TOKEN>` in a local file with owner-only (`0600`) permissions, then add an entry to `~/.codex/config.toml` through `mcp-remote` (no custom domain or Cloudflare Access needed):
+Save `<MCP_TOKEN>` in a local file with owner-only (`0600`) permissions, then add an entry to `~/.codex/config.toml` through `mcp-remote` (no custom domain or Cloudflare Access needed). Replace `<token-file>` with an absolute path. If the path contains spaces, put double quotes around it inside the substitution, as in `$(cat "<token-file>")`.
 
 ```bash
 codex mcp add <name> -- /bin/sh -c 'exec npx -y mcp-remote <MCP_URL> --header "Authorization: Bearer $(cat <token-file>)"'
@@ -176,7 +176,7 @@ Hapsu has no standalone dashboard. Instead, in an **MCP Apps-capable client** ([
 - **Custom SQL chart (`render_chart`):** *"Write SQL that counts today's events by platform, and render it as a bar chart."*
 - **Funnel (`funnel`):** *"Show a 30-day funnel from `Signed Up` to `Order Completed`."*
 
-**Tested clients:** verified live in **`claude.ai`**, **Claude Desktop**, and the **Codex app** (the ChatGPT desktop app in Codex mode). In the Codex app, all four views (`render_chart` bar and line, `metric_timeseries`, `funnel`, and `get_user_timeline`) rendered inline with the **Data** and **SQL** buttons visible; interactions inside the views (changing the range, filters, load older) were not tested. Other MCP Apps clients are untested. Clients without MCP Apps support still work and return structured JSON text (in **Codex CLI**, the tools run and return text and JSON only, with no views).
+**Tested clients:** verified live in **`claude.ai`**, **Claude Desktop**, and the **Codex app** (the ChatGPT desktop app in Codex mode). In the Codex app, all four views rendered inline on Hapsu 0.1.0 (`render_chart` bar and line, `metric_timeseries`, `funnel`, and `get_user_timeline`). The line chart showed the **Data** and **SQL** buttons. Interactions inside the views, including range changes, filters, and loading older events, were untested. Other MCP Apps clients are untested. Clients without MCP Apps support still work and return structured JSON text (in **Codex CLI**, the tools run and return text and JSON only, with no views).
 
 - **`claude.ai`:** add `<MCP_URL>` as a custom connector with static header `Authorization: Bearer <MCP_TOKEN>`.
 - **Claude Desktop:** attach a Custom Domain with [Cloudflare Access Managed OAuth](./operations.md#connecting-mcp-clients-behind-cloudflare-access) and connect `<MCP_URL>` as a custom connector.

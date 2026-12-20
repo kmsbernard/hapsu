@@ -12,7 +12,7 @@
 Hapsu receives events from Segment, PostHog, and Mixpanel SDKs — plus RevenueCat webhooks — on Cloudflare Workers and stores them in Apache Iceberg tables on Cloudflare R2 (Basin). AI agents query those tables over Remote MCP backed by Basin SQL from Claude Code, Cursor, or any MCP client. There is no standalone dashboard: in [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) clients, Hapsu draws [interactive charts, funnels, and user timelines](https://kmsbernard.github.io/hapsu/analyze/visualizations/) right in the chat.
 
 <p align="center">
-  <img src="./assets/demo/hapsu-mcp-demo.png" alt="Asking Hapsu a question in the Codex app and getting an interactive MCP Apps line chart" width="800">
+  <img src="./assets/demo/hapsu-mcp-demo.png" alt="Asking Hapsu a question in the Codex app and getting an MCP Apps line chart" width="800">
 </p>
 
 ## Features
