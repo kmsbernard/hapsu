@@ -80,7 +80,7 @@ describe("hapsu snippets", () => {
     const res = await cf(fake, ["snippets", "--name", NAME]);
     expect(res.code, res.stderr).toBe(0);
     expect(res.stdout).toContain(
-      `Connection snippets for ${NAME} (write key ${writeKeyId(MOBILE)}, project app).`,
+      `Connection snippets for ${NAME} (key_id ${writeKeyId(MOBILE)}, project app).`,
     );
     expect(res.stdout).toContain(
       `replace <MCP_TOKEN> with yours\n(lost it? hapsu mcp-token rotate --name ${NAME}).`,

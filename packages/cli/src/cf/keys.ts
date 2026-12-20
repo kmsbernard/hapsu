@@ -242,7 +242,7 @@ async function runMigrate(
         added.push(key);
       } else if (had !== project) {
         throw new Error(
-          `key ${writeKeyId(key)} is already in ${WRITE_KEYS_BINDING} for project ${had}, not ${project}; nothing was changed`,
+          `the key with key_id ${writeKeyId(key)} is already in ${WRITE_KEYS_BINDING} for project ${had}, not ${project}; nothing was changed`,
         );
       }
     }
@@ -420,7 +420,7 @@ async function runAdd(o: KeysOptions, rawIo: Io, ui: WizardUi | undefined): Prom
   const key = o.key ?? generateWriteKey(deps(rawIo).randomBytes);
   if (Object.hasOwn(current, key)) {
     throw new Error(
-      `key ${writeKeyId(key)} is already in ${WRITE_KEYS_BINDING} (project ${current[key]}); nothing was changed`,
+      `the key with key_id ${writeKeyId(key)} is already in ${WRITE_KEYS_BINDING} (project ${current[key]}); nothing was changed`,
     );
   }
   const next = { ...current, [key]: project };
@@ -498,7 +498,7 @@ async function runRemove(
   const left = Object.keys(next).length;
   if (left === 0) {
     throw new Error(
-      `key ${writeKeyId(key)} is the last write key on ${worker}; removing it would make ingest answer 503 for every request. Add its replacement first (hapsu keys add ${project} --name ${o.names.instance}); nothing was changed.`,
+      `the key with key_id ${writeKeyId(key)} is the last write key on ${worker}; removing it would make ingest answer 503 for every request. Add its replacement first (hapsu keys add ${project} --name ${o.names.instance}); nothing was changed.`,
     );
   }
   const report = (written: boolean) => ({
