@@ -1,7 +1,7 @@
 # Release Runbook
 
 > **Maintainer runbook:** For publishing the `@hapsu/cli` npm package and `hapsu-jobs` container image. Self-hosters do not need this file — see [Getting Started](./guides/getting-started.md).
-> **Status:** Pre-release (`v0.1.0-rc.1` published via OIDC on 2026-12-10, `v0.1.0-rc.2` and `v0.1.0-rc.3` on 2026-12-12, `v0.1.0-rc.4` on 2026-12-13, `v0.1.0-rc.5` on 2026-12-14, `v0.1.0-rc.6` on 2026-12-18, `v0.1.0-rc.7` and `v0.1.0-rc.8` on 2026-12-19; `packages/cli/package.json` bumped to `0.1.0-rc.9` on `main` for the `v0.1.0-rc.9` prerelease, which is prepared but not yet published (the maintainer pushes its tag after the bump merges); `v0.1.0` GA pending). G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09). Stable `v0.1.0` publishing happens only after **M3 fresh-account verification and human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
+> **Status:** Pre-release (`v0.1.0-rc.1` published via OIDC on 2026-12-10, `v0.1.0-rc.2` and `v0.1.0-rc.3` on 2026-12-12, `v0.1.0-rc.4` on 2026-12-13, `v0.1.0-rc.5` on 2026-12-14, `v0.1.0-rc.6` on 2026-12-18, `v0.1.0-rc.7` and `v0.1.0-rc.8` on 2026-12-19, `v0.1.0-rc.9` on 2026-12-20; `packages/cli/package.json` bumped to `0.1.0-rc.10` on `main` for the `v0.1.0-rc.10` prerelease, which is prepared but not yet published (the maintainer pushes its tag after the bump merges); `v0.1.0` GA pending). G1 and G2 (stream schema & error-response policy freeze) are done (G2 closed 2026-12-09). Stable `v0.1.0` publishing happens only after **M3 fresh-account verification and human approval** ([#107](https://github.com/kmsbernard/hapsu/issues/107)).
 > **Workflow:** `Release` ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) · **Work tracking:** [issue tracking](issue-tracking.md)
 
 This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-jobs` container image** and **npm `@hapsu/cli` package**, which installs the `hapsu` command) and run the final fresh-account verification.
@@ -24,7 +24,7 @@ This runbook defines how to validate and publish the two Hapsu v0 release artifa
   2. Push the tag:
      ```bash
      git checkout main && git pull --ff-only
-     git tag -a v0.1.0 -m "Release v0.1.0"   # RCs use v0.1.0-rc.N, e.g. v0.1.0-rc.9 (npm `next`, and `latest` until GA: Section 2.4)
+     git tag -a v0.1.0 -m "Release v0.1.0"   # RCs use v0.1.0-rc.N, e.g. v0.1.0-rc.10 (npm `next`, and `latest` until GA: Section 2.4)
      git push origin v0.1.0
      ```
   3. In GitHub Actions, after `prepare` → `ci` → `package` → `image` pass, **approve the `release` Environment once** → Docker Hub push, anonymous public pull check, npm OIDC publish, and GitHub Release creation complete automatically.
@@ -158,7 +158,7 @@ The package is scoped because the npm registry rejected the unscoped name `hapsu
 - [x] **Apply production resource naming policy**: Single-form `hapsu-<label>` naming, ownership markers (`_hapsu/instance.json` + `HAPSU_INSTANCE`), `--disposable`, and `--allow-non-disposable` landed in N1 (`#57`)
 - [ ] **Update publish metadata in `packages/cli/package.json`**:
   - [x] Remove `"private": true`
-  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.9"` or `"0.1.0"`). `packages/cli/package.json` is at `0.1.0-rc.9` (for `v0.1.0-rc.9`; `0.1.0-rc.8` was published via `v0.1.0-rc.8`); bump it to `0.1.0` on `main` before pushing `v0.1.0`, because `prepare` rejects a tag that does not match
+  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.10"` or `"0.1.0"`). `packages/cli/package.json` is at `0.1.0-rc.10` (for `v0.1.0-rc.10`; `0.1.0-rc.9` was published via `v0.1.0-rc.9`); bump it to `0.1.0` on `main` before pushing `v0.1.0`, because `prepare` rejects a tag that does not match
   - [x] Add `"repository"` (`{ "type": "git", "url": "git+https://github.com/kmsbernard/hapsu.git", "directory": "packages/cli" }`), `"homepage"`, `"bugs"`, and `"keywords"` ([#173](https://github.com/kmsbernard/hapsu/issues/173))
   - [x] Confirm `packages/cli/README.md` and `LICENSE` inclusion (`files`: `["dist", "README.md", "LICENSE"]`, parity-tested in `package-source.test.ts`)
 - [x] **Confirm Docker Hub namespace**: `kmsbernard/hapsu-jobs` matches `packages/cli/build.mjs` and is public (verified 2026-12-10)
@@ -191,15 +191,15 @@ Check:
 2. **Publish and verify a pre-release RC first (recommended)**:
    ```bash
    git checkout main && git pull --ff-only
-   git tag -a v0.1.0-rc.9 -m "Release v0.1.0-rc.9"
-   git push origin v0.1.0-rc.9
+   git tag -a v0.1.0-rc.10 -m "Release v0.1.0-rc.10"
+   git push origin v0.1.0-rc.10
    ```
    - Once `prepare`, `ci`, `package`, and `image` pass, **approve once** in the `release` Environment.
    - RCs publish to npm dist-tag `next` and Docker Hub `:<version>`. Until a stable version is on npm, the run also moves `latest` to the RC (Section 2.4). Check the `publish` Job Summary for the dist-tags moved, then `npm dist-tag ls @hapsu/cli`.
    - Allow ~3–10 minutes after `+ @hapsu/cli@<version>` succeeds (`Your package is being processed and may take a few minutes to become available`) for npm's async indexing before verifying with `npm view` or `npx @hapsu/cli@<version>`.
 3. **Fresh Cloudflare account final check (M3 exit criteria, [M3 #107](https://github.com/kmsbernard/hapsu/issues/107))**:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
-   - `npx @hapsu/cli@0.1.0-rc.9 init` (confirm public Docker Hub image pull without local Docker)
+   - `npx @hapsu/cli@0.1.0-rc.10 init` (confirm public Docker Hub image pull without local Docker)
    - Ingest from each v0 source, and verify it is visible:
      <!-- hapsu:m3-sources:start -->
      - Segment, React Native, iOS: `@segment/analytics-react-native` (pinned to 2.24.x)
@@ -219,8 +219,8 @@ Check:
      - RevenueCat webhook: a signed delivery on `POST /webhooks/revenuecat` is stored
      <!-- hapsu:m3-sources:end -->
    - Query every Remote MCP tool (`hapsu tool list` shows them)
-   - `npx @hapsu/cli@0.1.0-rc.9 upgrade --name <instance> --source package`
-   - `npx @hapsu/cli@0.1.0-rc.9 teardown --name <instance>` (confirm 0 leftovers)
+   - `npx @hapsu/cli@0.1.0-rc.10 upgrade --name <instance> --source package`
+   - `npx @hapsu/cli@0.1.0-rc.10 teardown --name <instance>` (confirm 0 leftovers)
 4. **Publish stable `v0.1.0` tag**:
    - Bump `packages/cli/package.json` to `0.1.0` and merge to `main` → push tag `v0.1.0` → approve `release` Environment once → verify Docker Hub (`0.1.0`), npm (`latest`), and GitHub Release.
    - Write the release notes (Section 5.1).
