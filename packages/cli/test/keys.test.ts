@@ -252,7 +252,9 @@ describe("hapsu keys migrate: instance that already has the variable", () => {
       stdin: JSON.stringify({ [MOBILE]: "web" }),
     });
     expect(res.code).toBe(1);
-    expect(res.stderr).toContain(`key ${writeKeyId(MOBILE)} is already in INGEST_WRITE_KEYS`);
+    expect(res.stderr).toContain(
+      `the key with key_id ${writeKeyId(MOBILE)} is already in INGEST_WRITE_KEYS`,
+    );
     expect(fake.writeKeys(N.worker.ingest)).toEqual({ [MOBILE]: "app" });
     expectNoKey(res.stdout + res.stderr);
   });
@@ -595,7 +597,7 @@ describe("hapsu keys add", () => {
     const again = await cf(fake, ["keys", "add", "app", "--key", "__proto__", "--name", NAME]);
     expect(again.code).toBe(1);
     expect(again.stderr).toContain(
-      `key ${writeKeyId("__proto__")} is already in INGEST_WRITE_KEYS`,
+      `the key with key_id ${writeKeyId("__proto__")} is already in INGEST_WRITE_KEYS`,
     );
     expect(fake.settingsPatches).toHaveLength(1);
     expect(fake.writeKeysText(N.worker.ingest)).toBe(text);
@@ -629,7 +631,9 @@ describe("hapsu keys add", () => {
     const fake = await instance("variable", { [MOBILE]: "app" });
     const res = await cf(fake, ["keys", "add", "web", "--key", MOBILE, "--name", NAME]);
     expect(res.code).toBe(1);
-    expect(res.stderr).toContain(`key ${writeKeyId(MOBILE)} is already in INGEST_WRITE_KEYS`);
+    expect(res.stderr).toContain(
+      `the key with key_id ${writeKeyId(MOBILE)} is already in INGEST_WRITE_KEYS`,
+    );
     expect(fake.settingsPatches).toEqual([]);
   });
 
@@ -717,7 +721,7 @@ describe("hapsu keys remove", () => {
     const fake = await instance("variable", { [MOBILE]: "app" });
     const res = await cf(fake, ["keys", "remove", writeKeyId(MOBILE), "--name", NAME, "--yes"]);
     expect(res.code).toBe(1);
-    expect(res.stderr).toContain("is the last write key");
+    expect(res.stderr).toContain(`the key with key_id ${writeKeyId(MOBILE)} is the last write key`);
     expect(res.stderr).toContain(`hapsu keys add app --name ${NAME}`);
     expect(fake.writeKeys(N.worker.ingest)).toEqual({ [MOBILE]: "app" });
   });

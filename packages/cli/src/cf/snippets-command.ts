@@ -109,7 +109,7 @@ async function render(o: SnippetsOptions, rawIo: Io): Promise<number> {
     ? "The MCP Worker is behind Cloudflare Access: clients send an Access Service Token."
     : `The MCP token is a secret and is never shown again: replace ${MCP_TOKEN_PLACEHOLDER} with yours\n(lost it? hapsu mcp-token rotate --name ${o.names.instance}).`;
   rawIo.stdout(
-    `Connection snippets for ${o.names.instance} (write key ${writeKeyId(key)}, project ${project}).\n${tokenLine}\n\n${text}`,
+    `Connection snippets for ${o.names.instance} (key_id ${writeKeyId(key)}, project ${project}).\n${tokenLine}\n\n${text}`,
   );
   return EXIT_OK;
 }
