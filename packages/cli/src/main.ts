@@ -3,7 +3,9 @@ import { AUTH_HELP, authCommand } from "./commands/auth.ts";
 import {
   ACCESS_HELP,
   accessCommand,
+  DATA_TOKEN_HELP,
   DOMAINS_HELP,
+  dataTokenCommand,
   domainsCommand,
   INIT_HELP,
   INSTANCES_HELP,
@@ -82,6 +84,11 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     summary: "Replace the MCP token with a new one and print it once (mcp-token rotate)",
     help: MCP_TOKEN_HELP,
     run: mcpTokenCommand,
+  },
+  "data-token": {
+    summary: "Write a new data token into the sinks, catalog and Workers (data-token rotate)",
+    help: DATA_TOKEN_HELP,
+    run: dataTokenCommand,
   },
   snippets: {
     summary: "Print the SDK and MCP connection snippets of an instance again",

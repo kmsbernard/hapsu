@@ -15,6 +15,7 @@ editUrl: false
 | [`hapsu webhook`](#hapsu-webhook) | Connect a third-party webhook source (e.g. webhook add revenuecat) |
 | [`hapsu keys`](#hapsu-keys) | Manage the ingest Worker's write keys (list, add, remove, migrate) |
 | [`hapsu mcp-token`](#hapsu-mcp-token) | Replace the MCP token with a new one and print it once (mcp-token rotate) |
+| [`hapsu data-token`](#hapsu-data-token) | Write a new data token into the sinks, catalog and Workers (data-token rotate) |
 | [`hapsu snippets`](#hapsu-snippets) | Print the SDK and MCP connection snippets of an instance again |
 | [`hapsu quota`](#hapsu-quota) | Show or change the ingest Worker's per-write-key ingest cap (show, set) |
 | [`hapsu domains`](#hapsu-domains) | Attach Custom Domains to a complete instance (domains add) |
@@ -40,6 +41,7 @@ Commands:
   webhook            Connect a third-party webhook source (e.g. webhook add revenuecat)
   keys               Manage the ingest Worker's write keys (list, add, remove, migrate)
   mcp-token          Replace the MCP token with a new one and print it once (mcp-token rotate)
+  data-token         Write a new data token into the sinks, catalog and Workers (data-token rotate)
   snippets           Print the SDK and MCP connection snippets of an instance again
   quota              Show or change the ingest Worker's per-write-key ingest cap (show, set)
   domains            Attach Custom Domains to a complete instance (domains add)
@@ -140,8 +142,8 @@ Options:
   --single-token           Reuse the deploy token as data token (stored in the sinks,
                            catalog maintenance and jobs Worker) and, unless HAPSU_SQL_TOKEN
                            is set, as SQL token (MCP Worker). Without it HAPSU_DATA_TOKEN is
-                           required (or created interactively in a terminal). Replacing
-                           it later is a manual update in several places (operations guide).
+                           required (or created interactively in a terminal). To replace
+                           it later, run hapsu data-token rotate.
   --ingest-domain <host>   Attach a Worker Custom Domain to <instance>-ingest (e.g.
                            events.example.com). Verifies /healthz then disables workers.dev
                            unless --keep-workers-dev is set.
@@ -427,6 +429,42 @@ Options:
   --dry-run                Show what would change; write nothing and issue no token.
   --json                   Print one JSON object on stdout ({ok, instance, mcp_token, mcp_url,
                            verified, replaced}) at the end; never prompts.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+```
+
+## hapsu data-token
+
+```text
+Usage:
+  hapsu data-token rotate --name <instance> [--json] [--account-id <id>]
+
+Writes a new data token into every place hapsu init stored it, then checks each one. Use it to
+replace the token before you revoke it, or to recover after it expired or was revoked.
+
+The new token is HAPSU_DATA_TOKEN, or the deploy token itself on a --single-token instance (no
+HAPSU_DATA_TOKEN set). It goes into both Pipelines sinks (Update Sink, then Update Pipeline
+Tables), HAPSU_CATALOG_TOKEN on <instance>-jobs, BASIN_SQL_TOKEN on <instance>-mcp, and the
+catalog maintenance credential (compaction and snapshot expiration stay on).
+BASIN_SQL_TOKEN rule: HAPSU_SQL_TOKEN if it is set, otherwise the data token (as hapsu init).
+
+The token's permissions are checked first; if they fail, nothing is changed. Cloudflare refuses
+a token the catalog does not accept (HTTP 422), and that sink is left unchanged. Every write is
+a replace, so running the command again is always safe. Records sent while the stored token
+was dead are held by Pipelines and delivered once the sinks have a valid token.
+
+At the end it checks that the catalog credential is valid, that both pipelines are running and
+not outdated, and that one uncached R2 SQL query succeeds with the BASIN_SQL_TOKEN value.
+The SQL check ran directly against R2 SQL with the token written to BASIN_SQL_TOKEN, not through the MCP Worker.
+To confirm the MCP Worker, run one query from a connected agent (for example, ask it to call get_status).
+Then it prints: Revoke the old token now.
+
+Options:
+  --name <instance>        Instance to change (hapsu-<label>; required without a terminal).
+  --json                   Print one JSON object on stdout ({ok, instance, updated, verified}).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
 Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or `hapsu auth login`); see `hapsu init --help`.
