@@ -148,19 +148,6 @@ function expectedToolSummary(description: string): string {
   }
   if (colonAt > 0 && lead.length - colonAt > 40) lead = `${lead.slice(0, colonAt).trim()}.`;
   else if (lead.length > 140 && semiAt >= 40) lead = `${lead.slice(0, semiAt).trim()}.`;
-  if (lead.length > 140) {
-    let stripped = "";
-    let p = 0;
-    for (const ch of lead) {
-      if (ch === "(") p++;
-      else if (ch === ")" && p > 0) p--;
-      else if (p === 0) stripped += ch;
-    }
-    lead = stripped
-      .replace(/\s{2,}/g, " ")
-      .replace(/\s+([,.;:])/g, "$1")
-      .trim();
-  }
   return lead;
 }
 
@@ -397,6 +384,14 @@ describe("renderToolsPage", () => {
     expect(
       summarizeToolDescription("Checks status: one, two, three, four, five, six, seven."),
     ).toBe("Checks status.");
+    const longWithParens =
+      "Lists the event names that occurred in the last N days (default 30) with their event_kind, an approximate deduplicated count (approx_distinct(event_id)) and first/last occurred_at, most frequent first.";
+    expect(summarizeToolDescription(longWithParens)).toBe(longWithParens);
+    const longWithSemiAndParens =
+      "Computes an ordered funnel with optional identity_edges merging (default true), over person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')); trailing clause that should be cut at the semicolon.";
+    expect(summarizeToolDescription(longWithSemiAndParens)).toBe(
+      "Computes an ordered funnel with optional identity_edges merging (default true), over person kinds only (distinct_id_kind IN ('user', 'anonymous', 'unknown')).",
+    );
     expect(formatToolDescription("One. Two. Three.")).toEqual(["One.", "", "- Two.", "- Three."]);
   });
 
@@ -454,7 +449,8 @@ describe("renderToolsPage", () => {
       const reqCell = req.length > 0 ? req.map((r) => `\`${r}\``).join(", ") : "—";
       const viewCell = tool.ui?.view ? `\`${tool.ui.view}\`` : "—";
 
-      // Finding 2 & 4: compare decoded overview cells directly to raw source values by equality.
+      // Finding 2 & 4: compare decoded overview cells directly to raw source values by equality,
+      // and verify every summary is a contiguous opening slice of the registry description.
       const ov = (overviewRows[idx] ?? []).map(decodeMdCell);
       expect(ov, `${tool.name} overview row`).toEqual([
         `[\`${tool.name}\`](/hapsu/reference/mcp-tools/#${tool.name})`,
@@ -463,6 +459,32 @@ describe("renderToolsPage", () => {
         ttl,
         viewCell,
       ]);
+
+      const rawDesc = tool.description.replace(/\s+/g, " ").trim();
+      const summary = ov[1] ?? "";
+      expect(summary.length, `${tool.name} summary non-empty`).toBeGreaterThan(0);
+      const stem = summary.endsWith(".") ? summary.slice(0, -1) : summary;
+      const startAt = rawDesc.indexOf(stem);
+      expect(
+        startAt,
+        `${tool.name} summary must be a contiguous slice of description`,
+      ).toBeGreaterThanOrEqual(0);
+      const leadInPrefix = rawDesc.slice(0, startAt);
+      expect(
+        leadInPrefix === "" || /^(?:start here|note|important)[.!]\s+$/i.test(leadInPrefix),
+        `${tool.name} summary must start at description opening or after lead-in cue`,
+      ).toBe(true);
+      if (summary.endsWith(".")) {
+        const afterStem = rawDesc.slice(startAt + stem.length);
+        expect(
+          afterStem.startsWith(".") || afterStem.startsWith(": ") || afterStem.startsWith("; "),
+          `${tool.name} summary must end at a source sentence, colon, or semicolon boundary`,
+        ).toBe(true);
+      } else {
+        expect(rawDesc.startsWith(summary, startAt), `${tool.name} summary verbatim match`).toBe(
+          true,
+        );
+      }
 
       const section = sectionOf(committed, `## ${tool.name}`);
       const flatProps = flattenSchema(schema);
