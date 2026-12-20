@@ -54,24 +54,46 @@ export function validateSubdomainName(raw: string): string | undefined {
  * Prints the redactor-safe `:account` URL unwrapped via `ui.link()`, then launches the
  * account-targeted `browserUrl` via `openBrowser()` (never printing the raw account ID).
  */
+/**
+ * The Wrangler version in `wrangler --version` output. npx can mix npm warnings into it on a cold
+ * cache (stdout and stderr are one stream), so only a line that is the version itself counts.
+ */
+export function wranglerVersion(output: string): string | undefined {
+  for (const line of output.split("\n")) {
+    const m = /^(?:[^\w\s]*\s*wrangler\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/i.exec(
+      line.trim(),
+    );
+    if (m) return m[1];
+  }
+  return undefined;
+}
+
 export async function launchDashboardUrl(options: {
   readonly ui: WizardUi;
   readonly openBrowser: (url: string) => Promise<boolean>;
   readonly displayUrl: string;
   readonly browserUrl: string;
   readonly accountName?: string;
+  /** The URL is already on screen (under a blocker note), so it is not printed again. */
+  readonly linkShown?: boolean;
 }): Promise<boolean> {
-  const { ui, openBrowser, displayUrl, browserUrl, accountName } = options;
+  const { ui, openBrowser, displayUrl, browserUrl, accountName, linkShown } = options;
   const acctNote = accountName ? ` for "${accountName}"` : "";
-  ui.link(displayUrl);
+  if (!linkShown) ui.link(displayUrl);
   const opened = await openBrowser(browserUrl);
   if (opened) {
-    ui.info(`Opened in your browser${acctNote}.`);
+    ui.info(`Opened ${linkShown ? "the link above " : ""}in your browser${acctNote}.`);
   } else {
-    ui.warn(`Could not launch a browser automatically — open the URL above manually${acctNote}.`);
+    ui.warn(
+      `Could not launch a browser automatically — open the ${linkShown ? "link" : "URL"} above manually${acctNote}.`,
+    );
   }
   return opened;
 }
+
+/** Hint line for the Workers Paid and R2 waits: Cloudflare takes a while after the click. */
+const CLOUDFLARE_WAIT_HINT =
+  "Cloudflare can take a minute or more after you click · checking every 4s · Enter: check now · m: menu · Ctrl+C: stop";
 
 export function renderBlockerNote(ui: WizardUi, blocker: Blocker, stepPrefix?: string): void {
   const heading = stepPrefix ? `${stepPrefix} ${blocker.title}` : blocker.title;
@@ -170,6 +192,7 @@ export async function registerSubdomainInline(
           openBrowser,
           displayUrl: blocker.displayUrl,
           browserUrl: blocker.browserUrl,
+          linkShown: true,
           ...(accountName ? { accountName } : {}),
         });
       }
@@ -391,7 +414,7 @@ export async function runAccountPreflightWithRepair(
       const res = await wr.run(["--version"], { timeoutMs: 60_000 });
       const ok = res.code === 0;
       if (ok) wranglerWarmed = true;
-      const detail = ok ? (res.output.trim().split("\n")[0] ?? "ok") : tail(res.output, 4);
+      const detail = ok ? wranglerVersion(res.output) : tail(res.output, 4);
       checks.push({
         name: "Wrangler CLI ready",
         ok,
@@ -500,6 +523,7 @@ export async function runAccountPreflightWithRepair(
           openBrowser,
           displayUrl: blocker.displayUrl,
           browserUrl: blocker.browserUrl,
+          linkShown: true,
         });
         await ui.confirm({ message: "Ready to re-check?", initialValue: true });
       }
@@ -577,15 +601,15 @@ export async function runAccountPreflightWithRepair(
         };
       }
       if (act === "edit") {
+        // The blocker note above already printed this token's edit link.
         const editLinks = tokenEditLinks(deployScope, accountId);
-        if (isSshSession(env)) {
-          ui.link(editLinks.displayUrl);
-        } else {
+        if (!isSshSession(env)) {
           await launchDashboardUrl({
             ui,
             openBrowser,
             displayUrl: editLinks.displayUrl,
             browserUrl: editLinks.browserUrl,
+            linkShown: true,
             ...(accountName ? { accountName } : {}),
           });
         }
@@ -708,12 +732,16 @@ export async function runAccountPreflightWithRepair(
             openBrowser,
             displayUrl: blocker.displayUrl,
             browserUrl: blocker.browserUrl,
+            linkShown: true,
             ...(accountName ? { accountName } : {}),
           });
         }
         let tokenFault = false;
         const waited = await ui.waitForCondition({
-          message: "Waiting for Workers Paid subscription...",
+          message: containersNeedPaid
+            ? "Waiting for Cloudflare Containers to accept Workers Paid..."
+            : "Waiting for Workers Paid subscription...",
+          hintLine: CLOUDFLARE_WAIT_HINT,
           resolvedMessage: () =>
             tokenFault ? "Containers now reports a token problem" : "Workers Paid plan detected",
           probe: async (signal) => {
@@ -792,11 +820,13 @@ export async function runAccountPreflightWithRepair(
             openBrowser,
             displayUrl: blocker.displayUrl,
             browserUrl: blocker.browserUrl,
+            linkShown: true,
             ...(accountName ? { accountName } : {}),
           });
         }
         const waited = await ui.waitForCondition({
           message: "Waiting for R2 Object Storage activation...",
+          hintLine: CLOUDFLARE_WAIT_HINT,
           resolvedMessage: () => "R2 Object Storage enabled",
           probe: async (signal) => {
             const p = await probeSinglePath(
@@ -1151,12 +1181,14 @@ export async function remediateStepFailure(
           openBrowser,
           displayUrl: blocker.displayUrl,
           browserUrl: blocker.browserUrl,
+          linkShown: true,
           ...(session.accountName ? { accountName: session.accountName } : {}),
         });
       }
       if (blocker.pollable && blocker.code === "r2_not_enabled") {
         const waited = await ui.waitForCondition({
           message: "Waiting for R2 Object Storage activation...",
+          hintLine: CLOUDFLARE_WAIT_HINT,
           resolvedMessage: () => "R2 Object Storage enabled",
           ...(options.onSpinner ? { onSpinner: options.onSpinner } : {}),
           ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),
@@ -1201,6 +1233,7 @@ export async function remediateStepFailure(
         if (probeFirst.status === "not_detected") {
           const waited = await ui.waitForCondition({
             message: "Waiting for Workers Paid subscription...",
+            hintLine: CLOUDFLARE_WAIT_HINT,
             resolvedMessage: () => "Workers Paid plan detected",
             ...(options.onSpinner ? { onSpinner: options.onSpinner } : {}),
             ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),

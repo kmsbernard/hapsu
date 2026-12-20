@@ -258,7 +258,7 @@ describe("D8 browser-guided token creation in cf init", () => {
     // The end screen repeats the evaluation-only warning, which scrolled off during the deploy.
     expect(res.stdout).toContain(
       "Note: --single-token (evaluation only): your deploy token is stored in the sinks and Workers.\n" +
-        "  Rotation runbook: https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/\n\nCredentials:\n",
+        "  Rotation runbook: https://kmsbernard.github.io/hapsu/operate/upgrades-and-rotation/\n\nSave this secret now:\n",
     );
     expect(fake.workers.size).toBe(3);
   });

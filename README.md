@@ -73,7 +73,7 @@ npm install -g @hapsu/cli
 hapsu init
 ```
 
-`hapsu init` sends verification events (`hapsu_init_check` and `$identify`) and prints your **Ingest URL**, **MCP URL**, the next steps (`hapsu snippets --name <instance>` prints ready-to-paste SDK/client snippets), then your **Write key** and one-time **MCP token**. To remove every provisioned Cloudflare resource cleanly when you are done testing, run `npx @hapsu/cli teardown --name <instance>` (or `hapsu teardown --name <instance>`).
+`hapsu init` sends verification events (`hapsu_init_check` and `$identify`) and prints your **Ingest URL**, **MCP URL** and **Write key** (not a secret; shown again any time by `hapsu keys list`), the next steps (`hapsu snippets --name <instance>` prints ready-to-paste SDK/client snippets), then last the one-time **MCP token**, the one secret to save. To remove every provisioned Cloudflare resource cleanly when you are done testing, run `npx @hapsu/cli teardown --name <instance>` (or `hapsu teardown --name <instance>`).
 
 <details>
 <summary>Non-interactive / CI setup (using environment variables)</summary>
@@ -204,13 +204,13 @@ Four Cloudflare managed services run continuously, plus one private `hapsu-jobs`
 
 ## Trade-offs & Cost Expectations
 
-Hapsu stays lean and serverless by making a few explicit trade-offs:
+Hapsu stays lean and serverless with five explicit trade-offs:
 
-- **~2-minute ingestion lag.** Basin Pipelines rolls files every 60 seconds plus commit propagation, so sub-second real-time analytics is not supported.
-- **At-least-once delivery.** Unique-user metrics (DAU, funnels, retention) stay accurate; use `COUNT(DISTINCT event_id)` for event counts and deduplicate per `(project_id, event_id)` before summing revenue.
+- **~2-minute ingestion lag.** Basin Pipelines rolls files every 60 seconds plus commit propagation; sub-second real-time analytics is not supported.
+- **At-least-once delivery.** Unique-user metrics stay accurate; use `COUNT(DISTINCT event_id)` for event counts and deduplicate per `(project_id, event_id)` before summing revenue.
 - **One canonical event schema across SDKs.** Events from Segment, PostHog, Mixpanel, and RevenueCat land in the same two tables, keyed by `distinct_id` (see [Query rules](./docs/guides/sql-guide.md#mandatory-query-rules)).
-- **Cloudflare-native.** Built specifically on Workers, Durable Objects, Workflows, Containers, and Basin; it does not run on other clouds or on-premises.
-- **Pay-as-you-go with no Cloudflare platform spending cap.** Hapsu caps ingest per write key (default 100 GB/day = `$10/day` worst case at Pipelines' `$0.10/GB` combined sink + SQL transform rate) and per query (default 200 GB ≈ `$0.50` worst case). The partial modeled monthly cost at the six-month midpoint (including Pipelines SQL transform — Cloudflare's Pipelines pricing page states "Any query currently counts as a transform", `$0.04/GB` after 50 GB/month — and Cloudflare's 2027 `$0.0185/GB-month` R2 storage rate, excluding automatic R2 Data Catalog compaction and GDPR rewrites) is **$5.52/month** at 10M events, **$8.23–$19.30/month** at 50M events, and **$19.21–$43.86/month** at 100M events. Those figures apply Cloudflare list prices to measured event sizes and Parquet compression from benchmark validation; a 1-week live test stayed within Cloudflare's free allowances (`$0` billed), so no invoice confirms the modeled amounts (including the transform line). See [Costs & Quotas](./docs/guides/costs-and-quotas.md) for the full breakdown and automatic compaction pricing.
+- **Cloudflare-native.** Runs on Workers, Durable Objects, Workflows, Containers, and Basin; it does not run on other clouds or on-premises.
+- **Pay-as-you-go with no Cloudflare spending cap.** Hapsu caps ingest per write key (default `100 GB/day`, `$10/day` worst case) and scan bytes per query (default `200 GB`, `~$0.50` worst case). The modeled monthly cost at the six-month midpoint (unconfirmed by invoice; excluding catalog compaction and GDPR rewrites) is **$5.52/month** at 10M events, **$8.23–$19.30/month** at 50M events, and **$19.21–$43.86/month** at 100M events — see [Costs & Quotas](./docs/guides/costs-and-quotas.md) for unit prices and assumptions.
 
 ---
 

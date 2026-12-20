@@ -1143,7 +1143,7 @@ describe("cf init resume", () => {
         const keys = fake.writeKeysText(N.worker.ingest) as string;
         const key = Object.keys(JSON.parse(keys))[0] as string;
         expect(out.stdout).toContain(
-          json ? `"interrupted": true` : "Interrupted after deploy. Save these credentials",
+          json ? `"interrupted": true` : "Interrupted after deploy.\n  Write key   ",
         );
         expect(out.stdout).toContain(json ? `"write_key": "${key}"` : `Write key   ${key}`);
         expect(out.stdout).not.toMatch(/mcp_token": |MCP token {3}/);
