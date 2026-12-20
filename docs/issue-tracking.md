@@ -6,7 +6,7 @@
 
 - **Product requirements**: [hapsu-project-brief.md](./hapsu-project-brief.md) and [`docs/spec/`](./spec/)
 - **Protected instances**: kept in each operator's local configuration ([operations guide](./guides/operations.md#6-tearing-down-an-instance))
-- **v0 source checklist**: [release-runbook.md](./release-runbook.md#5-production-release-procedure-m3)
+- **Supported sources**: [supported SDK versions](./guides/sdks.md#1-supported-sdk-versions)
 
 ## Agent-first issue model
 
