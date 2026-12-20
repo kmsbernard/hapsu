@@ -40,3 +40,5 @@ Hapsu stays lean and serverless with five explicit trade-offs:
 - **One canonical event schema across SDKs.** Events from Segment, PostHog, Mixpanel, and RevenueCat land in the same two tables, keyed by `distinct_id` (see [Query rules](./sql-guide.md#mandatory-query-rules)).
 - **Cloudflare-native.** Runs on Workers, Durable Objects, Workflows, Containers, and Basin; it does not run on other clouds or on-premises.
 - **Pay-as-you-go with no Cloudflare spending cap.** Hapsu caps ingest per write key (default `100 GB/day`, `$10/day` worst case) and scan bytes per query (default `200 GB`, `~$0.50` worst case). The modeled monthly cost at the six-month midpoint (unconfirmed by invoice; excluding catalog compaction and GDPR rewrites) is **$5.52/month** at 10M events, **$8.23–$19.30/month** at 50M events, and **$19.21–$43.86/month** at 100M events — see [Costs & Quotas](./costs-and-quotas.md) for unit prices and assumptions.
+
+**Not included:** standalone web dashboards, feature flags, session replay, surveys, CDP routing, historical imports from sources other than PostHog and Mixpanel, group analytics, and multi-tenant security isolation between projects.

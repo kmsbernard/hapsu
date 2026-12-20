@@ -63,7 +63,7 @@ Three separate Workers with isolated credentials share two Apache Iceberg v2 tab
 - **~2-minute ingestion lag:** Basin Pipelines rolls files every 60 seconds, so new events appear after about 2 minutes.
 - **Cloudflare only:** runs on Cloudflare Workers, Durable Objects, Pipelines, R2, Workflows, and Containers, not other clouds or on-premises.
 - **No dashboard:** charts, funnels, and user timelines render in the chat through [MCP Apps](https://kmsbernard.github.io/hapsu/analyze/visualizations/) instead of a web UI.
-- **Cost** — modeled monthly cost starts at $5.52 for 10M events. See [Costs & quotas](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/) for assumptions and usage limits.
+- **Cost:** modeled monthly cost starts at $5.52 for 10M events. See [Costs & quotas](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/) for assumptions and usage limits.
 
 ## More
 
