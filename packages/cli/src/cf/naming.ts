@@ -97,7 +97,12 @@ export function assertTeardownAllowed(name: string, context: ProtectionContext):
  */
 export function assertInstanceOperationAllowed(
   name: string,
-  operation: "init" | "upgrade" | "attach Custom Domains to" | "enable Cloudflare Access on",
+  operation:
+    | "init"
+    | "upgrade"
+    | "attach Custom Domains to"
+    | "enable Cloudflare Access on"
+    | "rotate the data token of",
   context: ProtectionContext,
 ): string {
   const decision = teardownNameDecision(name, context);
