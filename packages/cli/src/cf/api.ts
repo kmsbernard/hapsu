@@ -582,7 +582,7 @@ export class CloudflareApi {
       `/pipelines/v1/pipelines/${id}`,
     );
     return {
-      status: typeof r?.status === "string" ? r.status : null,
+      status: typeof r?.status === "string" ? r.status.trim() || null : null,
       failureReason: typeof r?.failure_reason === "string" ? r.failure_reason : null,
     };
   }

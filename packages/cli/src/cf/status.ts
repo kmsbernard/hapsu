@@ -3,7 +3,7 @@
 import type { ImportSource } from "../import/scope.ts";
 import { formatWorkflowProgress, importSourceOfRun } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
-import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts";
+import { describeNetworkError, fetchWithRetry, type RetryDeps, redactSecrets } from "../net.ts";
 import { table } from "../text.ts";
 import { CloudflareApi, isWorkflowNonTerminal, type WorkflowInstanceSummary } from "./api.ts";
 import type { AuthSourceKind } from "./auth-resolver.ts";
@@ -322,6 +322,13 @@ export async function runStatus(
   rows.push(["catalog", n.bucket, catalogState]);
   const pipelineStates = new Map(await pipelineStatesPromise);
   const pipelineProblems: string[] = [];
+  const knownSecrets = [
+    o.tokens.deploy,
+    o.tokens.data,
+    o.tokens.sql,
+    o.tokens.analytics,
+    o.accountId,
+  ];
   for (const t of TABLES) {
     rows.push(["stream", n.stream[t], yes(s.streams[t] !== undefined)]);
     rows.push(["sink", n.sink[t], yes(s.sinks[t] !== undefined)]);
@@ -332,7 +339,12 @@ export async function runStatus(
       pipelineState = "yes (status unknown: could not read it)";
       pipelineProblems.push(`pipeline ${n.pipeline[t]} status unknown`);
     } else if (ps && run === "failed") {
-      const reason = ps.failureReason ?? "no reason given";
+      // Cloudflare's text is shown as-is, so scrub secrets, flatten it to one line, then cap it.
+      const reason =
+        redactSecrets(ps.failureReason ?? "", knownSecrets)
+          .replace(/\p{Cc}+/gu, " ")
+          .trim()
+          .slice(0, 512) || "no reason given";
       pipelineState = `yes (FAILED: ${reason})`;
       pipelineProblems.push(`pipeline ${n.pipeline[t]} failed: ${reason}`);
     } else if (ps && run !== "running") {
