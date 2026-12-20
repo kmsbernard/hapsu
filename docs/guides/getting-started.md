@@ -148,7 +148,7 @@ Your agent calls `get_status` and `list_events`, returning `hapsu_init_check` pl
 
 ### See charts, funnels, and timelines in the chat
 
-Hapsu has no standalone dashboard. Instead, in an **MCP Apps-capable client** ([MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)), four tools render interactive views directly in the chat (see [Charts in the chat](../../README.md#visualizations-without-a-dashboard)):
+Hapsu has no standalone dashboard. Instead, in an **MCP Apps-capable client** ([MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)), four tools render interactive views directly in the chat (see [Charts in the chat](./visualizations.md)):
 
 - **Time series (`metric_timeseries`):** *"Chart daily event volume for the last 7 days, broken down by event name."*
 - **User timeline (`get_user_timeline`):** *"Show the event timeline for `user-1`."*
