@@ -291,7 +291,7 @@ Measured behavior for an in-place swap (`PATCH` the sink with the new token, the
 - **No resource recreation:** the sink `version` increments, and each pipeline keeps its ID and stays `running` (`"outdated": false`) while the old token is valid.
 - **No loss or duplication during the swap:** events sent during a swap were delivered exactly once.
 - **Revoking the old token afterwards:** revoking the old token after the swap had no effect on ingest, pipelines, MCP SQL, the catalog credential, or a jobs TTL dry run.
-- **Invalid-token validation:** Update Sink (`PATCH .../pipelines/v1/sinks/<sink-id>`) rejects an invalid or revoked token with HTTP `422`, code `1012`, and leaves the sink unchanged.
+- **Revoked-token validation:** Update Sink (`PATCH .../pipelines/v1/sinks/<sink-id>`) rejected the revoked token with HTTP `422`, code `1012`, and left the sink unchanged.
 
 > [!WARNING]
 > Keep the old token active until step 8. Although Pipelines held and later delivered records during a measured 5.5-minute invalid-token outage, how long Pipelines holds records for a failed sink was not measured — records arriving during a longer outage may be lost.
@@ -321,7 +321,7 @@ Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloud
    npx wrangler basin pipelines sinks get <prefix>_identity_edges_sink
    npx wrangler basin pipelines get <prefix>_identity_edges_pipeline
    ```
-5. **Update `events` sink and roll its pipeline** (each `PATCH` increments `version` and requires `update_tables`; Update Sink rejects an invalid token with HTTP `422`, code `1012`, leaving the sink unchanged; both requests must succeed — check the API results before revoking the old token):
+5. **Update `events` sink and roll its pipeline** (each successful `PATCH` increments `version` and requires `update_tables`; Update Sink rejected the revoked token with HTTP `422`, code `1012`, leaving the sink unchanged; check that both requests succeed before revoking the old token):
    ```bash
    curl --fail-with-body -X PATCH "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/sinks/<events-sink-id>" \
      -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
@@ -329,7 +329,7 @@ Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloud
    curl --fail-with-body -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/pipelines/<events-pipeline-id>/update_tables" \
      -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
    # Verify both responses: "success": true, incremented "version", "outdated": false.
-   # A healthy pipeline stays "status": "running"; a failed pipeline returns to "running" within about a minute.
+   # A failed pipeline may still show "failed" in the update response. Check both pipelines again in step 7.
    ```
 6. **Repeat step 5 for `identity_edges`.**
 7. **Check pipeline status:** inspect both pipelines in the Cloudflare dashboard or via `GET .../pipelines/v1/pipelines/<pipeline-id>` and confirm `"outdated": false` and `"status": "running"`.
@@ -344,14 +344,12 @@ Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloud
    # Expected: "result": {"status": "valid"}
    ```
 
-#### Recovery when the current token is already revoked or invalid
+#### Recovery after early revocation
 
-If the token in use is already revoked or invalid before you start:
+If the current token has already been revoked, run steps 1–6 with a valid replacement, then verify in steps 7 and 9. Skip step 8. (`PATCH` and `update_tables` succeeded even while the pipelines were `failed`.)
 
-- Ingest still answers `200`.
-- Within about a minute, the pipelines show `status: failed` with a `failure_reason` (visible in the Cloudflare dashboard or via `GET .../pipelines/v1/pipelines/<pipeline-id>`), and nothing lands. (MCP `run_sql` also returns an auth error when `BASIN_SQL_TOKEN` uses the revoked token.)
-- Run steps 1–6 above with a valid replacement token (then check status and verify in steps 7 and 9; skip step 8). `PATCH` and `update_tables` succeed even while the pipelines are `failed`.
-- Within about a minute after the swap, the pipelines return to `status: running` and the held records are delivered.
+- Ingest continued to answer `200`, but no records landed during the outage. Both pipelines reported `status: failed` with a `failure_reason`. We saw this on `identity_edges` within about a minute. Check each pipeline in the Cloudflare dashboard or with `GET .../pipelines/v1/pipelines/<pipeline-id>`. MCP `run_sql` returned an auth error because `BASIN_SQL_TOKEN` used the revoked token.
+- In this run, both pipelines returned to `status: running` within about a minute after the swap. All records held during the 5.5-minute outage were visible within about 3 minutes and 15 seconds after the swap.
 - This recovery behavior was measured for a 5.5-minute outage only; how long Pipelines holds records for a failed sink was not measured.
 
 #### Measurement limits
