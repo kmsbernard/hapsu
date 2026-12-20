@@ -11,15 +11,13 @@
 
 Hapsu receives events from Segment, PostHog, and Mixpanel SDKs — plus RevenueCat webhooks — on Cloudflare Workers and stores them in Apache Iceberg tables on Cloudflare R2 (Basin). AI agents query those tables over Remote MCP backed by Basin SQL from Claude Code, Cursor, or any MCP client. There is no standalone dashboard: in [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) clients, Hapsu draws [interactive charts, funnels, and user timelines](https://kmsbernard.github.io/hapsu/analyze/visualizations/) right in the chat.
 
-<!-- Demo screenshot placeholder (assets/demo/hapsu-mcp-demo.png):
 <p align="center">
-  <img src="./assets/demo/hapsu-mcp-demo.png" alt="Querying Hapsu from Claude Desktop with interactive MCP Apps charts" width="800">
+  <img src="./assets/demo/hapsu-mcp-demo.png" alt="Asking Hapsu a question in the Codex app and getting an interactive MCP Apps line chart" width="800">
 </p>
--->
 
 ## Features
 
-- **Charts in the chat.** Four [MCP Apps](https://kmsbernard.github.io/hapsu/analyze/visualizations/) views show time series, funnels, timelines, and custom SQL charts. Verified in Claude Desktop and `claude.ai`. Clients without MCP Apps get JSON.
+- **Charts in the chat.** Four [MCP Apps](https://kmsbernard.github.io/hapsu/analyze/visualizations/) views show time series, funnels, timelines, and custom SQL charts. Verified in Claude Desktop, `claude.ai`, and the Codex app. Clients without MCP Apps get JSON.
 - **Zero always-on servers.** Deploys on Cloudflare Workers, Pipelines, R2, Workflows, and Containers — no Kafka, ClickHouse, or Postgres to run.
 - **Drop-in SDK compatibility.** Point existing Segment, PostHog, or Mixpanel SDKs — and RevenueCat webhooks — at your ingest URL without rewriting calls.
 - **Open Iceberg tables, $0 egress.** Events and identity links live as Apache Iceberg v2 Parquet files in R2, readable by [DuckDB](https://kmsbernard.github.io/hapsu/analyze/cost-and-duckdb/) or any Iceberg engine.
@@ -35,7 +33,7 @@ npx @hapsu/cli init
 ```
 
 - **[Connect an SDK](https://kmsbernard.github.io/hapsu/send/sdks/)** using your ingest URL and write key. For [RevenueCat](https://kmsbernard.github.io/hapsu/send/revenuecat/), use the webhook URL and Authorization header from `hapsu webhook add revenuecat`.
-- **[Connect your agent](https://kmsbernard.github.io/hapsu/start/connect-agent/)** with the MCP URL and bearer token in Claude Code, Cursor, or `claude.ai`. For Claude Desktop's custom connector, set up Cloudflare Access Managed OAuth on a custom domain.
+- **[Connect your agent](https://kmsbernard.github.io/hapsu/start/connect-agent/)** with the MCP URL and bearer token in Claude Code, Cursor, Codex, or `claude.ai`. For Claude Desktop's custom connector, set up Cloudflare Access Managed OAuth on a custom domain.
 
 ## Works with
 
