@@ -13,6 +13,7 @@
 
 import { BasinSqlClient } from "@hapsu/mcp/src/sql/basin.ts";
 import { EXIT_FAILED, EXIT_OK, type Io, Redactor } from "../io.ts";
+import { redactSecrets } from "../net.ts";
 import { CloudflareApi } from "./api.ts";
 import { type Check, checkDataToken, checkSqlToken, type Tokens } from "./context.ts";
 import { poll } from "./deploy.ts";
@@ -42,6 +43,13 @@ export interface DataTokenOptions {
   readonly json: boolean;
 }
 
+/** Upstream text, as status shows it: secrets and bearer values scrubbed, one line, capped. */
+const upstream = (text: string, secrets: readonly string[]) =>
+  redactSecrets(text, secrets)
+    .replace(/\p{Cc}+/gu, " ")
+    .trim()
+    .slice(0, 512);
+
 /** A failed write: `refused` is a definite answer from Cloudflare, otherwise it is unconfirmed. */
 const writeError = (refused: boolean, message: string) =>
   Object.assign(new Error(message), { refused });
@@ -61,23 +69,27 @@ export async function runDataTokenRotate(o: DataTokenOptions, rawIo: Io): Promis
   const updated: string[] = [];
   const acknowledged: string[] = [];
   let pending: string[] = [];
+  /** The step whose answer was lost or ambiguous: it may have been applied. */
+  let unconfirmed: string | null = null;
   const fail = (message: string, advice = "Running the command again is safe."): number => {
-    const text = redactor.scrub(message);
+    const text = redactSecrets(redactor.scrub(message));
+    const outstanding = unconfirmed ? pending.slice(1) : pending;
     if (o.json)
       rawIo.stdout(
-        `${JSON.stringify({ ok: false, instance: names.instance, updated, acknowledged, pending, error: text }, null, 2)}\n`,
+        `${JSON.stringify({ ok: false, instance: names.instance, updated, acknowledged, unconfirmed, pending, error: text }, null, 2)}\n`,
       );
     io.stderr(
       `hapsu data-token rotate failed: ${text}\n` +
         (acknowledged.length > 0 ? `Acknowledged: ${acknowledged.join(", ")}.\n` : "") +
-        (pending.length > 0 ? `Not done: ${pending.join(", ")}.\n` : "") +
+        (unconfirmed ? `Unconfirmed (it may have been applied): ${unconfirmed}.\n` : "") +
+        (outstanding.length > 0 ? `Not done: ${outstanding.join(", ")}.\n` : "") +
         `${advice} Do not revoke the old token yet.\n`,
     );
     return EXIT_FAILED;
   };
   const retry = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
   const api = new CloudflareApi(tokens.deploy, accountId, rawIo.fetch, retry);
-  const extraSecrets = [tokens.data, tokens.sql];
+  const extraSecrets = [tokens.deploy, tokens.data, tokens.sql, accountId];
 
   /** Sends one write; returns only on `success: true` with a result `accept` agrees with. */
   const write = async (
@@ -91,14 +103,24 @@ export async function runDataTokenRotate(o: DataTokenOptions, rawIo: Io): Promis
     try {
       res = await api.raw(method, path, body, { extraSecrets });
     } catch (err) {
-      throw writeError(false, `${what}: ${(err as Error).message}`);
+      const reason = upstream((err as Error).message, extraSecrets);
+      throw writeError(
+        false,
+        `${what} was not confirmed (no answer: ${reason}); its outcome is unknown`,
+      );
     }
     const env = res.body;
-    const why = (env?.errors ?? []).map((e) => `${e.code}: ${e.message}`).join("; ");
+    const errors = Array.isArray(env?.errors) ? env.errors : null;
+    const why = upstream(
+      (errors ?? []).map((e) => `${e?.code}: ${e?.message}`).join("; "),
+      extraSecrets,
+    );
     const answer = `HTTP ${res.status}${why ? `, ${why}` : ""}`;
     if (res.status >= 400 && res.status < 500)
       throw writeError(true, `Cloudflare refused ${what} (${answer})`);
-    if (res.status >= 300 || env?.success !== true || !accept(env.result))
+    // A success that also reports errors, or a malformed error list, is not a confirmation.
+    const clean = env?.errors === undefined || errors?.length === 0;
+    if (res.status >= 300 || env?.success !== true || !clean || !accept(env.result))
       throw writeError(
         false,
         `${what} was not confirmed (${env ? answer : `HTTP ${res.status} without a Cloudflare answer`}); its outcome is unknown`,
@@ -190,13 +212,18 @@ export async function runDataTokenRotate(o: DataTokenOptions, rawIo: Io): Promis
   for (const [label, done, method, path, body] of steps) {
     const sink = ids.find((x) => path === `/pipelines/v1/sinks/${x.sink}`);
     try {
-      // A sink write counts only when Cloudflare answers with that sink.
+      // A sink write counts only when Cloudflare answers with that sink: its ID, and no other
+      // name (by name alone only when the answer has no ID).
       await write(label, method, path, body, (r) => {
-        const x = r as { id?: string; name?: string } | null;
-        return !sink || x?.id === sink.sink || x?.name === names.sink[sink.table];
+        const x = r as { id?: unknown; name?: unknown } | null;
+        const named = x?.name === undefined || x.name === names.sink[sink?.table ?? "events"];
+        return (
+          !sink || (named && (x?.id === undefined ? x?.name !== undefined : x.id === sink.sink))
+        );
       });
     } catch (err) {
       const e = err as Error & { refused: boolean };
+      if (!e.refused) unconfirmed = label;
       const unchanged =
         e.refused && sink && /HTTP 422, 1012/.test(e.message) ? "; that sink was not changed" : "";
       return fail(
@@ -238,7 +265,7 @@ export async function runDataTokenRotate(o: DataTokenOptions, rawIo: Io): Promis
         if (p?.status !== "running" || p.outdated !== false)
           return {
             ok: false,
-            why: `${names.pipeline[table]} is ${p?.status ?? "without a status"}, outdated ${p?.outdated ?? "unknown"}${p?.failure_reason ? ` (${p.failure_reason})` : ""}`,
+            why: `${names.pipeline[table]} is ${p?.status ?? "without a status"}, outdated ${p?.outdated ?? "unknown"}${p?.failure_reason ? ` (${upstream(String(p.failure_reason), extraSecrets)})` : ""}`,
           };
       }
       return { ok: true, value: null };
@@ -254,7 +281,7 @@ export async function runDataTokenRotate(o: DataTokenOptions, rawIo: Io): Promis
     );
     if (!sql.ok)
       return fail(
-        `the R2 SQL check with the BASIN_SQL_TOKEN value failed (${sql.error.kind}): ${sql.error.message}`,
+        `the R2 SQL check with the BASIN_SQL_TOKEN value failed (${sql.error.kind}): ${upstream(sql.error.message, extraSecrets)}`,
         sql.error.kind === "auth"
           ? "Give that token Workers R2 SQL Read (or set HAPSU_SQL_TOKEN), then run the command again."
           : "Run the command again.",

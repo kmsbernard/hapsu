@@ -282,7 +282,9 @@ Use **only** when `HAPSU_SQL_TOKEN` was set separately at init. On a **shared-to
 1. Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloudflare-api-tokens)). On a shared-token instance, export it as `CLOUDFLARE_API_TOKEN`. Otherwise keep your deploy token there and export the new token as `HAPSU_DATA_TOKEN`.
    BASIN_SQL_TOKEN rule: `HAPSU_SQL_TOKEN` if it is set, otherwise the data token (as `hapsu init`).
    - The token that ends up in `BASIN_SQL_TOKEN` needs **Workers R2 SQL Read**.
-   - With `HAPSU_DATA_TOKEN` or `HAPSU_SQL_TOKEN` unset, the deploy token replaces any separate data or SQL token the instance had.
+   - If `HAPSU_DATA_TOKEN` is unset, the deploy token becomes the data token.
+   - If `HAPSU_SQL_TOKEN` is unset, the resolved data token overwrites `BASIN_SQL_TOKEN`, including a previously separate SQL secret.
+   - If both are unset, the deploy token is written everywhere.
    - Unlike the manual steps below, which leave a separate `BASIN_SQL_TOKEN` alone, the command always writes `BASIN_SQL_TOKEN`.
 2. Run `npx @hapsu/cli data-token rotate --name <instance>`.
    - **Initial checks:** it first checks the token: it is active and can list R2 buckets and the catalog (and the same for a separate `HAPSU_SQL_TOKEN`). If those initial checks fail, nothing is written. They do not prove every write permission.

@@ -214,6 +214,13 @@ describe("hapsu data-token rotate", () => {
       expect(r.stdout).toContain(ADVICE);
       expect(r.stdout).toContain("If those initial checks fail, nothing is written.");
       expect(r.stdout).not.toContain("get_status).");
+      const flat = r.stdout.replace(/\s+/g, " ");
+      for (const line of [
+        "If HAPSU_DATA_TOKEN is unset, the deploy token becomes the data token.",
+        "If HAPSU_SQL_TOKEN is unset, the resolved data token overwrites BASIN_SQL_TOKEN, including a previously separate SQL secret.",
+        "If both are unset, the deploy token is written everywhere.",
+      ])
+        expect(flat).toContain(line);
     });
   });
 
@@ -369,15 +376,83 @@ describe("hapsu data-token rotate", () => {
       ["success without a result", () => envelope(null)],
       ["another sink's result", () => envelope({ id: "f".repeat(32), name: "other_sink" })],
       ["a 503", () => envelope(null, 503)],
+      // The sink is identified by its ID; a conflicting name or a reported error is not a yes.
+      ["its name but another ID", () => envelope({ id: "f".repeat(32), name: N.sink.events })],
+      ["its ID but another name", (id: string) => envelope({ id, name: "other_sink" })],
+      [
+        "success and an error",
+        (id: string) =>
+          Response.json({
+            success: true,
+            result: { id, name: N.sink.events },
+            errors: [{ code: 1012, message: "rejected" }],
+          }),
+      ],
+      [
+        "success and a malformed error list",
+        (id: string) =>
+          Response.json({ success: true, result: { id, name: N.sink.events }, errors: "x" }),
+      ],
     ])("Update Sink answered with %s is unconfirmed", async (_case, answer) => {
       const fake = await singleTokenInstance();
-      fake.sinkPatch = () => answer();
+      fake.sinkPatch = (sink) => answer(fake.sinks.get(sink) ?? "");
       const r = await rotate(fake);
       expectFailed(r);
       expect(r.stderr).toContain(`Update Sink ${N.sink.events} was not confirmed`);
       expect(r.stderr).toContain("its outcome is unknown");
+      expect(r.stderr).toContain(
+        `Unconfirmed (it may have been applied): Update Sink ${N.sink.events}.`,
+      );
       expect(r.stderr).not.toContain("that sink was not changed");
-      expect(writes(fake).filter((c) => c.path.endsWith("/update_tables"))).toEqual([]);
+      // No roll and no later write: only the one PATCH (retried, for the 503).
+      expect(writes(fake).every((c) => c.method === "PATCH" && c.path.includes("/sinks/"))).toBe(
+        true,
+      );
+    });
+
+    it("a lost answer to Update Sink is unconfirmed, with the scrubbed reason", async () => {
+      const fake = await singleTokenInstance();
+      const fetch: typeof globalThis.fetch = async (input, init) => {
+        const req = new Request(input, init);
+        if (req.method === "PATCH") throw new TypeError(`socket hang up (${CF_ACCOUNT})`);
+        return fake.fetch(input, init);
+      };
+      const r = await rotate(fake, undefined, ["--json"], { fetch });
+      expectFailed(r);
+      expect(r.stderr).toMatch(
+        new RegExp(`Update Sink ${N.sink.events} was not confirmed \\(no answer: .*socket hang up`),
+      );
+      expect(r.stderr).toContain("its outcome is unknown");
+      expect(JSON.parse(r.stdout)).toMatchObject({
+        acknowledged: [],
+        unconfirmed: `Update Sink ${N.sink.events}`,
+      });
+      expect(r.stderr).toContain(`Not done: Update Pipeline Tables ${N.pipeline.events},`);
+    });
+
+    it("upstream text is scrubbed of bearer values the CLI does not know, and flattened", async () => {
+      const OLD = "Bearer old-upstream-secret-0123456789";
+      const fake = await singleTokenInstance();
+      fake.sinkPatch = () =>
+        Response.json(
+          { success: false, result: null, errors: [{ code: 1012, message: `bad\n${OLD}` }] },
+          { status: 422 },
+        );
+      const sink = await rotate(fake, undefined, ["--json"]);
+      expectFailed(sink);
+      const fake2 = await singleTokenInstance();
+      fake2.pipelineRead = () => ({
+        status: "failed",
+        outdated: false,
+        failure_reason: `x ${OLD}`,
+      });
+      const pipe = await rotate(fake2, undefined, ["--json"]);
+      expectFailed(pipe);
+      for (const r of [sink, pipe]) {
+        expect(r.stdout + r.stderr).not.toContain("old-upstream-secret");
+        expect(JSON.parse(r.stdout).error).toContain("Bearer <redacted>");
+      }
+      expect(JSON.parse(sink.stdout).error).toContain("1012: bad Bearer <redacted>");
     });
 
     it.each([

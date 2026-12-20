@@ -316,9 +316,11 @@ The new token is HAPSU_DATA_TOKEN, or the deploy token itself when HAPSU_DATA_TO
 Tables), HAPSU_CATALOG_TOKEN on <instance>-jobs, BASIN_SQL_TOKEN on <instance>-mcp, and the
 catalog maintenance credential (compaction 128 MB and snapshot expiration 1d, keep 5, stay on).
 BASIN_SQL_TOKEN rule: HAPSU_SQL_TOKEN if it is set, otherwise the data token (as hapsu init).
-So that token needs Workers R2 SQL Read too. With HAPSU_DATA_TOKEN or HAPSU_SQL_TOKEN unset, the
-deploy token replaces a separate data or SQL token the instance had; the manual steps in the
-operations guide leave a separate BASIN_SQL_TOKEN alone, this command always writes it.
+So that token needs Workers R2 SQL Read too. If HAPSU_DATA_TOKEN is unset, the deploy token
+becomes the data token. If HAPSU_SQL_TOKEN is unset, the resolved data token overwrites
+BASIN_SQL_TOKEN, including a previously separate SQL secret. If both are unset, the deploy token
+is written everywhere. The manual steps in the operations guide leave a separate BASIN_SQL_TOKEN
+alone; this command always writes it.
 
 First it checks the token (active, can list R2 buckets and the catalog; the same for a separate
 HAPSU_SQL_TOKEN). If those initial checks fail, nothing is written. They do not prove every
