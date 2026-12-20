@@ -6,7 +6,7 @@ Hapsu accepts events from existing **Segment**, **PostHog** (legacy and Capture 
 
 **Documentation:** [kmsbernard.github.io/hapsu](https://kmsbernard.github.io/hapsu/) · [Quick Start](https://kmsbernard.github.io/hapsu/start/quick-start/) · [CLI Reference](https://kmsbernard.github.io/hapsu/reference/cli/) · [`llms.txt`](https://kmsbernard.github.io/hapsu/llms.txt)
 
-> **No dashboard to host or maintain.** In MCP Apps-capable clients such as Claude Desktop and `claude.ai`, Hapsu draws interactive charts, funnels, and user timelines directly in the chat (`metric_timeseries`, `funnel`, `get_user_timeline`, `render_chart`).
+> **No dashboard to host or maintain.** In MCP Apps-capable clients such as Claude Desktop and `claude.ai`, Hapsu draws interactive charts, funnels, and user timelines directly in the chat (`metric_timeseries`, `funnel`, `get_user_timeline`, `render_chart`). All four views also rendered inline in the Codex app. In-view interactions were untested there.
 > Other MCP clients and `hapsu tool call` get the results as structured JSON text. [Try the example prompts](https://kmsbernard.github.io/hapsu/start/connect-agent/).
 
 ## Requirements

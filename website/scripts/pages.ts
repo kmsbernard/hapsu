@@ -79,7 +79,7 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
     slug: "start/connect-agent",
     title: "Connect your agent",
     description:
-      "Connect Claude Code, Cursor, or Claude Desktop to Hapsu, run a first query, and see charts in the chat.",
+      "Connect Claude Code, Cursor, Codex, or Claude Desktop to Hapsu, run a first query, and see charts in the chat.",
     source: GS,
     from: GS_AGENT,
     until: GS_MANUAL,
