@@ -200,24 +200,7 @@ Check:
 3. **Fresh Cloudflare account final check (M3 exit criteria, [M3 #107](https://github.com/kmsbernard/hapsu/issues/107))**:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
    - `npx @hapsu/cli@0.1.0-rc.10 init` (confirm public Docker Hub image pull without local Docker)
-   - Ingest from each v0 source, and verify it is visible:
-     <!-- hapsu:m3-sources:start -->
-     - Segment, React Native, iOS: `@segment/analytics-react-native` (pinned to 2.24.x)
-     - Segment, React Native, Android: `@segment/analytics-react-native` (pinned to 2.24.x)
-     - Segment, web: `analytics.js` (`@segment/analytics-next`)
-     - Segment, Python server: `segment-analytics-python`
-     - PostHog, React Native, iOS: `posthog-react-native` (pinned to 4.x)
-     - PostHog, React Native, Android: `posthog-react-native` (pinned to 4.x)
-     - PostHog, web: `posthog-js`
-     - PostHog, Python server: `posthog` (7.x, V0 mode)
-     - PostHog, Expo Go: out of v0
-     - Mixpanel, web: `mixpanel-browser` 2.87.0
-     - Mixpanel, Python server: `mixpanel` 5.6.0
-     - Mixpanel, React Native, iOS native: `mixpanel-react-native` 4.1.1 (`mixpanel-swift` 7.1.0)
-     - Mixpanel, React Native, Android native: `mixpanel-react-native` 4.1.1 (`mixpanel-android` 8.12.0)
-     - Mixpanel, React Native, pure-JS mode (Expo Go): `mixpanel-react-native` 4.1.1
-     - RevenueCat webhook: a signed delivery on `POST /webhooks/revenuecat` is stored
-     <!-- hapsu:m3-sources:end -->
+   - Ingest from each supported source ([supported SDK versions](./guides/sdks.md#1-supported-sdk-versions)), and verify it is visible
    - Query every Remote MCP tool (`hapsu tool list` shows them)
    - `npx @hapsu/cli@0.1.0-rc.10 upgrade --name <instance> --source package`
    - `npx @hapsu/cli@0.1.0-rc.10 teardown --name <instance>` (confirm 0 leftovers)
