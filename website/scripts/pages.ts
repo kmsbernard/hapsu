@@ -101,9 +101,7 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
     title: "How it works",
     description:
       "Hapsu's architecture, ingestion lag, delivery guarantees and the trade-offs it makes.",
-    source: "README.md",
-    from: "## Architecture",
-    until: "## Documentation",
+    source: "docs/guides/how-it-works.md",
   },
   {
     slug: "send/sdks",
@@ -181,9 +179,7 @@ export const SYNCED_PAGES: readonly SyncedPage[] = [
     title: "Charts in the chat",
     description:
       "The four MCP Apps views Hapsu draws in the conversation: time series, funnels, user timelines and custom charts.",
-    source: "README.md",
-    from: "## Visualizations Without a Dashboard",
-    until: "## 5-Minute Quickstart",
+    source: "docs/guides/visualizations.md",
   },
   {
     slug: "analyze/sql-guide",

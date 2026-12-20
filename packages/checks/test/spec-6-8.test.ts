@@ -112,7 +112,7 @@ describe("spec 6.8.cost monthly cost table", () => {
     }
   });
 
-  it("states the same totals in the headline, spec 6.7 row 3, project brief, README, costs guide, and home page", () => {
+  it("states the same totals in the headline, spec 6.7 row 3, project brief, costs guide, and home page, and the README starting figure", () => {
     const [t10, t50, t100] = totals;
     expect(t10 && t50 && t100).toBeTruthy();
     if (!t10 || !t50 || !t100) return;
@@ -127,10 +127,11 @@ describe("spec 6.8.cost monthly cost table", () => {
       `**${usdRange(t10, "–")}/month at 10M events/month, ${usdRange(t50, "–")}/month at 50M events/month, ${usdRange(t100, "–")}/month at 100M events/month**`,
     );
 
+    // README states only the starting (10M) figure; the Costs guide carries all three tiers.
+    expect(t10[0], "10M total is a single figure").toBe(t10[1]);
     const readme = read("README.md");
-    expect(readme).toContain(`**${usdRange(t10, "–")}/month** at 10M events`);
-    expect(readme).toContain(`**${usdRange(t50, "–")}/month** at 50M events`);
-    expect(readme).toContain(`**${usdRange(t100, "–")}/month** at 100M events`);
+    expect(readme).toContain(`modeled monthly cost starts at ${usdRange(t10, "–")} `);
+    expect(readme).toContain("](https://kmsbernard.github.io/hapsu/operate/costs-and-quotas/)");
 
     const guide = read("docs/guides/costs-and-quotas.md");
     expect(guide).toContain(`| 10M | **\`${usdRange(t10, " – ")} / mo\`** |`);
