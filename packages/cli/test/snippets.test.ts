@@ -135,12 +135,12 @@ describe("packages/cli/README.md", () => {
   it("shows the real queue-delete-user syntax", () => {
     expect(readme).not.toContain("--user-id");
     expect(readme).toContain(
-      "npx @hapsu/cli@next queue-delete-user add <user-id> --project <project-id> --name <instance>",
+      "npx @hapsu/cli queue-delete-user add <user-id> --project <project-id> --name <instance>",
     );
   });
 
   it("lists import posthog", () => {
-    expect(readme).toContain("npx @hapsu/cli@next import posthog");
+    expect(readme).toContain("npx @hapsu/cli import posthog");
   });
 
   it("names Mixpanel among the supported SDKs", () => {

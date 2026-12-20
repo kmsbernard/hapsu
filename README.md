@@ -22,7 +22,7 @@ Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** S
 -->
 
 > [!NOTE]
-> **Public Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is available on npm under the **`next`** dist-tag, with its matching versioned public `docker.io/kmsbernard/hapsu-jobs` container image on Docker Hub. Try Hapsu with `npx @hapsu/cli@next init` — no repository clone or local Docker required. See [5-Minute Quickstart](#5-minute-quickstart) for details.
+> [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is available on npm, with its matching versioned public `docker.io/kmsbernard/hapsu-jobs` container image on Docker Hub. Try Hapsu with `npx @hapsu/cli init` — no repository clone or local Docker required. See [5-Minute Quickstart](#5-minute-quickstart) for details.
 
 ---
 
@@ -58,25 +58,22 @@ See [example prompts](./docs/guides/getting-started.md#see-charts-funnels-and-ti
 
 **Prerequisites:** **Node.js `>= 22.12`** (Node 24 recommended) and a Cloudflare **Workers Paid** account ($5/mo, includes Pipelines & Containers) with **R2** enabled and a `workers.dev` subdomain. No repository clone or local Docker required.
 
-> [!TIP]
-> **Prerelease (`@next`):** [`@hapsu/cli`](https://www.npmjs.com/package/@hapsu/cli) is published as a **public prerelease** on npm under the `@next` dist-tag (`npx @hapsu/cli@next init`), with its matching public `docker.io/kmsbernard/hapsu-jobs` container image. The `latest` dist-tag points to the same release candidate, so plain `npx @hapsu/cli init` installs the same version.
-
 ### 1. Run the guided setup
 
 ```bash
 # Interactive setup: opens pre-filled Cloudflare token links, saves your deploy token
 # in your OS keychain, and provisions R2, Basin Catalog, Pipelines, and all 3 Workers (~5 min)
-npx @hapsu/cli@next init
+npx @hapsu/cli init
 ```
 
 Or install globally to use the `hapsu` command directly (`hapsu status`, `hapsu upgrade`, `hapsu keys`, `hapsu webhook add`, `hapsu import`, `hapsu teardown`):
 
 ```bash
-npm install -g @hapsu/cli@next
+npm install -g @hapsu/cli
 hapsu init
 ```
 
-`hapsu init` sends verification events (`hapsu_init_check` and `$identify`) and prints your **Ingest URL**, **MCP URL** and **Write key** (not a secret; shown again any time by `hapsu keys list`), the next steps (`hapsu snippets --name <instance>` prints ready-to-paste SDK/client snippets), then last the one-time **MCP token**, the one secret to save. To remove every provisioned Cloudflare resource cleanly when you are done testing, run `npx @hapsu/cli@next teardown --name <instance>` (or `hapsu teardown --name <instance>`).
+`hapsu init` sends verification events (`hapsu_init_check` and `$identify`) and prints your **Ingest URL**, **MCP URL** and **Write key** (not a secret; shown again any time by `hapsu keys list`), the next steps (`hapsu snippets --name <instance>` prints ready-to-paste SDK/client snippets), then last the one-time **MCP token**, the one secret to save. To remove every provisioned Cloudflare resource cleanly when you are done testing, run `npx @hapsu/cli teardown --name <instance>` (or `hapsu teardown --name <instance>`).
 
 <details>
 <summary>Non-interactive / CI setup (using environment variables)</summary>
@@ -85,7 +82,7 @@ hapsu init
 export CLOUDFLARE_API_TOKEN="<deploy-token>"
 export HAPSU_DATA_TOKEN="<r2-admin-token>"
 
-npx @hapsu/cli@next init --label demo --project app-prod --yes
+npx @hapsu/cli init --label demo --project app-prod --yes
 ```
 
 See [Getting Started](./docs/guides/getting-started.md#cloudflare-api-tokens) for the exact Cloudflare token permissions table.
@@ -125,7 +122,7 @@ Mixpanel("<WRITE_KEY>", consumer=BufferedConsumer(api_host="<ingest-host>"))
 
 ```bash
 # RevenueCat webhook (generates a dedicated webhook token and prints setup details)
-npx @hapsu/cli@next webhook add revenuecat --name hapsu-demo --project app-prod
+npx @hapsu/cli webhook add revenuecat --name hapsu-demo --project app-prod
 ```
 
 </details>

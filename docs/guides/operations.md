@@ -177,8 +177,8 @@ on:
         options: [status, upgrade-dry-run, upgrade]
         default: status
       hapsu_version:
-        description: "Exact @hapsu/cli version (recommended for production) or 'next'"
-        default: "next"
+        description: "Exact @hapsu/cli version (recommended for production) or 'latest'"
+        default: "latest"
   schedule:
     - cron: "15 1 * * *"
 
@@ -197,7 +197,7 @@ jobs:
           node-version: 24
       - name: Check instance status & Pipelines drops
         if: github.event_name == 'schedule' || inputs.action == 'status'
-        run: npx -y "@hapsu/cli@${{ inputs.hapsu_version || 'next' }}" status --name "$HAPSU_INSTANCE" --hours 24
+        run: npx -y "@hapsu/cli@${{ inputs.hapsu_version || 'latest' }}" status --name "$HAPSU_INSTANCE" --hours 24
       - name: Upgrade dry-run
         if: inputs.action == 'upgrade-dry-run'
         run: npx -y "@hapsu/cli@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package --dry-run
