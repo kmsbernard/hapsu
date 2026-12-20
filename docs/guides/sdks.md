@@ -246,6 +246,7 @@ posthog.capture("order_completed", { amount: 49.99, currency: "USD" });
 
 - **CORS:** `<INGEST_URL>` can be on a different origin from your site; every route answers CORS preflights and echoes `Origin`.
 - **Cookieless and memory-only modes:** `cookieless_mode: "always"` (and `"on_reject"` after opt-out) sends the shared ID `$posthog_cookieless`, which counts events but cannot count unique visitors, funnels, or retention. See [Modes that keep no visitor ID](#modes-that-keep-no-visitor-id) for full behavior.
+- **Headless browsers:** `posthog-js` drops captured events in headless/automated browsers (such as Playwright and Puppeteer) because its user-agent bot filter treats them as bots, logging `Events are being dropped because the user agent looks like a bot`. For headless-browser tests, pass `opt_out_useragent_filter: true` in `posthog.init(...)`.
 
 ### Python (`posthog` 8.x Capture v1 / 7.x v0)
 
@@ -290,6 +291,8 @@ await posthog.shutdown();
 ## Mixpanel SDKs
 
 Hapsu accepts Mixpanel `/track`, `/engage`, and `/groups` requests. Mixpanel sends no wire `sent_at` (so client clock skew cannot be corrected) and leaves `session_id` as `NULL`.
+
+Profile updates sent to `/engage` (people updates from `mixpanel-browser`, `mixpanel-react-native`, Python, and standalone native SDKs) are stored as `identify` rows (`event_name = '$identify'`) with `sdk_name = NULL`, `sdk_version = NULL`, and `platform = 'unknown'` (device columns and `country_code` are also `NULL`), because `/engage` records carry no reliable sender marker (unlike `properties.mp_lib` on `/track`); `/groups` rows follow the same rule. Breakdowns by `sdk_name` or `platform` therefore place them in the `NULL` / `unknown` bucket.
 
 ### React Native (`mixpanel-react-native` 4.x)
 
