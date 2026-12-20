@@ -25,7 +25,7 @@ export CLOUDFLARE_API_TOKEN="<cf-token-with-workers-scripts-edit>"
 export MIXPANEL_SERVICE_ACCOUNT_USERNAME="<username>"
 export MIXPANEL_SERVICE_ACCOUNT_SECRET="<secret>"
 
-npx @hapsu/cli@next import mixpanel \
+npx @hapsu/cli import mixpanel \
   --name "<instance>" \
   --project "<project-id>" \
   --mixpanel-project "<mixpanel-project-id>" \
@@ -39,7 +39,7 @@ On a real run, Hapsu saves `MIXPANEL_SERVICE_ACCOUNT` once on `<instance>-jobs` 
 - **Residency:** `--mixpanel-region us|eu|in` (default `us`, no custom-host flag).
 - **Pre-2023 project timezone:** pass an IANA timezone if your project stores event times in project time instead of UTC:
   ```bash
-  npx @hapsu/cli@next import mixpanel \
+  npx @hapsu/cli import mixpanel \
     --name "<instance>" \
     --project "<project-id>" \
     --mixpanel-project "<mixpanel-project-id>" \
@@ -66,12 +66,12 @@ Downloads the 2 UTC dates ending yesterday and samples up to 1,000 events evenly
    - **Existing live traffic:** pass `--to <cutover-day>` if live events arrived in Hapsu before the imported days, so a later profile snapshot does not override newer live traits (with `HAPSU_SQL_TOKEN`, the CLI makes a best-effort check for live rows before `S - 30 days`).
 4. **Verify:** wait >= 48 h after your cutoff UTC day, run final import, then verify:
    ```bash
-   npx @hapsu/cli@next import mixpanel --name "<instance>" --verify --wait
+   npx @hapsu/cli import mixpanel --name "<instance>" --verify --wait
    ```
    Timeout exits 0. Reattach with `--attach`. In automation use `--json` and require `status == "verified"` before cleanup.
 5. **Clean up:** after `PASS` (or `status == "verified"`), remove the stored secret and revoke the service account in Mixpanel:
    ```bash
-   npx @hapsu/cli@next import mixpanel --name "<instance>" --cleanup-secret
+   npx @hapsu/cli import mixpanel --name "<instance>" --cleanup-secret
    ```
 
 - **`--verify` and `verify_failed`:** needs no Mixpanel credentials (works after `--cleanup-secret`). Compares staged distinct counts (after counted rejections/discards) against `COUNT(DISTINCT event_id)` in Hapsu (checks staged counts landed, not that Mixpanel exported every raw row). With `--wait` (non-interactive runs without `--wait` detach exit `0`), fails with `verify_failed` (exit `1`) on missing distinct counts or same-day duplicate `event_id`s; older profile versions do not fail.
