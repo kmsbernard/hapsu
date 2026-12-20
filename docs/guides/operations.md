@@ -277,7 +277,7 @@ Use **only** when `HAPSU_SQL_TOKEN` was set separately at init. On a **shared-to
 
 ### 4. R2 Data / Catalog Token (`HAPSU_DATA_TOKEN`) — Multi-Location Update
 
-`hapsu init` stores `HAPSU_DATA_TOKEN` (and the deploy token on a **shared-token instance**) in up to four places. No `hapsu` command rotates it — update each location in place without recreating resources:
+`hapsu init` stores `HAPSU_DATA_TOKEN` (and the deploy token on a **shared-token instance**) in up to four places. No `hapsu` command rotates it — update each location in place without recreating any sink or pipeline:
 
 | Location | Stored as |
 |---|---|
@@ -286,10 +286,20 @@ Use **only** when `HAPSU_SQL_TOKEN` was set separately at init. On a **shared-to
 | `<instance>-jobs` | `HAPSU_CATALOG_TOKEN` secret |
 | `<instance>-mcp` (if no separate `HAPSU_SQL_TOKEN` was set at init) | `BASIN_SQL_TOKEN` secret |
 
-> [!WARNING]
-> Keep the old token active until step 8. Records arriving while sink tokens are invalid may be lost — complete promptly.
+Measured behavior for an in-place swap (`PATCH` the sink with the new token, then `POST .../update_tables`):
 
-Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloudflare-api-tokens)) and export `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. On a **shared-token instance**, create one replacement with both deploy and data permissions (including **Workers R2 SQL Read**) and use it as both `CLOUDFLARE_API_TOKEN` and `<new-data-token>` (do not keep the old deploy token exported past step 8); otherwise keep your deploy token in `CLOUDFLARE_API_TOKEN` and use the new data token as `<new-data-token>`:
+- **No resource recreation:** the sink `version` increments, and each pipeline keeps its ID and stays `running` (`"outdated": false`) while the old token is valid.
+- **No loss or duplication during the swap:** events sent during a swap were delivered exactly once.
+- **Revoking the old token afterwards:** revoking the old token after the swap had no effect on ingest, pipelines, MCP SQL, the catalog credential, or a jobs TTL dry run.
+- **Revoked-token validation:** Update Sink (`PATCH .../pipelines/v1/sinks/<sink-id>`) rejected the revoked token with HTTP `422`, code `1012`, and left the sink unchanged.
+
+> [!WARNING]
+> Keep the old token active until step 8. Although Pipelines held and later delivered records during a measured 5.5-minute invalid-token outage, how long Pipelines holds records for a failed sink was not measured — records arriving during a longer outage may be lost.
+
+Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloudflare-api-tokens)) and export `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. On a **shared-token instance**, create one replacement with both deploy and data permissions (including **Workers R2 SQL Read**) and use it as both `CLOUDFLARE_API_TOKEN` and `<new-data-token>` (do not keep the old deploy token exported past step 8); otherwise keep your deploy token in `CLOUDFLARE_API_TOKEN` and use the new data token as `<new-data-token>`.
+
+> [!WARNING]
+> Steps 3, 5, and 6 pass `<new-data-token>` on the command line (and the shell expands `$CLOUDFLARE_API_TOKEN` into `curl`'s arguments in steps 5, 6, and 9). Command-line token values can be recorded in shell history and exposed in local process listings — run these commands in a private shell with history disabled (or clear history afterwards) and never paste them into shared logs.
 
 1. **Update `<instance>-mcp`** (skip if separate `HAPSU_SQL_TOKEN`):
    ```bash
@@ -311,17 +321,18 @@ Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloud
    npx wrangler basin pipelines sinks get <prefix>_identity_edges_sink
    npx wrangler basin pipelines get <prefix>_identity_edges_pipeline
    ```
-5. **Update `events` sink and roll its pipeline** (each `PATCH` increments `version` and requires `update_tables`; both requests must succeed — check the API results before revoking the old token):
+5. **Update `events` sink and roll its pipeline** (each successful `PATCH` increments `version` and requires `update_tables`; Update Sink rejected the revoked token with HTTP `422`, code `1012`, leaving the sink unchanged; check that both requests succeed before revoking the old token):
    ```bash
    curl --fail-with-body -X PATCH "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/sinks/<events-sink-id>" \
      -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
      -d '{"config":{"token":"<new-data-token>"}}' &&
    curl --fail-with-body -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/pipelines/<events-pipeline-id>/update_tables" \
      -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
-   # Verify both responses: "success": true, incremented "version", "outdated": false, "status": "running"
+   # Verify both responses: "success": true, incremented "version", "outdated": false.
+   # A failed pipeline may still show "failed" in the update response. Check both pipelines again in step 7.
    ```
 6. **Repeat step 5 for `identity_edges`.**
-7. **Optional check:** `GET .../pipelines/v1/pipelines/<pipeline-id>` shows `"outdated": false` on both pipelines.
+7. **Check pipeline status:** inspect both pipelines in the Cloudflare dashboard or via `GET .../pipelines/v1/pipelines/<pipeline-id>` and confirm `"outdated": false` and `"status": "running"`.
 8. **Revoke the old token** in Cloudflare Dashboard.
 9. **Verify with the new token alone:** check `hapsu status --name <instance>` (`Pipeline drops` stays `0`), send a test track + identify event and query via MCP (`run_sql`) after ~2 minutes, and verify jobs + catalog credentials:
    ```bash
@@ -333,12 +344,17 @@ Create the replacement token ([Cloudflare API tokens](./getting-started.md#cloud
    # Expected: "result": {"status": "valid"}
    ```
 
-<details>
-<summary>Live testing limits for multi-location rotation</summary>
+#### Recovery after early revocation
 
-Verified live only on one `--single-token` instance while the old token was still valid. Untested live: separate `HAPSU_DATA_TOKEN` instances, recovery after the old token expires or is revoked, a scheduled compaction or snapshot-expiration run post-rotation (only the credential probe was checked), step 7's pre-revoke `GET`, and repeating a step after failure.
+If the current token has already been revoked, run steps 1–6 with a valid replacement, then verify in steps 7 and 9. Skip step 8. (`PATCH` and `update_tables` succeeded even while the pipelines were `failed`.)
 
-</details>
+- Ingest continued to answer `200`, but no records landed during the outage. Both pipelines reported `status: failed` with a `failure_reason`. We saw this on `identity_edges` within about a minute. Check each pipeline in the Cloudflare dashboard or with `GET .../pipelines/v1/pipelines/<pipeline-id>`. MCP `run_sql` returned an auth error because `BASIN_SQL_TOKEN` used the revoked token.
+- In this run, both pipelines returned to `status: running` within about a minute after the swap. All records held during the 5.5-minute outage were visible within about 3 minutes and 15 seconds after the swap.
+- This recovery behavior was measured for a 5.5-minute outage only; how long Pipelines holds records for a failed sink was not measured.
+
+#### Measurement limits
+
+The rotation and recovery behavior above was measured in one run on one `--single-token` instance using a deleted (not expired) token. Untested live: separate `HAPSU_DATA_TOKEN` instances, expired tokens, outages longer than 5.5 minutes (how long records are held was not measured), and a scheduled compaction or snapshot-expiration run after rotation (only the `credential/status` probe was checked).
 
 ### Deploy and analytics tokens (`CLOUDFLARE_API_TOKEN`, `HAPSU_ANALYTICS_TOKEN`)
 
