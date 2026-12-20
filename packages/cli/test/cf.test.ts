@@ -1725,6 +1725,68 @@ describe("cf status", () => {
     );
   });
 
+  it("reads each pipeline's run state and keeps the healthy output when both run (#411)", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(0);
+    for (const t of ["events", "identity_edges"] as const) {
+      const id = fake.pipelines.get(N.pipeline[t]);
+      expect(
+        fake.api.some(
+          (c) => c.method === "GET" && c.path.endsWith(`/pipelines/v1/pipelines/${id}`),
+        ),
+      ).toBe(true);
+      expect(res.stdout).toMatch(new RegExp(`pipeline\\s+${N.pipeline[t]}\\s+yes\n`));
+    }
+    expect(res.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "Health: healthy (every resource present; ingest /healthz HTTP 200, mcp /healthz HTTP 200)",
+    );
+    const json = JSON.parse((await cf(fake, ["status", "--name", NAME, "--json"])).stdout) as {
+      resources: { kind: string; state: string }[];
+    };
+    expect(json.resources.filter((r) => r.kind === "pipeline").map((r) => r.state)).toEqual([
+      "yes",
+      "yes",
+    ]);
+  });
+
+  it("reports a failed pipeline with its reason and not as healthy (#411)", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const reason = "Basin Catalog: failed to authenticate catalog (Forbidden).";
+    fake.pipelineStatus.set(N.pipeline.events, { status: "failed", failure_reason: reason });
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.stdout).toContain(`yes (FAILED: ${reason})`);
+    expect(res.stdout).toMatch(new RegExp(`pipeline\\s+${N.pipeline.identity_edges}\\s+yes\n`));
+    expect(res.stdout.trimEnd().split("\n").at(-1)).toBe(
+      `Health: not healthy (pipeline ${N.pipeline.events} failed: ${reason})`,
+    );
+    const json = JSON.parse((await cf(fake, ["status", "--name", NAME, "--json"])).stdout) as {
+      resources: { kind: string; name: string; state: string }[];
+    };
+    expect(json.resources.find((r) => r.name === N.pipeline.events)?.state).toBe(
+      `yes (FAILED: ${reason})`,
+    );
+  });
+
+  it("says a pipeline's state is unknown, not healthy, when it cannot be read (#411)", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    fake.deny.add(`/pipelines/v1/pipelines/${fake.pipelines.get(N.pipeline.identity_edges)}`);
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("Config: complete");
+    expect(res.stdout).toMatch(
+      new RegExp(
+        `pipeline\\s+${N.pipeline.identity_edges}\\s+yes \\(status unknown: could not read it\\)`,
+      ),
+    );
+    expect(res.stdout.trimEnd().split("\n").at(-1)).toBe(
+      `Health: not healthy (pipeline ${N.pipeline.identity_edges} status unknown)`,
+    );
+  });
+
   it("shows the deployed version beside the CLI version (#330)", async () => {
     const fake = new FakeCloudflare();
     await cf(fake, ["init", "--name", NAME]);

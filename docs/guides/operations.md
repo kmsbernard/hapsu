@@ -371,6 +371,7 @@ What `hapsu status` checks:
 | `get_status` | MCP / `hapsu tool call` | Freshness (`latest_ingest_ts`), lag, 365-day retention, row/quarantine counts, `reset_past`, unknown/inferred SDK counts. |
 | `serverInfo.version` | MCP `initialize` | Deployed version (`0.0.0` if not deployed via CLI; updated by `hapsu upgrade`). |
 | Pipelines drop metrics | `hapsu status` | Should stay `0`; non-zero drops signal schema drift or sink token issues. |
+| Pipeline state | `hapsu status` | Each pipeline row should read `yes` (running). `yes (FAILED: <reason>)` means no data lands, often a dead sink token, while ingest keeps answering `200`; `status unknown` means the state could not be read. Either makes Health `not healthy`. |
 
 <details>
 <summary>How <code>ingest.not_found</code> sanitizes paths and <code>hapsu instances</code> states</summary>

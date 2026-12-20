@@ -574,6 +574,19 @@ export class CloudflareApi {
     return this.list<PipelineResource>(`/pipelines/v1/${kind}`);
   }
 
+  /** A pipeline's run state (`running`, `failed`, ...) and, when failed, Cloudflare's reason. */
+  async getPipelineStatus(
+    id: string,
+  ): Promise<{ readonly status: string | null; readonly failureReason: string | null }> {
+    const r = await this.get<{ status?: unknown; failure_reason?: unknown } | null>(
+      `/pipelines/v1/pipelines/${id}`,
+    );
+    return {
+      status: typeof r?.status === "string" ? r.status : null,
+      failureReason: typeof r?.failure_reason === "string" ? r.failure_reason : null,
+    };
+  }
+
   async listWorkers(): Promise<string[]> {
     const scripts = await this.request<{ id?: string }[]>("GET", "/workers/scripts");
     return (scripts ?? []).map((s) => s.id).filter((n): n is string => typeof n === "string");

@@ -133,6 +133,16 @@ export async function runStatus(
         }
       : {},
   );
+  // Issue #411: a pipeline whose sink token is dead goes `failed` while ingest keeps answering
+  // 200, so its run state is read here; a read failure reports the state as unknown.
+  const pipelineStatesPromise = Promise.all(
+    TABLES.map(async (t) => {
+      const p = s.pipelines[t];
+      if (!p) return [t, null] as const;
+      const state = await api.getPipelineStatus(p.id).catch(() => null);
+      return [t, state ?? { status: null, failureReason: null }] as const;
+    }),
+  );
   const dropsPromise = fetchPipelineDrops({
     accountId: o.accountId,
     token: o.tokens.analytics,
@@ -310,10 +320,25 @@ export async function runStatus(
     return `${s.catalog.status}, compaction ${s.catalog.compaction ?? "?"}${targetNote}, snapshot expiration ${s.catalog.snapshotExpiration ?? "?"} (${ageNote}${retainNote})`;
   })();
   rows.push(["catalog", n.bucket, catalogState]);
+  const pipelineStates = new Map(await pipelineStatesPromise);
+  const pipelineProblems: string[] = [];
   for (const t of TABLES) {
     rows.push(["stream", n.stream[t], yes(s.streams[t] !== undefined)]);
     rows.push(["sink", n.sink[t], yes(s.sinks[t] !== undefined)]);
-    rows.push(["pipeline", n.pipeline[t], yes(s.pipelines[t] !== undefined)]);
+    const ps = pipelineStates.get(t);
+    const run = ps?.status?.toLowerCase();
+    let pipelineState = yes(s.pipelines[t] !== undefined);
+    if (ps && run === undefined) {
+      pipelineState = "yes (status unknown: could not read it)";
+      pipelineProblems.push(`pipeline ${n.pipeline[t]} status unknown`);
+    } else if (ps && run === "failed") {
+      const reason = ps.failureReason ?? "no reason given";
+      pipelineState = `yes (FAILED: ${reason})`;
+      pipelineProblems.push(`pipeline ${n.pipeline[t]} failed: ${reason}`);
+    } else if (ps && run !== "running") {
+      pipelineState = `yes (${ps.status})`;
+    }
+    rows.push(["pipeline", n.pipeline[t], pipelineState]);
   }
   const workerSubdomains: Partial<Record<(typeof APPS)[number], boolean | null>> = {};
   await Promise.all(
@@ -323,7 +348,7 @@ export async function runStatus(
     }),
   );
   const workers: Record<string, unknown> = {};
-  const healthProblems: string[] = [];
+  const healthProblems: string[] = [...pipelineProblems];
   const healthSeen: string[] = [];
   const primaryUrls: Partial<Record<(typeof APPS)[number], string | null>> = {};
   for (const app of APPS) {
