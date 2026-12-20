@@ -146,7 +146,7 @@ Non-interactive upgrade changes require `--name` (`--dry-run` can select the sol
 
 ### What `hapsu upgrade` preserves and checks
 
-- **Secrets & variables:** keeps all Worker secrets and plain variables via `wrangler deploy --keep-vars`. Running `wrangler deploy` manually on `<instance>-ingest` without `--keep-vars` deletes `INGEST_WRITE_KEYS` (`503 config_error`) until restored with `hapsu keys migrate`.
+- **Secrets & variables:** keeps all Worker secrets and plain variables via `wrangler deploy --keep-vars`. Each upgraded Worker gets its `HAPSU_INSTANCE` marker, and `<instance>-mcp` gets the release's `HAPSU_VERSION`. Any release variable missing from the deployed Worker is restored with the release's value unless a binding or secret holds that name, so a default you removed on purpose comes back on the next upgrade. An existing value is never changed. If the Worker's secret list cannot be read and a variable would be restored, the upgrade stops before any deploy. Running `wrangler deploy` manually on `<instance>-ingest` without `--keep-vars` deletes `INGEST_WRITE_KEYS` (`503 config_error`) until restored with `hapsu keys migrate`.
 - **`workers.dev` state:** preserved automatically (fails closed if unreadable). Pass `--skip-verify` only if private ingress blocks `/healthz`.
 - **Stream schema guard (no bypass):** Pipelines stream schemas cannot change after creation. `hapsu upgrade` checks both remote stream schemas (`events`, `identity_edges`) against the target release and stops on mismatch or read error; incompatible instances need matching assets or a new `hapsu init`.
 

@@ -13,12 +13,7 @@ import {
 } from "./instance.ts";
 import { WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
-import {
-  type DeploySource,
-  IMPORT_SOURCES_VAR,
-  RELEASE_VERSION_VAR,
-  workerConfig,
-} from "./source.ts";
+import { type DeploySource, RELEASE_VERSION_VAR, workerConfig } from "./source.ts";
 import { requireMatchingStreamSchemas } from "./stream-schema.ts";
 import { WRITE_KEYS_BINDING, writeKeysProblem } from "./write-keys.ts";
 
@@ -113,19 +108,30 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     const plan = await Promise.all(
       apps.map(async (app) => {
         const config = workerConfig(app, o.source, o.names, { streamIds });
-        // --keep-vars retains unspecified remote vars. Only send the Worker ownership marker
-        // and the new release version here so an upgrade never overwrites an operator's budgets,
-        // namespace, or Access configuration. A jobs Worker deployed before HAPSU_IMPORT_SOURCES
-        // existed (0.1.0-rc.1) also gets that var; an existing value is never overwritten.
+        // --keep-vars retains unspecified remote vars. Send the Worker ownership marker, the new
+        // release version, and only those release vars the deployed Worker has under no name
+        // (binding or Secret), so an upgrade never overwrites an operator's budgets, namespace,
+        // or Access configuration, but a var added after the instance was created reaches it
+        // (HAPSU_IMPORT_SOURCES on a 0.1.0-rc.1 jobs Worker, #372).
         const vars = config.vars as Record<string, unknown>;
-        const version = vars[RELEASE_VERSION_VAR];
-        const sources =
-          app === "jobs" && !snapshot.jobsHasImportSources ? vars[IMPORT_SOURCES_VAR] : undefined;
-        config.vars = {
-          [WORKER_MARKER_VAR]: o.names.instance,
-          ...(version === undefined ? {} : { [RELEASE_VERSION_VAR]: version }),
-          ...(sources === undefined ? {} : { [IMPORT_SOURCES_VAR]: sources }),
-        };
+        const bindingNames = snapshot.workers[app]?.bindingNames;
+        // requireExisting already refused unreadable settings; never treat them as empty.
+        if (!bindingNames) throw new Error(`could not read ${o.names.worker[app]} settings`);
+        const present = new Set(bindingNames);
+        config.vars = Object.fromEntries(
+          Object.entries(vars).filter(
+            ([key]) =>
+              key === WORKER_MARKER_VAR || key === RELEASE_VERSION_VAR || !present.has(key),
+          ),
+        );
+        // With /secrets unreadable a name may be a Secret that /settings omits: add nothing then.
+        const added = Object.keys(config.vars as object).filter(
+          (key) => key !== WORKER_MARKER_VAR && key !== RELEASE_VERSION_VAR,
+        );
+        if (added.length && snapshot.workers[app]?.secretsUnreadable)
+          throw new Error(
+            `Missing a readable ${o.names.worker[app]} secret list, needed before adding ${added.join(", ")}. Check the deploy token, then inspect the instance with hapsu status --name ${o.names.instance}.`,
+          );
         const workersDev =
           app === "jobs" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
         config.workers_dev = workersDev;
@@ -183,9 +189,8 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
       for (const { app, config, workersDev } of plan) {
         current = app;
         io.stderr(`Deploying ${o.names.worker[app]}\n`);
-        // --keep-vars: the config names only the marker, the version and, on a jobs Worker that
-        // lacks it, HAPSU_IMPORT_SOURCES, so every other var (budgets, ACCESS_AUD, the ingest
-        // write keys) stays as it is.
+        // --keep-vars: the config names only the marker, the version and the vars the Worker
+        // lacks, so every existing var (budgets, ACCESS_AUD, the ingest write keys) stays as it is.
         await deployWorker(wrangler, o.source, app, config, io, undefined, { keepVars: true });
         deployed.push(app);
         if (o.skipVerify) continue;

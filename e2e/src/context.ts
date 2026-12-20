@@ -188,6 +188,7 @@ const STAGE_LABELS = {
   wait_visibility: "Wait for Pipelines flush to Iceberg",
   mcp_checks: "Verify MCP tools and SQL guard",
   quota_keys: "Raise the hourly quota; key still works",
+  cf_upgrade: "Upgrade the instance in place; it stays healthy",
   cleanup_ttl: "Trigger and verify TTL workflow",
   cleanup_gdpr: "Queue GDPR deletion and verify workflow",
 } as const;

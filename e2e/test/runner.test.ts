@@ -50,6 +50,12 @@ interface HarnessOverrides {
   /** `hapsu quota set` exits 1 with this `--json` error string. */
   quotaSetError?: string;
   quotaEventStatus?: number;
+  /** `hapsu upgrade` exits with this code and `ok: false`. */
+  upgradeExitCode?: number;
+  /** `hapsu upgrade` reports only these Workers as verified. */
+  upgradeVerified?: readonly string[];
+  /** The upgrade wiped the Worker secrets and write keys (no --keep-vars). */
+  upgradeDropsSecrets?: boolean;
   teardownLeftovers?: string[];
   teardownExitCode?: number;
   teardownEmptyStdout?: boolean;
@@ -71,6 +77,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
   let clockMs = Date.parse("2026-11-29T19:17:00.000Z");
   const cliCalls: string[][] = [];
   const quotaEvents: unknown[] = [];
+  let writeKeysLive = true;
   const stateWrites: InstanceStateFile[] = [];
   let stateRemoved = false;
   let writtenReport: E2eReport | null = null;
@@ -311,6 +318,28 @@ function makeHarness(overrides: HarnessOverrides = {}) {
           stderr: "",
         };
       }
+      if (args[0] === "upgrade") {
+        const code = overrides.upgradeExitCode ?? 0;
+        if (overrides.upgradeDropsSecrets) {
+          liveMcpTokens = [];
+          writeKeysLive = false;
+        }
+        const apps = ["ingest", "mcp", "jobs"];
+        return {
+          code,
+          stdout: JSON.stringify({
+            ok: code === 0,
+            instance: INSTANCE,
+            deployed: code === 0 ? apps : [],
+            verified: code === 0 ? (overrides.upgradeVerified ?? apps) : [],
+          }),
+          // A credential intact and one wrapped over two lines.
+          stderr:
+            code === 0
+              ? ""
+              : `Upgrade failed: jobs: denied ${SECRETS.apiToken}\ntoken: ${SECRETS.apiToken.slice(0, 16)}\n${SECRETS.apiToken.slice(16)}\n`,
+        };
+      }
       if (args[0] === "quota" && args[1] === "show") {
         return {
           code: 0,
@@ -409,6 +438,10 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             sent.batch[0]?.type === "track";
           const status = ok ? (overrides.quotaEventStatus ?? 200) : 401;
           return jsonRes(status === 200 ? { success: true } : { error: "bad" }, status);
+        }
+        if (sent.batch?.some((e) => e.event === "e2e_upgrade_check")) {
+          const ok = writeKeysLive && sent.writeKey === SECRETS.writeKey;
+          return jsonRes(ok ? { success: true } : { error: "bad" }, ok ? 200 : 401);
         }
         const status = overrides.ingestStatus ?? 200;
         if (overrides.leakSecretInError && status !== 200) {
@@ -732,7 +765,7 @@ function assertNoSecrets(report: E2eReport): void {
 }
 
 describe("runE2e", () => {
-  it("runs all 9 stages to PASS, removes state file, and scrubs all secrets from the report", async () => {
+  it("runs all 10 stages to PASS, removes state file, and scrubs all secrets from the report", async () => {
     const h = makeHarness({ sseMcpResponse: true });
     const report = await runE2e(h.config, h.deps);
 
@@ -820,6 +853,7 @@ describe("runE2e", () => {
       "wait_visibility",
       "mcp_checks",
       "quota_keys",
+      "cf_upgrade",
       "cleanup_ttl",
       "cleanup_gdpr",
     ]);
@@ -841,6 +875,46 @@ describe("runE2e", () => {
     expect(report.stages.find((s) => s.id === "cleanup_gdpr")?.status).toBe("pass");
     expect(report.teardown_ok).toBe(true);
     assertNoSecrets(report);
+  });
+
+  it("upgrades its own instance after quota_keys and before cleanup", async () => {
+    const h = makeHarness();
+    const report = await runE2e(h.config, h.deps);
+    expect(report.verdict).toBe("PASS");
+    const order = h.cliCalls.map((c) => c[0]);
+    expect(order.indexOf("upgrade")).toBeGreaterThan(order.lastIndexOf("keys"));
+    expect(order.indexOf("upgrade")).toBeLessThan(order.indexOf("queue-delete-user"));
+    expect(h.cliCalls.filter((c) => c[0] === "upgrade")).toEqual([
+      ["upgrade", "--name", INSTANCE, "--account-id", SECRETS.accountId, "--json"],
+    ]);
+    const stage = report.stages.find((s) => s.id === "cf_upgrade");
+    expect(stage?.checks.map((c) => [c.name, c.ok])).toEqual([
+      ["upgrade_exit_zero", true],
+      ["upgrade_all_workers_verified", true],
+      ["mcp_token_still_200", true],
+      ["write_key_still_accepted", true],
+    ]);
+  });
+
+  it.each([
+    [
+      { upgradeExitCode: 1 },
+      ["upgrade_exit_zero", "upgrade_all_workers_verified", "upgrade_error_detail"],
+    ],
+    [{ upgradeVerified: ["ingest", "mcp"] }, ["upgrade_all_workers_verified"]],
+    [{ upgradeDropsSecrets: true }, ["mcp_token_still_200", "write_key_still_accepted"]],
+  ] as const)("fails cf_upgrade (%j) and still tears down", async (o, failed) => {
+    const h = makeHarness(o);
+    const report = await runE2e(h.config, h.deps);
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toContain("cf_upgrade");
+    const stage = report.stages.find((s) => s.id === "cf_upgrade");
+    expect(stage?.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(failed);
+    expect(report.stages.find((s) => s.id === "cleanup_ttl")?.status).not.toBe("skip");
+    expect(report.teardown_ok).toBe(true);
+    assertNoSecrets(report);
+    for (const half of [SECRETS.apiToken.slice(0, 16), SECRETS.apiToken.slice(16)])
+      expect(JSON.stringify(report)).not.toContain(half);
   });
 
   /** The failing check's detail and the serialized report, for a CLI error on either path. */
