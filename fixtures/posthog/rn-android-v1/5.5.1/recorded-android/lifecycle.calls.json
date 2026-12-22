@@ -1,0 +1,12 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "marker": "lifecycle#1",
+      "name": "before_background"
+    },
+    {
+      "kind": "flush"
+    }
+  ]
+}

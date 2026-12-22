@@ -1,0 +1,131 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a29e3b-c3f5-7acc-bbc2-dbfc0d2e2860",
+      "received_at": "2026-12-22T14:51:17.554000Z",
+      "sent_at": "2026-12-22T14:51:16.691000Z",
+      "occurred_at": "2026-12-22T14:50:47.508000Z",
+      "original_at": "2026-12-22T14:50:46.645000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Installed",
+      "distinct_id": "01a29e3b-c3f0-779a-ad73-0d3774118a8f",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a29e3b-c3f0-779a-ad73-0d3774118a8f",
+      "session_id": "01a29e3b-c3f2-7a11-a972-efa4e7ee984c",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "15",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$is_emulator": true,
+        "$react_native_version": "0.88.1",
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "15"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.5.1"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.5.1",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a29e3b-c432-7e83-851c-b52d6b52514c",
+      "received_at": "2026-12-22T14:51:17.554000Z",
+      "sent_at": "2026-12-22T14:51:16.691000Z",
+      "occurred_at": "2026-12-22T14:50:47.569000Z",
+      "original_at": "2026-12-22T14:50:46.706000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "01a29e3b-c3f0-779a-ad73-0d3774118a8f",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a29e3b-c3f0-779a-ad73-0d3774118a8f",
+      "session_id": "01a29e3b-c3f2-7a11-a972-efa4e7ee984c",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "15",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$is_emulator": true,
+        "from_background": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "15"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.5.1"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.5.1",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

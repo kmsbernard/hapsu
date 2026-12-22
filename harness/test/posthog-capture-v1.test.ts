@@ -33,14 +33,14 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     });
     expect(byId.get("rn-android-v1")).toMatchObject({
       package: "posthog-react-native",
-      version: "5.2.4",
+      version: "5.5.1",
       runtime: "rn-expo",
       class: "client",
       automated: false,
     });
     expect(byId.get("rn-ios-v1")).toMatchObject({
       package: "posthog-react-native",
-      version: "5.2.4",
+      version: "5.5.1",
       runtime: "rn-expo",
       class: "client",
       automated: false,
@@ -358,7 +358,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     }
   });
 
-  it("preserves the RN 4.90.1 base config, provides a reproducible 5.2.4 build config, and resolves SDK versions dynamically", () => {
+  it("preserves the RN 4.90.1 base config, provides a reproducible 5.5.1 build config, and resolves SDK versions dynamically", () => {
     const appPkg = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "harness/recorders/rn/app/package.json"), "utf8"),
     ) as { dependencies: Record<string, string>; overrides: Record<string, string> };
@@ -371,8 +371,8 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
         "utf8",
       ),
     ) as { dependencies: Record<string, string>; overrides: Record<string, string> };
-    expect(v1Pkg.dependencies["posthog-react-native"]).toBe("5.2.4");
-    expect(v1Pkg.overrides["@posthog/core"]).toBe("1.73.3");
+    expect(v1Pkg.dependencies["posthog-react-native"]).toBe("5.5.1");
+    expect(v1Pkg.overrides["@posthog/core"]).toBe("1.74.1");
 
     const v1Lock = JSON.parse(
       fs.readFileSync(
@@ -380,8 +380,8 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
         "utf8",
       ),
     ) as { packages: Record<string, { version?: string }> };
-    expect(v1Lock.packages["node_modules/posthog-react-native"]?.version).toBe("5.2.4");
-    expect(v1Lock.packages["node_modules/@posthog/core"]?.version).toBe("1.73.3");
+    expect(v1Lock.packages["node_modules/posthog-react-native"]?.version).toBe("5.5.1");
+    expect(v1Lock.packages["node_modules/@posthog/core"]?.version).toBe("1.74.1");
 
     const configTs = fs.readFileSync(
       path.join(REPO_ROOT, "harness/recorders/rn/app/src/config.ts"),

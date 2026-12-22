@@ -334,15 +334,15 @@ function dataChecks(): void {
     const v1Deps = v1Pkg.dependencies as Record<string, string>;
     const v1Exact = Object.entries(v1Deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
     check(
-      "posthog-v1 app variant pins exact dependencies with posthog-react-native 5.2.4",
-      v1Exact.length === 0 && v1Deps["posthog-react-native"] === "5.2.4",
+      "posthog-v1 app variant pins exact dependencies with posthog-react-native 5.5.1",
+      v1Exact.length === 0 && v1Deps["posthog-react-native"] === "5.5.1",
       v1Deps["posthog-react-native"],
     );
     const v1Lock = readJson(v1LockPath) as { packages?: Record<string, { version?: string }> };
     check(
-      "posthog-v1 package-lock resolves posthog-react-native 5.2.4 and @posthog/core 1.73.3",
-      v1Lock.packages?.["node_modules/posthog-react-native"]?.version === "5.2.4" &&
-        v1Lock.packages?.["node_modules/@posthog/core"]?.version === "1.73.3",
+      "posthog-v1 package-lock resolves posthog-react-native 5.5.1 and @posthog/core 1.74.1",
+      v1Lock.packages?.["node_modules/posthog-react-native"]?.version === "5.5.1" &&
+        v1Lock.packages?.["node_modules/@posthog/core"]?.version === "1.74.1",
       `${v1Lock.packages?.["node_modules/posthog-react-native"]?.version ?? "?"} / ${v1Lock.packages?.["node_modules/@posthog/core"]?.version ?? "?"}`,
     );
   }

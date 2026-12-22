@@ -1,0 +1,71 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a29e46-774b-7e50-a603-23eab6fc1f59",
+      "received_at": "2026-12-22T15:02:29.396000Z",
+      "sent_at": "2026-12-22T15:02:28.533000Z",
+      "occurred_at": "2026-12-22T15:02:28.778000Z",
+      "original_at": "2026-12-22T15:02:27.915000Z",
+      "time_basis": "corrected",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Home",
+      "distinct_id": "01a29e3b-c3f0-779a-ad73-0d3774118a8f",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a29e3b-c3f0-779a-ad73-0d3774118a8f",
+      "session_id": "01a29e46-6f9d-7c9b-bde3-c32867e4c80a",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "15",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "tab": "feed",
+        "hapsu_step": "baseline-posthog#2",
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "15"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.5.1"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.5.1",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

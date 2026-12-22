@@ -113,7 +113,7 @@ Pin your SDKs to the contract-tested versions below.
 | **Segment** | Web | `@segment/analytics-next` | recorded with `1.84.4` | Single-event and batched transports supported; sends no `session_id`. |
 | **Segment** | Python server | `segment-analytics-python` | `2.4.x` (tested `2.4.0`) | Supports `gzip=True`; numeric `user_id` stringified losslessly. |
 | **PostHog** | React Native (Legacy v0) | `posthog-react-native` | `4.x` (tested `4.90.1`) | iOS & Android bare/dev builds (`/batch/`); Expo Go not supported. |
-| **PostHog** | React Native (Capture v1) | `posthog-react-native` | `5.x` (tested `5.2.4`) | iOS & Android (`/i/v1/analytics/events`); honors `Retry-After`, halves on `413`; Expo Go not supported. |
+| **PostHog** | React Native (Capture v1) | `posthog-react-native` | `5.x` (tested `5.5.1`) | iOS & Android (`/i/v1/analytics/events`); honors `Retry-After`, halves on `413`; Expo Go not supported. |
 | **PostHog** | Web | `posthog-js` | recorded with `1.467.3` | Default `/e/` headerless gzip transport; flags, replay, and surveys disabled. |
 | **PostHog** | Python server (Legacy v0) | `posthog` | `7.x` (tested `7.91.4`) | Legacy `/batch/` and `/i/v0/ai/batch/` (`api_key` in body). |
 | **PostHog** | Python server (Capture v1) | `posthog` | `8.x` (tested `8.20.1`) | Capture v1 (`Authorization: Bearer`); supports `capture_compression="gzip"`. |
