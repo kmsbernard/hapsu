@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-android",
+  "seq": 11,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.467.3",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-22T13:38:07.472Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:54023",
+      "referer": "http://127.0.0.1:54023/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE51WW4vbOBT+K+Y0Dy3YHtuxrchlWYay3YV2oNApC10WIUvHsXYcyUjyZC70vxc5mU7m3m4gDznn+85N55Jr4KNiZ3gJDYy9YO+PP/zxM98sgxha7kUPzT/XME1KQgNZzgsqO5osEcuECCkSuuSYZLUUBaGdkNhBDHiO2kMDi5Gv8VzhFmIYrRnReoUOmmtYGAcNHGtpjZIQw6K1ZuvQQgPvems2GGQSz5XAu7idjPnLMShOTKuGGevVBq+MDsIvp+8OJcx0nUMPTRbDQkzWovZssgM00Hs/NkdHeUHSLM3SvKnKrFgeuZH/7jyOvxWvJHquBhfs9caFnO6Bg2bkvtd8E3wHbhBZvmWTQ8v4eleKE3OlhoEfVWkWvf6o9HTxNtqnFeXl2+iTusAhIm+i43Ec8G9sPyh/VC1Juqyj1x/+Oj35GEeDOsPoTxRn5k20q9JRXtE0S1d5VaZ1tKtG9Jl33Ko9+aC27BytU0ZDk1f0QDxwvZ74OoSPOvnyGR7RsdFipy5mSNA7YRE161Gtew8Nzatb4VZJ30NT5kUMi/D6o7H+BzSntD6U79F0lcewGFQLDWyxhd2P25AhT8uapHO9lXZoPZs7cvxP1hT7S+SyOxvW9OblockJJbSs6xVJi6wM4ckzJpXzTPRcawwNoMfNzqDyig/qintlNNvxociKOsmLpChO82WzXDVZndIi+xoYwuhOrSeLkjl07oZlJs82Dpp8lYVPDMGf0mIf7O34SNEmZFlWyUpgkRQdWdG2FbWQy4Mm/yXOnB2205rhhUcdQnIsJMY26HsTTLlLLXprtJnc84yQyi6P0MrYobXzaO7nZTCCD2Ec9vMCP1BKr5k0G67Ci92DQQw9H93EwmiFlzPO92ad8N0UvKogBm/OUP+fTbV/ECax49Pgw3KZdJj6kOf+ge6XU5KEtCVJVqTFpMwlZkQWHMncQ1ulpdm+yOkkwW4pivbQEWpvL9nP1e0xzgtVvMd5dpUNXEul1w9ZT2+zu7jD3XZgzKIwNvxgznM/hXpL5Xg7oLwZXTE5bzYsnJ+9s0djrHYbdHcn7tf72SuzGC2es6eoUnQJ4QSTlagwWXYrQnnV1VXbPqQO3HnmhDXDsDsTT6rZiFag9vO6zB8gN/ziGTu32hfMzA6F0X6+HTml1bOQO9aylFJa0hWlhNKK0uLRMJ43foD4RdtPtMtdkJzsvGiDwYKQGLzyQ6C8Vxd+shh9/nR8eIT2x7418zgrx5RE7VWnUELT8cHh7MIIdC7E64xmozVd+GvwQx9a0nKPbFAb5ZnFMF+hgeed46Ch9FuIZIPO88346P6fL8lX+PZvDC7UhvsnYGVNvsK37wxRUgl8CQAA",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a29df9-3ee4-7cdc-93ae-06dc279fcdef\",\"event\":\"$pageview\",\"properties\":{\"$os\":\"Android\",\"$browser\":\"Chrome\",\"$device\":\"Android\",\"$device_type\":\"Mobile\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:54023/spa?step=2#details\",\"$host\":\"127.0.0.1:54023\",\"$pathname\":\"/spa\",\"$raw_user_agent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":915,\"$screen_width\":412,\"$viewport_height\":1996,\"$viewport_width\":981,\"$lib\":\"web\",\"$lib_version\":\"1.467.3\",\"$insert_id\":\"pjd69ehyeadfklg9\",\"$time\":1797946687.204,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-22T13:38:06.920Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"01a29df9-3dcb-7345-8ce2-2f789bbc6cd3\",\"$device_id\":\"01a29df9-3dcb-7345-8ce2-2f789bbc6cd3\",\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"http://localhost:54023/\",\"$referring_domain\":\"localhost:54023\",\"hapsu_step\":\"posthog-android#5\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a29df9-3dd7-7b47-87be-41de07d2ae79\",\"$window_id\":\"01a29df9-3dd7-7b47-87be-41dfd7ef3c2b\",\"$session_entry_referrer\":\"http://localhost:54023/\",\"$session_entry_referring_domain\":\"localhost:54023\",\"$session_entry_url\":\"http://127.0.0.1:54023/landing\",\"$session_entry_host\":\"127.0.0.1:54023\",\"$session_entry_pathname\":\"/landing\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:54025\",\"$pageview_id\":\"01a29df9-3ee4-7cdc-93ae-06dc279fcdef\",\"$prev_pageview_id\":\"01a29df9-3dcf-7a7e-8c5e-3f879a5f65bb\",\"$prev_pageview_last_scroll\":0,\"$prev_pageview_last_scroll_percentage\":1,\"$prev_pageview_max_scroll\":0,\"$prev_pageview_max_scroll_percentage\":1,\"$prev_pageview_last_content\":1995,\"$prev_pageview_last_content_percentage\":0.999498997995992,\"$prev_pageview_max_content\":1995,\"$prev_pageview_max_content_percentage\":0.999498997995992,\"$prev_pageview_pathname\":\"/landing\",\"$prev_pageview_duration\":0.277,\"title\":\"Fixture SPA\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-22T13:38:07.204Z\"}],\"sent_at\":\"2026-12-22T13:38:07.467Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:54023",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

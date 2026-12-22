@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-batching-android",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.467.3",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-22T13:38:09.637Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "origin": "http://127.0.0.1:54023",
+      "referer": "http://127.0.0.1:54023/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "eyJhcGlfa2V5IjoicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCIsImJhdGNoIjpbeyJ1dWlkIjoiMDFhMjlkZjktNDc1Yy03NWQ2LThiYTktOGNhZWE2ZmI1MjA5IiwiZXZlbnQiOiIkcGFnZXZpZXciLCJwcm9wZXJ0aWVzIjp7IiRvcyI6IkFuZHJvaWQiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRkZXZpY2UiOiJBbmRyb2lkIiwiJGRldmljZV90eXBlIjoiTW9iaWxlIiwiJHRpbWV6b25lIjoiVVRDIiwiJHRpbWV6b25lX29mZnNldCI6MCwiJGN1cnJlbnRfdXJsIjoiaHR0cDovLzEyNy4wLjAuMTo1NDAyMy9jYW1wYWlnbj91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAjZnJhZ21lbnQiLCIkaG9zdCI6IjEyNy4wLjAuMTo1NDAyMyIsIiRwYXRobmFtZSI6Ii9jYW1wYWlnbiIsIiRyYXdfdXNlcl9hZ2VudCI6Ik1vemlsbGEvNS4wIChMaW51eDsgQW5kcm9pZCAxNDsgUGl4ZWwgNykgQXBwbGVXZWJLaXQvNTM3LjM2IChLSFRNTCwgbGlrZSBHZWNrbykgQ2hyb21lLzE1OS4wLjgxNTQuNiBNb2JpbGUgU2FmYXJpLzUzNy4zNiIsIiRicm93c2VyX3ZlcnNpb24iOjE1OSwiJGJyb3dzZXJfbGFuZ3VhZ2UiOiJlbi1VUyIsIiRicm93c2VyX2xhbmd1YWdlX3ByZWZpeCI6ImVuIiwiJHNjcmVlbl9oZWlnaHQiOjkxNSwiJHNjcmVlbl93aWR0aCI6NDEyLCIkdmlld3BvcnRfaGVpZ2h0IjoxOTk2LCIkdmlld3BvcnRfd2lkdGgiOjk4MSwiJGxpYiI6IndlYiIsIiRsaWJfdmVyc2lvbiI6IjEuNDY3LjMiLCIkaW5zZXJ0X2lkIjoiZGJscnhpZzJmbW5vcDQ0YSIsIiR0aW1lIjoxNzk3OTQ2Njg5LjM4LCIkc2RrX2Rpc3RfY2hhbm5lbCI6Im5wbSIsIiRpbml0aWFsaXphdGlvbl90aW1lIjoiMjAyNi0xMi0yMlQxMzozODowOS4zNjZaIiwiJGNvbmZpZ3VyZWRfc2Vzc2lvbl90aW1lb3V0X21zIjoxODAwMDAwLCJkaXN0aW5jdF9pZCI6IjAxYTI5ZGY5LTQ3NTgtNzA1Ni05Y2UxLWY5NjZmODUwMGU2YiIsIiRkZXZpY2VfaWQiOiIwMWEyOWRmOS00NzU4LTcwNTYtOWNlMS1mOTY2Zjg1MDBlNmIiLCIkc2RrX2RlYnVnX2V4dGVuc2lvbnNfaW5pdF9tZXRob2QiOiJzeW5jaHJvbm91cyIsIiRzZGtfZGVidWdfZXh0ZW5zaW9uc19pbml0X3RpbWVfbXMiOjEsImxpX2ZhdF9pZCI6bnVsbCwidXRtX3NvdXJjZSI6ImV4YW1wbGUtc291cmNlIiwidXRtX21lZGl1bSI6ImV4YW1wbGUtbWVkaXVtIiwidXRtX2NhbXBhaWduIjoiZXhhbXBsZS1uYW1lIiwidXRtX2NvbnRlbnQiOiJleGFtcGxlLWNvbnRlbnQiLCJ1dG1fdGVybSI6ImV4YW1wbGUtdGVybSIsImdhZF9zb3VyY2UiOm51bGwsIm1jX2NpZCI6bnVsbCwiZ2NsaWQiOm51bGwsImdjbHNyYyI6bnVsbCwiZGNsaWQiOm51bGwsImdicmFpZCI6bnVsbCwid2JyYWlkIjpudWxsLCJmYmNsaWQiOm51bGwsIm1zY2xraWQiOm51bGwsInR3Y2xpZCI6bnVsbCwiaWdzaGlkIjpudWxsLCJ0dGNsaWQiOm51bGwsInJkdF9jaWQiOm51bGwsImVwaWsiOm51bGwsInFjbGlkIjpudWxsLCJzY2NpZCI6bnVsbCwib3BwcmVmIjpudWxsLCJiZmNpZCI6bnVsbCwiaXJjbGlkIjpudWxsLCJfa3giOm51bGwsIiRyZWZlcnJlciI6IiRkaXJlY3QiLCIkcmVmZXJyaW5nX2RvbWFpbiI6IiRkaXJlY3QiLCJoYXBzdV9zdGVwIjoicG9zdGhvZy1iYXRjaGluZy1hbmRyb2lkIzIiLCJ0b2tlbiI6InBoY19GQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFMDAiLCIkY29uZmlnX2RlZmF1bHRzIjoidW5zZXQiLCIkc2Vzc2lvbl9pZCI6IjAxYTI5ZGY5LTQ3NjQtN2ZiMy05ZjNhLTYxZGVkMDY3MWE0NCIsIiR3aW5kb3dfaWQiOiIwMWEyOWRmOS00NzY0LTdmYjMtOWYzYS02MWRmMmQ2NTFmMTciLCIkc2Vzc2lvbl9lbnRyeV9yZWZlcnJlciI6IiRkaXJlY3QiLCIkc2Vzc2lvbl9lbnRyeV9yZWZlcnJpbmdfZG9tYWluIjoiJGRpcmVjdCIsIiRzZXNzaW9uX2VudHJ5X3VybCI6Imh0dHA6Ly8xMjcuMC4wLjE6NTQwMjMvY2FtcGFpZ24/dXRtX3NvdXJjZT1leGFtcGxlLXNvdXJjZSZ1dG1fbWVkaXVtPWV4YW1wbGUtbWVkaXVtJnV0bV9jYW1wYWlnbj1leGFtcGxlLW5hbWUmdXRtX3Rlcm09ZXhhbXBsZS10ZXJtJnV0bV9jb250ZW50PWV4YW1wbGUtY29udGVudCZleHRyYT1rZWVwI2ZyYWdtZW50IiwiJHNlc3Npb25fZW50cnlfaG9zdCI6IjEyNy4wLjAuMTo1NDAyMyIsIiRzZXNzaW9uX2VudHJ5X3BhdGhuYW1lIjoiL2NhbXBhaWduIiwiJHNlc3Npb25fZW50cnlfdXRtX3NvdXJjZSI6ImV4YW1wbGUtc291cmNlIiwiJHNlc3Npb25fZW50cnlfdXRtX21lZGl1bSI6ImV4YW1wbGUtbWVkaXVtIiwiJHNlc3Npb25fZW50cnlfdXRtX2NhbXBhaWduIjoiZXhhbXBsZS1uYW1lIiwiJHNlc3Npb25fZW50cnlfdXRtX2NvbnRlbnQiOiJleGFtcGxlLWNvbnRlbnQiLCIkc2Vzc2lvbl9lbnRyeV91dG1fdGVybSI6ImV4YW1wbGUtdGVybSIsIiRyZWNvcmRpbmdfc3RhdHVzIjoiZGlzYWJsZWQiLCIkbGliX2N1c3RvbV9hcGlfaG9zdCI6Imh0dHA6Ly8xMjcuMC4wLjE6NTQwMjUiLCIkcGFnZXZpZXdfaWQiOiIwMWEyOWRmOS00NzVjLTc1ZDYtOGJhOS04Y2FlYTZmYjUyMDkiLCJ0aXRsZSI6IkZpeHR1cmUgL2NhbXBhaWduIiwiJGJyb3dzZXJfdHlwZSI6ImJvdCIsIiRpc19pZGVudGlmaWVkIjpmYWxzZSwiJHByb2Nlc3NfcGVyc29uX3Byb2ZpbGUiOmZhbHNlLCIkbGliX3JhdGVfbGltaXRfcmVtYWluaW5nX3Rva2VucyI6OTl9LCJ0aW1lc3RhbXAiOiIyMDI2LTEyLTIyVDEzOjM4OjA5LjM3MloifV0sInNlbnRfYXQiOiIyMDI2LTEyLTIyVDEzOjM4OjA5LjYzMVoifQ==",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a29df9-475c-75d6-8ba9-8caea6fb5209\",\"event\":\"$pageview\",\"properties\":{\"$os\":\"Android\",\"$browser\":\"Chrome\",\"$device\":\"Android\",\"$device_type\":\"Mobile\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:54023/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment\",\"$host\":\"127.0.0.1:54023\",\"$pathname\":\"/campaign\",\"$raw_user_agent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":915,\"$screen_width\":412,\"$viewport_height\":1996,\"$viewport_width\":981,\"$lib\":\"web\",\"$lib_version\":\"1.467.3\",\"$insert_id\":\"dblrxig2fmnop44a\",\"$time\":1797946689.38,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-22T13:38:09.366Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"01a29df9-4758-7056-9ce1-f966f8500e6b\",\"$device_id\":\"01a29df9-4758-7056-9ce1-f966f8500e6b\",\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"li_fat_id\":null,\"utm_source\":\"example-source\",\"utm_medium\":\"example-medium\",\"utm_campaign\":\"example-name\",\"utm_content\":\"example-content\",\"utm_term\":\"example-term\",\"gad_source\":null,\"mc_cid\":null,\"gclid\":null,\"gclsrc\":null,\"dclid\":null,\"gbraid\":null,\"wbraid\":null,\"fbclid\":null,\"msclkid\":null,\"twclid\":null,\"igshid\":null,\"ttclid\":null,\"rdt_cid\":null,\"epik\":null,\"qclid\":null,\"sccid\":null,\"oppref\":null,\"bfcid\":null,\"irclid\":null,\"_kx\":null,\"$referrer\":\"$direct\",\"$referring_domain\":\"$direct\",\"hapsu_step\":\"posthog-batching-android#2\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a29df9-4764-7fb3-9f3a-61ded0671a44\",\"$window_id\":\"01a29df9-4764-7fb3-9f3a-61df2d651f17\",\"$session_entry_referrer\":\"$direct\",\"$session_entry_referring_domain\":\"$direct\",\"$session_entry_url\":\"http://127.0.0.1:54023/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment\",\"$session_entry_host\":\"127.0.0.1:54023\",\"$session_entry_pathname\":\"/campaign\",\"$session_entry_utm_source\":\"example-source\",\"$session_entry_utm_medium\":\"example-medium\",\"$session_entry_utm_campaign\":\"example-name\",\"$session_entry_utm_content\":\"example-content\",\"$session_entry_utm_term\":\"example-term\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:54025\",\"$pageview_id\":\"01a29df9-475c-75d6-8ba9-8caea6fb5209\",\"title\":\"Fixture /campaign\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-22T13:38:09.372Z\"}],\"sent_at\":\"2026-12-22T13:38:09.631Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:54023",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

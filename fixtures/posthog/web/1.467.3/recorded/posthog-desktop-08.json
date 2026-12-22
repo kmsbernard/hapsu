@@ -1,0 +1,47 @@
+{
+  "format": 2,
+  "scenario": "posthog-desktop",
+  "seq": 8,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.467.3",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-22T13:37:52.497Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/flags/",
+    "query": "v=4",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:54023",
+      "referer": "http://127.0.0.1:54023/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE5WUwY6bMBCG32Ua7SkQIOxmY2lVVVV76XV76cUyZgArYLu22aRd5d0rh4QQ4sP2wGH+/5uxxx7zDk7tUAIB3XD6/cuPbx/5kgSWUArrhOSOihII2D/SNegEj/ZYRL1FA0uojeq1BfJ+XMKCSSXpbVKSsmxbVtsoyXMebXhVRgWv8uip4OwZk2eWshKWoNFYJak2SqNxAn1FWAgpnGAtNVihMWiAwKIUBrmD5dwVsqal6piQYYr3xqB0tDctEGic02S1SrNNnMRJnJLHPMnWK846zUQtP/euo1b1huMLHlinW4yG8ME7HZai70ZnCE/OpcDoSdYNOQ7NNcMHA6+kQ+lG4xw/4MEZ9rJD1J8qw+oO5U0zjbIOCMy2PyU0c41fGwiMXU39a4NA4LbFOTa0N8HOwgwbV7mCpw3MsaHDCXVRZqA/owl1CidIzcqxAdm37cTqOOV++GZyzduwag2/k8swXBgWkPdhuSqCRTrL211Ad/sg3gpaseE1zRxR2yZUxwXrmNIFjwW12N2Jv4MlLA8VUFobrO7kogrBwgQr093hojlxeujne/dX3ooCCOyxOAf0DY0Vyk9aGudPm3gNR5/X4V8l/Tz/fP3q0RLfBMf/+g9Z/4tgfjqzJHuK0izKstd0TdYb8pjF+Xb9C47/APAsWhpRBQAA",
+    "body_text": "{\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"distinct_id\":\"synthetic-web-user\",\"groups\":{},\"$anon_distinct_id\":\"01a29df9-044c-7cfd-bcf4-6bca8e08a1ad\",\"person_properties\":{\"$initial_referrer\":\"$direct\",\"$initial_referring_domain\":\"$direct\",\"$initial_current_url\":\"http://127.0.0.1:54023/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment\",\"$initial_host\":\"127.0.0.1:54023\",\"$initial_pathname\":\"/campaign\",\"$initial_utm_source\":\"example-source\",\"$initial_utm_medium\":\"example-medium\",\"$initial_utm_campaign\":\"example-name\",\"$initial_utm_content\":\"example-content\",\"$initial_utm_term\":\"example-term\",\"$initial_gad_source\":null,\"$initial_mc_cid\":null,\"$initial_gclid\":null,\"$initial_gclsrc\":null,\"$initial_dclid\":null,\"$initial_gbraid\":null,\"$initial_wbraid\":null,\"$initial_fbclid\":null,\"$initial_msclkid\":null,\"$initial_twclid\":null,\"$initial_li_fat_id\":null,\"$initial_igshid\":null,\"$initial_ttclid\":null,\"$initial_rdt_cid\":null,\"$initial_epik\":null,\"$initial_qclid\":null,\"$initial_sccid\":null,\"$initial_oppref\":null,\"$initial_bfcid\":null,\"$initial_irclid\":null,\"$initial__kx\":null,\"tier\":\"example\",\"$lib\":\"web\",\"$lib_version\":\"1.467.3\"},\"timezone\":\"UTC\",\"$device_id\":\"01a29df9-044c-7cfd-bcf4-6bca8e08a1ad\",\"sent_at\":\"2026-12-22T13:37:52.493Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:54023",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "flags": {},
+      "errorsWhileComputingFlags": false,
+      "quotaLimited": [],
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "sessionRecording": false,
+      "surveys": false
+    }
+  }
+}

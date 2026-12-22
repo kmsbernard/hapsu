@@ -1,0 +1,40 @@
+{
+  "format": 2,
+  "scenario": "posthog-batching-desktop",
+  "seq": 2,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.467.3",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-22T13:37:55.056Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "OPTIONS",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "origin": "http://127.0.0.1:54023",
+      "referer": "http://127.0.0.1:54023/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type"
+    },
+    "body_base64": "",
+    "body_text": null
+  },
+  "response": {
+    "status": 204,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:54023",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "content-type",
+      "content-type": "application/json"
+    },
+    "body": null
+  }
+}

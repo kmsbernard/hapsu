@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "timestamp": "2026-12-22T13:41:32.670Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "First golden rows for the posthog-js 1.467.3 (web), posthog 8.20.1 (python-v1) and posthog-node 6.13.3 (node-v1) stub recordings that back the #416 pin bumps; the drift comparison found the normalized rows identical to 1.462.0, 8.17.4 and 6.10.0.",
+    "protocol": "posthog",
+    "files_written": 73,
+    "new_fixtures": 73,
+    "summary": "First generation: 73 new fixture(s)"
+  }
+]

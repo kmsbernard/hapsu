@@ -1,0 +1,48 @@
+{
+  "calls": [
+    {
+      "marker": "posthog-android#2",
+      "kind": "page"
+    },
+    {
+      "marker": "posthog-android#3",
+      "kind": "page"
+    },
+    {
+      "kind": "identify",
+      "user": "synthetic-web-user",
+      "edge": true
+    },
+    {
+      "marker": "posthog-android#4",
+      "kind": "page"
+    },
+    {
+      "marker": "posthog-android#5",
+      "kind": "page"
+    },
+    {
+      "marker": "posthog-android#6",
+      "kind": "track",
+      "name": "Synthetic Anonymous"
+    },
+    {
+      "kind": "identify",
+      "user": "synthetic-web-user",
+      "edge": true
+    },
+    {
+      "kind": "group"
+    },
+    {
+      "marker": "posthog-android#7",
+      "kind": "track",
+      "name": "Synthetic Identified",
+      "user": "synthetic-web-user"
+    },
+    {
+      "marker": "posthog-android#8",
+      "kind": "page"
+    }
+  ]
+}

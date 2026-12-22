@@ -1,0 +1,40 @@
+{
+  "format": 2,
+  "scenario": "ai-batch-rich-gzip",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "node-v1",
+    "package": "posthog-node",
+    "version": "6.13.3"
+  },
+  "received_at": "2026-12-22T13:39:07.522Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/i/v1/ai/events",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+      "posthog-sdk-info": "posthog-node/6.13.3",
+      "posthog-attempt": "1",
+      "posthog-request-id": "01a29dfa-2a7e-7c00-8d59-9044a2cea86c",
+      "posthog-request-timestamp": "2026-12-22T13:39:07.519Z",
+      "user-agent": "posthog-node/6.13.3",
+      "content-encoding": "gzip"
+    },
+    "body_base64": "H4sIAAAAAAAAE3WQQW7DIBBF7zLKEqIAwnE4R1etKgvDxEG1DYLBi1q+e0UiVd10OU/zR2/+Di6jJfSDJTAgL7LjQnIp34Qy6mYu17MW/TswGC25B5iPHXDDtS2fbBgmXDFbCnEFBrUG344I1TuvLVf66rkeR837/t5zJbV07o72pjtg4EOhsDoanqE1euSb4Dm4B/d4t3UmPn2HxGvBDAwoLFjILulfza5pxtRkCpj9YJByTJgpYJufvkv0OIOBhQtgTxLWVGmg+IUtJeSLxkp/sWJwCmUomDfMYChXZHCaMIY0+FDsOOMvncMIBlIs9IgTb3/Biw4b5tKaMtCdhTorOI7P4we/Vh2cggEAAA==",
+    "body_text": "{\"created_at\":\"2026-12-22T13:39:07.518Z\",\"batch\":[{\"event\":\"$ai_generation\",\"uuid\":\"2138cd5a-357d-5bb5-88f8-3252ccfea956\",\"distinct_id\":\"node-v1-rich-default-gzip-user\",\"timestamp\":\"2026-12-22T13:39:07.516Z\",\"options\":{},\"properties\":{\"$ai_model\":\"m-1\",\"$ai_input_tokens\":12,\"$ai_output_tokens\":3,\"$is_server\":true,\"$geoip_disable\":true,\"$lib\":\"posthog-node\",\"$lib_version\":\"6.13.3\"}}]}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "results": {}
+    }
+  }
+}

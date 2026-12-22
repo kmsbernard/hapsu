@@ -1,0 +1,48 @@
+{
+  "calls": [
+    {
+      "marker": "posthog-batching-iphone#1",
+      "kind": "page"
+    },
+    {
+      "marker": "posthog-batching-iphone#2",
+      "kind": "page"
+    },
+    {
+      "kind": "identify",
+      "user": "synthetic-web-user",
+      "edge": true
+    },
+    {
+      "marker": "posthog-batching-iphone#3",
+      "kind": "page"
+    },
+    {
+      "marker": "posthog-batching-iphone#4",
+      "kind": "page"
+    },
+    {
+      "marker": "posthog-batching-iphone#5",
+      "kind": "track",
+      "name": "Synthetic Anonymous"
+    },
+    {
+      "kind": "identify",
+      "user": "synthetic-web-user",
+      "edge": true
+    },
+    {
+      "kind": "group"
+    },
+    {
+      "marker": "posthog-batching-iphone#6",
+      "kind": "track",
+      "name": "Synthetic Identified",
+      "user": "synthetic-web-user"
+    },
+    {
+      "marker": "posthog-batching-iphone#7",
+      "kind": "page"
+    }
+  ]
+}

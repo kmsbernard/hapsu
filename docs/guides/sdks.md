@@ -114,10 +114,10 @@ Pin your SDKs to the contract-tested versions below.
 | **Segment** | Python server | `segment-analytics-python` | `2.4.x` (tested `2.4.0`) | Supports `gzip=True`; numeric `user_id` stringified losslessly. |
 | **PostHog** | React Native (Legacy v0) | `posthog-react-native` | `4.x` (tested `4.90.1`) | iOS & Android bare/dev builds (`/batch/`); Expo Go not supported. |
 | **PostHog** | React Native (Capture v1) | `posthog-react-native` | `5.x` (tested `5.2.4`) | iOS & Android (`/i/v1/analytics/events`); honors `Retry-After`, halves on `413`; Expo Go not supported. |
-| **PostHog** | Web | `posthog-js` | recorded with `1.462.0` | Default `/e/` headerless gzip transport; flags, replay, and surveys disabled. |
+| **PostHog** | Web | `posthog-js` | recorded with `1.467.3` | Default `/e/` headerless gzip transport; flags, replay, and surveys disabled. |
 | **PostHog** | Python server (Legacy v0) | `posthog` | `7.x` (tested `7.91.4`) | Legacy `/batch/` and `/i/v0/ai/batch/` (`api_key` in body). |
-| **PostHog** | Python server (Capture v1) | `posthog` | `8.x` (tested `8.17.4`) | Capture v1 (`Authorization: Bearer`); supports `capture_compression="gzip"`. |
-| **PostHog** | Node server (Capture v1) | `posthog-node` | `6.x` (tested `6.10.0`) | Capture v1 (`Authorization: Bearer`, gzip by default). |
+| **PostHog** | Python server (Capture v1) | `posthog` | `8.x` (tested `8.20.1`) | Capture v1 (`Authorization: Bearer`); supports `capture_compression="gzip"`. |
+| **PostHog** | Node server (Capture v1) | `posthog-node` | `6.x` (tested `6.13.3`) | Capture v1 (`Authorization: Bearer`, gzip by default). |
 | **Mixpanel** | React Native | `mixpanel-react-native` | `4.x` (tested `4.1.1`) | iOS (`mixpanel-swift` 7.1.0), Android (`mixpanel-android` 8.12.0), and Expo Go pure-JS. |
 | **Mixpanel** | Web | `mixpanel-browser` | recorded with `2.87.0` | Batched and unbatched transports, including `sendBeacon`; no `sent_at` or `session_id`. |
 | **Mixpanel** | Python server | `mixpanel` | `5.x` (tested `5.6.0`) | Bare `api_host` over HTTPS; `alias()` and `import_data()` unsupported. |
@@ -128,7 +128,7 @@ Pin your SDKs to the contract-tested versions below.
 <details>
 <summary>Web SDK verification coverage</summary>
 
-Ordinary journeys for `@segment/analytics-next` (`1.84.4`), `posthog-js` (`1.462.0`), and `mixpanel-browser` (`2.87.0`) were verified via Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact wire requests. Cookieless and no-persistence browser modes were recorded separately on Desktop Chromium only using `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`. Direct browser-to-deployed-Worker E2E and physical mobile browser tests have not been run.
+Ordinary journeys for `@segment/analytics-next` (`1.84.4`), `posthog-js` (`1.467.3`), and `mixpanel-browser` (`2.87.0`) were verified via Playwright recordings (Desktop Chromium, emulated Pixel 7 Chromium, emulated iPhone 15 WebKit) replayed as exact wire requests. Cookieless and no-persistence browser modes were recorded separately on Desktop Chromium only using `posthog-js` `1.458.9`, `@segment/analytics-next` `1.84.4`, and `mixpanel-browser` `2.87.0`. Direct browser-to-deployed-Worker E2E and physical mobile browser tests have not been run.
 
 </details>
 
