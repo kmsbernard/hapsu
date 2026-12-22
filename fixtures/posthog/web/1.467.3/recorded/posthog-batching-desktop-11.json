@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-batching-desktop",
+  "seq": 11,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.467.3",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-22T13:37:56.123Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "origin": "http://127.0.0.1:54023",
+      "referer": "http://127.0.0.1:54023/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "eyJhcGlfa2V5IjoicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCIsImJhdGNoIjpbeyJ1dWlkIjoiMDFhMjlkZjktMTI4Zi03Y2VhLTgyMzMtNmFkMjM3NTVlYTEzIiwiZXZlbnQiOiIkcGFnZXZpZXciLCJwcm9wZXJ0aWVzIjp7IiRvcyI6IldpbmRvd3MiLCIkb3NfdmVyc2lvbiI6IjEwIiwiJGJyb3dzZXIiOiJDaHJvbWUiLCIkZGV2aWNlX3R5cGUiOiJEZXNrdG9wIiwiJHRpbWV6b25lIjoiVVRDIiwiJHRpbWV6b25lX29mZnNldCI6MCwiJGN1cnJlbnRfdXJsIjoiaHR0cDovLzEyNy4wLjAuMTo1NDAyMy9zcGE/c3RlcD0yI2RldGFpbHMiLCIkaG9zdCI6IjEyNy4wLjAuMTo1NDAyMyIsIiRwYXRobmFtZSI6Ii9zcGEiLCIkcmF3X3VzZXJfYWdlbnQiOiJNb3ppbGxhLzUuMCAoV2luZG93cyBOVCAxMC4wOyBXaW42NDsgeDY0KSBBcHBsZVdlYktpdC81MzcuMzYgKEtIVE1MLCBsaWtlIEdlY2tvKSBDaHJvbWUvMTU5LjAuODE1NC42IFNhZmFyaS81MzcuMzYiLCIkYnJvd3Nlcl92ZXJzaW9uIjoxNTksIiRicm93c2VyX2xhbmd1YWdlIjoiZW4tVVMiLCIkYnJvd3Nlcl9sYW5ndWFnZV9wcmVmaXgiOiJlbiIsIiRzY3JlZW5faGVpZ2h0IjoxMDgwLCIkc2NyZWVuX3dpZHRoIjoxOTIwLCIkdmlld3BvcnRfaGVpZ2h0Ijo3MjAsIiR2aWV3cG9ydF93aWR0aCI6MTI4MCwiJGxpYiI6IndlYiIsIiRsaWJfdmVyc2lvbiI6IjEuNDY3LjMiLCIkaW5zZXJ0X2lkIjoianR3c2gxYnQ5Y3lncnJiMiIsIiR0aW1lIjoxNzk3OTQ2Njc1Ljg1NiwiJHNka19kaXN0X2NoYW5uZWwiOiJucG0iLCIkaW5pdGlhbGl6YXRpb25fdGltZSI6IjIwMjYtMTItMjJUMTM6Mzc6NTUuNTczWiIsIiRjb25maWd1cmVkX3Nlc3Npb25fdGltZW91dF9tcyI6MTgwMDAwMCwiZGlzdGluY3RfaWQiOiIwMWEyOWRmOS0xMTc3LTc2NjYtODVlOC03Y2M2NmU3ZTcwZWUiLCIkZGV2aWNlX2lkIjoiMDFhMjlkZjktMTE3Ny03NjY2LTg1ZTgtN2NjNjZlN2U3MGVlIiwiJHNka19kZWJ1Z19leHRlbnNpb25zX2luaXRfbWV0aG9kIjoic3luY2hyb25vdXMiLCIkc2RrX2RlYnVnX2V4dGVuc2lvbnNfaW5pdF90aW1lX21zIjoxLCIkcmVmZXJyZXIiOiJodHRwOi8vbG9jYWxob3N0OjU0MDIzLyIsIiRyZWZlcnJpbmdfZG9tYWluIjoibG9jYWxob3N0OjU0MDIzIiwiaGFwc3Vfc3RlcCI6InBvc3Rob2ctYmF0Y2hpbmctZGVza3RvcCM0IiwidG9rZW4iOiJwaGNfRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRTAwIiwiJGNvbmZpZ19kZWZhdWx0cyI6InVuc2V0IiwiJHNlc3Npb25faWQiOiIwMWEyOWRmOS0xMTgzLTcyNjYtOGRhMC1iMjYxM2I4NjBlM2EiLCIkd2luZG93X2lkIjoiMDFhMjlkZjktMTE4My03MjY2LThkYTAtYjI2MmVkOWY2Mjk2IiwiJHNlc3Npb25fZW50cnlfcmVmZXJyZXIiOiJodHRwOi8vbG9jYWxob3N0OjU0MDIzLyIsIiRzZXNzaW9uX2VudHJ5X3JlZmVycmluZ19kb21haW4iOiJsb2NhbGhvc3Q6NTQwMjMiLCIkc2Vzc2lvbl9lbnRyeV91cmwiOiJodHRwOi8vMTI3LjAuMC4xOjU0MDIzL2xhbmRpbmciLCIkc2Vzc2lvbl9lbnRyeV9ob3N0IjoiMTI3LjAuMC4xOjU0MDIzIiwiJHNlc3Npb25fZW50cnlfcGF0aG5hbWUiOiIvbGFuZGluZyIsIiRyZWNvcmRpbmdfc3RhdHVzIjoiZGlzYWJsZWQiLCIkbGliX2N1c3RvbV9hcGlfaG9zdCI6Imh0dHA6Ly8xMjcuMC4wLjE6NTQwMjUiLCIkcGFnZXZpZXdfaWQiOiIwMWEyOWRmOS0xMjhmLTdjZWEtODIzMy02YWQyMzc1NWVhMTMiLCIkcHJldl9wYWdldmlld19pZCI6IjAxYTI5ZGY5LTExN2ItNzFjMS1iODZiLWRjODUzODU3ZWE3NiIsIiRwcmV2X3BhZ2V2aWV3X2xhc3Rfc2Nyb2xsIjowLCIkcHJldl9wYWdldmlld19sYXN0X3Njcm9sbF9wZXJjZW50YWdlIjoxLCIkcHJldl9wYWdldmlld19tYXhfc2Nyb2xsIjowLCIkcHJldl9wYWdldmlld19tYXhfc2Nyb2xsX3BlcmNlbnRhZ2UiOjEsIiRwcmV2X3BhZ2V2aWV3X2xhc3RfY29udGVudCI6NzIwLCIkcHJldl9wYWdldmlld19sYXN0X2NvbnRlbnRfcGVyY2VudGFnZSI6MSwiJHByZXZfcGFnZXZpZXdfbWF4X2NvbnRlbnQiOjcyMCwiJHByZXZfcGFnZXZpZXdfbWF4X2NvbnRlbnRfcGVyY2VudGFnZSI6MSwiJHByZXZfcGFnZXZpZXdfcGF0aG5hbWUiOiIvbGFuZGluZyIsIiRwcmV2X3BhZ2V2aWV3X2R1cmF0aW9uIjowLjI3NiwidGl0bGUiOiJGaXh0dXJlIFNQQSIsIiRicm93c2VyX3R5cGUiOiJib3QiLCIkaXNfaWRlbnRpZmllZCI6ZmFsc2UsIiRwcm9jZXNzX3BlcnNvbl9wcm9maWxlIjpmYWxzZSwiJGxpYl9yYXRlX2xpbWl0X3JlbWFpbmluZ190b2tlbnMiOjk5fSwidGltZXN0YW1wIjoiMjAyNi0xMi0yMlQxMzozNzo1NS44NTVaIn1dLCJzZW50X2F0IjoiMjAyNi0xMi0yMlQxMzozNzo1Ni4xMTlaIn0=",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a29df9-128f-7cea-8233-6ad23755ea13\",\"event\":\"$pageview\",\"properties\":{\"$os\":\"Windows\",\"$os_version\":\"10\",\"$browser\":\"Chrome\",\"$device_type\":\"Desktop\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:54023/spa?step=2#details\",\"$host\":\"127.0.0.1:54023\",\"$pathname\":\"/spa\",\"$raw_user_agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":1080,\"$screen_width\":1920,\"$viewport_height\":720,\"$viewport_width\":1280,\"$lib\":\"web\",\"$lib_version\":\"1.467.3\",\"$insert_id\":\"jtwsh1bt9cygrrb2\",\"$time\":1797946675.856,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-22T13:37:55.573Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"01a29df9-1177-7666-85e8-7cc66e7e70ee\",\"$device_id\":\"01a29df9-1177-7666-85e8-7cc66e7e70ee\",\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"http://localhost:54023/\",\"$referring_domain\":\"localhost:54023\",\"hapsu_step\":\"posthog-batching-desktop#4\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a29df9-1183-7266-8da0-b2613b860e3a\",\"$window_id\":\"01a29df9-1183-7266-8da0-b262ed9f6296\",\"$session_entry_referrer\":\"http://localhost:54023/\",\"$session_entry_referring_domain\":\"localhost:54023\",\"$session_entry_url\":\"http://127.0.0.1:54023/landing\",\"$session_entry_host\":\"127.0.0.1:54023\",\"$session_entry_pathname\":\"/landing\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:54025\",\"$pageview_id\":\"01a29df9-128f-7cea-8233-6ad23755ea13\",\"$prev_pageview_id\":\"01a29df9-117b-71c1-b86b-dc853857ea76\",\"$prev_pageview_last_scroll\":0,\"$prev_pageview_last_scroll_percentage\":1,\"$prev_pageview_max_scroll\":0,\"$prev_pageview_max_scroll_percentage\":1,\"$prev_pageview_last_content\":720,\"$prev_pageview_last_content_percentage\":1,\"$prev_pageview_max_content\":720,\"$prev_pageview_max_content_percentage\":1,\"$prev_pageview_pathname\":\"/landing\",\"$prev_pageview_duration\":0.276,\"title\":\"Fixture SPA\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-22T13:37:55.855Z\"}],\"sent_at\":\"2026-12-22T13:37:56.119Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:54023",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

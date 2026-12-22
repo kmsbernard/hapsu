@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "posthog-android",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.467.3",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-22T13:38:06.715Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:54023",
+      "referer": "http://127.0.0.1:54023/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "H4sIAAAAAAAAE9VWa6vbOBD9K2YaSgt2rl+xY5eylLLdhbaw0JaFLouQ5bEtYkteSb7JTel/L7LzcNrk7uPbBgKeOWesmfE89AVoz8kGHyCHvmHkzau3P/+Tv++DCwU1rIH8jy8wDLyEHPyAhllZZV5UVLGXFkXmFUWVeuuoSvwqZlUSpOAC3qMwkMOipzXec9yCC72SPSrDUUP+BRZSQw6vRKkkL8GFRaHkVqOCHF43SnZodSXec4aXvElHzENvgfey4O3INbzDvRRW+enj67mGyKrSaCD3XViwQSkUhgyqhRwaY/r87i4I06W/9JdBvor9MLpjtOspr8VPg+mIloNi+BJ3tOtb9CbxqUU6LPnQnZBJHJHjC06YoN1kY1CdLaww8aUwKMwJOMhPcWcUfblB7J9UitadzaoLi0Zqm93v3LZIT01jz4IcTlFYvaJbMmhUhNbTl3kv97xt6d1q6TvP3nEx7F44hyw7QfzC+Y3vsHXS586rvm/xdyzecnO3itJllDjP3v768f0712n5Bp1fkG3kc2f6aHfBKlv6y3WwipeJM30c5wOtqOIH49mnJveoNJcC8mCVzdQtFfVAaxsDCu/TB7iCkV5hxXcjxeKaKURBGuR1YyDPgtVZueWlaSCPg9CFhS3GXipzogZZlsz1B3a2DlxYtLyAHLZYwCScXYZgGSfpckw6FxqVIWODsP3+IWCcolT73b6ix0KEPEizNIuTZJ0s4zFeXW5IybUhrKFCoK1H0XfTC7nhtOV7argUZLKH0A8TLwi9MPwYRHm0zv1kGcerz9aCSVHxelBYEo1aH63kYEinIQ/Wvv25YM/jgh2cnXez76WUxt46DZkXMeanqyiNyyKa9dy/shmjw2KoCe4MCuuSJjYw0qFppH2VfhCsUVLIQT9uYUOZ4nCh5aSik/9iaFsXzj1qq+GiS2FCp8acoQfFhJ7a5IyPHXRAp06cgUfNhNsWnoGj6EJNy5NPk5cdI+zsc83aC0ErdpTKC6hQ9CxtL6SqmDM7zdrNWTTbOchr3cwwM8dUaeaeYc83x+e/5jzNZizZ2/47SkU1g7iaW5HN7vi4UFihUuOIX5RcIRtn2aTloial7CgXF2hDez0QbbC320tq08jao9OYemLLzMgNiv+y2Q4dQ0qs6NAau4wGYbeELcRDB/1Q74WXBrTyaJUkXhTTqCirIlyF4/7ZclHK7d/axCkLkzCafDgehMKoB3I9P9c4N7L1Hfd/veIuQ7m98C55t9bfd4l5dGJcId8eIFfIt+fJNfIj4+UK/fq0WShkUpW2KrShZrDFXHJNixbL4+JigzayI/YueEjm1cJYTZeI6dL2YzE/cuUz3LQ2n2/4zgwKnYv8H9f34dZWyDE+rgkvURhecSwhr2ir0R6vJEOtSY9KS0F6JSt7xzvhNhxFDZKWd9wQhbYRbPDjMNCQZ9lX60+H2tCuv7U5V+Fn+PqnC9peB6m5QUsD/zN8/QZyP+KZRQsAAA==",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a29df9-3bf4-7bb9-bbf7-83f60f4cf617\",\"event\":\"$pageview\",\"properties\":{\"$os\":\"Android\",\"$browser\":\"Chrome\",\"$device\":\"Android\",\"$device_type\":\"Mobile\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:54023/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment\",\"$host\":\"127.0.0.1:54023\",\"$pathname\":\"/campaign\",\"$raw_user_agent\":\"Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36\",\"$browser_version\":159,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":915,\"$screen_width\":412,\"$viewport_height\":1996,\"$viewport_width\":981,\"$lib\":\"web\",\"$lib_version\":\"1.467.3\",\"$insert_id\":\"czzy1ciaeorzxzfa\",\"$time\":1797946686.459,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-12-22T13:38:06.445Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"01a29df9-3bf0-7aa4-872c-3cc075374db3\",\"$device_id\":\"01a29df9-3bf0-7aa4-872c-3cc075374db3\",\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"li_fat_id\":null,\"utm_source\":\"example-source\",\"utm_medium\":\"example-medium\",\"utm_campaign\":\"example-name\",\"utm_content\":\"example-content\",\"utm_term\":\"example-term\",\"gad_source\":null,\"mc_cid\":null,\"gclid\":null,\"gclsrc\":null,\"dclid\":null,\"gbraid\":null,\"wbraid\":null,\"fbclid\":null,\"msclkid\":null,\"twclid\":null,\"igshid\":null,\"ttclid\":null,\"rdt_cid\":null,\"epik\":null,\"qclid\":null,\"sccid\":null,\"oppref\":null,\"bfcid\":null,\"irclid\":null,\"_kx\":null,\"$referrer\":\"$direct\",\"$referring_domain\":\"$direct\",\"hapsu_step\":\"posthog-android#3\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a29df9-3bfb-71af-af66-34a3bdfb252e\",\"$window_id\":\"01a29df9-3bfb-71af-af66-34a47c262300\",\"$session_entry_referrer\":\"$direct\",\"$session_entry_referring_domain\":\"$direct\",\"$session_entry_url\":\"http://127.0.0.1:54023/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment\",\"$session_entry_host\":\"127.0.0.1:54023\",\"$session_entry_pathname\":\"/campaign\",\"$session_entry_utm_source\":\"example-source\",\"$session_entry_utm_medium\":\"example-medium\",\"$session_entry_utm_campaign\":\"example-name\",\"$session_entry_utm_content\":\"example-content\",\"$session_entry_utm_term\":\"example-term\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:54025\",\"$pageview_id\":\"01a29df9-3bf4-7bb9-bbf7-83f60f4cf617\",\"title\":\"Fixture /campaign\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-12-22T13:38:06.452Z\"}],\"sent_at\":\"2026-12-22T13:38:06.710Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:54023",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

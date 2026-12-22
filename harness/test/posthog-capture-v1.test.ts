@@ -19,14 +19,14 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
 
     expect(byId.get("python-v1")).toMatchObject({
       package: "posthog",
-      version: "8.17.4",
+      version: "8.20.1",
       runtime: "python-uv",
       class: "server",
       automated: true,
     });
     expect(byId.get("node-v1")).toMatchObject({
       package: "posthog-node",
-      version: "6.10.0",
+      version: "6.13.3",
       runtime: "node",
       class: "server",
       automated: true,
@@ -279,7 +279,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     const selectedPyV1 = selectPythonDrivers(allPyDrivers, parsedContract);
     expect(selectedPyV1).toHaveLength(1);
     expect(selectedPyV1[0]?.sender.id).toBe("python-v1");
-    expect(selectedPyV1[0]?.sender.version).toBe("8.17.4");
+    expect(selectedPyV1[0]?.sender.version).toBe("8.20.1");
     expect(selectedPyV1[0]?.scriptPath).toBe(
       path.join(REPO_ROOT, "apps/ingest/contract/sdk/posthog_v1_contract.py"),
     );
@@ -302,7 +302,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
       }
     }
 
-    // 2. `pnpm harness record posthog node-v1` dispatches to posthog_node_v1_contract.mjs (6.10.0)
+    // 2. `pnpm harness record posthog node-v1` dispatches to posthog_node_v1_contract.mjs (6.13.3)
     //    in stub mode and fails closed with BLOCKED_ENV on explicit `--upstream worker`.
     const nodeArgs = parseRecordArgs([
       "posthog",
@@ -318,7 +318,7 @@ describe("PostHog Capture v1 senders, wire spec, and RN 5.x build config (#63)",
     if (!nodeArgs.ok) return;
     const nodeSender = resolveRecordSender(posthogManifest, nodeArgs.sender);
     expect(nodeSender?.id).toBe("node-v1");
-    expect(nodeSender?.version).toBe("6.10.0");
+    expect(nodeSender?.version).toBe("6.13.3");
     if (!nodeSender) return;
     const nodePlan = buildRecordDispatchPlan(posthogManifest, nodeSender, nodeArgs, REPO_ROOT);
     expect(nodePlan.kind).toBe("spawn");

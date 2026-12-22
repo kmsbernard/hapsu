@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["posthog==8.17.4"]
+# dependencies = ["posthog==8.20.1"]
 # ///
 """Stub recording & fault measurement for the posthog Python SDK 8.x (Capture v1, H14 / #63).
 
