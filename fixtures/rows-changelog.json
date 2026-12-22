@@ -8,5 +8,15 @@
     "files_written": 73,
     "new_fixtures": 73,
     "summary": "First generation: 73 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-22T15:42:20.219Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "First golden rows for the posthog-react-native 5.5.1 (rn-ios-v1, rn-android-v1) iOS simulator and Android emulator stub recordings that back the #416 pin bump; the drift comparison found the normalized rows identical to 5.2.4.",
+    "protocol": "posthog",
+    "files_written": 41,
+    "new_fixtures": 41,
+    "summary": "First generation: 41 new fixture(s)"
   }
 ]

@@ -645,7 +645,7 @@ describe("scratch app copy and package.json rewrite", () => {
     expect(phPkg.dependencies["posthog-react-native"]).toBe("5.2.0");
     expect(phPkg.overrides).toBeUndefined();
 
-    // 3. PostHog Capture v1 exact same-pin (rn-ios-v1 @ 5.2.4): uses variants/posthog-v1 + npm ci.
+    // 3. PostHog Capture v1 exact same-pin (rn-ios-v1 @ 5.5.1): uses variants/posthog-v1 + npm ci.
     const phV1Target = resolveRnDriftTarget({ protocol: "posthog", sender: "rn-ios-v1" });
     expect(phV1Target.ok).toBe(true);
     if (!phV1Target.ok) return;
@@ -655,7 +655,7 @@ describe("scratch app copy and package.json rewrite", () => {
       repoRoot: fakeRepo,
       scratchAppDir: scratchPhV1,
       target: phV1Target.target,
-      targetVersion: "5.2.4",
+      targetVersion: "5.5.1",
     });
     expect(prepPhV1.usedLockfile).toBe("posthog-v1");
     expect(prepPhV1.installArgs).toEqual(["ci", "--no-audit", "--no-fund"]);
@@ -664,8 +664,8 @@ describe("scratch app copy and package.json rewrite", () => {
       dependencies: Record<string, string>;
       overrides?: Record<string, string>;
     };
-    expect(phV1Pkg.dependencies["posthog-react-native"]).toBe("5.2.4");
-    expect(phV1Pkg.overrides?.["@posthog/core"]).toBe("1.73.3");
+    expect(phV1Pkg.dependencies["posthog-react-native"]).toBe("5.5.1");
+    expect(phV1Pkg.overrides?.["@posthog/core"]).toBe("1.74.1");
 
     // 4. Base same-pin (segment/rn-ios @ 2.24.2): keeps base lockfile + npm ci.
     const scratchSame = path.join(makeTempDir("hapsu-scratch-same-"), "app");

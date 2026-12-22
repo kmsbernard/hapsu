@@ -1,0 +1,150 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a29e38-a8ed-71d2-90f2-08ff195c3480",
+      "received_at": "2026-12-22T14:47:24.980000Z",
+      "sent_at": "2026-12-22T14:47:24.977000Z",
+      "occurred_at": "2026-12-22T14:47:23.120000Z",
+      "original_at": "2026-12-22T14:47:23.117000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "anonymous_id": "01a29e38-8b8a-75f4-8c90-79a923c3ce39",
+      "session_id": "01a29e38-8df2-7369-a5d6-2db524f75ed1",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "$anon_distinct_id": "01a29e38-8b8a-75f4-8c90-79a923c3ce39",
+        "$recording_status": "disabled"
+      },
+      "traits": {
+        "hapsu_step": "identity-journey#9"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Settings",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.5.1"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.5.1",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a29e38-adc7-77b4-9070-096b17129d88",
+      "received_at": "2026-12-22T14:47:24.980000Z",
+      "sent_at": "2026-12-22T14:47:24.977000Z",
+      "occurred_at": "2026-12-22T14:47:24.362000Z",
+      "original_at": "2026-12-22T14:47:24.359000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "user_b_event",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "session_id": "01a29e38-8df2-7369-a5d6-2db524f75ed1",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "hapsu_step": "identity-journey#11",
+        "$is_identified": true,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Settings",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.5.1"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.5.1",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "01a29e38-8b8a-75f4-8c90-79a923c3ce39",
+      "to_id": "rn-user-B",
+      "received_at": "2026-12-22T14:47:24.980000Z",
+      "occurred_at": "2026-12-22T14:47:23.120000Z",
+      "event_id": "01a29e38-a8ed-71d2-90f2-08ff195c3480",
+      "edge_type": "identify",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

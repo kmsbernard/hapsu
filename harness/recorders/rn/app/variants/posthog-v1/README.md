@@ -1,14 +1,14 @@
-# `posthog-react-native` 5.2.4 (Capture v1) sample-app build config
+# `posthog-react-native` 5.5.1 (Capture v1) sample-app build config
 
 Reproducible dependency manifests (`package.json` and `package-lock.json`) for recording
-`posthog-react-native` 5.2.4 (Capture v1, `POST /i/v1/analytics/events` with `Authorization: Bearer`)
+`posthog-react-native` 5.5.1 (Capture v1, `POST /i/v1/analytics/events` with `Authorization: Bearer`)
 on iOS Simulator and Android Emulator in `#128`, while preserving the committed `4.90.1`
 (`@posthog/core` `1.69.9`) configuration and evidence in `harness/recorders/rn/app/`.
 
 ## Differences from `harness/recorders/rn/app/package.json`
 
-- `dependencies["posthog-react-native"]`: `"4.90.1"` -> `"5.2.4"`
-- `overrides["@posthog/core"]`: `"1.69.9"` -> `"1.73.3"`
+- `dependencies["posthog-react-native"]`: `"4.90.1"` -> `"5.5.1"`
+- `overrides["@posthog/core"]`: `"1.69.9"` -> `"1.74.1"`
 - Every other dependency pin (Expo 58.1.0, React Native 0.88.1, Segment RN 2.24.2, Mixpanel RN 4.1.1) is unchanged.
 
 ## Reproducible build (for `#128` on Mac)
@@ -29,5 +29,5 @@ cp harness/recorders/rn/app/variants/posthog-v1/package-lock.json "$BUILD_DIR/pa
 
 The app resolves `SDK_VERSIONS` dynamically from `package.json` and overrides
 `posthog-react-native` with `clients.posthog.getLibraryVersion()` at runtime, so the recorder
-and post-processor report `"5.2.4"` and emit Format 2 fixtures under
-`fixtures/posthog/rn-<platform>-v1/5.2.4/recorded-<platform>/`.
+and post-processor report `"5.5.1"` and emit Format 2 fixtures under
+`fixtures/posthog/rn-<platform>-v1/5.5.1/recorded-<platform>/`.
